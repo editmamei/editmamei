@@ -68,6 +68,18 @@ describe('PhotoCraft transform math', () => {
 });
 
 describe('PhotoCraft transform_layer', () => {
+  it('makes the Background a normal layer before it moves it, and no other layer', async () => {
+    const { fake, verb } = setup({ layers: [{ name: 'Logo' }, { name: 'Background' }] });
+    await verb('transform_layer', 'move', { layer: 'Logo', by: [5, 0] });
+    expect(fake.commands()).not.toContain('layer.new.layerFromBackground');
+    await verb('transform_layer', 'move', { layer: 'Background', by: [5, 0] });
+    const ids = fake.commands();
+    expect(ids).toContain('layer.new.layerFromBackground');
+    expect(ids.indexOf('layer.new.layerFromBackground')).toBeLessThan(
+      ids.lastIndexOf('layer.translate')
+    );
+  });
+
   it('scales about the anchor, mapping the layer’s box onto corners', async () => {
     const { verb, sent } = setup();
     await verb('transform_layer', 'scale', { layer: 'Logo', percent: 50, anchor: 'top_left' });

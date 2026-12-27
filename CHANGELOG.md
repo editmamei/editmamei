@@ -37,6 +37,9 @@ earlier versions are preserved in the archived wiki repository's
 
 - **A curve with many points no longer fails in Photoshop and PhotoCraft.** Photoshop takes 16 points and answered a longer
   curve with "a program error"; PhotoCraft takes 19. A longer curve is now thinned to that, and keeps its shape.
+- **"Background" still finds that layer after an edit unlocked it.** Photoshop and PhotoCraft call it "Layer 0" from then on,
+  and the next edit of it failed. Every edit now also finds a layer whose name is written in other letters.
+- **The Background can be moved in PhotoCraft.** It was refused, though it could be turned and scaled.
 - **Undo in Photoshop takes back what it can.** Asked for more steps than there were, it undid nothing.
 - **A new adjustment in Photoshop says rightly whether it is clipped, inverted and in a group.** The answer said no to each,
   though the layer was right.

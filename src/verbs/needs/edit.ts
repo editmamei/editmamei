@@ -7,6 +7,7 @@ const AREA = ['fill', 'patch', 'move'];
 export const EDIT: Record<string, VerbNeeds> = {
   retouch: {
     rules: [
+      { kind: 'photo', state: 'layer_exists', field: 'layer', fix: fill('current', 'which layer') },
       // PhotoCraft's object finder takes no max_px.
       {
         kind: 'photo',

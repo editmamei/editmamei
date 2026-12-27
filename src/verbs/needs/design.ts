@@ -19,6 +19,13 @@ const NOT_GIMP = [
 export const DESIGN: Record<string, VerbNeeds> = {
   text: {
     rules: [
+      {
+        kind: 'photo',
+        ops: ['set'],
+        state: 'layer_exists',
+        field: 'layer',
+        fix: fill('current', 'which layer'),
+      },
       { kind: 'needs', ops: ['create'], field: 'text', fix: ask('the words') },
       { kind: 'some_of', ops: ['create'], fields: ['at', 'on_object'], fix: ask('where it goes') },
       { kind: 'one_way', ops: ['create'], ways: [['at'], ['on_object']], fix: DROP },

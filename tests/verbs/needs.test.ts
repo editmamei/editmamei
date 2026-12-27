@@ -100,6 +100,30 @@ function photoRule(verb: string, op: string, editor: EditorId, r: Refusal): bool
 const forItsForm = (r: Refusal): boolean => r.code !== 'edit_failed' && r.code !== 'fault';
 
 describe('the rules name what the verbs have', () => {
+  it('look for every layer a call can name, so another spelling of it is understood', () => {
+    const missing = CORE_VERBS.flatMap((v) =>
+      v.ops.flatMap((o) =>
+        ['layer', 'layers', 'relative_to', 'source_layer']
+          .filter(
+            (f) =>
+              v.input.properties?.[f] && (!listsOpFields(v) || fieldsOfOp(v, o.name).includes(f))
+          )
+          .filter(
+            (f) =>
+              !NEEDS[v.name]!.rules.some(
+                (r) =>
+                  r.kind === 'photo' &&
+                  r.state === 'layer_exists' &&
+                  r.field === f &&
+                  (!r.ops || r.ops.includes(o.name))
+              )
+          )
+          .map((f) => `${v.name} ${o.name} ${f}`)
+      )
+    );
+    expect(missing).toEqual([]);
+  });
+
   it('cover every verb, and no other', () => {
     expect(Object.keys(NEEDS).sort()).toEqual(CORE_VERBS.map((v) => v.name).sort());
   });

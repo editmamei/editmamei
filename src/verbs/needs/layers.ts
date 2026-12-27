@@ -21,6 +21,13 @@ export const LAYERS: Record<string, VerbNeeds> = {
   layer: {
     rules: [
       {
+        kind: 'photo',
+        ops: ['reorder'],
+        state: 'layer_exists',
+        field: 'relative_to',
+        fix: ask('which layer'),
+      },
+      {
         kind: 'needs',
         ops: ['reorder'],
         field: 'position',

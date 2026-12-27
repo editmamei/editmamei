@@ -1237,3 +1237,31 @@ describe('a curve with more points than the editor takes', () => {
     expect(r.adjusted.join()).not.toContain('thinned');
   });
 });
+
+describe('the Background after an edit made it a normal layer', () => {
+  const call = { op: 'set', layer: 'Background', opacity: 50 };
+  const after = (...names: string[]) => ({
+    ...PHOTO,
+    'inspect layers': {
+      tree: names.map((name) => ({ name, kind: 'LayerKind.NORMAL', visible: true })),
+    },
+  });
+  const main = (a: Args) => (a.layer === 'Background' ? refuse('No layer is named that')() : ok());
+
+  it.each([
+    ['photoshop', photoshop],
+    ['photocraft', photocraft],
+  ] as const)('is still found by that name in %s', async (_name, editor) => {
+    const r = await engineCall(editor, 'layer', call, { photo: after('Logo', 'Layer 0'), main });
+    expect(r.refused, r.text).toBe(false);
+    expect(r.main?.layer).toBe('Layer 0');
+    expect(r.adjusted.join()).toContain('Layer 0');
+  });
+
+  it('is not guessed at when two layers could be it, or none', async () => {
+    for (const names of [['Layer 0', 'Layer 0'], ['Logo']]) {
+      const r = await engineCall(photoshop, 'layer', call, { photo: after(...names), main });
+      expect(r.refused, names.join()).toBe(true);
+    }
+  });
+});
