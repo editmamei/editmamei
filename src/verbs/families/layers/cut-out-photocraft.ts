@@ -18,10 +18,10 @@ const told = async <T>(work: () => Promise<T>): Promise<T> => {
 };
 
 export const photocraftCutOut: CutOutKit = {
-  copy: (ctx) =>
+  copy: (ctx, selected) =>
     told(async () => ({
       editor: ctx.doc!.editor,
-      id: String(await mergedCopy(photoCraft(), docIndex(ctx))),
+      id: String(await mergedCopy(photoCraft(), docIndex(ctx), selected)),
     })),
   measure: (ctx, strip) => told(() => measureSelected(photoCraft(), docIndex(ctx), strip)),
   fileFor: (name) => photoCraft().writePath('.editmamei', name),

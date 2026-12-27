@@ -23,6 +23,7 @@ import {
   type Plan,
 } from '../../../editors/photocraft/transform.js';
 import {
+  inWords,
   direct,
   docIndex,
   refuseUnsupported,
@@ -174,10 +175,10 @@ const transformOp = (op: string): Binding =>
       planOf(op, a),
       interp
     );
-    return result(
-      `${LABEL[op]} "${r.name}". Its box is now ${JSON.stringify(r.bounds)} (x, y, width, height).`,
-      { layer: r.name, bounds: r.bounds }
-    );
+    return result(`${LABEL[op]} "${r.name}". Its box now: ${inWords(r.bounds)}.`, {
+      layer: r.name,
+      bounds: r.bounds,
+    });
   });
 
 /** place_image's size, from width_px, height_px or scale_percent. */
@@ -318,7 +319,7 @@ export const photocraftLayers: AdapterBindings = {
         }
       );
       return result(
-        `Placed "${r.name}" as a smart object. The part that shows is at ${JSON.stringify(r.bounds)} (x, y, width, height).`,
+        `Placed "${r.name}" as a smart object. The part that shows: ${inWords(r.bounds)}.`,
         { layer: r.name, bounds: r.bounds }
       );
     }),

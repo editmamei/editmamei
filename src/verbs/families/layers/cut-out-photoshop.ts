@@ -22,7 +22,21 @@ if(${HAS_SELECTION}){var b=d.selection.bounds;o.box={x:${px('b[0]')},y:${px('b[1
 ${strip ? WHOLE_AGAIN : ''}
 return o;`;
 
-const COPY = `var c0=app.activeDocument.duplicate('Editmamei cut-out',true);app.activeDocument=c0;return {id:c0.id};`;
+/**
+ * A merged copy comes with nothing selected. The selection is saved into the copy, as Save Selection
+ * does with another document as its destination, so the photo's own channels and history stay as is.
+ */
+const TAKE_SELECTION = `app.activeDocument=d0;
+var q=new ActionDescriptor();var qs=new ActionReference();qs.putProperty(c('Chnl'),c('fsel'));q.putReference(c('null'),qs);
+var qd=new ActionReference();qd.putIdentifier(c('Dcmn'),c0.id);q.putReference(c('T   '),qd);
+q.putString(c('Nm  '),'editmamei-taken');executeAction(c('Dplc'),q,DialogModes.NO);
+app.activeDocument=c0;var ct=c0.channels.getByName('editmamei-taken');c0.selection.load(ct);ct.remove();c0.activeChannels=c0.componentChannels;`;
+
+export const copyScript = (
+  selected: boolean
+) => `${AM}var d0=app.activeDocument;var c0=d0.duplicate('Editmamei cut-out',true);app.activeDocument=c0;
+${selected ? `try{${TAKE_SELECTION}}catch(e){c0.close(SaveOptions.DONOTSAVECHANGES);app.activeDocument=d0;throw e;}` : ''}
+return {id:c0.id};`;
 
 const FIND_DOC = `function docOf(id){for(var i=0;i<app.documents.length;i++)if(app.documents[i].id===id)return app.documents[i];throw new Error('Document '+id+' is not open.');}
 function groupOf(list,n){for(var i=0;i<list.length;i++){var L=list[i];if(L.typename==='LayerSet'){if(L.name===n)return L;var r=groupOf(L.layers,n);if(r)return r;}}return null;}`;
@@ -66,8 +80,8 @@ return {layer:lay.name,box:whole()};`;
 }
 
 export const photoshopCutOut: CutOutKit = {
-  async copy(ctx) {
-    const r = (await script(ctx, COPY)) as { id: number };
+  async copy(ctx, selected) {
+    const r = (await script(ctx, copyScript(selected))) as { id: number };
     return { editor: ctx.doc!.editor, id: String(r.id) } satisfies DocRef;
   },
   measure: async (ctx, strip) =>

@@ -31,6 +31,9 @@ export const select = {
   deselect: () => step('select.deselect'),
   inverse: () => step('select.inverse'),
   feather: (radius: number) => step('select.modify.feather', { radius }),
+  /** What is selected in document `index`, which has this one's size. */
+  sameAs: (index: number) =>
+    step('select.loadSelection', { document: index, channel: 'selection' }),
   /** PhotoCraft's own (classical) subject or sky. */
   classical: (which: 'subject' | 'sky', mode?: Combine) => step(`select.${which}`, { mode }),
   /** A rectangle or ellipse, in document pixels. */

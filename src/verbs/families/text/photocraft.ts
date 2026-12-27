@@ -25,6 +25,7 @@ import type { Point } from '../../../editors/photocraft/steps.js';
 import { guides } from '../../../editors/photocraft/steps.js';
 import { changeGuides } from '../../../editors/photocraft/transform.js';
 import {
+  inWords,
   direct,
   docIndex,
   refuseUnsupported,
@@ -152,7 +153,7 @@ function regionRect(a: Args): number[] {
 }
 
 const shaped = (r: { name: string; bounds: number[] | null }) =>
-  result(`Added the shape layer "${r.name}". Its box is ${JSON.stringify(r.bounds)}.`, {
+  result(`Added the shape layer "${r.name}". Its box: ${inWords(r.bounds)}.`, {
     layer: r.name,
     bounds: r.bounds,
   });
@@ -182,7 +183,7 @@ export const photocraftText: AdapterBindings = {
         boxOf(a),
         warpOf(a)
       );
-      const where = a.fit === true ? '' : ` Its box is ${JSON.stringify(r.bounds)}.`;
+      const where = a.fit === true ? '' : ` Its box: ${inWords(r.bounds)}.`;
       return fittedResult(a, docIndex(ctx), `Added the text layer "${r.name}".${where}`, r);
     }),
     set: direct(async (a, ctx) => {

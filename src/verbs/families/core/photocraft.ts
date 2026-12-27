@@ -91,6 +91,7 @@ import { readFilter, UNNAMED } from '../adjust/photocraft-effects.js';
 import { BW_DEFAULTS } from '../fields.js';
 
 import {
+  inWords,
   E,
   direct,
   docIndex,
@@ -357,7 +358,7 @@ const selectOp = (mode: SelectMode): Binding =>
         ? `, ${(s.coverage * 100).toFixed(1)}% of the image`
         : '';
     return result(
-      `Selected (${mode.replace(/_/g, ' ')}${pct}${m.invert ? ', inverted' : ''}) in ${Date.now() - t} ms. Bounds ${JSON.stringify(s.bounds)}.`,
+      `Selected (${mode.replace(/_/g, ' ')}${pct}${m.invert ? ', inverted' : ''}) in ${Date.now() - t} ms. Its box: ${inWords(s.bounds)}.`,
       { method: mode, has_selection: s.hasSelection, selection_bounds: s.bounds, ...extra }
     );
   });
@@ -787,7 +788,7 @@ const inspectDoc = direct(async (_a, ctx) => {
             `${l.group ? `${l.group} > ` : ''}${l.name} [${l.adjustment ?? l.kind}${l.mask && !l.adjustment ? ', mask' : ''}]`
         )
         .join(' / ') +
-      `. Selection: ${d.hasSelection ? `yes ${JSON.stringify(d.selectionBounds)}` : 'none'}.`,
+      `. Selection: ${d.hasSelection ? `yes, ${inWords(d.selectionBounds)}` : 'none'}.`,
     {
       name: d.name,
       width: d.width,
@@ -1040,7 +1041,7 @@ const inspectLayer = direct(async (a, ctx) => {
     l.visible ? 'visible' : 'hidden',
     `opacity ${String(out.opacity)}%`,
     String(out.blend_mode),
-    ...(l.bounds ? [`bounds ${JSON.stringify(l.bounds)}`] : []),
+    ...(l.bounds ? [`box ${inWords(l.bounds)}`] : []),
   ];
   return result(`${parts.join(', ')}.`, out);
 });

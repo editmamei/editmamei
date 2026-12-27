@@ -1,5 +1,5 @@
 /** place_image op=cut_out in GIMP: the bridge copies the part of the photo and its mask across. */
-import { gimpSelection, moveGimpImage } from '../../adapters/gimp-state.js';
+import { gimpSelection, moveGimpImage, setGimpSelection } from '../../adapters/gimp-state.js';
 import { must, sc } from '../../adapters/util.js';
 import { VerbError, type BindContext } from '../../types.js';
 import { flattenGimpLayers } from '../core/gimp-read.js';
@@ -11,8 +11,10 @@ const image = (ctx: BindContext) => Number(ctx.doc!.id);
 const four = (b: Box) => [b.x, b.y, b.width, b.height];
 
 export const gimpCutOut: CutOutKit = {
-  async copy(ctx) {
+  async copy(ctx, selected) {
     const r = sc(await must(ctx, GIMP_CUT_OUT, { op: 'copy', image: image(ctx) }));
+    // The copy has the image's channels, and the selection is one of them.
+    if (selected) setGimpSelection(String(r.image), gimpSelection(String(image(ctx))));
     return { editor: ctx.doc!.editor, id: String(r.image) };
   },
   async measure(ctx, strip) {

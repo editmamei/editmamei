@@ -85,9 +85,9 @@ it(
       await run('open_photo', 'default', { file_path: join(home, 'black.png') });
       await run('open_photo', 'default', { file_path: join(home, 'thing.png') });
       const before = await photocraftAdapter.listDocuments(at('0'));
-      const copy = await kit.copy(at('1'));
       const box = { x: 20, y: 10, width: 20, height: 20 };
-      await run('select', 'rectangle', { mode: 'rectangle', region: box }, copy.id);
+      await run('select', 'rectangle', { mode: 'rectangle', region: box }, '1');
+      const copy = await kit.copy(at('1'), true);
       const size = { width: 80, height: 60 };
       expect(await kit.measure(at(copy.id))).toEqual({ ...size, box });
       // Only the part in a strip, and the whole is still selected after.
@@ -118,6 +118,7 @@ it(
       expect([v(56, 60), v(104, 60), v(80, 36), v(80, 84)]).toEqual([0, 0, 0, 0]);
       const source = await save('source.png', '1');
       expect(source.data[0]).toBe(128);
+      expect((await kit.measure(at('1'))).box).toEqual(box);
 
       await run('history', 'undo', { op: 'undo' });
       const undone = await save('undone.png', '0');

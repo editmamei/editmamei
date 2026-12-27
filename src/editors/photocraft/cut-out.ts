@@ -8,8 +8,15 @@ import { layerState, pick } from './layers.js';
 import { channels, file, image, layers, masks, placing, select, transform } from './steps.js';
 import { corners, type Box } from './transform.js';
 
-/** Document `index` as it looks, merged into a new document, which becomes the active one. */
-export async function mergedCopy(pc: PhotoCraftBackend, index: number): Promise<number> {
+/**
+ * Document `index` as it looks, merged into a new document, which becomes the active one. With
+ * `selected`, what is selected there is selected in the new one too.
+ */
+export async function mergedCopy(
+  pc: PhotoCraftBackend,
+  index: number,
+  selected = false
+): Promise<number> {
   await pc.editing(index);
   const before = (await pc.session()).documents.length;
   const copy = image.mergedCopy('Editmamei cut-out');
@@ -17,6 +24,10 @@ export async function mergedCopy(pc: PhotoCraftBackend, index: number): Promise<
   const s = await pc.session();
   if (s.documents.length !== before + 1 || s.active === null || s.active === index) {
     throw new PhotoCraftError('PhotoCraft made no copy of the photo.', 'command_failed');
+  }
+  if (selected) {
+    const same = select.sameAs(index);
+    await pc.command(same.id, same.params);
   }
   return s.active;
 }

@@ -28,8 +28,11 @@ interface Size {
 
 /** What each editor does itself. */
 export interface CutOutKit {
-  /** The photo in `ctx.doc` as it looks, merged into a temporary document of its own. */
-  copy(ctx: BindContext): Promise<DocRef>;
+  /**
+   * The photo in `ctx.doc` as it looks, merged into a temporary document of its own, where the same
+   * part is selected when `selected`.
+   */
+  copy(ctx: BindContext, selected: boolean): Promise<DocRef>;
   /**
    * The size of `ctx.doc`, and the box around what is selected in it, or around the part of that
    * inside `strip`. The selection stays as it is.
@@ -155,7 +158,7 @@ export function openCuts(plan: Plan, canvas: Size): Side[] {
 /** The part of the thing, from its lowest point up, that stands on the ground. */
 const FOOT = 0.15;
 /** How dark the shadow is at first, in percent. */
-const SHADE = 55;
+const SHADE = 70;
 
 /** Where the shadow goes: wider than the foot, as its edge fades out, and mostly behind it. */
 export function shadowBox(foot: { x: number; width: number }, ground: number): Box {
@@ -268,12 +271,45 @@ async function pickThing(
     : `${label} wasn’t found by name, so the photo’s main subject was cut out. If the picture shows the wrong thing, undo, then give region: a box around it in its own photo.`;
 }
 
-/** The temporary document the thing is cut from. */
-async function openSource(a: Args, beside: BesideCalls, kit: CutOutKit): Promise<DocRef> {
-  if (a.from_document !== undefined) {
-    const from = beside.parse(a.from_document);
-    return kit.copy(await beside.at(from));
+const area = (b: Size) => b.width * b.height;
+
+/**
+ * Whether what is selected in the thing's own photo is what to cut out: something smaller than the
+ * photo, and not away from `region`, the box that says where the thing is.
+ */
+export function meansSelection(box: Box | undefined, photo: Size, region?: Box): box is Box {
+  if (!box || area(box) >= area(photo) * 0.98) return false;
+  if (!region) return true;
+  const over = (p: 'x' | 'y', s: 'width' | 'height') =>
+    Math.max(0, Math.min(box[p] + box[s], region[p] + region[s]) - Math.max(box[p], region[p]));
+  return over('x', 'width') * over('y', 'height') >= Math.min(area(box), area(region)) / 2;
+}
+
+/** Whether the selection fills its box at the top and the bottom: drawn as a rectangle. */
+async function isRectangle(ctx: BindContext, kit: CutOutKit, box: Box): Promise<boolean> {
+  const height = Math.max(1, Math.round(box.height * 0.03));
+  for (const y of [box.y, box.y + box.height - height]) {
+    const { box: part } = await kit.measure(ctx, { ...box, y, height });
+    if (!part || part.width < box.width * 0.95) return false;
   }
+  return true;
+}
+
+interface Source {
+  doc: DocRef;
+  /** The box of what the person's photo has selected, and the copy too. */
+  selected?: Box;
+}
+
+/** The temporary document the thing is cut from. */
+async function openSource(a: Args, beside: BesideCalls, kit: CutOutKit): Promise<Source> {
+  const copyOf = async (own: DocRef): Promise<Source> => {
+    const { box, ...photo } = await kit.measure(await beside.at(own));
+    const use = meansSelection(box, photo, a.region as Box | undefined);
+    const doc = await kit.copy(await beside.at(own), use);
+    return { doc, ...(use ? { selected: box } : {}) };
+  };
+  if (a.from_document !== undefined) return copyOf(beside.parse(a.from_document));
   const before = await beside.open();
   const r = await beside.run('open_photo', 'default', { file_path: a.file_path });
   const id = sc(r).document;
@@ -286,7 +322,7 @@ async function openSource(a: Args, beside: BesideCalls, kit: CutOutKit): Promise
   }
   const opened = beside.parse(id);
   // Open already: that one is the person's own document, so only a copy of it is worked on.
-  return before.includes(opened.id) ? kit.copy(await beside.at(opened)) : opened;
+  return before.includes(opened.id) ? copyOf(opened) : { doc: opened };
 }
 
 /** Where the shadow goes in this photo, from the thing's foot in the temporary document. */
@@ -331,14 +367,20 @@ export async function placeCutOut(a: Args, ctx: BindContext, kit: CutOutKit): Pr
   if (!beside || !doc) throw new VerbError('No photo to put it in.', 'no_document');
   const label = String(a.label ?? 'subject');
   const canvas = await kit.measure(ctx);
-  const source = await openSource(a, beside, kit);
+  const { doc: source, selected } = await openSource(a, beside, kit);
   const there = await beside.at(source);
   let plan: Plan;
   let made: { layer: string };
   let shadow: string | undefined;
   let note: string | undefined;
+  let asSelected: boolean;
   try {
-    note = await pickThing(beside, source, label, a.region);
+    // A rectangle drawn around the thing says where it is, not what it is.
+    asSelected = !!selected && !(await isRectangle(there, kit, selected));
+    if (asSelected) {
+      const r = await beside.run('modify_selection', 'feather', { px: 1 }, source);
+      if (r.isError) throw new VerbError('The selection could not be used.', 'edit_failed');
+    } else note = await pickThing(beside, source, label, a.region ?? selected);
     const { box, ...size } = await kit.measure(await beside.at(source));
     if (!box) {
       throw new VerbError(
@@ -388,7 +430,7 @@ export async function placeCutOut(a: Args, ctx: BindContext, kit: CutOutKit): Pr
   ].join(' ');
   const { at, scale } = plan;
   return ok(
-    `Cut out ${label} and placed it as "${made.layer}", ${at.width} x ${at.height} px at [${at.x}, ${at.y}]. Its mask can still be changed.${shadow ? ` "${shadow}" is a layer of its own, right under it. To move or resize both, undo and call this again with at and height_px.` : ''}${warning ? ` ${warning}` : ''}`,
+    `Cut out ${asSelected ? 'what was selected in that photo' : label} and placed it as "${made.layer}", ${at.width} x ${at.height} px at [${at.x}, ${at.y}]. Its mask can still be changed.${shadow ? ` "${shadow}" is a layer of its own, right under it. To move or resize both, undo and call this again with at and height_px.` : ''}${warning ? ` ${warning}` : ''}`,
     {
       layer: made.layer,
       ...(shadow ? { shadow_layer: shadow } : {}),

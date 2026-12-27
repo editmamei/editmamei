@@ -75,6 +75,10 @@ function stage(
     put?: () => never;
     thing?: typeof THING;
     foot?: typeof THING;
+    /** What is selected in the photo it comes from. */
+    selected?: typeof THING;
+    /** That is a rectangle: as wide at its top and bottom as in the middle. */
+    drawn?: boolean;
   } = {}
 ) {
   const log: string[] = [];
@@ -103,14 +107,19 @@ function stage(
     parse: (id) => ({ editor: 'photoshop', id: String(id).slice(3) }) as DocRef,
   };
   const kit: CutOutKit = {
-    copy: async (c) => {
-      log.push(`copy ${c.doc!.id}`);
+    copy: async (c, selected) => {
+      log.push(`copy ${c.doc!.id}${selected ? ' selected' : ''}`);
       return { editor: 'photoshop', id: '8' } as DocRef;
     },
     measure: async (c, strip) => {
       if (c.doc!.id === '1') return CANVAS;
+      const temporary = c.doc!.id === '8' || (c.doc!.id === '7' && !o.open?.includes('7'));
+      if (!temporary) return { ...FROM, box: o.selected };
+      if (strip && o.selected && strip.height < 30) {
+        return { ...FROM, box: o.drawn ? strip : { ...strip, width: strip.width / 3 } };
+      }
       if (strip) log.push(`foot in ${strip.y}+${strip.height}`);
-      const box = strip ? o.foot : (o.thing ?? THING);
+      const box = strip ? o.foot : (o.thing ?? o.selected ?? THING);
       return { ...FROM, ...(o.empty || !box ? {} : { box }) };
     },
     put: async (_c, from, how) => {
@@ -167,6 +176,40 @@ describe('cutting something out', () => {
     const main = stage();
     await placeCutOut({ label: 'the subject', from_document: 'ps:2' }, main.ctx, main.kit);
     expect(main.log.filter((l) => l.startsWith('select'))).toEqual(['select subject 8']);
+  });
+
+  it('takes what is selected in that photo, and looks for nothing', async () => {
+    const args = { label: 'dog', from_document: 'ps:2' };
+    // Two corners read as a box: the left half of what is selected.
+    for (const region of [undefined, { x: 400, y: 800, width: 90, height: 600 }]) {
+      const { ctx, kit, log } = stage({ selected: THING });
+      const r = await placeCutOut({ ...args, region }, ctx, kit);
+      expect(log).toContain('copy 2 selected');
+      expect(log.filter((l) => /^(select|modify)/.test(l))).toEqual(['modify_selection feather 8']);
+      const text = r.content[0]!;
+      expect(text.type === 'text' && text.text).toMatch(/what was selected in that photo.*"Dog"/);
+    }
+  });
+
+  it('looks for the thing where a drawn rectangle or a box elsewhere says it is', async () => {
+    const args = { label: 'dog', from_document: 'ps:2' };
+    const drawn = stage({ selected: THING, drawn: true });
+    await placeCutOut(args, drawn.ctx, drawn.kit);
+    expect(drawn.ran).toContainEqual(
+      expect.objectContaining({
+        op: 'object',
+        doc: '8',
+        args: expect.objectContaining({ region: THING }),
+      })
+    );
+    const elsewhere = stage({ selected: THING });
+    const region = { x: 0, y: 0, width: 300, height: 700 };
+    await placeCutOut({ ...args, region }, elsewhere.ctx, elsewhere.kit);
+    expect(elsewhere.log).toContain('copy 2');
+    expect(elsewhere.log).toContain('select object 8');
+    const all = stage({ selected: { x: 0, y: 0, ...FROM } });
+    await placeCutOut(args, all.ctx, all.kit);
+    expect(all.log).toContain('select named_object 8');
   });
 
   it('asks for a box when nothing is found, and still closes what it opened', async () => {
