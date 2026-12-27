@@ -26,12 +26,12 @@
  * fix adds (`ps_open_document`, `ps_apply_camera_raw`).
  *
  * Raising a budget is a real tradeoff, not a free fix: a genuine hang now
- * takes longer to surface as an error. `ps_open_document` and
- * `ps_save_psd` pair their budgets with a post-timeout re-probe
- * (`document-tools.ts`'s `reprobeOpenDocument` / `reprobeSavedPsd`)
- * for exactly this reason — the probe only benefits the legitimately-slow
- * case; a genuine hang still surfaces via the original timeout path once the
- * probe also finds nothing.
+ * takes longer to surface as an error. `ps_open_document`,
+ * `ps_save_psd` and `ps_play_action` pair their budgets with a post-timeout
+ * re-probe (`document-tools.ts`'s `reprobeOpenDocument` / `reprobeSavedPsd`,
+ * `action-tools.ts`'s `afterTimeout`) for exactly this reason: the probe only
+ * benefits the legitimately-slow case; a genuine hang still surfaces as a
+ * timeout once the probe also finds nothing.
  */
 
 import { Logger } from './logger.js';
@@ -179,6 +179,9 @@ export const RELIGHT_CALL_BUDGET_MS = 5 * 60_000 + RELIGHT_TIMEOUT_MS;
  * long budget, passed explicitly at its `runScript` call so it always wins.
  */
 export const PLAY_ACTION_TIMEOUT_MS = 120_000;
+
+/** Reading how a timed-out action ended, once Photoshop answers again. The script reads one record. */
+export const ACTION_OUTCOME_TIMEOUT_MS = 10_000;
 
 /** `ps_get_preview` with annotations — pre-existing inline literal, centralized. */
 export const ANNOTATED_PREVIEW_TIMEOUT_MS = 90_000;

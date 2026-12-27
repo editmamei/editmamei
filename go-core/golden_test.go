@@ -238,7 +238,8 @@ func TestGaussianBlurGolden(t *testing.T) {
 		{`selectSubject(true,"replace")`, selectSubject(true, "replace")},
 		{`selectSubject(false,"add")`, selectSubject(false, "add")},
 		{`listActions()`, listActions()},
-		{`playAction("Vignette","My Set")`, playAction("Vignette", "My Set")},
+		{`playAction("Vignette","My Set")`, playAction("Vignette", "My Set", "call-1")},
+		{`actionOutcome("call-1")`, actionOutcome("call-1")},
 		{`selectSky(true,"replace")`, selectSky(true, "replace")},
 		{`selectSky(false,"subtract")`, selectSky(false, "subtract")},
 		// Native-AI additions (2026-08-15). replaceSky is covered here because it

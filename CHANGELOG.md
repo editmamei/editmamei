@@ -60,6 +60,9 @@ earlier versions are preserved in the archived wiki repository's
 - **A Photoshop that is busy for a moment no longer fails your edit.** On Windows, Photoshop turns a call away while a dialog
   is open or it is still working. Editmamei now tries again for up to 5 seconds, and for up to 30 seconds after a step that
   took too long. It also waits before it reports a slow save or open as failed.
+- **A recorded Action that runs past 2 minutes no longer ends in a bare timeout.** In Photoshop, Editmamei waits up to 30
+  seconds more, then says whether the Action finished, stopped and why, or may still be playing, so it isn't played twice.
+  When it can't tell, it says that too.
 - **Hidden layers and AI selections work the same when Photoshop is not in English.** Changing the opacity, or moving or
   resizing a hidden layer, now shows the layer and tries again, and a refused Select Subject, Select Sky, Focus Area or
   Sky Replacement says what to do next. Both looked for Photoshop's English error text; they now read its error number.
@@ -68,6 +71,11 @@ earlier versions are preserved in the archived wiki repository's
   it, and no longer show a hidden layer while they look.
 - **The photo folder in Desktop asks before many photos go, also when they go a few at a time.** It counts the photos that
   were deleted in your account over the last 24 hours, and a question it asked stays until you answer it.
+- **The photo folder in Desktop leaves hidden folders alone.** Folders like `.thumbnails` no longer become albums in your
+  account. One that is an album already stays one.
+- **Choosing Documents, Desktop or Downloads as the photo folder makes a new folder inside it.** So does a folder that holds
+  one of them. Desktop no longer offers to add everything in there to your account. One that was your photo folder before
+  can still be it.
 - **Photos in the Desktop photo folder stay when your account gets a new photo storage.** The folder turns itself off, keeps
   what was downloaded, and asks before those photos go to your account.
 

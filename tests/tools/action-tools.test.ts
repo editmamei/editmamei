@@ -3,7 +3,13 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, it, expect, beforeEach } from 'vitest';
 import { createActionTools } from '@editmamei/tools/action-tools.ts';
-import { PLAY_ACTION_TIMEOUT_MS } from '@editmamei/utils/operation-timeouts.ts';
+import {
+  ACTION_OUTCOME_TIMEOUT_MS,
+  PHOTOSHOP_SETTLE_TIMEOUT_MS,
+  PLAY_ACTION_TIMEOUT_MS,
+} from '@editmamei/utils/operation-timeouts.ts';
+import { FULL_NOTE } from '@editmamei/platform/restart-notice.ts';
+import { classifyError } from '@editmamei/utils/session-log.ts';
 import { GoSnippetClient, coreBinaryName } from '@editmamei/api/snippet-client.ts';
 import { makeConnection, FakePhotoshopConnection } from '../fixtures/fake-connection.ts';
 import { makeSnippetClient, FakeSnippetClient } from '../fixtures/fake-snippet-client.ts';
@@ -165,6 +171,146 @@ describe('createActionTools', () => {
     expect(sc.lastBuild().name).toBe('listActions');
   });
 
+  // ===========================================================================
+  // play_action — after a timeout
+  // ===========================================================================
+  describe('play_action after a timeout', () => {
+    const TIMEOUT = `Script execution timeout after ${PLAY_ACTION_TIMEOUT_MS}ms (editmamei-core com).`;
+    const args = { action_name: 'Sharpen', action_set_name: 'My Set' };
+    const snippetOf = (script: string): string | undefined =>
+      /"__snippet":"(\w+)"/.exec(script)?.[1];
+
+    /** Plays an action that times out, with what the record then says. */
+    async function play(
+      record: () => unknown,
+      { free = true, error = TIMEOUT }: { free?: boolean; error?: string } = {}
+    ) {
+      const c = makeConnection({
+        free,
+        resultFor: (script) => {
+          if (snippetOf(script) === 'actionOutcome') return record();
+          throw new Error(error);
+        },
+      });
+      const tools = createActionTools(c.asConnection(), sc, { executeScriptAllowed: () => true });
+      const result = await callTool(tools, 'ps_play_action', args);
+      const played = c.allScripts().map(snippetOf);
+      return { c, result, text: textOf(result), played };
+    }
+
+    it('says it was played when Photoshop finished it after the limit', async () => {
+      const { c, result, text, played } = await play(() => ({ known: true, finished: true }));
+      expect(result.isError).toBeUndefined();
+      expect(text).toBe(
+        'Action played: "Sharpen" from set "My Set". It took longer than 120 seconds, and Photoshop has finished it.'
+      );
+      expect(result.structuredContent).toEqual({
+        success: true,
+        ...args,
+        message: 'It took longer than 120 seconds, and Photoshop has finished it.',
+      });
+      expect(c.waits).toEqual([PHOTOSHOP_SETTLE_TIMEOUT_MS]);
+      expect(c.lastTimeout()).toBe(ACTION_OUTCOME_TIMEOUT_MS);
+      expect(played).toEqual(['playAction', 'actionOutcome']);
+    });
+
+    it('asks for the record of its own call, with a new id each time', async () => {
+      await play(() => ({ known: true, finished: true }));
+      await play(() => ({ known: true, finished: true }));
+      const ids = sc.allBuilds().map((b) => b.params.callId);
+      expect(ids).toHaveLength(4);
+      expect(ids[0]).toMatch(/^[0-9a-f-]{36}$/);
+      expect(ids[1]).toBe(ids[0]);
+      expect(ids[3]).toBe(ids[2]);
+      expect(ids[2]).not.toBe(ids[0]);
+    });
+
+    it('says why it stopped', async () => {
+      const { result, text } = await play(() => ({
+        known: true,
+        started: true,
+        finished: false,
+        reason: 'The command "Fade" is not currently available.',
+      }));
+      expect(result.isError).toBe(true);
+      expect(text).toBe(
+        'Error playing action: the action stopped before its end: The command "Fade" is not currently ' +
+          'available. The steps before that may have run, so check the document before playing it again.'
+      );
+      expect(classifyError(text)).toBe('ps_command_unavailable');
+    });
+
+    it.each(['', '  ', undefined])('says so when Photoshop gave no reason (%j)', async (reason) => {
+      const { result, text } = await play(() => ({
+        known: true,
+        started: true,
+        finished: false,
+        reason,
+      }));
+      expect(result.isError).toBe(true);
+      expect(text).toContain('stopped before its end: Photoshop gave no reason. The steps');
+    });
+
+    it('does not talk of steps when the action never started', async () => {
+      const reason =
+        'Unknown action: "Sharpen" in set "My Set". Available actions in that set: Blur.';
+      const { result, text } = await play(() => ({
+        known: true,
+        started: false,
+        finished: false,
+        reason,
+      }));
+      expect(result.isError).toBe(true);
+      expect(text).toBe(`Error playing action: the action was not played: ${reason}`);
+    });
+
+    it('says not to play it again while Photoshop does not answer, and asks it nothing', async () => {
+      const { result, text, played } = await play(() => ({ known: true, finished: true }), {
+        free: false,
+      });
+      expect(result.isError).toBe(true);
+      expect(text).toContain('timed out after 120 seconds');
+      expect(text).toContain('has not answered since');
+      expect(text).toContain('Do not play it again');
+      // One message: neither the runner's own text nor the hint about a pending edit.
+      expect(text).not.toContain('Script execution timeout');
+      expect(text).not.toContain('Commit or cancel it');
+      expect(classifyError(text)).toBe('timeout');
+      expect(played).toEqual(['playAction']);
+    });
+
+    it.each([
+      ['there is no record of this call', () => ({ known: false })],
+      [
+        'the record cannot be read',
+        () => {
+          throw new Error('General Photoshop error occurred.');
+        },
+      ],
+    ])('never says it finished when %s', async (_label, record) => {
+      const { result, text } = await play(record);
+      expect(result.isError).toBe(true);
+      expect(text).toContain('how the action ended is not known');
+      expect(text).toContain('Check the document before playing it again');
+      expect(classifyError(text)).toBe('timeout');
+    });
+
+    it('keeps the note about a Photoshop that has to be started again', async () => {
+      const { text } = await play(() => ({ known: false }), { error: `${TIMEOUT} ${FULL_NOTE}` });
+      expect(text).toContain(FULL_NOTE);
+    });
+
+    it.each([
+      'Unknown action: "Sharpen" in set "My Set". Available actions in that set: Blur.',
+      'Photoshop did not answer within 30000ms: an earlier script timed out and may still be working, or a dialog may be open. This call did not run. Try again once Photoshop is free.',
+    ])('passes on any other failure without waiting: %s', async (error) => {
+      const { c, text, played } = await play(() => ({ known: true, finished: true }), { error });
+      expect(text).toContain(error);
+      expect(c.waits).toEqual([]);
+      expect(played).toEqual(['playAction']);
+    });
+  });
+
   // play_action validates the names itself, so it doesn't tell the model to
   // call ps_list_actions first.
   it('play_action description no longer instructs calling ps_list_actions first as a workaround', () => {
@@ -210,6 +356,141 @@ describe('createActionTools', () => {
       expect(script).toContain('var __targetAction = "Sharpen";');
       expect(script).toContain('var __targetSet = "Default Actions";');
       expect(script).toContain('app.doAction("Sharpen", "Default Actions");');
+    });
+
+    // Runs the emitted scripts against a stand-in for Photoshop: one set,
+    // "My Set", holding the action "Sharpen".
+    describe('the record a played action leaves', () => {
+      class Descriptor {
+        values = new Map<string, unknown>();
+        putString = (k: string, v: string) => void this.values.set(k, v);
+        putBoolean = (k: string, v: boolean) => void this.values.set(k, v);
+        getString = (k: string) => this.values.get(k);
+        getBoolean = (k: string) => this.values.get(k);
+        hasKey = (k: string) => this.values.has(k);
+      }
+      class Reference {
+        parts: Array<[string, number]> = [];
+        putIndex = (cls: string, i: number) => void this.parts.push([cls, i]);
+      }
+
+      function photoshop(doAction: () => void, { canRecord = true } = {}) {
+        const kept = new Map<string, Descriptor>();
+        const app = {
+          doAction,
+          putCustomOptions(key: string, value: Descriptor, persistent: boolean) {
+            if (!canRecord) throw new Error('cannot record');
+            expect(persistent).toBe(false);
+            kept.set(key, value);
+          },
+          getCustomOptions(key: string) {
+            const value = kept.get(key);
+            if (!value) throw new Error('no such options');
+            return value;
+          },
+        };
+        const executeActionGet = (ref: Reference) => {
+          if (ref.parts.some(([, i]) => i !== 1)) throw new Error('no such element');
+          const d = new Descriptor();
+          d.putString('name', ref.parts[0][0] === 'Actn' ? 'Sharpen' : 'My Set');
+          return d;
+        };
+        const id = (name: string) => name;
+        return (script: string): unknown =>
+          new Function(
+            'app',
+            'ActionDescriptor',
+            'ActionReference',
+            'executeActionGet',
+            'stringIDToTypeID',
+            'charIDToTypeID',
+            script
+          )(app, Descriptor, Reference, executeActionGet, id, id);
+      }
+
+      const client = new GoSnippetClient({ binaryPath: coreBinary });
+      const playScript = (callId: string, actionName = 'Sharpen') =>
+        client.build('playAction', { actionName, actionSetName: 'My Set', callId });
+      const outcomeOf = (callId: string) => client.build('actionOutcome', { callId });
+
+      it('says finished, and only to the call that played it', async () => {
+        const run = photoshop(() => {});
+        expect(run(await outcomeOf('one'))).toEqual({ known: false });
+        expect(run(await playScript('one'))).toEqual({ action: 'Sharpen', set: 'My Set' });
+        expect(run(await outcomeOf('one'))).toEqual({
+          known: true,
+          started: true,
+          finished: true,
+          reason: '',
+        });
+        expect(run(await outcomeOf('two'))).toEqual({ known: false });
+        run(await playScript('two'));
+        expect(run(await outcomeOf('one'))).toEqual({ known: false });
+      });
+
+      it('never matches a play that sent no id', async () => {
+        const run = photoshop(() => {});
+        run(await playScript(''));
+        expect(run(await outcomeOf(''))).toEqual({ known: false });
+      });
+
+      it('keeps the reason of an action that stopped, and throws the same error', async () => {
+        const stopped = new Error('User cancelled the operation');
+        const run = photoshop(() => {
+          throw stopped;
+        });
+        const script = await playScript('one');
+        expect(() => run(script)).toThrow(stopped);
+        expect(run(await outcomeOf('one'))).toEqual({
+          known: true,
+          started: true,
+          finished: false,
+          reason: 'User cancelled the operation',
+        });
+      });
+
+      it('says an unknown action was never started', async () => {
+        const run = photoshop(() => {});
+        const script = await playScript('one', 'Nope');
+        expect(() => run(script)).toThrow('Unknown action: "Nope"');
+        expect(run(await outcomeOf('one'))).toMatchObject({ started: false, finished: false });
+      });
+
+      it('plays the same when nothing can be recorded', async () => {
+        const script = await playScript('one');
+        expect(photoshop(() => {}, { canRecord: false })(script)).toEqual({
+          action: 'Sharpen',
+          set: 'My Set',
+        });
+        const stopped = new Error('stopped');
+        const failing = photoshop(
+          () => {
+            throw stopped;
+          },
+          { canRecord: false }
+        );
+        expect(() => failing(script)).toThrow(stopped);
+      });
+
+      it('throws the original error when its message cannot be read', async () => {
+        const odd = {
+          get message(): string {
+            throw new Error('unreadable');
+          },
+        };
+        const run = photoshop(() => {
+          throw odd;
+        });
+        const script = await playScript('one');
+        let thrown: unknown;
+        try {
+          run(script);
+        } catch (error) {
+          thrown = error;
+        }
+        expect(thrown).toBe(odd);
+        expect(run(await outcomeOf('one'))).toMatchObject({ finished: false, reason: '' });
+      });
     });
   });
 });
