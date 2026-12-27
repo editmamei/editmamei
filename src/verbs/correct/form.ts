@@ -423,6 +423,8 @@ function saysNothing(verb: VerbSpec, op: string, k: string, args: Args): boolean
   if (v === '' || (Array.isArray(v) && v.length === 0)) return true;
   // What selecting does anyway.
   if (verb.name === 'select' && k === 'combine' && v === 'replace') return true;
+  // A color laid on in full, as it is where it can't be thinner.
+  if (verb.name === 'fill' && k === 'opacity' && v === 100) return true;
   const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
   // A fade needs two ends that differ.
   if (`${verb.name} ${op}` === 'layer_mask create' && (k === 'from' || k === 'to')) {
