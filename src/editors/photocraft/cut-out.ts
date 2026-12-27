@@ -21,12 +21,28 @@ export async function mergedCopy(pc: PhotoCraftBackend, index: number): Promise<
   return s.active;
 }
 
+/** The size of document `index` and the box around its selection, or the part of that in `strip`. */
 export async function measureSelected(
   pc: PhotoCraftBackend,
-  index: number
+  index: number,
+  strip?: Box
 ): Promise<{ width: number; height: number; box?: Box }> {
   await pc.editing(index);
+  const kept = 'editmamei-whole';
+  const inTemp = async (steps: readonly { id: string; params: Record<string, unknown> }[]) => {
+    for (const s of steps) await pc.command(s.id, s.params);
+  };
+  if (strip) {
+    await inTemp([
+      channels.storeSelection(kept),
+      channels.targetComposite(),
+      select.rect(strip, { mode: 'intersect', antiAlias: false }),
+    ]);
+  }
   const d = await readActive(pc);
+  if (strip) {
+    await inTemp([channels.loadSelection(kept), channels.remove(kept), channels.targetComposite()]);
+  }
   const b = d.hasSelection ? d.selectionBounds : null;
   return {
     width: Number(d.width),

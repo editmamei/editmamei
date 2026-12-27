@@ -6763,7 +6763,8 @@ def op_cut_out(args):
     """The steps that carry a selected thing from one image into another as a masked layer.
 
     copy: `image` as it looks, merged into a new image of its own, so selecting in it leaves the
-    person's image alone. measure: the image's size and the box around what `channel` selects.
+    person's image alone. measure: the image's size and the box around what `channel` selects,
+    or around the part of that inside `keep`.
     place: the `keep` box of `from_image`, scaled to the `to` box of `image` and masked by
     `channel`, as a new layer on top (or in `parent_group`). `keep` is wider than what is selected,
     so the mask can be widened later."""
@@ -6777,6 +6778,8 @@ def op_cut_out(args):
         non_empty = False
         if args.get('channel') is not None:
             img.select_item(Gimp.ChannelOps.REPLACE, _require_channel(img, args['channel']))
+            if args.get('keep') is not None:
+                img.select_rectangle(Gimp.ChannelOps.INTERSECT, *_cut_box(img, args, 'keep'))
             _ok, non_empty, x1, y1, x2, y2 = Gimp.Selection.bounds(img)
             Gimp.Selection.none(img)
         return {'width': img.get_width(), 'height': img.get_height(),

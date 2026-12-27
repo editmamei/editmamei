@@ -23,8 +23,10 @@ export const photocraftCutOut: CutOutKit = {
       editor: ctx.doc!.editor,
       id: String(await mergedCopy(photoCraft(), docIndex(ctx))),
     })),
-  measure: (ctx) => told(() => measureSelected(photoCraft(), docIndex(ctx))),
+  measure: (ctx, strip) => told(() => measureSelected(photoCraft(), docIndex(ctx), strip)),
+  fileFor: (name) => photoCraft().writePath('.editmamei', name),
   // Only this part changes the photo: one call, so undo takes it back in one step.
+  together: (work) => told(() => asOneCall(work)),
   put: (ctx, from, how) =>
     told(() => asOneCall(() => putCutOut(photoCraft(), docIndex(ctx), Number(from.id), how))),
   close: (ctx) => told(() => closeTemporary(photoCraft(), docIndex(ctx))),

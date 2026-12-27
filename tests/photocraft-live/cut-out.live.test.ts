@@ -88,7 +88,15 @@ it(
       const copy = await kit.copy(at('1'));
       const box = { x: 20, y: 10, width: 20, height: 20 };
       await run('select', 'rectangle', { mode: 'rectangle', region: box }, copy.id);
-      expect(await kit.measure(at(copy.id))).toEqual({ width: 80, height: 60, box });
+      const size = { width: 80, height: 60 };
+      expect(await kit.measure(at(copy.id))).toEqual({ ...size, box });
+      // Only the part in a strip, and the whole is still selected after.
+      const strip = { x: 0, y: 25, width: 30, height: 10 };
+      expect(await kit.measure(at(copy.id), strip)).toEqual({
+        ...size,
+        box: { x: 20, y: 25, width: 10, height: 5 },
+      });
+      expect(await kit.measure(at(copy.id))).toEqual({ ...size, box });
 
       // The thing doubled, at (60, 40): the 10 px kept around it land outside that.
       const keep = { x: 10, y: 0, width: 40, height: 40 };

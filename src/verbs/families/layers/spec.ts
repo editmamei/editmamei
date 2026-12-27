@@ -393,7 +393,7 @@ export const placeImage = defineVerb({
       instead:
         'To cut a subject onto a new background, place the photo, select mode=subject, then layer_mask op=create: no exported cutout needed.',
       summary:
-        '"Put this person in that photo" in one call, on the photo it goes into: label names it ("person", "dog"), or region is a box around it. The photo comes from from_document (open) or file_path, and is left as it is. Left out, size and place are worked out, and a side its own photo cuts off goes to the same edge here. at, width_px and height_px are for the visible thing. It keeps a mask that can be changed later.',
+        '"Put this person in that photo" in one call, on the photo it goes into: label names it ("person", "dog"), or region is a box around it. The photo comes from from_document (open) or file_path, and is left as it is. Left out, size and place are worked out, and a side its own photo cuts off goes to the same edge here. at, width_px and height_px are for the visible thing. shadow true grounds a thing that stands here. It keeps a mask that can be changed later.',
       fields: [
         'label',
         'from_document',
@@ -403,6 +403,7 @@ export const placeImage = defineVerb({
         'width_px',
         'height_px',
         'scale_percent',
+        'shadow',
         'name',
         'group',
       ],
@@ -459,6 +460,11 @@ export const placeImage = defineVerb({
         minimum: 1,
         maximum: 1000,
         description: 'Scale it evenly, in percent of its own size, 1-1000.',
+      },
+      shadow: {
+        type: 'boolean',
+        description:
+          'cut_out: true puts a soft shadow on the ground under it, for a person, a car or a bottle that stands in this photo. Default false.',
       },
       name: { type: 'string', description: 'A name for the new layer. Default: the file\u2019s.' },
       group: {

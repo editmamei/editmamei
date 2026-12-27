@@ -518,7 +518,7 @@ export const LAYERS: Record<string, VerbNeeds> = {
       },
       { kind: 'photo', state: 'free_name', field: 'name', fix: fill('free_name') },
     ],
-    alone: ['at', 'region'],
+    alone: ['at', 'region', 'shadow'],
   },
 
   apply_image: {

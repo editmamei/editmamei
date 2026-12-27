@@ -117,7 +117,10 @@ const cutOutSchema: JsonSchemaObject = {
       minLength: 1,
       description: 'The saved selection: of image to measure, of from_image to place.',
     },
-    keep: { ...BOX_ITEMS, description: 'place: the part of from_image, [x, y, width, height].' },
+    keep: {
+      ...BOX_ITEMS,
+      description: 'place: the part of from_image; measure: look only here. [x, y, width, height].',
+    },
     to: { ...BOX_ITEMS, description: 'place: where it goes in image, [x, y, width, height].' },
     name: { type: 'string', description: 'place: the new layer.' },
     parent_group: { type: 'integer', minimum: 1, description: 'place: a group layer’s id.' },

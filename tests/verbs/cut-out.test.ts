@@ -5,8 +5,11 @@ import {
   openCuts,
   placeCutOut,
   planCutOut,
+  shadowBox,
+  shadowPicture,
   type CutOutKit,
 } from '@editmamei/verbs/families/layers/cut-out.ts';
+import { decodePng } from '@editmamei/verbs/reference/image.ts';
 import { photoshopAdapter } from '@editmamei/verbs/adapters/photoshop.ts';
 import type { BindContext, DocRef } from '@editmamei/verbs/types.ts';
 import { engineCall } from './engine-call.ts';
@@ -64,8 +67,18 @@ describe('the size and place of a cut-out', () => {
 });
 
 /** An editor where a photo is open as 1, another as 2, and files open as 7. */
-function stage(o: { open?: string[]; fails?: string[]; empty?: boolean; put?: () => never } = {}) {
+function stage(
+  o: {
+    open?: string[];
+    fails?: string[];
+    empty?: boolean;
+    put?: () => never;
+    thing?: typeof THING;
+    foot?: typeof THING;
+  } = {}
+) {
   const log: string[] = [];
+  const ran: { verb: string; op: string; args: Record<string, unknown>; doc?: string }[] = [];
   const failed = (text: string): ToolResult => ({
     content: [{ type: 'text', text }],
     isError: true,
@@ -82,6 +95,7 @@ function stage(o: { open?: string[]; fails?: string[]; empty?: boolean; put?: ()
     },
     run: async (verb, op, args, doc) => {
       log.push(`${verb} ${op} ${doc?.id ?? '-'}`);
+      ran.push({ verb, op, args, doc: doc?.id });
       if (o.fails?.includes(op)) return failed(`No ${String(args.label ?? 'subject')} was found.`);
       return { content: [], structuredContent: verb === 'open_photo' ? { document: 'ps:7' } : {} };
     },
@@ -93,8 +107,12 @@ function stage(o: { open?: string[]; fails?: string[]; empty?: boolean; put?: ()
       log.push(`copy ${c.doc!.id}`);
       return { editor: 'photoshop', id: '8' } as DocRef;
     },
-    measure: async (c) =>
-      c.doc!.id === '1' ? CANVAS : { ...FROM, ...(o.empty ? {} : { box: THING }) },
+    measure: async (c, strip) => {
+      if (c.doc!.id === '1') return CANVAS;
+      if (strip) log.push(`foot in ${strip.y}+${strip.height}`);
+      const box = strip ? o.foot : (o.thing ?? THING);
+      return { ...FROM, ...(o.empty || !box ? {} : { box }) };
+    },
     put: async (_c, from, how) => {
       log.push(`put ${from.id} "${how.name}"`);
       o.put?.();
@@ -102,7 +120,7 @@ function stage(o: { open?: string[]; fails?: string[]; empty?: boolean; put?: ()
     },
     close: async (c) => void log.push(`close ${c.doc!.id}`),
   };
-  return { ctx, kit, log };
+  return { ctx, kit, log, ran };
 }
 
 const said = (r: ToolResult) => r.structuredContent as Record<string, unknown>;
@@ -166,6 +184,67 @@ describe('cutting something out', () => {
       );
       expect(log.slice(-2)).toEqual(['close 7', 'at 1']);
     }
+  });
+});
+
+describe('the shadow under a cut-out', () => {
+  const args = { label: 'dog', from_document: 'ps:2', shadow: true };
+
+  it('goes in first, under the foot, so the thing lands above it', async () => {
+    const foot = { x: 440, y: 1310, width: 100, height: 90 };
+    const { ctx, kit, log, ran } = stage({ foot });
+    const r = await placeCutOut({ ...args, group: 'Pets' }, ctx, kit);
+    // The lowest 15% of the thing: 90 of its 600 px.
+    expect(log).toContain('foot in 1310+90');
+    const order = ['place_image file 1', 'layer set 1', 'put 8 "Dog"'];
+    expect(log.filter((l) => order.includes(l))).toEqual(order);
+    // The thing is 100 x 300 at [1450, 400] there, and its foot the middle 50 px of that.
+    const box = shadowBox({ x: 1470, width: 50 }, 700);
+    expect(ran.find((c) => c.verb === 'place_image')!.args).toMatchObject({
+      at: [box.x, box.y],
+      width_px: box.width,
+      height_px: box.height,
+      name: 'Dog shadow',
+      group: 'Pets',
+    });
+    expect(said(r)).toMatchObject({ layer: 'Dog', shadow_layer: 'Dog shadow' });
+  });
+
+  it('is only made when asked for, and not for a thing cut off at the bottom', async () => {
+    const plain = stage();
+    await placeCutOut({ ...args, shadow: undefined }, plain.ctx, plain.kit);
+    expect(plain.log.join()).not.toMatch(/place_image|foot/);
+    const bust = stage({ thing: { x: 300, y: 1000, width: 400, height: 1000 } });
+    const r = await placeCutOut(args, bust.ctx, bust.kit);
+    expect(bust.log.join()).not.toMatch(/place_image/);
+    expect(said(r).warning).toMatch(/no shadow/);
+  });
+
+  it('is taken back when the thing cannot be placed', async () => {
+    const { ctx, kit, ran } = stage({
+      put: () => {
+        throw new Error('boom');
+      },
+    });
+    await expect(placeCutOut(args, ctx, kit)).rejects.toThrow('boom');
+    expect(ran.at(-1)).toMatchObject({
+      verb: 'layer',
+      op: 'delete',
+      args: { layer: 'Dog shadow' },
+    });
+  });
+
+  it('is a flat oval around the ground line, black, dark in the middle and clear at its edge', () => {
+    const box = shadowBox({ x: 100, width: 200 }, 500);
+    expect(box.x + box.width / 2).toBe(200);
+    expect(box.width).toBeGreaterThan(200);
+    expect(box.y).toBeLessThan(500);
+    expect(box.y + box.height).toBeGreaterThan(500);
+    const { data } = decodePng(shadowPicture(32));
+    const at = (x: number, y: number) => [...data.slice((y * 32 + x) * 4, (y * 32 + x) * 4 + 4)];
+    expect(at(16, 16)).toEqual([0, 0, 0, 255]);
+    expect(at(0, 0)[3]).toBe(0);
+    expect(at(0, 16)[3]).toBeLessThan(4);
   });
 });
 

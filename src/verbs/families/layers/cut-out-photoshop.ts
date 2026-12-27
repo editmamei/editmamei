@@ -1,13 +1,25 @@
 /** place_image op=cut_out in Photoshop: the thing comes along as a masked smart object. */
 import type { BindContext, DocRef } from '../../types.js';
 import { AM, HAS_SELECTION, script, TARGET_PIXELS_BODY } from '../../adapters/photoshop-lib.js';
-import type { CutOutKit } from './cut-out.js';
+import type { Box, CutOutKit } from './cut-out.js';
 
 const px = (v: string) => `${v}.as('px')`;
 
-/** The document's size and the box around what is selected. */
-const MEASURE = `var d=app.activeDocument;var o={width:${px('d.width')},height:${px('d.height')}};
+/** Leaves only the part of the selection inside `b`, with the whole of it kept in a channel. */
+const within = (b: Box) => {
+  const [r, foot] = [b.x + b.width, b.y + b.height];
+  return `var ch=d.channels.add();ch.name='editmamei-whole';d.selection.store(ch);d.activeChannels=d.componentChannels;
+d.selection.select([[${b.x},${b.y}],[${r},${b.y}],[${r},${foot}],[${b.x},${foot}]],SelectionType.INTERSECT,0,false);`;
+};
+const WHOLE_AGAIN = `d.selection.load(ch);ch.remove();d.activeChannels=d.componentChannels;`;
+
+/** The document's size and the box around what is selected, or the part of that in `strip`. */
+const measureScript = (
+  strip?: Box
+) => `var d=app.activeDocument;var o={width:${px('d.width')},height:${px('d.height')}};
+${strip ? within(strip) : ''}
 if(${HAS_SELECTION}){var b=d.selection.bounds;o.box={x:${px('b[0]')},y:${px('b[1]')},width:${px('b[2]')}-${px('b[0]')},height:${px('b[3]')}-${px('b[1]')}};}
+${strip ? WHOLE_AGAIN : ''}
 return o;`;
 
 const COPY = `var c0=app.activeDocument.duplicate('Editmamei cut-out',true);app.activeDocument=c0;return {id:c0.id};`;
@@ -58,7 +70,8 @@ export const photoshopCutOut: CutOutKit = {
     const r = (await script(ctx, COPY)) as { id: number };
     return { editor: ctx.doc!.editor, id: String(r.id) } satisfies DocRef;
   },
-  measure: async (ctx) => (await script(ctx, MEASURE)) as Awaited<ReturnType<CutOutKit['measure']>>,
+  measure: async (ctx, strip) =>
+    (await script(ctx, measureScript(strip))) as Awaited<ReturnType<CutOutKit['measure']>>,
   put: async (ctx, from, how) =>
     (await script(ctx, putScript(Number(from.id), Number(ctx.doc!.id), how))) as { layer: string },
   async close(ctx: BindContext) {

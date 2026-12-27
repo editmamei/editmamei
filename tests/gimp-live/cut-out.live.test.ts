@@ -86,6 +86,8 @@ describe.skipIf(!install)('gimp_cut_out against real headless GIMP', () => {
     expect(await run('gimp_cut_out', { op: 'measure', image: copy, channel: 'Cut' })).toMatchObject(
       { width: 80, height: 60, box: [20, 10, 20, 20] }
     );
+    const strip = { op: 'measure', image: copy, channel: 'Cut', keep: [0, 25, 30, 10] };
+    expect((await run('gimp_cut_out', strip)).box).toEqual([20, 25, 10, 5]);
     const none = await run('gimp_cut_out', { op: 'measure', image: copy });
     expect(none.box ?? null).toBeNull();
 

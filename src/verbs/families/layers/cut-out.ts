@@ -4,7 +4,12 @@
  * work happens in a temporary document, closed at the end. The editor selects the thing the way its
  * own select does, and the size and place come from here, so they mean the same in every editor.
  */
+import { randomUUID } from 'node:crypto';
+import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { dirname } from 'node:path';
 import type { ToolResult } from '../../../core/tool-registry.js';
+import { TempDir } from '../../../utils/temp.js';
+import { encodePng } from '../../reference/image.js';
 import { ok, sc } from '../../adapters/util.js';
 import { VerbError, type BesideCalls, type BindContext, type DocRef } from '../../types.js';
 
@@ -25,14 +30,21 @@ interface Size {
 export interface CutOutKit {
   /** The photo in `ctx.doc` as it looks, merged into a temporary document of its own. */
   copy(ctx: BindContext): Promise<DocRef>;
-  /** The size of `ctx.doc`, and the box around what is selected in it. */
-  measure(ctx: BindContext): Promise<Size & { box?: Box }>;
+  /**
+   * The size of `ctx.doc`, and the box around what is selected in it, or around the part of that
+   * inside `strip`. The selection stays as it is.
+   */
+  measure(ctx: BindContext, strip?: Box): Promise<Size & { box?: Box }>;
   /** `keep` of the temporary document, masked by its selection, as a new layer at `to` of `ctx.doc`. */
   put(
     ctx: BindContext,
     from: DocRef,
     how: { keep: Box; to: Box; name: string; group?: string }
   ): Promise<{ layer: string }>;
+  /** A file of this name where the editor may read it. Left out: a temporary folder will do. */
+  fileFor?(name: string): string;
+  /** Where undo counts more than a call's last change: the steps of `work` as one. */
+  together?<T>(work: () => Promise<T>): Promise<T>;
   /** Close the temporary document without saving. */
   close(ctx: BindContext): Promise<void>;
 }
@@ -140,6 +152,77 @@ export function openCuts(plan: Plan, canvas: Size): Side[] {
   return plan.cutAt.filter((s) => !hidden[s]);
 }
 
+/** The part of the thing, from its lowest point up, that stands on the ground. */
+const FOOT = 0.15;
+/** How dark the shadow is at first, in percent. */
+const SHADE = 55;
+
+/** Where the shadow goes: wider than the foot, as its edge fades out, and mostly behind it. */
+export function shadowBox(foot: { x: number; width: number }, ground: number): Box {
+  const width = Math.max(4, Math.round(foot.width * 1.3));
+  const height = Math.max(4, Math.round(width * 0.22));
+  return {
+    x: Math.round(foot.x + foot.width / 2 - width / 2),
+    y: Math.round(ground - height * 0.68),
+    width,
+    height,
+  };
+}
+
+/** A black oval that fades out to its edge, to be stretched to size. */
+export function shadowPicture(side = 256): Buffer {
+  const data = new Uint8ClampedArray(side * side * 4);
+  const half = side / 2;
+  for (let y = 0; y < side; y++) {
+    for (let x = 0; x < side; x++) {
+      const out = Math.hypot(x + 0.5 - half, y + 0.5 - half) / half;
+      const t = clamp((1 - out) / 0.75, 0, 1);
+      data[(y * side + x) * 4 + 3] = Math.round(255 * t * t * (3 - 2 * t));
+    }
+  }
+  return encodePng({ width: side, height: side, data });
+}
+
+/** The shadow as a layer of its own on top of `doc`, for the thing to go above. */
+async function placeShadow(
+  beside: BesideCalls,
+  kit: CutOutKit,
+  doc: DocRef,
+  box: Box,
+  name: string,
+  group: unknown
+): Promise<string> {
+  const said = async (verb: string, op: string, a: Args) => {
+    const r = await beside.run(verb, op, a, doc);
+    if (!r.isError) return sc(r);
+    const text = r.content?.find((c) => c.type === 'text');
+    throw new VerbError(
+      text?.type === 'text' ? text.text : 'The shadow could not be made.',
+      'edit_failed'
+    );
+  };
+  const own = kit.fileFor?.(`shadow-${randomUUID()}.png`);
+  const dir = own ? undefined : await TempDir.create('editmamei-shadow-');
+  const file = own ?? dir!.path('shadow.png');
+  try {
+    await mkdir(dirname(file), { recursive: true });
+    await writeFile(file, shadowPicture());
+    const placed = await said('place_image', 'file', {
+      file_path: file,
+      at: [box.x, box.y],
+      width_px: box.width,
+      height_px: box.height,
+      name,
+      ...(group === undefined ? {} : { group }),
+    });
+    const layer = typeof placed.layer === 'string' ? placed.layer : name;
+    await said('layer', 'set', { layer, opacity: SHADE });
+    return layer;
+  } finally {
+    await (dir ? dir.cleanup() : rm(file, { force: true }));
+  }
+}
+
 const SUBJECT = /^(the )?(main )?(subject|object|thing|foreground)$/i;
 
 /** Select the thing in the temporary document; what had to be done differently comes back in words. */
@@ -206,6 +289,22 @@ async function openSource(a: Args, beside: BesideCalls, kit: CutOutKit): Promise
   return before.includes(opened.id) ? kit.copy(await beside.at(opened)) : opened;
 }
 
+/** Where the shadow goes in this photo, from the thing's foot in the temporary document. */
+async function groundUnder(
+  ctx: BindContext,
+  kit: CutOutKit,
+  thing: Box,
+  plan: Plan
+): Promise<Box | undefined> {
+  const height = Math.max(1, Math.ceil(thing.height * FOOT));
+  const strip = { ...thing, y: thing.y + thing.height - height, height };
+  const { box: foot = strip } = await kit.measure(ctx, strip);
+  return shadowBox(
+    { x: plan.at.x + (foot.x - thing.x) * plan.scale.x, width: foot.width * plan.scale.x },
+    plan.at.y + plan.at.height
+  );
+}
+
 /** Fields that say the same thing twice, or a photo that isn't named. */
 function checkFields(a: Args): void {
   const refuse = (text: string, fields: string[]) => {
@@ -236,6 +335,7 @@ export async function placeCutOut(a: Args, ctx: BindContext, kit: CutOutKit): Pr
   const there = await beside.at(source);
   let plan: Plan;
   let made: { layer: string };
+  let shadow: string | undefined;
   let note: string | undefined;
   try {
     note = await pickThing(beside, source, label, a.region);
@@ -249,12 +349,27 @@ export async function placeCutOut(a: Args, ctx: BindContext, kit: CutOutKit): Pr
     }
     plan = planCutOut(a, size, box, canvas);
     const name = typeof a.name === 'string' ? a.name : label[0]!.toUpperCase() + label.slice(1);
-    made = await kit.put(await beside.at(doc), source, {
-      keep: plan.keep,
-      to: plan.to,
-      name,
-      ...(typeof a.group === 'string' ? { group: a.group } : {}),
-    });
+    // Cut off at the bottom by its own photo, it stands on nothing.
+    const ground =
+      a.shadow === true && !plan.cutAt.includes('bottom')
+        ? await groundUnder(await beside.at(source), kit, box, plan)
+        : undefined;
+    const put = async () => {
+      if (ground) shadow = await placeShadow(beside, kit, doc, ground, `${name} shadow`, a.group);
+      try {
+        return await kit.put(await beside.at(doc), source, {
+          keep: plan.keep,
+          to: plan.to,
+          name,
+          ...(typeof a.group === 'string' ? { group: a.group } : {}),
+        });
+      } catch (e) {
+        if (shadow)
+          await beside.run('layer', 'delete', { layer: shadow }, doc).catch(() => undefined);
+        throw e;
+      }
+    };
+    made = await (kit.together ? kit.together(put) : put());
   } finally {
     await kit.close(there).catch(() => undefined);
     await beside.at(doc).catch(() => undefined);
@@ -262,6 +377,9 @@ export async function placeCutOut(a: Args, ctx: BindContext, kit: CutOutKit): Pr
   const open = openCuts(plan, canvas);
   const warning = [
     ...(note ? [note] : []),
+    ...(a.shadow === true && !shadow
+      ? ['It has no shadow: its own photo cuts it off at the bottom, so it stands on nothing.']
+      : []),
     ...(open.length
       ? [
           `Its own photo cuts it off at the ${open.join(' and ')}, which shows as a straight edge here. Move that side to the edge of the canvas, or behind something.`,
@@ -270,9 +388,10 @@ export async function placeCutOut(a: Args, ctx: BindContext, kit: CutOutKit): Pr
   ].join(' ');
   const { at, scale } = plan;
   return ok(
-    `Cut out ${label} and placed it as "${made.layer}", ${at.width} x ${at.height} px at [${at.x}, ${at.y}]. Its mask can still be changed.${warning ? ` ${warning}` : ''}`,
+    `Cut out ${label} and placed it as "${made.layer}", ${at.width} x ${at.height} px at [${at.x}, ${at.y}]. Its mask can still be changed.${shadow ? ` "${shadow}" is a layer of its own, right under it. To move or resize both, undo and call this again with at and height_px.` : ''}${warning ? ` ${warning}` : ''}`,
     {
       layer: made.layer,
+      ...(shadow ? { shadow_layer: shadow } : {}),
       bounds: at,
       scale_percent: Math.round(scale.x * 1000) / 10,
       ...(plan.cutAt.length ? { cut_off_at: plan.cutAt } : {}),

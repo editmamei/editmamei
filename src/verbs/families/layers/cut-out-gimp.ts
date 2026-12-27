@@ -15,13 +15,14 @@ export const gimpCutOut: CutOutKit = {
     const r = sc(await must(ctx, GIMP_CUT_OUT, { op: 'copy', image: image(ctx) }));
     return { editor: ctx.doc!.editor, id: String(r.image) };
   },
-  async measure(ctx) {
+  async measure(ctx, strip) {
     const channel = gimpSelection(String(image(ctx)));
     const r = sc(
       await must(ctx, GIMP_CUT_OUT, {
         op: 'measure',
         image: image(ctx),
         ...(channel ? { channel } : {}),
+        ...(strip ? { keep: four(strip) } : {}),
       })
     ) as { width: number; height: number; box?: number[] | null };
     const [x, y, width, height] = r.box ?? [];
