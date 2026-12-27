@@ -1638,6 +1638,20 @@ export function startingPass(iso: number | undefined): {
   };
 }
 
+/** The open document that is this raw file. A raw smart object has no file path of its own: the session remembers its raw. */
+function openRawDocument(path: string, docs: readonly ListedDoc[]): ToolResult | undefined {
+  const known = rawDocumentOf(path, docs);
+  const already =
+    docs.find((d) => d.path && samePath(d.path, path)) ?? docs.find((d) => d.id === known);
+  if (!already) return undefined;
+  refuseLeftOut(already.id);
+  return ok(`${already.name} is already open.`, {
+    document: `ps:${already.id}`,
+    document_name: already.name,
+    already_open: true,
+  });
+}
+
 /**
  * The raw default: keep the sidecar's settings, or write a starting pass into a new one when the
  * file has none (a new .xmp beside it, never over another file's), then open the raw as a 16-bit
@@ -1654,18 +1668,8 @@ export async function openRaw(
   const path = rawFilePath(a.file_path);
   const list = sc(await must(ctx, 'ps_document', { op: 'list' }));
   const docs = (list.documents as ListedDoc[]) ?? [];
-  // A raw smart object document has no file path of its own: the session remembers its raw.
-  const known = rawDocumentOf(path, docs);
-  const already =
-    docs.find((d) => d.path && samePath(d.path, path)) ?? docs.find((d) => d.id === known);
-  if (already) {
-    refuseLeftOut(already.id);
-    return ok(`${already.name} is already open.`, {
-      document: `ps:${already.id}`,
-      document_name: already.name,
-      already_open: true,
-    });
-  }
+  const already = openRawDocument(path, docs);
+  if (already) return already;
   if (!isRemote()) return developRaw(a, ctx, path, path, settings);
   // Nothing is written beside a photo from another device: the settings go beside a copy. The smart object holds the raw
   // itself, so the copy is not needed once it is open.
@@ -1781,6 +1785,11 @@ export const photoshopCore: AdapterBindings = {
           ctx.has('ps_develop_raw')
         ) {
           return withCameraRawReport(await openRaw(a, ctx));
+        }
+        if (a.raw_setup === false && rememberedRaw(String(a.file_path))) {
+          const docs = sc(await must(ctx, 'ps_document', { op: 'list' })).documents;
+          const already = openRawDocument(String(a.file_path), (docs as ListedDoc[]) ?? []);
+          if (already) return already;
         }
         const before = remoteDocuments()
           ? ((sc(await must(ctx, 'ps_document', { op: 'list' })).documents as ListedDoc[]) ?? [])

@@ -604,6 +604,7 @@ export class VerbEngine {
     const deferred: Array<() => Promise<void>> = [];
     const runCtx: BindContext = {
       ...ctx,
+      documentAssumed: args.document === undefined,
       defer: (step) => {
         deferred.push(step);
       },

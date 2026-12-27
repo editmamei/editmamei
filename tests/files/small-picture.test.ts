@@ -162,13 +162,15 @@ describe('a small picture of a file', () => {
       file('c.png', png.subarray(0, 60)),
       file('d.png', huge),
       file('wide.png', line(65_536, 1)),
-      file('tall.png', line(20_000, 5_001)),
+      file('large.png', line(20_000, 5_001)),
+      file('tall.png', line(1, 65_536)),
       file('e.cr2', 'II*\0'),
       file('f.jpg', ''),
       join(dir, 'missing.jpg'),
     ])
       expect(await smallPicture(path, 100), path).toBeUndefined();
     expect(await smallPicture(file('wide-ok.png', line(65_535, 1)), 100)).toBeDefined();
+    expect(await smallPicture(file('tall-ok.png', line(1, 65_535)), 100)).toBeDefined();
   });
 
   it('is turned the way each of the eight ways to hold a camera asks for', () => {

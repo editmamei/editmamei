@@ -309,7 +309,6 @@ async function openSource(
   into: DocRef
 ): Promise<Source> {
   const copyOf = async (own: DocRef): Promise<Source> => {
-    checkTarget(a, into, own);
     const { box, ...photo } = await kit.measure(await beside.at(own));
     const use = meansSelection(box, photo, a.region as Box | undefined);
     const doc = await kit.copy(await beside.at(own), use);
@@ -353,15 +352,25 @@ async function groundUnder(
 
 /**
  * The photo last worked on is where a call that names no document goes, and it may be the very one
- * the thing comes from, which is only read. A call that names both means what it says.
+ * the thing comes from, which is only read. Not every editor can say which file an open photo was
+ * read from, so a file never goes into a photo the call didn't name. A call that names both means
+ * what it says.
  */
-function checkTarget(a: Args, doc: DocRef, from: DocRef): void {
-  if (a.document !== undefined || from.id !== doc.id || from.editor !== doc.editor) return;
-  throw new VerbError(
-    'That is the photo the thing comes from. Say which photo it goes into with document.',
-    'no_document',
-    { fields: ['document'] }
-  );
+function checkTarget(a: Args, ctx: BindContext, doc: DocRef, beside: BesideCalls): void {
+  if (!ctx.documentAssumed) return;
+  const here = `${ctx.editor?.prefix ?? doc.editor}:${doc.id}`;
+  const refuse = (text: string) => {
+    throw new VerbError(text, 'no_document', { fields: ['document'] });
+  };
+  if (a.from_document === undefined) {
+    refuse(
+      `Say which photo it goes into with document. The one last used is ${here}: check that it is not the photo the thing comes from.`
+    );
+  }
+  const from = beside.parse(a.from_document);
+  if (from.id === doc.id && from.editor === doc.editor) {
+    refuse('That is the photo the thing comes from. Say which photo it goes into with document.');
+  }
 }
 
 /** Fields that say the same thing twice, or a photo that isn't named. */
@@ -388,6 +397,7 @@ export async function placeCutOut(a: Args, ctx: BindContext, kit: CutOutKit): Pr
   checkFields(a);
   const { beside, doc } = ctx;
   if (!beside || !doc) throw new VerbError('No photo to put it in.', 'no_document');
+  checkTarget(a, ctx, doc, beside);
   const label = String(a.label ?? 'subject');
   const canvas = await kit.measure(ctx);
   const { doc: source, selected } = await openSource(a, beside, kit, doc);

@@ -391,7 +391,7 @@ export const placeImage = defineVerb({
       instead:
         'To put a subject on a new background, place the photo, select mode=subject, then layer_mask op=create.',
       summary:
-        '"Put this person in that photo" in one call, on the photo it goes into: label names it ("person", "dog"), or region is a box around it. The photo comes from from_document (open) or file_path, and is left as it is. Something selected in an open one is what gets cut out. Left out, size and place are worked out, and a side its own photo cuts off goes to the same edge here. at, width_px and height_px are for the visible thing. shadow true grounds a thing that stands here. It keeps a mask that can be changed later.',
+        '"Put this person in that photo" in one call: document is the photo it goes into. label names it ("person", "dog"), or region is a box around it. The photo comes from from_document (open) or file_path, and is left as it is. Something selected in an open one is what gets cut out. Left out, size and place are worked out, and a side its own photo cuts off goes to the same edge here. at, width_px and height_px are for the visible thing. shadow true grounds a thing that stands here. It keeps a mask that can be changed later.',
       fields: [
         'label',
         'from_document',

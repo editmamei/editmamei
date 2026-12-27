@@ -90,7 +90,12 @@ describe('what a correction may not decide', () => {
   });
 
   it('covers every field that names another open document', () => {
-    for (const field of ['document', 'documents', 'from_document', 'photos'])
+    const named = CORE_VERBS.flatMap((v) =>
+      Object.keys(v.input.properties ?? {}).filter((f) => /document|photos/.test(f))
+    );
+    expect(named).toContain('from_document');
+    // Every verb takes a document, and make_graphic, which is not one of these, takes photos.
+    for (const field of [...named, 'document', 'photos'])
       expect(GUARDED_FIELDS.has(field), field).toBe(true);
   });
 

@@ -10,6 +10,7 @@ import {
   type CutOutKit,
 } from '@editmamei/verbs/families/layers/cut-out.ts';
 import { decodePng } from '@editmamei/verbs/reference/image.ts';
+import { gimpAdapter } from '@editmamei/verbs/adapters/gimp.ts';
 import { photoshopAdapter } from '@editmamei/verbs/adapters/photoshop.ts';
 import type { BindContext, DocRef } from '@editmamei/verbs/types.ts';
 import { engineCall } from './engine-call.ts';
@@ -160,22 +161,39 @@ describe('cutting something out', () => {
     }
   });
 
-  it('asks which photo it goes into when that would be the one it comes from', async () => {
-    for (const [args, id, open] of [
-      [{ from_document: 'ps:2' }, '2', ['1', '2']],
-      [{ file_path: 'C:/a.jpg' }, '7', ['1', '7']],
+  it('asks which photo it goes into when that may be the one it comes from', async () => {
+    for (const [args, id] of [
+      [{ from_document: 'ps:2' }, '2'],
+      [{ file_path: 'C:/a.jpg' }, '1'],
     ] as const) {
-      const { ctx, kit, log } = stage({ open: [...open] });
+      const { ctx, kit, log } = stage({ open: ['1', '2'] });
       const here = { ...ctx, doc: { editor: 'photoshop', id } } as typeof ctx;
-      await expect(placeCutOut({ label: 'dog', ...args }, here, kit)).rejects.toMatchObject({
+      const unnamed = { ...here, documentAssumed: true };
+      await expect(placeCutOut({ label: 'dog', ...args }, unnamed, kit)).rejects.toMatchObject({
         code: 'no_document',
         extra: { fields: ['document'] },
       });
-      expect(log.filter((l) => /^(copy|put|select|close)/.test(l))).toEqual([]);
+      expect(log).toEqual([]);
       // Named on purpose: another one of the same thing in the same photo.
-      const both = { label: 'dog', ...args, document: `ps:${id}` };
-      await expect(placeCutOut(both, here, kit)).resolves.toBeDefined();
+      await expect(placeCutOut({ label: 'dog', ...args }, here, kit)).resolves.toBeDefined();
     }
+    const { ctx, kit } = stage({ open: ['1', '2'] });
+    const other = { label: 'dog', from_document: 'ps:2' };
+    await expect(placeCutOut(other, { ...ctx, documentAssumed: true }, kit)).resolves.toBeDefined();
+  });
+
+  it.each([
+    ['ps', photoshopAdapter],
+    ['gimp', gimpAdapter],
+  ] as const)('goes by what the call named, through the engine: %s', async (prefix, editor) => {
+    const call = (args: Record<string, unknown>) =>
+      engineCall(editor, 'place_image', { op: 'cut_out', label: 'dog', ...args });
+    const here = `${prefix}:1`;
+    for (const from of [{ from_document: here }, { file_path: 'C:/a.jpg' }]) {
+      expect(await call(from)).toMatchObject({ refused: true, code: 'no_document' });
+      expect((await call({ ...from, document: here })).code).not.toBe('no_document');
+    }
+    expect((await call({ from_document: `${prefix}:2` })).code).not.toBe('no_document');
   });
 
   it('writes no raw settings beside a photo it only reads', async () => {

@@ -78,6 +78,8 @@ export interface BesideCalls {
 export interface BindContext {
   /** The target document, when the verb takes one and it was resolved. */
   doc?: DocRef;
+  /** The call named no document, so `doc` is the one last used, or the editor's active one. */
+  documentAssumed?: boolean;
   /**
    * The editor this call runs in. A binding names its documents and itself from this, not from
    * its own editor's constants, so an editor derived from another shows its own ids and label.
