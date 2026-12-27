@@ -10,6 +10,13 @@ earlier versions are preserved in the archived wiki repository's
 
 ## [Unreleased]
 
+### Added
+
+- **Signing in to Editmamei Desktop turns Pro on.** If you bought Pro with the email of your Editmamei account, you no longer
+  need to paste the license key. If you are signed in already, it turns on when the app starts. Signing out turns it off on
+  that computer and frees its place. Pasting a key still works, with or without an account, and Pro you turned on that way
+  stays on when you sign out.
+
 ### Changed
 
 - **Your assistant finds a photo in one step.** `list_folder` looks through a folder and the folders inside it, and
@@ -22,6 +29,25 @@ earlier versions are preserved in the archived wiki repository's
   editor lacks a setting. The answer lists each change in `adjusted`, and anything you didn't get in `not_done`.
 - **A call that can't run says what to send.** Where the engine can work it out, the refusal ends with a whole call that
   works. File names, deletes and other steps that need your say are never decided for you.
+
+### Fixed
+
+- **Hidden layers and AI selections work the same when Photoshop is not in English.** Changing the opacity, or moving or
+  resizing a hidden layer, now shows the layer and tries again, and a refused Select Subject, Select Sky, Focus Area or
+  Sky Replacement says what to do next. Both looked for Photoshop's English error text; they now read its error number.
+- **The photo folder in Desktop asks before many photos go, also when they go a few at a time.** It counts the photos that
+  were deleted in your account over the last 24 hours, and a question it asked stays until you answer it.
+- **Photos in the Desktop photo folder stay when your account gets a new photo storage.** The folder turns itself off, keeps
+  what was downloaded, and asks before those photos go to your account.
+
+## [Editmamei Desktop 0.12.3] — 2026-12-26
+
+### Changed
+
+- **Turning on Cloud photos or Remote control right after signing in no longer asks for a second sign-in.** Later on, the
+  browser opens for a fresh one.
+- **A folder that already has photos in it can be your photo folder.** Desktop says how many there are and asks before any
+  of them goes to your account. It also offers a new folder inside it.
 - **The Desktop chat asks before it spends Adobe credits or changes the settings file a raw photo already has.** Both
   now ask in every approval mode. For a settings file, that is once per photo and chat.
 - **Signing in to Editmamei Desktop ends on a proper page.** The browser tab says whether the sign-in worked once Desktop
@@ -31,12 +57,10 @@ earlier versions are preserved in the archived wiki repository's
 
 ### Fixed
 
+- **A photo folder that another program keeps in its own cloud is refused with that program's name.** The error ended in
+  "Access is denied" and did not say which program had the folder.
 - **A photo deleted in your account goes to the Recycle Bin on this computer.** The Desktop photo folder deleted the
   downloaded copy for good. If there is no Recycle Bin, or no room in it, the file stays, and Cloud photos says so.
-- **The photo folder in Desktop asks before many photos go, also when they go a few at a time.** It counts the photos that
-  were deleted in your account over the last 24 hours, and a question it asked stays until you answer it.
-- **Photos in the Desktop photo folder stay when your account gets a new photo storage.** The folder turns itself off, keeps
-  what was downloaded, and asks before those photos go to your account.
 - **The Desktop chat asks before replacing a file, however the assistant words the call.** The card for closing a photo
   also says when it is saved first, and the card for a mindset says when one is saved or deleted.
 - **Chats with a model on your own computer connect straight to it,** also when the system uses a proxy.

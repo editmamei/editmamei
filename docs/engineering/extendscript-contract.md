@@ -33,6 +33,19 @@ tagged envelope (`{ __em: 1, ok, value | error }`). The envelope is what lets a 
 be told apart from a report about how the script ended; `decodeScriptResult` unwraps it and, on
 `ok: false`, throws a `PhotoshopScriptError` carrying Photoshop's message, error number, and line.
 
+**Photoshop writes its own errors in its own language, so tell them apart by number.**
+
+| Number | Meaning                                                                                                       |
+| ------ | ------------------------------------------------------------------------------------------------------------- |
+| -25920 | The command is not currently available: a hidden or locked layer, nothing selected, a target that isn't there |
+| -25923 | The parameters for the command are not currently valid                                                        |
+| 8800   | The generic "General Photoshop error"                                                                         |
+| 1302   | No such element                                                                                               |
+
+Inside a snippet, test `error.number` first and keep the English text only as a fallback. Outside it, code may read the
+English text: `decodeScriptResult` adds the English meaning of these four to a message that lacks it. A snippet that
+catches an error and throws its own must copy `.number` onto it, or that meaning is lost.
+
 ## Units preamble
 
 Ruler units and type units are forced to `Units.PIXELS` / `TypeUnits.POINTS` for the duration of

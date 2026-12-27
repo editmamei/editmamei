@@ -8,6 +8,9 @@
   import { connectLinkState as link } from '../lib/connect-state.svelte';
   import { errorText } from '../lib/errors';
   import { nav, openSettings } from '../lib/nav.svelte';
+  import { edition } from '../lib/edition.svelte';
+  import { pro } from '../lib/pro.svelte';
+  import ProAccount from '../lib/ProAccount.svelte';
   import SignIn from '../lib/SignIn.svelte';
   import { signOut } from '../lib/sign-in';
 
@@ -23,6 +26,21 @@
   function open(page: 'credits' | 'settings') {
     openError = '';
     openAccountPage(page).catch((e) => (openError = errorText(e)));
+  }
+
+  /** The license that came with the sign-in has run out: signing out takes it away, and there is no Pro to turn off. */
+  const ended = $derived(edition.license?.entitled === false);
+  /** The engine has the Pro tools, so signing out restarts it. */
+  const restarts = $derived(edition.toolsLoaded);
+  let confirming = $state(false);
+  function leave() {
+    if (pro.fromAccount && !confirming) {
+      confirming = true;
+      return;
+    }
+    const warned = confirming && restarts;
+    confirming = false;
+    void signOut(warned);
   }
 
   /** Whole credits, rounded up. The total is the sum of its parts as shown, so the figures always add up. */
@@ -44,6 +62,7 @@
     <ul class="mt-2 mb-4 list-disc space-y-1 pl-5 text-sm text-brand-light">
       <li>Editmamei AI in the chat, with no key to paste. New accounts come with free credits.</li>
       <li>The photos you edited in the cloud, ready to open here.</li>
+      <li>Editmamei Pro on this computer, if you have it. No license key to paste.</li>
     </ul>
     <SignIn />
     {#if link.status?.old}
@@ -56,6 +75,9 @@
     You don't need an account to edit on this computer, or to use the chat with your own key or Ollama.
   </p>
 {:else}
+  <h2 class={heading}>Plan</h2>
+  <section class={card} data-testid="account-plan"><ProAccount /></section>
+
   <h2 class={heading}>Credits</h2>
   <section class={card} data-testid="account-credits">
     {#if account.left === null}
@@ -139,10 +161,32 @@
     </p>
     <div class="mt-3 flex flex-wrap gap-2">
       <button type="button" onclick={() => open('settings')} data-testid="account-manage" class={button}>Manage account</button>
-      <button type="button" onclick={() => void signOut()} disabled={link.unlinking} data-testid="account-unlink" class={button}>
-        {link.unlinking ? 'Signing out...' : 'Sign out'}
-      </button>
+      {#if !confirming}
+        <button type="button" onclick={leave} disabled={link.unlinking} data-testid="account-unlink" class={button}>
+          {link.unlinking ? 'Signing out...' : pro.fromAccount && !ended ? 'Sign out and turn off Pro' : 'Sign out'}
+        </button>
+      {/if}
     </div>
+    {#if confirming}
+      <p class="mt-3 text-sm" data-testid="account-unlink-confirm">
+        {ended
+          ? 'This also removes the Pro license that has ended from this computer.'
+          : 'This turns off Pro on this computer and frees its place for another one. Signing in again turns it back on.'}
+        {#if restarts}
+          The engine restarts, so save first: photos open in GIMP, or in PhotoCraft without its window, close, and a chat reply
+          that is running stops.
+        {/if}
+      </p>
+      <div class="mt-3 flex gap-2">
+        <button type="button" onclick={() => (confirming = false)} class={button}>Cancel</button>
+        <button
+          type="button"
+          onclick={leave}
+          data-testid="account-unlink-yes"
+          class="rounded-lg bg-terracotta-ink px-4 py-2 text-sm font-semibold text-white hover:brightness-110">Yes, sign out</button
+        >
+      </div>
+    {/if}
     {#if link.error}<p class="mt-3 text-sm text-terracotta-ink" data-testid="account-error">{link.error}</p>{/if}
   </section>
   {#if openError}<p class="mt-3 text-sm text-terracotta-ink" role="status">{openError}</p>{/if}

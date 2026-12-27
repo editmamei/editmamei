@@ -229,13 +229,6 @@ pub async fn repair(app: AppHandle) -> Result<CliOutput, AppError> {
         .map_err(AppError::from)
 }
 
-#[tauri::command]
-pub async fn deactivate(app: AppHandle) -> Result<CliOutput, AppError> {
-    run_launcher(&app, strs(&["deactivate"]))
-        .await
-        .map_err(AppError::from)
-}
-
 /// A license key is letters, digits, dashes and underscores. Anything that could read as an option
 /// or carry whitespace is refused before it reaches the CLI.
 pub fn license_key_ok(key: &str) -> bool {
@@ -247,26 +240,24 @@ pub fn license_key_ok(key: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
-#[tauri::command]
-pub async fn activate(app: AppHandle, key: String) -> Result<CliOutput, AppError> {
-    let key = key.trim().to_string();
-    if !license_key_ok(&key) {
-        return Err("That does not look like a license key.".into());
-    }
-    // The key travels in the environment, not on the command line, where other processes could read it.
-    let out = run_launcher_env(
-        &app,
+/// Runs `activate` with a key. It travels in the environment, not on the command line, where other processes could read it.
+pub(crate) async fn activate_key(app: &AppHandle, key: &str) -> Result<CliOutput, String> {
+    run_launcher_env(
+        app,
         vec!["activate".into()],
-        vec![(LICENSE_KEY_ENV, key.clone())],
+        vec![(LICENSE_KEY_ENV, key.to_string())],
     )
-    .await?;
+    .await
+}
+
+/// `activate_key` for a key the person pasted, with a second form for an older engine.
+pub(crate) async fn activate_pasted(app: &AppHandle, key: &str) -> Result<CliOutput, String> {
+    let out = activate_key(app, key).await?;
     if out.code == 0 || !out.stderr.contains(ACTIVATE_USAGE_MARKER) {
         return Ok(out);
     }
     // An engine that predates the environment variable answers with its usage line: use the argument form.
-    run_launcher(&app, vec!["activate".into(), key])
-        .await
-        .map_err(AppError::from)
+    run_launcher(app, vec!["activate".into(), key.to_string()]).await
 }
 
 const LICENSE_KEY_ENV: &str = "EDITMAMEI_LICENSE_KEY";
