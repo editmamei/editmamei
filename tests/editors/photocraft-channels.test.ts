@@ -13,7 +13,7 @@ import {
   matchCurvePoints,
   matchTransfer,
   ringAround,
-} from '@editmamei/editors/photocraft/match.ts';
+} from '@editmamei/editors/match-math.ts';
 import { photocraftAdapter } from '@editmamei/verbs/adapters/photocraft.ts';
 import { VerbError } from '@editmamei/verbs/types.ts';
 import { fakePhotoCraft, type FakeAction } from '../fixtures/photocraft-fake.ts';

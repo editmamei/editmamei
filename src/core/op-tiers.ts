@@ -124,6 +124,7 @@ export const OP_TIERS: Readonly<Record<string, Tier>> = {
   retouch_heal_photocraft: 'community',
   retouch_clone_photocraft: 'community',
   retouch_spot_heal_photocraft: 'community',
+  retouch_spot_heal_photoshop: 'dev',
   // read_scene
   read_scene_photocraft: 'community',
   // relight
@@ -229,6 +230,7 @@ export const OP_TIERS: Readonly<Record<string, Tier>> = {
   develop_open_raw_photocraft: 'community',
   // match_layer
   match_layer_photocraft: 'community',
+  match_layer_photoshop: 'dev',
   // add_effect
   add_effect_gaussian_blur_photocraft: 'community',
   add_effect_motion_blur_photocraft: 'community',

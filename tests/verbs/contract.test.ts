@@ -134,6 +134,8 @@ const EXPECTED_THROWS = new Set([
   'place_image file gimp',
   // A select example before it leaves a selection current; gimp_match_layer can't confine to one.
   'match_layer default gimp',
+  // The layer's box and the pictures it is measured from come from Photoshop's reply.
+  'match_layer default photoshop',
   // GIMP's retouch can't be confined to a selection, so it refuses while one exists, and the
   // select examples above leave one on this document. retouch-family.test.ts checks the fields.
   'retouch clone gimp',
