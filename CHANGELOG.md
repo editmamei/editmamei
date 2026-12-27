@@ -28,7 +28,7 @@ earlier versions are preserved in the archived wiki repository's
 ### Fixed
 
 - **`replace_last` no longer takes back the wrong step.** After an edit that failed half way it could undo what that edit had
-  left behind instead of your assistant's last finished one. It now says that there is nothing to replace.
+  left behind instead of your assistant's last finished one. It now changes nothing and says why.
 
 ## [Editmamei Desktop 0.12.5] — 2026-12-27
 
