@@ -367,8 +367,8 @@ export const placeImage = defineVerb({
   name: 'place_image',
   family: 'editing',
   title: 'Place an image',
-  what: 'Add an image to the document as a new layer above the selected one: a whole file, or one thing cut out of another photo.',
-  when: 'For a logo, a texture or a second photo, and for "put this person in that photo": op=cut_out does that in one call, on the photo it goes into. Use open_photo to edit the file on its own.',
+  what: 'Add an image to the document as a new layer above the selected one: a smart object in Photoshop, so it scales without losing detail.',
+  when: 'For a logo, a texture or a second photo. Use open_photo to edit the file on its own.',
   opField: 'op',
   defaultOp: 'file',
   ops: [
@@ -390,8 +390,10 @@ export const placeImage = defineVerb({
     {
       name: 'cut_out',
       consistency: 'intent',
+      instead:
+        'To cut a subject onto a new background, place the photo, select mode=subject, then layer_mask op=create: no exported cutout needed.',
       summary:
-        'One thing out of another photo, on this one: label names it ("person", "dog"), or region is a box around it. The photo comes from from_document (open) or file_path, and is left as it is. Left out, size and place are worked out, and a side its own photo cuts off goes to the same edge here. at, width_px and height_px are for the visible thing. It keeps a mask that can be changed later.',
+        '"Put this person in that photo" in one call, on the photo it goes into: label names it ("person", "dog"), or region is a box around it. The photo comes from from_document (open) or file_path, and is left as it is. Left out, size and place are worked out, and a side its own photo cuts off goes to the same edge here. at, width_px and height_px are for the visible thing. It keeps a mask that can be changed later.',
       fields: [
         'label',
         'from_document',

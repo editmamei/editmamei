@@ -490,6 +490,9 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
         };
       }
     }
+    const instead = verb.ops.flatMap((o) =>
+      gone.includes(o.name) && o.instead ? [o.instead] : []
+    );
     const opList = `${verb.opField}: `;
     const description = verb.description
       .split('\n')
@@ -503,13 +506,42 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
               .join(', ')}.`
           : l
       )
+      .map((l, i) => (i === 0 ? [l, ...instead].join(' ') : l))
       .join('\n');
     // The tools behind the ops left out aren't old names anyone used here.
     const hidden = new Set(
       adapters.flatMap((a) => gone.map((g) => a.bindings[verb.name]?.[g]?.tool ?? ''))
     );
     const replaces = verb.replaces.filter((t) => !hidden.has(t));
-    return { ...verb, ops, description, replaces, input: { ...verb.input, properties } };
+    const kept = { ...verb, ops, description, replaces, input: { ...verb.input, properties } };
+    return ops.length === 1 && ops[0]!.name === verb.defaultOp ? withoutOpField(kept) : kept;
+  }
+
+  /** A verb left with the one op a call without an op means: there is nothing to choose. */
+  function withoutOpField(verb: VerbSpec): VerbSpec {
+    const field = verb.opField!;
+    const [op] = verb.ops;
+    const { [field]: _, ...properties } = verb.input.properties ?? {};
+    const { [field]: __, ...example } = op!.example ?? {};
+    const shown = (e: Record<string, unknown>) => `Example: ${JSON.stringify(e)}`;
+    return {
+      ...verb,
+      opField: undefined,
+      ops: [{ ...op!, ...(op!.example ? { example } : {}) }],
+      description: verb.description
+        .replace(`\n${field}:\n- ${op!.name}: `, ' ')
+        .replace(shown(op!.example ?? {}), shown(example)),
+      input: {
+        ...verb.input,
+        properties,
+        required: [
+          ...new Set([
+            ...(verb.input.required ?? []).filter((r) => r !== field),
+            ...(op!.requires ?? []),
+          ]),
+        ],
+      },
+    };
   }
 
   function toolSpec(whole: VerbSpec): ToolSpec {

@@ -1124,10 +1124,6 @@
       "name": "place_image",
       "kind": "verb",
       "family": "editing",
-      "op_field": "op",
-      "ops": [
-        "file"
-      ],
       "fields": [
         "at",
         "document",
@@ -1136,12 +1132,11 @@
         "group",
         "height_px",
         "name",
-        "op",
         "scale_percent",
         "width_px"
       ],
       "required": [
-        "op"
+        "file_path"
       ],
       "read_only": false,
       "destructive": true,

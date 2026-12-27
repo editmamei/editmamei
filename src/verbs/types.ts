@@ -139,6 +139,8 @@ export interface OpSpec {
    * the verb's description (define.ts), so it never carries an example: `example` does.
    */
   summary?: string;
+  /** Said in the verb's description where this op is not offered: the other way to its result. */
+  instead?: string;
   /**
    * The verb's fields this op takes besides the verb's `common` ones. When any op of a verb lists
    * its fields, a call that passes a field its op doesn't take is refused, naming the ops that do.
