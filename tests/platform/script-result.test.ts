@@ -61,7 +61,7 @@ describe('decodeScriptResult', () => {
     const payload = JSON.stringify({
       __em: 1,
       ok: false,
-      error: { message: 'no active document', number: 1302, line: 7 },
+      error: { message: 'no active document', number: 1233, line: 7 },
     });
     try {
       decodeScriptResult(payload);
@@ -70,7 +70,7 @@ describe('decodeScriptResult', () => {
       const e = err as PhotoshopScriptError;
       expect(e).toBeInstanceOf(PhotoshopScriptError);
       expect(e.message).toBe('no active document');
-      expect(e.psErrorNumber).toBe(1302);
+      expect(e.psErrorNumber).toBe(1233);
       expect(e.psLine).toBe(7);
     }
   });

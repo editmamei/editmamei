@@ -26,6 +26,9 @@ earlier versions are preserved in the archived wiki repository's
 
 ### Fixed
 
+- **Hidden layers and AI selections work the same when Photoshop is not in English.** Changing the opacity, or moving or
+  resizing a hidden layer, now shows the layer and tries again, and a refused Select Subject, Select Sky, Focus Area or
+  Sky Replacement says what to do next. Both looked for Photoshop's English error text; they now read its error number.
 - **A photo deleted in your account goes to the Recycle Bin on this computer.** The Desktop photo folder deleted the
   downloaded copy for good. If there is no Recycle Bin, or no room in it, the file stays, and Cloud photos says so.
 - **The photo folder in Desktop asks before many photos go, also when they go a few at a time.** It counts the photos that
