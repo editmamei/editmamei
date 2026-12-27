@@ -214,6 +214,7 @@ export const FOLDER_CALLS: Record<string, { reads: readonly string[]; other: rea
         'width_px',
         'height_px',
         'scale_percent',
+        'shadow',
         'name',
         'group',
         'document',
