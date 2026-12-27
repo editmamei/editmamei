@@ -8,7 +8,7 @@ import { invoke } from '@tauri-apps/api/core';
 import Sidebar from '../src/lib/Sidebar.svelte';
 import FromConnect from '../src/screens/FromConnect.svelte';
 import Remote from '../src/screens/Remote.svelte';
-import { remote } from '../src/lib/remote-state.svelte';
+import { remote, settle, settleOne } from '../src/lib/remote-state.svelte';
 import { entryText, folderText, foundText, LEFT, missing, phaseText, sleepText, staysText, SWITCHES, when, type Included, type PhotoFolder, type RemoteStatus } from '../src/lib/remote';
 
 const plan = async (has: Included | null) => {
@@ -251,6 +251,59 @@ describe('the Remote control page', () => {
     vi.mocked(invoke).mockResolvedValueOnce(null);
     await remote.call('remote_folder_on');
     expect(remote.folderError).toBe('');
+  });
+
+  it('unticks a switch that was refused, and leaves one that was taken', async () => {
+    const status = (over: Partial<PhotoFolder>) => ({ available: true, at_login: false, photo_folder: folder(over) }) as unknown as RemoteStatus;
+    remote.status = status({});
+    const box = { checked: true };
+    const change = () => settle(box, remote.setFolderAtLogin(box.checked), () => remote.status?.photo_folder?.at_login);
+    vi.mocked(invoke).mockRejectedValueOnce(new Error('Windows did not save that choice.'));
+    await change();
+    expect(box.checked).toBe(false);
+    expect(remote.folderError).toContain('did not save');
+
+    box.checked = true;
+    vi.mocked(invoke).mockResolvedValueOnce(status({ at_login: true }));
+    await change();
+    expect(box.checked).toBe(true);
+
+    // Switching it off can be refused too.
+    box.checked = false;
+    vi.mocked(invoke).mockRejectedValueOnce(new Error('Windows did not save that choice.'));
+    await change();
+    expect(box.checked).toBe(true);
+    remote.status = null;
+    remote.folderError = '';
+  });
+
+  it('marks the editor in force again when another was refused', async () => {
+    const status = (editor: string) => ({ available: true, editor }) as unknown as RemoteStatus;
+    remote.status = status('photoshop');
+    const boxes = [
+      { value: 'photoshop', checked: false },
+      { value: 'photocraft', checked: true }
+    ];
+    const marked = () => boxes.filter((b) => b.checked).map((b) => b.value);
+    const change = () => settleOne(boxes, remote.setEditor('photocraft', true), () => remote.status?.editor);
+    vi.mocked(invoke).mockRejectedValueOnce(new Error('Your choices could not be saved.'));
+    await change();
+    expect(marked()).toEqual(['photoshop']);
+
+    vi.mocked(invoke).mockResolvedValueOnce(status('photocraft'));
+    await change();
+    expect(marked()).toEqual(['photocraft']);
+    remote.status = null;
+    remote.error = '';
+  });
+
+  it('settles every switch that can be refused', () => {
+    for (const page of ['screens/Remote.svelte', 'lib/PhotoFolder.svelte']) {
+      const source = readFileSync(new URL(`../src/${page}`, import.meta.url), 'utf8');
+      const boxes = source.split('<input').slice(1).filter((i) => i.includes('type="checkbox"'));
+      expect(boxes.length, page).toBeGreaterThan(0);
+      for (const box of boxes) expect(box.slice(0, box.indexOf('/>')), page).toContain('settle(e.currentTarget, ');
+    }
   });
 
   it('asks before many photos go, and says which side they are gone from', () => {

@@ -220,6 +220,17 @@ struct Now {
 }
 
 impl Now {
+    /// `gone`: this computer's key is deleted. Said, not left open: what was read before this cannot take its place. When
+    /// the key could not be deleted, it is read again.
+    fn forgotten(&mut self, gone: bool) {
+        self.linked = gone.then_some(false);
+    }
+
+    /// `read`: what the keychain said, a moment ago. Anything that was said since then counts instead.
+    fn linked_or(&mut self, read: bool) -> bool {
+        *self.linked.get_or_insert(read)
+    }
+
     /// Added to what the person was told before: they may not have read it yet.
     fn tell(&mut self, text: String) {
         self.kept = Some(match self.kept.take() {
@@ -293,13 +304,11 @@ impl RemoteState {
     }
 
     fn forget_identity(&self) -> Result<(), String> {
-        let gone = crate::keystore::store()
-            .delete(&account(&self.connect()?.origin()))
-            .map_err(|_| {
-                "This computer's key could not be removed from the system keychain.".into()
-            });
-        self.now.lock().unwrap().linked = None;
-        gone
+        let gone = crate::keystore::store().delete(&account(&self.connect()?.origin()));
+        self.now.lock().unwrap().forgotten(gone.is_ok());
+        gone.map_err(|_| {
+            "This computer's key could not be removed from the system keychain.".into()
+        })
     }
 
     fn is_off(&self) -> bool {
@@ -343,17 +352,20 @@ fn status(app: &AppHandle) -> Status {
         Choices::default()
     };
     // Before the state is read: a Mac asks another program for it, and the main thread waits for that lock.
-    let at_login = state
-        .connect
-        .as_ref()
-        .and_then(|_| at_login::is_on(&login_name(app), BACKGROUND));
-    #[cfg(all(target_os = "macos", feature = "remote"))]
-    at_login::is_the_only_start(app, at_login == Some(true));
+    let at_login = state.connect.as_ref().and_then(|_| {
+        // One at a time: of two that ask at once, the later answer is the one that counts.
+        #[cfg(all(target_os = "macos", feature = "remote"))]
+        let _asking = at_login::ASKING.lock().unwrap();
+        let on = at_login::is_on(&login_name(app), BACKGROUND);
+        #[cfg(all(target_os = "macos", feature = "remote"))]
+        at_login::is_the_only_start(app, on == Some(true));
+        on
+    });
     let known = state.now.lock().unwrap().linked;
     let linked = known.unwrap_or_else(|| matches!(state.identity(), Ok(Some(_))));
     let photo_folder = state.connect.as_ref().and_then(|_| folder::shown(app));
     let mut now = state.now.lock().unwrap();
-    now.linked.get_or_insert(linked);
+    let linked = now.linked_or(linked);
     if state.connect.is_some()
         && let Some(f) = activity_path(app)
     {
@@ -455,6 +467,11 @@ fn write_choices(app: &AppHandle, c: &Choices) -> Result<(), String> {
 
 /// A folder the person may share: a real one, not a whole drive and not the system's, as its own real path.
 fn sharable(raw: &Path) -> Result<PathBuf, String> {
+    sharable_beside(raw, &at_login::startup_folders())
+}
+
+/// `startup`: the folders whose files the system runs when the person signs in, as their real paths.
+fn sharable_beside(raw: &Path, startup: &[PathBuf]) -> Result<PathBuf, String> {
     let raw = raw.to_string_lossy();
     // The engine takes its folders as one list.
     if raw.contains(ROOTS_SEPARATOR) {
@@ -464,7 +481,7 @@ fn sharable(raw: &Path) -> Result<PathBuf, String> {
     }
     check_folder_at(&raw, &windows_system_roots())?;
     let real = local_path(&raw)?;
-    if at_login::startup_folders().iter().any(|s| is_in(&real, s)) {
+    if startup.iter().any(|s| is_in(&real, s)) {
         return Err(
             "This computer opens everything in that folder when you sign in. Pick another folder."
                 .into(),
@@ -1907,9 +1924,39 @@ mod tests {
     }
 
     #[test]
+    fn a_forgotten_computer_is_not_brought_back_by_an_older_answer() {
+        let mut now = Now::default();
+        assert!(now.linked_or(true));
+        now.forgotten(true);
+        assert!(!now.linked_or(true));
+        // The key is still there: the keychain is asked again.
+        now.forgotten(false);
+        assert!(now.linked_or(true));
+    }
+
+    #[test]
+    fn a_folder_among_those_the_system_runs_is_never_shared() {
+        let root =
+            std::env::temp_dir().join(format!("editmamei-remote-startup-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (startup, inside) = (root.join("Startup"), root.join("Startup").join("Inside"));
+        let beside = root.join("Startup photos");
+        std::fs::create_dir_all(&inside).unwrap();
+        std::fs::create_dir_all(&beside).unwrap();
+        let all = [local_path(&startup.to_string_lossy()).unwrap()];
+        for raw in [&startup, &inside] {
+            let why = sharable_beside(raw, &all).unwrap_err();
+            assert!(why.contains("when you sign in"), "{why}");
+            assert!(sharable_beside(raw, &[]).is_ok());
+        }
+        assert!(sharable_beside(&beside, &all).is_ok());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
     #[cfg(all(any(windows, target_os = "macos"), feature = "remote"))]
     fn a_folder_the_system_runs_at_sign_in_is_never_shared() {
-        // The real one, only looked at. A new Mac account has none yet.
+        // The real one, only looked at. A new Mac account has none yet: the test above does not need it.
         let all = at_login::startup_folders();
         #[cfg(windows)]
         assert!(!all.is_empty(), "this account has a Startup folder");

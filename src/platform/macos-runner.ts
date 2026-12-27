@@ -1,4 +1,4 @@
-import { exec, execFile, spawn } from 'child_process';
+import { execFile, spawn } from 'child_process';
 import { promisify } from 'util';
 import { Logger } from '../utils/logger.js';
 import { TempDir } from '../utils/temp.js';
@@ -10,7 +10,6 @@ import { runChildWithTimeout } from './run-child.js';
 import { decodeScriptResult } from './script-result.js';
 import { waitForLaunchReady } from './launch-readiness.js';
 
-const execAsync = promisify(exec);
 const execFileAsync = promisify(execFile);
 
 /**
@@ -20,7 +19,7 @@ const execFileAsync = promisify(execFile);
  */
 const LAUNCH_PROBE_TIMEOUT_MS = 2_000;
 
-/** Hard cap on the pgrep check itself, so a wedged process table can't hang isRunning(). */
+/** Hard cap on the ps check itself, so a wedged process table can't hang isRunning(). */
 const IS_RUNNING_EXEC_TIMEOUT_MS = 3_000;
 
 /**
@@ -207,17 +206,9 @@ export class MacOSScriptRunner implements PlatformAdapter {
 end timeout`;
   }
 
+  /** Photoshop itself, not one of its helpers. An answer that could not be had reads as "cannot confirm". */
   async isRunning(): Promise<boolean> {
-    try {
-      const { stdout } = await execAsync('pgrep -f "Adobe Photoshop"', {
-        timeout: IS_RUNNING_EXEC_TIMEOUT_MS,
-      });
-      return stdout.trim().length > 0;
-    } catch {
-      // pgrep exits non-zero when nothing matches, or the check itself
-      // exceeded its own timeout; both read as "cannot confirm".
-      return false;
-    }
+    return ((await this.processIds()) ?? []).length > 0;
   }
 
   /** Of this person's own programs only: another one signed in to this Mac can have a Photoshop too. */

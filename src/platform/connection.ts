@@ -495,7 +495,7 @@ export class PhotoshopConnection {
    * that starts Photoshop even when `hasReachedPhotoshop()` is stale-true (it was
    * reached earlier in the session and has since quit) — the background
    * ps_version probe in EditmameiServer is the motivating case. Cheap: a single
-   * process-existence check (`tasklist` / `pgrep`), not a script round trip.
+   * process-existence check (`tasklist` / `ps`), not a script round trip.
    */
   async isCurrentlyRunning(): Promise<boolean> {
     if (!this.photoshopInfo) return false;

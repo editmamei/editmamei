@@ -137,8 +137,8 @@ mod imp {
     use std::io::Write;
     use std::os::unix::fs::OpenOptionsExt;
     use std::path::{Path, PathBuf};
-    use std::sync::OnceLock;
     use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Mutex, OnceLock};
     use tauri::AppHandle;
 
     #[link(name = "ServiceManagement", kind = "framework")]
@@ -215,22 +215,38 @@ mod imp {
             && std::fs::read_to_string(file).is_ok_and(|t| t == text)
     }
 
-    pub(super) fn write(file: &Path, text: Option<&str>) -> std::io::Result<()> {
+    fn removed(file: &Path) -> std::io::Result<()> {
         match std::fs::remove_file(file) {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
-            _ => {}
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+            _ => Ok(()),
         }
-        let Some(text) = text else { return Ok(()) };
+    }
+
+    /// In one step: the entry is the old one or the new one, never half of it. None: it is taken away.
+    pub(super) fn write(file: &Path, text: Option<&str>) -> std::io::Result<()> {
+        // Not a .plist, so macOS takes no notice of it.
+        let new = file.with_extension("new");
+        removed(&new)?;
+        let Some(text) = text else {
+            return removed(file);
+        };
         if let Some(dir) = file.parent() {
             std::fs::create_dir_all(dir)?;
         }
-        std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            // macOS does not start what others may write to.
-            .mode(0o644)
-            .open(file)?
-            .write_all(text.as_bytes())
+        let written = (|| {
+            let mut f = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                // macOS does not start what others may write to.
+                .mode(0o644)
+                .open(&new)?;
+            f.write_all(text.as_bytes())?;
+            f.sync_all()?;
+            std::fs::rename(&new, file)
+        })();
+        written.inspect_err(|_| {
+            let _ = std::fs::remove_file(&new);
+        })
     }
 
     /// What macOS says of an entry (`SMAppService.Status`). None where it cannot be asked.
@@ -313,6 +329,9 @@ mod imp {
         job == Some(&label(name, flag))
     }
 
+    /// Held from asking macOS about the entry until `is_the_only_start` has the answer.
+    pub static ASKING: Mutex<()> = Mutex::new(());
+
     /// macOS opens an app again that was running when the person signed out. Not this one while its entry is on: the two
     /// would start together, and the one with a window leaves remote control off.
     pub fn is_the_only_start(app: &AppHandle, on: bool) {
@@ -370,6 +389,26 @@ mod imp {
             write(&file, Some(&other)).unwrap();
             assert!(is_written(&file, &other));
             assert_eq!(std::fs::read_to_string(&target).unwrap(), mine);
+
+            // One that was left half written is in nobody's way, and does not stay.
+            for text in [Some(&*mine), None] {
+                std::fs::write(file.with_extension("new"), "half").unwrap();
+                write(&file, text).unwrap();
+                assert!(!file.with_extension("new").exists());
+                assert_eq!(is_written(&file, &mine), text.is_some());
+            }
+            write(&file, Some(&other)).unwrap();
+
+            // One that cannot be put in its place leaves nothing beside it.
+            let taken = file.with_file_name("b.plist");
+            std::fs::create_dir_all(taken.join("inside")).unwrap();
+            assert!(write(&taken, Some(&mine)).is_err());
+            let mut names: Vec<_> = std::fs::read_dir(file.parent().unwrap())
+                .unwrap()
+                .map(|e| e.unwrap().file_name().into_string().unwrap())
+                .collect();
+            names.sort();
+            assert_eq!(names, ["a.plist", "b.plist", "target"]);
             let _ = std::fs::remove_dir_all(folder("mine"));
         }
 
@@ -423,6 +462,19 @@ mod imp {
             let text = text(&label, APP, program.to_str().unwrap(), "--background");
             write(&file, Some(&text)).unwrap();
 
+            // SAFETY: it only gives a number.
+            let session = format!("gui/{}", unsafe { libc::getuid() });
+            /// The job is gone from macOS whatever becomes of the test.
+            struct Gone(String);
+            impl Drop for Gone {
+                fn drop(&mut self) {
+                    let _ = Command::new("/bin/launchctl")
+                        .args(["bootout", &self.0])
+                        .output();
+                }
+            }
+            let _gone = Gone(format!("{session}/{label}"));
+
             let run = |program: &str, args: &[&str]| {
                 let out = Command::new(program)
                     .args(args)
@@ -437,8 +489,6 @@ mod imp {
             };
             let (ok, said) = run("/usr/bin/plutil", &["-lint"]);
             assert!(ok, "{said}");
-            // SAFETY: it only gives a number.
-            let session = format!("gui/{}", unsafe { libc::getuid() });
             let (ok, said) = run("/bin/launchctl", &["bootstrap", &session]);
             assert!(ok, "{said}");
             let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
@@ -447,7 +497,6 @@ mod imp {
             }
             std::thread::sleep(std::time::Duration::from_millis(200));
             let got = std::fs::read_to_string(&done);
-            let _ = run("/bin/launchctl", &["bootout", &session]);
             let _ = std::fs::remove_dir_all(&dir);
             assert_eq!(got.unwrap(), format!("--background {label}\n"));
         }
@@ -491,5 +540,5 @@ pub fn is_by_the_system(_: &str, _: &str) -> bool {
 #[cfg(all(windows, feature = "remote"))]
 pub use imp::switched_off;
 #[cfg(all(target_os = "macos", feature = "remote"))]
-pub use imp::{is_by_the_system, is_the_only_start, remember_the_start};
+pub use imp::{ASKING, is_by_the_system, is_the_only_start, remember_the_start};
 pub use imp::{is_on, set, startup_folders};

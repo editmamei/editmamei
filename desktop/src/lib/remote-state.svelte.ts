@@ -90,3 +90,15 @@ class Remote {
 }
 
 export const remote = new Remote();
+
+/** A box that the person changed, once the answer is there. It may have been refused: then it goes back to what is so. */
+export async function settle(box: { checked: boolean }, answered: Promise<void>, now: () => boolean | null | undefined): Promise<void> {
+  await answered;
+  box.checked = now() ?? false;
+}
+
+/** The same for a choice of one: the box that was left has to be marked again, too. */
+export async function settleOne(boxes: Iterable<{ checked: boolean; value: string }>, answered: Promise<void>, now: () => string | undefined): Promise<void> {
+  await answered;
+  for (const box of boxes) box.checked = box.value === now();
+}

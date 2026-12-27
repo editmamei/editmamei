@@ -87,6 +87,16 @@ describe('the process ids of Photoshop on a Mac', () => {
     }
   );
 
+  it.each([
+    ['runs', list(` 4021 ${SHOP}`), true],
+    ['has only helpers and namesakes left', list(), false],
+    ['cannot be told', list('  77 (Adobe Photoshop 2026)'), false],
+    ['is not listed because ps failed', new Error('timed out'), false],
+  ])('say whether it is running when it %s', async (_name, ps, running) => {
+    asked.ps = ps;
+    expect(await new MacOSScriptRunner().isRunning()).toBe(running);
+  });
+
   it("are asked of this person's programs only", async () => {
     asked.ps = list();
     await ids();

@@ -291,7 +291,7 @@ identifier `com.editmamei.desktop`. A trial needs an identifier of its own (as i
   the person turns it on.
 - **With the window closed** (`background.rs`, `at_login.rs`, `awake.rs`): while it is on, closing the window hides it and the app goes on, with an
   icon beside the clock that opens the app, stops the edit, turns remote control off or quits. The icon is there whenever the app
-  runs without a window; where it may not be drawn (Linux, or the system refused it), the window is minimized instead. "Start with Windows" is a switch that is off until the person sets it: an entry in their own list of
+  runs without a window (in the menu bar of a Mac it is `menu-bar-icon.png`, the shape of `app-icon-small.png` that macOS colors, made by hand); where it may not be drawn (Linux, or the system refused it), the window is minimized instead. "Start with Windows" is a switch that is off until the person sets it: an entry in their own list of
   startup programs, gone after an uninstall. On a Mac the entry is `<identifier>.background.plist` in their LaunchAgents folder, which
   macOS shows under Login Items; it stays when the app is dragged to the Trash, and then starts nothing. A start by the system opens no
   window and no browser. A restart after an update is not one: the window is back then, and remote control is off. On Windows the first start of

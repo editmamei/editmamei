@@ -91,6 +91,14 @@ describe('the app icon set', () => {
     ]);
   });
 
+  it('has a picture for the menu bar of a Mac that is only a shape', () => {
+    const png = readFileSync(fileURLToPath(new URL('../src-tauri/menu-bar-icon.png', import.meta.url)));
+    // Drawn 22 points high, so 44 pixels on a sharp screen.
+    expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([44, 44]);
+    expect(pixel(png, 0, 0)).toEqual([0, 0, 0, 0]);
+    expect(pixel(png, 17, 20)).toEqual([0, 0, 0, 255]);
+  });
+
   it('refuses a small set that lacks a size', () => {
     expect(() => mergeIco(ico([16, 256], 1), ico([256], 2))).toThrow(/16 px/);
     expect(() => mergeIcns(icns(['ic11'], 1), icns(['ic09'], 2))).toThrow(/ic11/);
