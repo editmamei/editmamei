@@ -130,6 +130,20 @@ export const OP_NAMES: Readonly<Record<string, Readonly<Record<string, string>>>
   transform_layer: { resize: 'scale', translate: 'move', perspective: 'distort' },
 };
 
+/** Words given as an op of one verb that are another verb of their own. */
+export const OTHER_VERBS: Readonly<Record<string, string>> = {
+  detect_objects: 'find_objects',
+  find: 'find_objects',
+  find_objects: 'find_objects',
+  selection_preview: 'selection_preview',
+};
+
+/** Verbs that share one way to be called, so an op of one is easily given to the other. */
+export const SISTERS: Readonly<Record<string, string>> = {
+  add_adjustment: 'add_effect',
+  add_effect: 'add_adjustment',
+};
+
 /** Plain color names, as CSS has them. */
 export const COLORS: Readonly<Record<string, string>> = {
   black: '#000000',

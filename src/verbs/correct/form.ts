@@ -386,6 +386,27 @@ function nameTheNew(name: string, w: Work): void {
   });
 }
 
+/** A layer named beside a new one says where the new one goes: it is moved to just above that one. */
+function aboveThat(beside: string, w: Work): void {
+  w.asked ??= w.args;
+  w.later(without(w.args, ['layer']), {
+    verb: 'layer',
+    op: 'reorder',
+    args: async (made, read) => {
+      const layer = MADE.map((k) => made[k]).find((v) => typeof v === 'string');
+      const names = (await read.layers())?.map((l) => l.name) ?? [];
+      const one = (n: unknown): boolean => names.filter((x) => x === n).length === 1;
+      return layer !== beside && one(layer) && one(beside)
+        ? { layer, position: 'above', relative_to: beside }
+        : undefined;
+    },
+    told: {
+      done: `the new layer moved to just above ${show(beside)}`,
+      lost: `layer ${show(beside)} (the new layer is where the editor puts one)`,
+    },
+  });
+}
+
 /** Fields that place a thing on a layer, in ops whose result is on none. */
 const ON_NO_LAYER: Readonly<Record<string, readonly string[]>> = { 'path create': ['layer'] };
 
@@ -393,6 +414,8 @@ const ON_NO_LAYER: Readonly<Record<string, readonly string[]>> = { 'path create'
 function saysNothing(verb: VerbSpec, op: string, k: string, args: Args): boolean {
   const v = args[k];
   if (v === '' || (Array.isArray(v) && v.length === 0)) return true;
+  // What selecting does anyway.
+  if (verb.name === 'select' && k === 'combine' && v === 'replace') return true;
   const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
   // A fade needs two ends that differ.
   if (`${verb.name} ${op}` === 'layer_mask create' && (k === 'from' || k === 'to')) {
@@ -414,6 +437,9 @@ function saysNothing(verb: VerbSpec, op: string, k: string, args: Args): boolean
  * name no op has, stays refused: nobody can tell what is lost with it.
  */
 function strayFields(verb: VerbSpec, op: string, w: Work): void {
+  const { layer } = w.args;
+  if (`${verb.name} ${op}` === 'layer create' && typeof layer === 'string' && layer)
+    aboveThat(layer, w);
   const taken = new Set([...fieldsOfOp(verb, op), ...LAYER_FIELDS]);
   const stray = Object.keys(w.args).filter((k) => !taken.has(k) && w.args[k] !== undefined);
   const props = verb.input.properties ?? {};

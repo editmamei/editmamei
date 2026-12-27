@@ -6,7 +6,8 @@
  * What a correction may never decide is in guard.ts.
  */
 import type { ToolResult } from '../../core/tool-registry.js';
-import { checkVerbArgs, LAYER_FIELDS } from '../check-args.js';
+import { CORE_VERBS } from '../catalog.js';
+import { checkVerbArgs, fieldsOfOp, LAYER_FIELDS } from '../check-args.js';
 import { listsOpFields } from '../define.js';
 import { NEEDS } from '../needs/index.js';
 import type { VerbNeeds } from '../needs.js';
@@ -14,6 +15,7 @@ import { resolvePlaces, type SurfaceText } from '../places.js';
 import { VerbError, type EditorAdapter, type EditorId, type VerbSpec } from '../types.js';
 import { namesAPlace } from './form.js';
 import { guardedChanges, opIsGuarded } from './guard.js';
+import { OTHER_VERBS, SISTERS } from './names.js';
 import { openRules, readyCall } from './rules.js';
 import { without, type Args, type Work } from './work.js';
 
@@ -125,6 +127,44 @@ export function newInstead(verb: VerbSpec, args: Args, e: VerbError): VerbError 
     { ...e.extra, suggested_call: { verb: verb.name, args: call } }
   );
 }
+
+/**
+ * An op that another verb has, with that call to send. It isn't run from here: apps ask the person about
+ * a call by its verb, before the engine sees it.
+ */
+export function otherVerb(
+  verb: VerbSpec,
+  args: Args,
+  e: VerbError,
+  offered: (verb: string, op: string) => boolean
+): VerbError {
+  const word = verb.opField && args[verb.opField];
+  if (typeof word !== 'string' || verb.ops.some((o) => o.name === word)) return e;
+  const named = (name: string | undefined): VerbSpec | undefined =>
+    CORE_VERBS.find((v) => v.name === name);
+  const sister = named(own(SISTERS, verb.name));
+  const other = sister?.ops.some((o) => o.name === word) ? sister : named(own(OTHER_VERBS, word));
+  if (!other || other === verb) return e;
+  const op = other.ops.some((o) => o.name === word) ? word : other.ops[0]!.name;
+  if (!offered(other.name, op)) return e;
+  const takes = new Set([...fieldsOfOp(other, op), ...LAYER_FIELDS]);
+  const call = {
+    ...(other === sister && other.opField ? { [other.opField]: op } : {}),
+    ...Object.fromEntries(Object.entries(args).filter(([k]) => k !== verb.opField && takes.has(k))),
+  };
+  const told =
+    other.name === word
+      ? `${word} is a tool of its own, not part of ${verb.name}.`
+      : `${word} is not in ${verb.name}: ${other.name} has it.`;
+  if (!passes(other, op, call)) return new VerbError(told, e.code, e.extra);
+  return new VerbError(`${told} Send: ${written(other.name, call)}`, e.code, {
+    ...e.extra,
+    suggested_call: { verb: other.name, args: call },
+  });
+}
+
+const own = (of: Readonly<Record<string, string>>, k: string): string | undefined =>
+  Object.hasOwn(of, k) ? of[k] : undefined;
 
 function passes(verb: VerbSpec, op: string, args: Args): boolean {
   try {

@@ -745,6 +745,73 @@ describe('editor_options', () => {
   });
 });
 
+describe('an op that another verb has', () => {
+  const suggested = async (verb: string, args: Args, editor = photoshop) => {
+    const e = new VerbEngine({ adapters: [editor], invoke: async () => ok(), has: () => true });
+    e.remember({ editor: 'photoshop', id: '1' });
+    const r = await e.call(verbNamed(verb), args);
+    expect(r.isError).toBe(true);
+    return (r.structuredContent as { suggested_call?: unknown }).suggested_call;
+  };
+
+  it('is answered with the whole call for that verb, and never run', async () => {
+    const amount = { document: 'ps:1', shadows: 40, mask_from_selection: true };
+    expect(await suggested('add_adjustment', { type: 'shadows_highlights', ...amount })).toEqual({
+      verb: 'add_effect',
+      args: { type: 'shadows_highlights', document: 'ps:1', shadows: 40 },
+    });
+    expect(await suggested('add_effect', { type: 'vibrance', vibrance: 20 })).toEqual({
+      verb: 'add_adjustment',
+      args: { type: 'vibrance', vibrance: 20 },
+    });
+    expect(await suggested('select', { mode: 'selection_preview' })).toEqual({
+      verb: 'selection_preview',
+      args: {},
+    });
+    expect(await suggested('retouch', { op: 'find', label: 'dog' })).toEqual({
+      verb: 'find_objects',
+      args: { label: 'dog' },
+    });
+    expect(await suggested('retouch', { op: 'constructor' })).toBeUndefined();
+    const { add_effect: _, ...bindings } = photoshop.bindings;
+    const type = 'shadows_highlights';
+    expect(
+      await suggested('add_adjustment', { type, shadows: 40 }, { ...photoshop, bindings })
+    ).toBeUndefined();
+  });
+});
+
+describe('a new layer with another one named', () => {
+  const create = { op: 'create', name: 'Backdrop', fill: 'white', layer: 'Background' };
+  const tree = ['Backdrop', 'Bottle', 'Background'].map((name) => ({
+    name,
+    kind: 'LayerKind.NORMAL',
+    visible: true,
+  }));
+  const photo = { 'inspect layers': { tree } };
+
+  it('is made, then moved to just above that one', async () => {
+    const main = () => ok({ layer: 'Backdrop' });
+    const r = await engineCall(photocraft, 'layer', create, { main, photo });
+    expect(r.refused, r.text).toBe(false);
+    expect(r.ran.map((x) => x.op)).toEqual(['create', 'reorder']);
+    expect(r.ran[1]!.args).toMatchObject({
+      layer: 'Backdrop',
+      position: 'above',
+      relative_to: 'Background',
+    });
+    expect(r.adjusted.join()).toContain('the new layer moved to just above Background');
+  });
+
+  it('stays where it is when that one is not there', async () => {
+    const main = () => ok({ layer: 'Backdrop' });
+    const gone = { ...create, layer: 'Sky' };
+    const r = await engineCall(photocraft, 'layer', gone, { main, photo });
+    expect(r.ran.map((x) => x.op)).toEqual(['create']);
+    expect(r.notDone.join()).toContain('layer Sky');
+  });
+});
+
 describe('an edit made and taken back again and again', () => {
   const done = { ...photoshop.bindings.history!.undo!, tool: undefined, run: async () => ok() };
   const bindings = {
