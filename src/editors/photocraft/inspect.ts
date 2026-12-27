@@ -11,6 +11,7 @@ interface Inspected {
   selectionBounds?: number[] | null;
   history?: string[];
   layers?: RawInspectedLayer[];
+  activeLayer?: number | null;
   /** The Channels panel: `alpha` holds the saved selections. */
   channels?: { alpha?: Array<{ name: string; index: number }> };
 }
@@ -69,6 +70,8 @@ export interface DocumentInfo {
   depth: number;
   /** Top to bottom; a group's layers follow it. */
   layers: LayerInfo[];
+  /** The selected layer, by name. */
+  activeLayer?: string;
   hasSelection: boolean;
   selectionBounds: number[] | null;
   history: string[];
@@ -82,6 +85,8 @@ export async function readActive(pc: PhotoCraftBackend): Promise<Inspected> {
 export async function inspectDocument(pc: PhotoCraftBackend, index: number): Promise<DocumentInfo> {
   const doc = await pc.target(index);
   const d = await readActive(pc);
+  const layers = walk(d.layers);
+  const active = layers.find((l) => l.id === d.activeLayer)?.name;
   return {
     index: doc.index,
     name: doc.name,
@@ -89,7 +94,8 @@ export async function inspectDocument(pc: PhotoCraftBackend, index: number): Pro
     height: Number(d.height ?? doc.height),
     mode: String(d.mode ?? ''),
     depth: Number(d.depth ?? 0),
-    layers: walk(d.layers),
+    layers,
+    ...(active !== undefined ? { activeLayer: active } : {}),
     hasSelection: Boolean(d.hasSelection),
     selectionBounds: d.selectionBounds ?? null,
     history: d.history ?? [],

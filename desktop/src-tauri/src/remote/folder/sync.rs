@@ -7,9 +7,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::plan::{
     Act, Ask, Base, Cloud, Disk, How, Id, Known, KnownDir, Notes, Place, Plan, Why, plan,
 };
+use super::{Question, question};
 
 /// The folder on this computer.
 pub trait Here {
+    /// What the account has now. The bytes of any other photo are only here, and stay.
+    fn stored(&mut self, cloud: &Cloud);
     fn look(&mut self) -> Result<Disk, String>;
     /// Makes the folder of an album, or marks the ordinary one that has this name.
     fn make_dir(&mut self, album: &str, file: &str) -> Result<(), String>;
@@ -22,8 +25,9 @@ pub trait Here {
     fn create(&mut self, id: &str, at: &Place, bytes: u64, taken: i64) -> Result<u64, String>;
     /// Never over something that is there.
     fn rename(&mut self, from: &Place, to: &Place) -> Result<(), String>;
-    /// Unless it is not (bytes, written) any more.
-    fn remove(&mut self, at: &Place, was: (u64, u64)) -> Result<(), String>;
+    /// Unless it is not (bytes, written) any more. One that has its bytes goes to where the person can get it back from.
+    /// False: there is no such place for it, and it stays.
+    fn remove(&mut self, at: &Place, was: (u64, u64)) -> Result<bool, String>;
     /// The file is this photo from now on, and the same as in the account. Unless it is not (bytes, written) any more.
     /// `hash`: what its bytes have to be, looked at while nobody can write to it; false when they are others. None only when
     /// nothing of it is here.
@@ -53,6 +57,28 @@ pub enum Fail {
     Later(String),
     /// Nothing more is to be done: the folder is being switched off.
     Stop,
+    /// The photos are in another storage than the one that is known. What is known says nothing about it.
+    Other,
+}
+
+/// Which storage the folder is the same as.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Reader {
+    Of(Id),
+    /// Neither it nor any photo is known: whichever it is, nothing can be gone from it.
+    New,
+    /// Not known, but photos are. The account then gives no list of a storage that took the place of another.
+    Silent,
+}
+
+impl Reader {
+    fn of(base: &Base) -> Self {
+        match &base.library {
+            Some(id) => Self::Of(id.clone()),
+            None if base.photos.is_empty() => Self::New,
+            None => Self::Silent,
+        }
+    }
 }
 
 pub struct Sending<'a> {
@@ -68,7 +94,7 @@ pub struct Sending<'a> {
 /// The person's photo storage.
 pub trait There {
     /// All of it, or None when it is as it was at the last answer.
-    fn look(&mut self, again: bool) -> Result<Option<Cloud>, Fail>;
+    fn look(&mut self, again: bool, who: &Reader) -> Result<Option<Cloud>, Fail>;
     /// The id the photo has now: another one when this very file is stored already.
     fn send(&mut self, s: Sending) -> Result<Id, Fail>;
     /// The name it has now.
@@ -97,6 +123,9 @@ pub struct Done {
     pub photos: usize,
 }
 
+/// How long a photo that went counts, in seconds.
+pub const DAY: u64 = 24 * 60 * 60;
+
 #[derive(Default)]
 pub struct Sync {
     pub base: Base,
@@ -108,6 +137,8 @@ pub struct Sync {
     /// The account as it is, for as long as nothing here changed it.
     cloud: Option<Cloud>,
     asked: Option<Ask>,
+    /// The time of this look, in seconds since 1970.
+    now: u64,
     /// Photos on the list that the account did not give when it was asked for their bytes.
     unread: BTreeSet<Id>,
 }
@@ -120,15 +151,28 @@ impl Sync {
         }
     }
 
-    /// The person's answer to what was asked last. Yes: they go. No: they come back here, or stay here.
-    pub fn answer(&mut self, yes: bool, keep: &mut impl FnMut(&Base, bool)) {
+    /// What waits for an answer. Not always what the last look that went well said: one that failed can have come to another.
+    pub fn question(&self) -> Option<Question> {
+        question(&self.asked)
+    }
+
+    /// The person's answer to `to`, and to nothing else. Yes: they go. No: they come back here, or stay here.
+    pub fn answer(&mut self, yes: bool, to: Question, keep: &mut impl FnMut(&Base, bool)) {
+        if self.question() != Some(to) {
+            return;
+        }
         let (ids, here) = match self.asked.take() {
             Some(Ask::Trash(ids)) => (ids, true),
             Some(Ask::Remove(ids)) => (ids, false),
             None => return,
         };
+        self.base.open.retain(|id| !ids.contains(id));
         if yes {
+            if !here {
+                self.base.gone.clear();
+            }
             self.notes.agreed.extend(ids);
+            keep(&self.base, true);
             return;
         }
         // Nothing is known of them any more. Then one that is gone here is a new photo of the account, and the other way round.
@@ -150,11 +194,26 @@ impl Sync {
         here: &mut impl Here,
         there: &mut impl There,
         poll: bool,
+        now: u64,
         keep: &mut impl FnMut(&Base, bool),
     ) -> Result<Done, Fail> {
+        self.now = now;
+        // Neither a day old, nor of a day that is still to come, as when the clock was wrong.
+        self.base.gone.retain(|_, t| t.abs_diff(now) < DAY);
+        let who = Reader::of(&self.base);
         if (poll || self.cloud.is_none())
-            && let Some(c) = there.look(self.cloud.is_none())?
+            && let Some(c) = there.look(self.cloud.is_none(), &who)?
         {
+            if let (Reader::Of(known), Some(is)) = (&who, &c.library)
+                && known != is
+            {
+                return Err(Fail::Other);
+            }
+            if c.library.is_some() && c.library != self.base.library {
+                self.base.library = c.library.clone();
+                keep(&self.base, true);
+            }
+            here.stored(&c);
             self.cloud = Some(c);
         }
         for (id, p) in self.cloud.iter().flat_map(|c| &c.photos) {
@@ -177,11 +236,16 @@ impl Sync {
         let Plan {
             acts,
             ask,
+            open,
             left,
             missing,
             soon,
         } = plan(&self.base, &disk, &cloud, &self.notes);
         self.notes.missing = missing;
+        if self.base.open != open {
+            self.base.open = open;
+            keep(&self.base, true);
+        }
         let mut done = Done {
             ask: ask.clone(),
             left,
@@ -213,7 +277,9 @@ impl Sync {
         keep: &mut impl FnMut(&Base, bool),
     ) -> Result<(), Fail> {
         // A disk that does not do one thing does not stop the others.
-        let disk = |r: Result<(), String>| r.map_err(|_| Fail::Changed);
+        fn disk<T>(r: Result<T, String>) -> Result<T, Fail> {
+            r.map_err(|_| Fail::Changed)
+        }
         let now = !matches!(
             act,
             Act::Create { .. }
@@ -255,6 +321,7 @@ impl Sync {
                     written,
                     mine: false,
                     hash: p.hash.clone(),
+                    stays: None,
                 };
                 self.base.photos.insert(id, known);
             }
@@ -270,8 +337,24 @@ impl Sync {
             }
             Act::Remove { id, at } => {
                 let was = self.last.get(&at).copied().unwrap_or_default();
-                disk(here.remove(&at, was))?;
-                self.base.photos.remove(&id);
+                let went = disk(here.remove(&at, was))?;
+                // One that stayed was counted then, and one with a yes does not count.
+                let known = self.base.photos.get(&id);
+                // The yes was to this once: the account can have it again, and lose it again.
+                let agreed = self.notes.agreed.remove(&id);
+                if known.is_some_and(|k| k.stays.is_none()) && !agreed {
+                    self.base.gone.insert(id.clone(), self.now);
+                }
+                if went {
+                    self.base.photos.remove(&id);
+                } else {
+                    if let Some(k) = self.base.photos.get_mut(&id) {
+                        k.stays = Some(at.clone());
+                        // It tells the photo once the file lost its mark.
+                        k.hash = k.hash.take().or_else(|| here.hash_if_clean(&at, was));
+                    }
+                    self.notes.refused.insert(at, (was.0, was.1, Why::NoBin));
+                }
             }
             Act::Check {
                 id,
@@ -484,6 +567,7 @@ impl Sync {
             written: was.1,
             mine,
             hash: Some(hash.clone()),
+            stays: None,
         };
         let was_sent =
             |id: &Id| self.base.photos.get(id).and_then(|k| k.hash.as_ref()) == Some(&hash);

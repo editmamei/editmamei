@@ -108,6 +108,7 @@
     "allow-remote-folder-on",
     "allow-remote-folder-off",
     "allow-remote-folder-choose",
+    "allow-remote-folder-merge",
     "allow-remote-folder-answer",
     "allow-remote-folder-again",
     "allow-remote-folder-open",

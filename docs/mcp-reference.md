@@ -54,6 +54,7 @@ MCP client ──stdio, JSON-RPC──▶ editmamei (Node.js MCP server)
 - **Tools only.** The server declares the `tools` capability; there are no resources or prompts.
 - **Self-describing.** The discovery chain is `status` (which editors are connected, their versions, the open documents, and every tool grouped by family), then `tool_guide` (one tool's fields, ops and an example call). `status` also reads as the liveness check, for both editors.
 - **Structured results.** Successful calls return `structuredContent` alongside a short text summary. Tools that change what is active report the current document and layer back, so the model keeps an accurate picture of editor state between calls.
+- **Forgiving calls.** A call with a small mistake is put right and run: the result lists what was changed in `adjusted` and what could not be done in `not_done`. A refused call carries a corrected one in `suggested_call` where there is one.
 - **Images as content blocks.** Preview tools return JPEGs as MCP image content, 1024 pixels on the long edge by default and up to 8192 on request, which is how the model checks its own work. Setting `privacy.send_previews_to_llm` to `false` strips every image block from every result at the server boundary, nested results included.
 - **Multi-step calls.** `run_steps` runs up to 25 steps in one call, in any connected editor.
 - **Only finished tools ship.** A new tool is registered at a `dev` tier and stays out of the tool list until it works in every editor it names ([`src/core/tool-tiers.ts`](../src/core/tool-tiers.ts)).

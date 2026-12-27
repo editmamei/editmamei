@@ -17,7 +17,13 @@ import { TOOL_TIERS, tierOf } from './tool-tiers.js';
 import { groupOf, GROUPS, type ToolGroup } from './tool-groups.js';
 import { CAMERA_RAW_TOOL, RAW_DEVELOP_TOOL, VERB_SCRIPT_TOOL } from './tool-activity.js';
 import { hasImageContent, withholdImages } from './preview-privacy.js';
-import { LAYOUT_TOOL, NO_LAYOUTS, remoteGuardFromEnv, remoteRefusal } from './remote-guard.js';
+import {
+  LAYOUT_TOOL,
+  NO_LAYOUTS,
+  REMOTE_VERBS,
+  remoteGuardFromEnv,
+  remoteRefusal,
+} from './remote-guard.js';
 import { photoshopId, remoteDocuments } from './remote-documents.js';
 import { FULL_NOTE } from '../platform/restart-notice.js';
 import { apart, steadily } from './steady-document.js';
@@ -97,13 +103,22 @@ import { RELIGHT_TOOL_NAME } from '../tools/relight-tools.js';
 import type { EditmameiModule } from '../kernel/host-api.js';
 
 /** Verbs that answer with a document of their own making, which a remote call may go on with. */
-const MAKES_A_DOCUMENT = new Set(['open_photo', 'new_canvas', LAYOUT_TOOL]);
+const MAKES_A_DOCUMENT = new Set(['open_photo', 'new_canvas', LAYOUT_TOOL, 'edit_set']);
+
+/** Verbs that go on for as long as they are given: Desktop ends the engine of a call that runs over its time. */
+const ENDED_BY_DESKTOP = new Set([LAYOUT_TOOL, 'batch', 'edit_set']);
 
 /**
- * How long a layout from another device may take. The call itself has 150 s there, less what the look at Photoshop before it takes, and
+ * How long one of those may take for another device. The call itself has 150 s there, less what the look at Photoshop before it takes, and
  * the script that is running when the time is up still gets up to 30 s.
  */
-const REMOTE_LAYOUT_MS = 105_000;
+const REMOTE_LONG_MS = 105_000;
+
+/**
+ * Desktop's word that the person stopped a call, with the call's id. A canceled request would get no answer, and Desktop has to know when
+ * the call is over: until then it cannot tell whether the photos it had open are safe.
+ */
+const STOP_CALL = 'notifications/editmamei/stop';
 
 /** How long a call that may go to several editors waits to learn which of them are installed. */
 export const EDITOR_SEARCH_WAIT_MS = 5000;
@@ -1032,7 +1047,9 @@ export class EditmameiServer {
       // Answered once the verbs module exists (it is built after the kernel).
       verbTarget: async (verb, args) => this.verbsModule?.target(verb, args),
       verbHistorySpan: async (document) => this.verbsModule?.historySpan(document),
-      verbAvailable: (editor, verb, op) => this.verbsModule?.available(editor, verb, op) ?? false,
+      verbAvailable: (editor, verb, op) =>
+        (this.remoteGuard?.runs(verb, op) ?? true) &&
+        (this.verbsModule?.available(editor, verb, op) ?? false),
     });
     this.moduleLifecycle.setKernel(this.kernel);
     // The registration matrix (see resolveEditorRegistration): ceModule loads
@@ -1291,6 +1308,14 @@ export class EditmameiServer {
       return { tools: this.kernel.advertise(this.advertisedTools()) };
     });
 
+    const running = new Map<unknown, { stopped: boolean }>();
+    if (this.remoteGuard) {
+      server.fallbackNotificationHandler = async ({ method, params }) => {
+        const call = method === STOP_CALL ? running.get(params?.requestId) : undefined;
+        if (call) call.stopped = true;
+      };
+    }
+
     server.setRequestHandler('tools/call', async (request, ctx) => {
       if (era === 'modern') this.noteModernClient(ctx.mcpReq.envelope);
       this.logger.debug(`Received a call for ${request.params.name}`);
@@ -1311,14 +1336,16 @@ export class EditmameiServer {
           : ((ctx.mcpReq.envelope as Record<string, unknown> | undefined)?.[
               CLIENT_CAPABILITIES_META_KEY
             ] as ClientCapabilities | undefined);
+      const state = { stopped: false };
+      running.set(ctx.mcpReq.id, state);
       const { result, inputRequired } = await runWithCallApproval(
         channel,
         request.params.name,
         () =>
           runWithClientCapabilities(callerCaps, () =>
-            this.handleToolCall(request.params.name, args)
+            this.handleToolCall(request.params.name, args, () => state.stopped)
           )
-      );
+      ).finally(() => running.delete(ctx.mcpReq.id));
       if (inputRequired) return inputRequired;
       // Through the connection's protocol codec, as the SDK asks of a low-level handler.
       const outputSchema = this.kernel.outputSchemaFor(request.params.name);
@@ -1410,7 +1437,11 @@ export class EditmameiServer {
       });
   }
 
-  private async handleToolCall(name: string, args: Record<string, unknown>): Promise<ToolResult> {
+  private async handleToolCall(
+    name: string,
+    args: Record<string, unknown>,
+    stopped: () => boolean = () => false
+  ): Promise<ToolResult> {
     // First, so nothing below runs for a call that may never come from another device.
     const barred = this.remoteGuard?.problem(name, args);
     if (barred !== undefined) return remoteRefusal(barred);
@@ -1451,10 +1482,11 @@ export class EditmameiServer {
       const connection = this.session.getConnection();
       const scriptsBefore = connection.scriptsRun();
       const call = () => this.kernel.callTool(name, args);
-      // Desktop ends the engine of a call that runs over its time, and a layout cut off there stays half built.
-      const run = layout
-        ? () => runWithToolBudget(budgetContextFor(name, REMOTE_LAYOUT_MS), call)
-        : call;
+      // What is cut off there stays half done, and in PhotoCraft every open photo closes with it.
+      const run =
+        this.remoteGuard && ENDED_BY_DESKTOP.has(name)
+          ? () => runWithToolBudget({ ...budgetContextFor(name, REMOTE_LONG_MS), stopped }, call)
+          : call;
       const ours = remoteDocuments();
       let result = await (ours ? steadily(run) : run());
       if (ours && !result.isError && MAKES_A_DOCUMENT.has(name)) {
@@ -1465,7 +1497,8 @@ export class EditmameiServer {
           result = { ...result, structuredContent: { ...made, run: ours.run } };
         }
       }
-      if (ours) result = this.remoteGuard!.withoutPaths(result);
+      if (this.remoteGuard && (ours || REMOTE_VERBS[name]?.ownFolder))
+        result = this.remoteGuard.withoutPaths(result);
       // Update session activity
       this.session.updateActivity();
       this.trackRawDevelopState(name, result);

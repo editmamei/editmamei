@@ -375,6 +375,12 @@ const COMMON = new Set(['type', 'layer', 'smart', 'opacity', 'edit', 'on_copy', 
 
 export function codecFor(type: string, style?: unknown): Codec {
   const all = CODECS.filter((k) => k.type === type);
+  // One command for both, so nothing below would notice another word.
+  if (type === 'radial_blur' && style !== undefined && style !== 'spin' && style !== 'zoom') {
+    throw new VerbError('radial_blur in PhotoCraft takes style spin, zoom.', 'bad_input', {
+      fields: ['style'],
+    });
+  }
   if (!all.length) {
     throw new VerbError(`PhotoCraft has no ${type} here.`, 'unsupported_op', {
       editor: 'photocraft',

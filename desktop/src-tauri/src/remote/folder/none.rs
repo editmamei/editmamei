@@ -14,6 +14,14 @@ pub struct Shown;
 #[derive(Serialize, Deserialize, Clone, Copy)]
 pub struct Question {}
 
+#[derive(Deserialize, Clone, Copy)]
+#[serde(rename_all = "snake_case")]
+pub enum Merge {
+    Add,
+    Inside,
+    No,
+}
+
 pub fn shown(_: &AppHandle) -> Option<Shown> {
     None
 }
@@ -43,7 +51,11 @@ pub fn stop(_: &AppHandle) -> bool {
 
 pub fn resume(_: &AppHandle) {}
 
-pub fn turn_on(_: &AppHandle) -> Result<(), String> {
+pub fn turn_on(_: &AppHandle, _: Option<u32>) -> Result<(), String> {
+    Err(NO.into())
+}
+
+pub fn merge(_: &AppHandle, _: Merge, _: u32) -> Result<(), String> {
     Err(NO.into())
 }
 

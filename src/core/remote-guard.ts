@@ -17,19 +17,32 @@ export type RemoteNeed = 'look' | 'preview' | 'edit' | 'save';
 
 interface RemoteRule {
   need: RemoteNeed;
+  /** A second thing the person has to allow. */
+  also?: RemoteNeed;
   /** Ops that only read, so they need nothing switched on. */
   look?: readonly string[];
   /** Ops that never run here. */
   never?: readonly string[];
   /** What its `file_path` or `path` names. A verb without one takes neither field. */
   path?: 'read' | 'folder' | 'write';
+  /** Its `path` is a drawn path's own name in the document, and no file. */
+  pathIsName?: true;
   /** It takes a raw camera file too. */
   raw?: true;
   /** Its `photos` names open documents, one for each place in a layout. A verb without this takes no such field. */
   photos?: true;
+  /** Its `documents` lists open documents. A verb without this takes no such field. */
+  documents?: true;
+  /** The ops that read a list of files, the field that lists them, and the field that names the folder for what is made. */
+  files?: { ops: readonly string[]; from: string; to: string };
+  /** Its answer names the folder of the app's own files, which is cut down whatever the editor. */
+  ownFolder?: true;
 }
 
-/** Every verb a remote call may use. One that is not here is refused, a new one too until someone adds it. */
+/**
+ * Every verb a remote call may use. One that is not here is refused, a new one too until someone adds it. run_steps stays
+ * out: a step inside it does not come through here, so whoever started this engine sends each step as a call of its own.
+ */
 export const REMOTE_VERBS: Readonly<Record<string, RemoteRule>> = {
   status: { need: 'look' },
   tool_guide: { need: 'look' },
@@ -68,6 +81,35 @@ export const REMOTE_VERBS: Readonly<Record<string, RemoteRule>> = {
   fill: { need: 'edit' },
   match_layer: { need: 'edit' },
   paint: { need: 'edit' },
+  path: { need: 'edit', look: ['list'], pathIsName: true },
+  guides: { need: 'edit' },
+  apply_image: { need: 'edit' },
+  warp_layer: { need: 'edit' },
+  replace_sky: { need: 'edit', look: ['list_skies'] },
+  read_scene: { need: 'preview' },
+  // The look of an open photo. The ops on a raw file write beside the original, or list what else is on the computer.
+  develop: {
+    need: 'edit',
+    look: ['read_layer'],
+    never: ['read_file', 'adjust_file', 'open_raw', 'list_presets'],
+  },
+  // It writes nothing in the photo, but it measures it by hiding layers for a moment.
+  plan_edit: { need: 'edit', look: ['find'], documents: true },
+  my_mindset: { need: 'look', never: ['questions', 'build', 'save', 'delete'], ownFolder: true },
+  batch: {
+    need: 'edit',
+    also: 'save',
+    never: ['export_action'],
+    raw: true,
+    files: { ops: ['preview', 'run'], from: 'input_files', to: 'output_folder' },
+  },
+  edit_set: {
+    need: 'edit',
+    also: 'save',
+    look: ['review', 'status'],
+    raw: true,
+    files: { ops: ['start'], from: 'sources', to: 'out' },
+  },
   make_graphic: { need: 'edit', photos: true },
   export_photo: { need: 'save', path: 'write' },
 };
@@ -84,6 +126,12 @@ export const REMOTE_NEVER_FIELDS: readonly string[] = [
   'suppress_dialogs',
   // Image files by their paths, for a layout.
   'slots',
+  'sky_file',
+  // A folder in place of a list of files, how raw files are developed, and an action file.
+  'source_folder',
+  'destination_folder',
+  'raw',
+  'atn_path',
 ];
 
 /** Verbs that work on no open document. */
@@ -94,6 +142,9 @@ const NO_DOCUMENT = new Set([
   'open_photo',
   'new_canvas',
   'make_graphic',
+  'my_mindset',
+  'batch',
+  'edit_set',
 ]);
 
 /** The tool that lays a page out as layers, in a document of its own. */
@@ -185,6 +236,26 @@ export class RemoteGuard {
     return Object.hasOwn(REMOTE_VERBS, verb);
   }
 
+  /** Whether a call of this verb, or of this op of it, may run: a plan names only steps that can be done. */
+  runs(verb: string, op?: string): boolean {
+    if (!this.offers(verb)) return false;
+    const rule = REMOTE_VERBS[verb];
+    if (op !== undefined && rule.never?.includes(op)) return false;
+    return this.missing(rule, op) === undefined;
+  }
+
+  /** What the person has not allowed, of what this needs. */
+  private missing(
+    rule: RemoteRule,
+    op: string | undefined
+  ): Exclude<RemoteNeed, 'look'> | undefined {
+    if (op !== undefined && rule.look?.includes(op)) return undefined;
+    return [rule.need, rule.also].find(
+      (n): n is Exclude<RemoteNeed, 'look'> =>
+        n !== undefined && n !== 'look' && !this.allowed.has(n)
+    );
+  }
+
   /** Why this call is refused, or undefined when it may run. */
   problem(verb: string, args: Record<string, unknown>): string | undefined {
     if (!this.offers(verb)) return 'That cannot be done through Remote control.';
@@ -196,13 +267,14 @@ export class RemoteGuard {
     if (op !== undefined && typeof op !== 'string') return 'op must be text.';
     if (op !== undefined && rule.never?.includes(op))
       return `${verb} op=${op} cannot be done through Remote control.`;
-    if (rule.need !== 'look' && !(op !== undefined && rule.look?.includes(op))) {
-      if (!this.allowed.has(rule.need)) return SWITCHED_OFF[rule.need];
-    }
+    const missing = this.missing(rule, op);
+    if (missing) return SWITCHED_OFF[missing];
     return (
       this.documentProblem(verb, args) ??
       this.photosProblem(rule, args) ??
-      this.pathProblem(rule, args)
+      this.documentsProblem(rule, args) ??
+      this.pathProblem(rule, args) ??
+      this.filesProblem(rule, op, args)
     );
   }
 
@@ -215,6 +287,12 @@ export class RemoteGuard {
     if (verb === 'inspect' && (args.what === 'documents' || args.what === 'fonts')) {
       if (args.document === undefined) return undefined;
     }
+    // These name no photo, or several in a list of their own.
+    if (verb === 'plan_edit' && args.document === undefined) {
+      if (args.op === 'find' || args.documents !== undefined) return undefined;
+    }
+    if (verb === 'replace_sky' && args.op === 'list_skies' && args.document === undefined)
+      return undefined;
     if (args.document === undefined) return 'Open a photo first, or say which one with document.';
     const id = photoshopId(args.document);
     const unreachable = this.unreachable(args.document);
@@ -257,6 +335,64 @@ export class RemoteGuard {
     return undefined;
   }
 
+  /** The same for each document in a list. */
+  private documentsProblem(rule: RemoteRule, args: Record<string, unknown>): string | undefined {
+    const { documents } = args;
+    if (documents === undefined) return undefined;
+    if (!rule.documents) return 'This takes no documents through Remote control.';
+    if (!Array.isArray(documents)) return 'documents takes a list of open photos.';
+    for (const document of documents) {
+      const why = this.unreachable(document);
+      if (why) return why;
+    }
+    return undefined;
+  }
+
+  /** Every file of a list is held to what one file is, and what is made goes in the output folder or in one inside it. */
+  private filesProblem(
+    rule: RemoteRule,
+    op: string | undefined,
+    args: Record<string, unknown>
+  ): string | undefined {
+    if (!rule.files) return undefined;
+    const { ops, from, to } = rule.files;
+    const reads = op !== undefined && ops.includes(op);
+    if (!reads)
+      return args[from] === undefined && args[to] === undefined
+        ? undefined
+        : `op=${op} takes no ${from} or ${to}.`;
+    const files = args[from];
+    if (!Array.isArray(files) || files.length === 0) return `${from} is needed: a list of photos.`;
+    for (const file of files) {
+      const why = this.photoProblem(file, rule.raw === true);
+      if (why) return why;
+    }
+    return this.newFolderProblem(args[to], to);
+  }
+
+  private newFolderProblem(path: unknown, field: string): string | undefined {
+    const root = this.writeRoot ? real(this.writeRoot) : undefined;
+    const no = 'Remote control saves photos to its own output folder only.';
+    if (typeof path !== 'string' || !path) return `${field} is needed.`;
+    if (!root || localPathProblem(path)) return no;
+    let found;
+    try {
+      found = lstatSync(path, { throwIfNoEntry: false });
+    } catch {
+      // Below a file, say, or not to be looked at: no place for a folder.
+      return no;
+    }
+    // One that is there is the folder itself, or one straight in it, and no link to elsewhere.
+    if (found) {
+      const at = real(path);
+      const there = at === root || (at !== undefined && dirname(at) === root);
+      return there && real(dirname(path)) === dirname(at!) && basename(path) === basename(at!)
+        ? undefined
+        : no;
+    }
+    return real(dirname(path)) === root && !basename(path).includes(':') ? undefined : no;
+  }
+
   /**
    * An answer without where the person keeps their files: a path outside the shared folders is cut down to the file's
    * name, in the fields and in the text.
@@ -283,12 +419,21 @@ export class RemoteGuard {
   private pathProblem(rule: RemoteRule, args: Record<string, unknown>): string | undefined {
     const field = rule.path === 'folder' ? 'path' : 'file_path';
     for (const f of ['path', 'file_path'])
-      if (args[f] !== undefined && !(rule.path && f === field))
+      if (
+        args[f] !== undefined &&
+        !(rule.path && f === field) &&
+        !(rule.pathIsName && f === 'path')
+      )
         return `This takes no ${f} through Remote control.`;
     if (!rule.path) return undefined;
     const value = args[field];
     if (typeof value !== 'string' || !value) return `${field} is needed.`;
     if (rule.path === 'write') return this.newFileProblem(value);
+    if (rule.path === 'read') return this.photoProblem(value, rule.raw === true);
+    return this.sharedProblem(value);
+  }
+
+  private sharedProblem(value: string): string | undefined {
     const at = real(value);
     // One answer for "not there" and "not shared".
     const roots = [...this.readRoots, ...(this.writeRoot ? [this.writeRoot] : [])];
@@ -300,15 +445,18 @@ export class RemoteGuard {
       })
     )
       return 'That is not in a folder shared for Remote control.';
-    if (
-      rule.path === 'read' &&
-      !(
-        statSync(at).isFile() &&
-        (OPENED.has(extname(at).toLowerCase()) || (rule.raw && rawExtension(at) !== undefined))
-      )
-    )
-      return 'Only photos can be opened through Remote control.';
     return undefined;
+  }
+
+  private photoProblem(value: unknown, raw: boolean): string | undefined {
+    if (typeof value !== 'string' || !value) return 'A photo is named by its full path.';
+    const why = this.sharedProblem(value);
+    if (why) return why;
+    const at = real(value)!;
+    return statSync(at).isFile() &&
+      (OPENED.has(extname(at).toLowerCase()) || (raw && rawExtension(at) !== undefined))
+      ? undefined
+      : 'Only photos can be opened through Remote control.';
   }
 
   /** A save makes a new photo straight in the output folder, never over anything. */

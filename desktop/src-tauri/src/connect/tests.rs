@@ -378,6 +378,11 @@ pub(crate) struct FakeState {
     pub(crate) pro_delay_ms: u64,
     /// Signalled when such a question arrives.
     pub(crate) pro_started: Arc<tokio::sync::Notify>,
+    /// How it answers a computer that is to be added. None: it has no such address.
+    pub(crate) devices: Option<(u16, serde_json::Value)>,
+    /// The sign-in each of those came with.
+    pub(crate) devices_auth: Vec<String>,
+    refuse_code: bool,
 }
 
 pub(crate) struct Fake {
@@ -485,7 +490,8 @@ fn handle(base: &str, st: &Mutex<FakeState>, r: Req) -> Resp {
             }
             match f.get("grant_type").map(String::as_str) {
                 Some("authorization_code") => {
-                    let ok = f.get("code").map(String::as_str) == Some("code1")
+                    let ok = !s.refuse_code
+                        && f.get("code").map(String::as_str) == Some("code1")
                         && f.get("redirect_uri") == Some(&s.redirect)
                         && pkce_challenge(f.get("code_verifier").map(String::as_str).unwrap_or(""))
                             == s.challenge;
@@ -572,6 +578,12 @@ fn handle(base: &str, st: &Mutex<FakeState>, r: Req) -> Resp {
             resp.headers
                 .push(("x-editmamei-credits-left".into(), "41.5".into()));
             resp
+        }
+        ("POST", "/desktop/devices") if s.devices.is_some() => {
+            s.devices_auth
+                .push(r.headers.get("authorization").cloned().unwrap_or_default());
+            let (status, body) = s.devices.clone().unwrap();
+            json_resp(status, body)
         }
         ("GET", "/desktop/included") if s.included.is_some() => {
             let (status, body) = s.included.clone().unwrap();
@@ -763,6 +775,14 @@ pub(crate) fn unlinked(fake: &Fake) -> (ConnectState, Arc<MemStore>) {
 /// Plays the browser: opens the authorize URL, follows the redirect to the loopback listener. With
 /// `noise`, first sends a callback with a wrong state and a stray favicon request.
 fn browser(noise: bool) -> impl FnOnce(&str) -> Result<(), String> {
+    browser_told(noise, |page| assert!(page == Page::Done.html()))
+}
+
+/// The same. `told` gets the page that the browser is left with.
+fn browser_told(
+    noise: bool,
+    told: impl FnOnce(String) + Send + 'static,
+) -> impl FnOnce(&str) -> Result<(), String> {
     move |url: &str| {
         let url = url.to_string();
         tokio::spawn(async move {
@@ -800,12 +820,7 @@ fn browser(noise: bool) -> impl FnOnce(&str) -> Result<(), String> {
             }
             let done = c.get(&loc).send().await.unwrap();
             assert_eq!(done.status(), 200);
-            assert!(
-                done.text()
-                    .await
-                    .unwrap()
-                    .contains("You can close this tab")
-            );
+            told(done.text().await.unwrap());
         });
         Ok(())
     }
@@ -861,6 +876,89 @@ async fn the_link_flow_signs_in_as_this_app_and_stores_tokens_in_the_store() {
             .as_deref(),
         Some("at2")
     );
+}
+
+/// A browser that says which page it was left with.
+fn telling() -> (
+    impl FnOnce(&str) -> Result<(), String>,
+    tokio::sync::oneshot::Receiver<String>,
+) {
+    let (tell, told) = tokio::sync::oneshot::channel();
+    (browser_told(false, |page| drop(tell.send(page))), told)
+}
+
+struct FullStore;
+impl Store for FullStore {
+    fn load(&self) -> Result<Option<Stored>, String> {
+        Ok(None)
+    }
+    fn save(&self, _: &Stored) -> Result<(), String> {
+        Err("The keychain is locked.".into())
+    }
+    fn delete(&self) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn the_browser_says_it_worked_only_once_the_app_has_the_sign_in() {
+    let f = fake().await;
+    let (app, store) = unlinked(&f);
+    let kept = store.clone();
+    let (tell, told) = tokio::sync::oneshot::channel();
+    let open = browser_told(false, move |page| {
+        drop(tell.send((page, kept.0.lock().unwrap().is_some())));
+    });
+    app.link(open).await.unwrap();
+    let (page, was_kept) = told.await.unwrap();
+    assert!(page == Page::Done.html() && was_kept);
+    // The server does not take the code: the tab says so, and not that all is well.
+    f.state.lock().unwrap().refuse_code = true;
+    let (open, told) = telling();
+    assert!(app.link(open).await.is_err());
+    assert!(told.await.unwrap() == Page::Failed.html());
+    // Nor does the computer keep it.
+    f.state.lock().unwrap().refuse_code = false;
+    let app = ConnectState::new(Endpoints::new(&f.base).unwrap(), Arc::new(FullStore));
+    let (open, told) = telling();
+    assert!(app.link(open).await.is_err());
+    assert!(told.await.unwrap() == Page::Failed.html());
+}
+
+#[tokio::test]
+async fn a_sign_in_for_one_address_ends_on_a_page_too() {
+    let f = fake().await;
+    let (app, _) = unlinked(&f);
+    let (open, told) = telling();
+    app.one_time_token("/desktop/devices", open).await.unwrap();
+    assert!(told.await.unwrap() == Page::Done.html());
+    f.state.lock().unwrap().refuse_code = true;
+    let (open, told) = telling();
+    assert!(app.one_time_token("/desktop/devices", open).await.is_err());
+    assert!(told.await.unwrap() == Page::Failed.html());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_browser_that_does_not_read_its_page_holds_nothing_up() {
+    let (mut ours, _never_read) = tokio::io::duplex(64);
+    let began = tokio::time::Instant::now();
+    respond(&mut ours, 200, Page::Done).await;
+    assert_eq!(began.elapsed().as_secs(), 3);
+}
+
+#[test]
+fn the_pages_load_nothing_and_run_nothing() {
+    for page in [Page::Done, Page::Denied, Page::Failed, Page::Bad] {
+        let html = page.html();
+        assert!(
+            !html.contains("<script") && !html.contains("http"),
+            "{page:?}"
+        );
+        // All its parts are filled in.
+        for part in ["{title}", "{text}", "{icon}", "{head}", "{body}"] {
+            assert!(!html.contains(part), "{page:?} {part}");
+        }
+    }
 }
 
 #[tokio::test]

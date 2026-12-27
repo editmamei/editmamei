@@ -21,7 +21,7 @@ pub struct Look {
 
 /// None: no icon.
 ///
-/// `folder`: the photo folder is on. `asks`: it needs an answer.
+/// `folder`: the photo folder is on. `asks`: it needs an answer, which it can also do while it is off.
 fn look(phase: Phase, working: bool, folder: bool, asks: bool, window_open: bool) -> Option<Look> {
     if phase == Phase::Off && !folder && window_open {
         return None;
@@ -195,6 +195,8 @@ mod tests {
                 .contains("question")
         };
         assert!(asks(Phase::Off, false) && asks(Phase::On, false));
+        let off = look(Phase::Off, false, false, true, false).unwrap();
+        assert!(off.line.contains("question") && !off.folder);
         assert!(!asks(Phase::On, true) && !asks(Phase::Waiting, false));
         assert!(l(Phase::On, true).working && l(Phase::On, true).can_turn_off);
         assert_ne!(l(Phase::On, true).line, l(Phase::On, false).line);

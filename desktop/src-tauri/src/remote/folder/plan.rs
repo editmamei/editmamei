@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 pub type Id = String;
 
-/// More photos than this going at once is a question first.
+/// More photos than this going at once is a question first. From this computer: within a day.
 pub const MANY: usize = 10;
 
 /// At most so many files are read at one look only to know their bytes.
@@ -38,12 +38,14 @@ pub struct Cloud {
     pub albums: BTreeMap<Id, String>,
     /// Bytes that can still be kept.
     pub room: u64,
+    /// Which storage it is: another one after the first was deleted. None: the account does not say.
+    pub library: Option<Id>,
 }
 
 // ---- on this computer
 
 /// A file of the folder. `dir`: the folder it is in, by its name, or by its path when that is deeper than one.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct Place {
     pub dir: Option<String>,
     pub file: String,
@@ -79,6 +81,8 @@ pub enum Why {
     NoAlbum,
     /// The account did not take it.
     Refused,
+    /// It is gone in the account, and Windows has no Recycle Bin for it.
+    NoBin,
 }
 
 #[derive(Clone, Debug)]
@@ -135,6 +139,26 @@ pub struct Known {
     /// What its bytes are, for when the account has the photo no more.
     #[serde(default)]
     pub hash: Option<String>,
+    /// It is gone in the account and stays here, as there is no Recycle Bin for it. Where: its album is gone too, maybe.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stays: Option<Place>,
+}
+
+impl Known {
+    /// Where it was on the disk, in small letters. `dir`: the folder of an album. None: that is gone.
+    pub fn place<'a>(
+        &'a self,
+        dir: impl Fn(&Id) -> Option<&'a str>,
+    ) -> Option<(Option<String>, String)> {
+        if let Some(at) = &self.stays {
+            return Some((at.dir.as_deref().map(low), low(&at.file)));
+        }
+        let dir = match &self.dir {
+            None => None,
+            Some(a) => Some(low(dir(a)?)),
+        };
+        Some((dir, low(&self.file)))
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -150,6 +174,15 @@ pub struct Base {
     /// Versions saved here that a later one took the place of: still to go to the trash.
     #[serde(default)]
     pub old: BTreeSet<Id>,
+    /// The storage that all of this is of, where the account said so.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub library: Option<Id>,
+    /// Photos that went from this computer without a question, as the account had them no more. When, in seconds since 1970.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub gone: BTreeMap<Id, u64>,
+    /// Photos of a question that has no answer yet. None of them goes on either side, however few are left of them.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub open: BTreeSet<Id>,
 }
 
 /// What earlier looks and the person said.
@@ -159,7 +192,7 @@ pub struct Notes {
     pub missing: BTreeSet<Id>,
     /// Photos that the person agreed to lose, on either side.
     pub agreed: BTreeSet<Id>,
-    /// Files that could not go to the account, as they were then.
+    /// Files that could not go to the account, or not to the Recycle Bin, as they were then.
     pub refused: BTreeMap<Place, (u64, u64, Why)>,
     /// Folders that could not become albums.
     pub no_album: BTreeSet<String>,
@@ -283,6 +316,8 @@ pub enum Ask {
 pub struct Plan {
     pub acts: Vec<Act>,
     pub ask: Option<Ask>,
+    /// What `Base::open` is from now on.
+    pub open: BTreeSet<Id>,
     pub left: Vec<(Place, Why)>,
     /// Photos and albums that are not here at this look.
     pub missing: BTreeSet<Id>,
@@ -386,7 +421,10 @@ impl Names {
 type DirOf<'a> = HashMap<&'a str, Option<&'a str>>;
 
 pub fn plan(base: &Base, disk: &Disk, cloud: &Cloud, notes: &Notes) -> Plan {
-    let mut out = Plan::default();
+    let mut out = Plan {
+        open: base.open.clone(),
+        ..Plan::default()
+    };
     let mut names = Names::of(disk);
 
     // The folders first. Their names are in the place of every file, so with any to be changed the files wait for the next look.
@@ -514,17 +552,13 @@ pub fn plan(base: &Base, disk: &Disk, cloud: &Cloud, notes: &Notes) -> Plan {
         if files.contains_key(id.as_str()) {
             continue;
         }
-        let dir = match &known.dir {
-            None => None,
-            Some(a) => match folder.get(a.as_str()) {
-                Some(d) => Some(low(&d.file)),
-                None => continue,
-            },
+        let of_album = |a: &Id| folder.get(a.as_str()).map(|d| d.file.as_str());
+        let Some((dir, file)) = known.place(of_album) else {
+            continue;
         };
         // One with nothing in it stands for another photo, whatever its name.
-        let same = |f: &&File| {
-            f.here && f.at.dir.as_deref().map(low) == dir && low(&f.at.file) == low(&known.file)
-        };
+        let same =
+            |f: &&File| f.here && f.at.dir.as_deref().map(low) == dir && low(&f.at.file) == file;
         if let Some(i) = loose.iter().position(same) {
             files.insert(id, loose.remove(i));
         }
@@ -538,7 +572,8 @@ pub fn plan(base: &Base, disk: &Disk, cloud: &Cloud, notes: &Notes) -> Plan {
     for (id, known) in &base.photos {
         let there = cloud.photos.get(id);
         let Some(&f) = files.get(id.as_str()) else {
-            if there.is_none() {
+            // One that only stayed was gone in the account: if it is there again, it is new.
+            if there.is_none() || known.stays.is_some() {
                 out.acts.push(Act::Forget { id: id.clone() });
                 continue;
             }
@@ -567,6 +602,8 @@ pub fn plan(base: &Base, disk: &Disk, cloud: &Cloud, notes: &Notes) -> Plan {
             } else if f.here && !says {
                 gone_there.push((id.clone(), None));
                 out.acts.push(check());
+            } else if let Some(why) = refused(f, notes).filter(|w| *w == Why::NoBin) {
+                out.left.push((f.at.clone(), why));
             } else {
                 gone_there.push((id.clone(), Some(f.at.clone())));
             }
@@ -606,11 +643,12 @@ pub fn plan(base: &Base, disk: &Disk, cloud: &Cloud, notes: &Notes) -> Plan {
             }
             continue;
         }
-        if differs {
-            // Only its date: nothing of it is here to have changed.
+        if differs || known.stays.is_some() {
+            // Only its date: nothing of it is here to have changed. Or the account has it again.
             let known = Known {
                 bytes: f.bytes,
                 written: f.written,
+                stays: None,
                 ..known.clone()
             };
             out.acts.push(Act::Learn {
@@ -710,7 +748,9 @@ pub fn plan(base: &Base, disk: &Disk, cloud: &Cloud, notes: &Notes) -> Plan {
         }
         if !f.here {
             // It stands for a photo that nobody has any more: there is nothing in it.
-            if let Some(id) = &f.id {
+            if let Some(why) = refused(f, notes) {
+                out.left.push((f.at.clone(), why));
+            } else if let Some(id) = &f.id {
                 out.acts.push(Act::Remove {
                     id: id.clone(),
                     at: f.at.clone(),
@@ -781,6 +821,7 @@ pub fn plan(base: &Base, disk: &Disk, cloud: &Cloud, notes: &Notes) -> Plan {
                 written: if f.here && !f.clean { 0 } else { f.written },
                 mine: false,
                 hash: p.hash.clone(),
+                stays: None,
             };
             out.acts.push(Act::Learn {
                 id: id.clone(),
@@ -818,22 +859,32 @@ pub fn plan(base: &Base, disk: &Disk, cloud: &Cloud, notes: &Notes) -> Plan {
     }
 
     // Last, what is lost on one side or the other.
-    let asks = |ids: &[Id]| ids.len() > MANY && !ids.iter().all(|i| notes.agreed.contains(i));
-    if asks(&gone_here) {
+    let asks = |ids: &[Id], before: usize| {
+        (ids.len() + before > MANY || ids.iter().any(|i| base.open.contains(i)))
+            && !ids.iter().all(|i| notes.agreed.contains(i))
+    };
+    // One that is missing for the first time since the app began is looked for again before it counts.
+    out.open.retain(|id| out.missing.contains(id));
+    if asks(&gone_here, 0) {
+        out.open.extend(gone_here.iter().cloned());
         out.ask = Some(Ask::Trash(gone_here));
         ends.retain(|a| !matches!(a, Act::DropAlbum { .. }));
     } else if !gone_here.is_empty() {
         out.acts.push(Act::Trash { ids: gone_here });
     }
+    // Those that stayed for want of a bin were to go already.
+    let (again, gone_there): (Vec<_>, Vec<_>) = gone_there
+        .into_iter()
+        .partition(|(id, _)| base.photos[id].stays.is_some());
+    let remove = |(id, at): (Id, Option<Place>)| Some(Act::Remove { id, at: at? });
+    out.acts.extend(again.into_iter().filter_map(remove));
     let ids: Vec<Id> = gone_there.iter().map(|(id, _)| id.clone()).collect();
-    if asks(&ids) {
+    let before = base.gone.keys().filter(|id| !ids.contains(id)).count();
+    if asks(&ids, before) {
+        out.open.extend(ids.iter().cloned());
         out.ask.get_or_insert(Ask::Remove(ids));
     } else {
-        out.acts.extend(
-            gone_there
-                .into_iter()
-                .filter_map(|(id, at)| Some(Act::Remove { id, at: at? })),
-        );
+        out.acts.extend(gone_there.into_iter().filter_map(remove));
     }
     out.acts.extend(ends);
     out
@@ -847,8 +898,13 @@ fn home<'a>(p: &'a Photo, now: Option<&str>) -> Option<&'a str> {
 
 /// Why this file does not go to the account, as long as it is what it was when that was found.
 fn held(f: &File, notes: &Notes) -> Option<Why> {
-    f.not.or_else(|| {
-        let (bytes, written, why) = notes.refused.get(&f.at)?;
-        ((*bytes, *written) == (f.bytes, f.written)).then_some(*why)
-    })
+    // Without a bin it only stays: what is written to it goes to the account.
+    f.not
+        .or_else(|| refused(f, notes).filter(|w| *w != Why::NoBin))
+}
+
+/// What was found when it was tried, as long as it is what it was then.
+fn refused(f: &File, notes: &Notes) -> Option<Why> {
+    let (bytes, written, why) = notes.refused.get(&f.at)?;
+    ((*bytes, *written) == (f.bytes, f.written)).then_some(*why)
 }

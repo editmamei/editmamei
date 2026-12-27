@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::remote::folder::plan::{Base, Cloud, Id, Photo};
-use crate::remote::folder::sync::{Done, Fail, Sending, Sync, There};
+use crate::remote::folder::sync::{Done, Fail, Reader, Sending, Sync, There};
 use sha2::{Digest, Sha256};
 use std::process::Command;
 
@@ -55,7 +55,7 @@ impl Net {
 }
 
 impl There for Net {
-    fn look(&mut self, _: bool) -> Result<Option<Cloud>, Fail> {
+    fn look(&mut self, _: bool, _: &Reader) -> Result<Option<Cloud>, Fail> {
         Ok(Some(Cloud {
             room: 1 << 30,
             ..self.0.lock().unwrap().0.clone()
@@ -132,6 +132,8 @@ impl There for Net {
 
 struct Rig {
     root: PathBuf,
+    /// Stands for the Recycle Bin, which no test here touches: Windows makes room in it by deleting what is there.
+    bin: PathBuf,
     who: String,
     net: Net,
     shell: Shell,
@@ -164,26 +166,39 @@ impl Drop for Left {
     fn drop(&mut self) {
         let gone = unregister(&self.1);
         let _ = std::fs::remove_dir_all(&self.0);
+        let _ = std::fs::remove_dir_all(bin_of(&self.0));
         if !std::thread::panicking() {
             gone.unwrap();
         }
     }
 }
 
+fn bin_of(root: &Path) -> PathBuf {
+    root.with_extension("bin")
+}
+
 impl Rig {
     fn new(name: &str) -> Self {
+        Self::over(name, |_| {})
+    }
+    /// `before` puts files in the folder while it is an ordinary one.
+    fn over(name: &str, before: impl FnOnce(&Path)) -> Self {
         let who = format!("test-{name}-{}", std::process::id());
         let root = std::env::temp_dir().join(format!("editmamei-{who}"));
         std::fs::create_dir(&root).unwrap();
         let root = crate::files::local_path(&root.to_string_lossy()).unwrap();
         assert!(!Shell::is_ours(&root, &who));
         let _left = Left(root.clone(), who.clone());
+        before(&root);
+        let bin = bin_of(&root);
+        std::fs::create_dir(&bin).unwrap();
         register(&root, &who).unwrap();
         assert!(Shell::is_ours(&root, &who));
         let net = Net(Arc::default(), root.clone());
         let shell = Self::connected(&root, &net);
         Self {
             root,
+            bin,
             who,
             net,
             shell,
@@ -193,6 +208,15 @@ impl Rig {
     }
     fn connected(root: &Path, net: &Net) -> Shell {
         let mut shell = Shell::new(root).unwrap();
+        let bin = bin_of(root);
+        shell.recycle = Box::new(move |file| {
+            if !bin.exists() {
+                return Ok(Went::NoBin);
+            }
+            let to = bin.join(file.file_name().unwrap());
+            std::fs::rename(file, &to).map_err(|e| e.to_string())?;
+            Ok(Went::In(to))
+        });
         let from = net.clone();
         let fetch: Fetch = Arc::new(move |id, size, take| {
             let b = from
@@ -213,7 +237,7 @@ impl Rig {
     fn round(&mut self) -> (Done, bool) {
         let d = self
             .sync
-            .round(&mut self.shell, &mut self.net, true, &mut |_, _| {})
+            .round(&mut self.shell, &mut self.net, true, 0, &mut |_, _| {})
             .unwrap();
         (d, self.shell.wishes())
     }
@@ -436,6 +460,119 @@ fn what_changes_in_the_account_changes_the_files() {
 
 #[test]
 #[ignore = "registers a cloud folder with Windows"]
+fn a_downloaded_photo_goes_to_the_bin_whole_and_is_new_when_it_comes_back() {
+    let mut r = Rig::new("bin");
+    let (a, b) = (bytes(1, 300_000), bytes(2, 200_000));
+    r.net.add(A, "a.jpg", a.clone(), &[]);
+    r.net.add(B, "b.jpg", b.clone(), &[]);
+    r.net.add(C, "c.jpg", bytes(3, 100_000), &[]);
+    r.settle();
+    // Whole, though a program says of the second that it is not at hand.
+    r.other("Get-FileHash a.jpg, b.jpg | Out-Null; attrib +o b.jpg");
+    r.settle();
+    assert!(!r.file(None, "c.jpg").here);
+    for id in [A, B, C] {
+        r.net.0.lock().unwrap().0.photos.remove(id);
+    }
+    r.settle();
+    // Of the third there was nothing here, and it is not fetched only to go.
+    assert!(r.shell.look().unwrap().files.is_empty());
+    let in_bin = |name: &str| std::fs::read(r.bin.join(name)).unwrap();
+    assert!(in_bin("a.jpg") == a && in_bin("b.jpg") == b);
+    assert!(!r.bin.join("c.jpg").exists());
+    // Moved back, as Windows does it, it is a photo of its own.
+    std::fs::rename(r.bin.join("a.jpg"), r.root.join("a.jpg")).unwrap();
+    r.settle();
+    assert_eq!(r.net.names(), ["a.jpg"]);
+}
+
+#[test]
+#[ignore = "registers a cloud folder with Windows"]
+fn without_a_bin_a_photo_stays_until_there_is_one() {
+    let mut r = Rig::new("none");
+    let a = bytes(1, 300_000);
+    r.net.add(A, "a.jpg", a.clone(), &[]);
+    r.settle();
+    r.other("Get-FileHash a.jpg | Out-Null");
+    r.settle();
+    r.net.0.lock().unwrap().0.photos.remove(A);
+    std::fs::remove_dir(&r.bin).unwrap();
+    let d = r.settle();
+    assert_eq!(d.left, [(Place::new(None, "a.jpg"), Why::NoBin)]);
+    assert!(std::fs::read(r.root.join("a.jpg")).unwrap() == a);
+    assert!(r.file(None, "a.jpg").clean && r.net.names().is_empty());
+    std::fs::create_dir(&r.bin).unwrap();
+    r.sync.again();
+    r.settle();
+    assert!(!r.root.join("a.jpg").exists());
+    assert!(std::fs::read(r.bin.join("a.jpg")).unwrap() == a);
+}
+
+#[test]
+#[ignore = "registers a cloud folder with Windows"]
+fn the_bytes_of_a_photo_that_is_gone_in_the_account_stay_here() {
+    let mut r = Rig::new("only");
+    let (a, b) = (bytes(1, 3_000_000), bytes(2, 3_000_000));
+    r.net.add(A, "a.jpg", a.clone(), &[]);
+    r.net.add(B, "b.jpg", b.clone(), &[]);
+    r.settle();
+    let get = "Get-FileHash a.jpg, b.jpg | Out-Null";
+    r.other(get);
+    // As Windows does it by itself, or another program: it asks first.
+    let free = |r: &Rig, name: &str| {
+        r.other(&format!(
+            "Add-Type -Namespace N -Name C -MemberDefinition '
+            [DllImport(\"cldapi.dll\")] public static extern int CfDehydratePlaceholder(IntPtr h, long at, long n, uint f, IntPtr o);
+            [DllImport(\"kernel32.dll\", CharSet=CharSet.Unicode)] public static extern IntPtr CreateFileW(string p, uint a, uint s, IntPtr x, uint c, uint f, IntPtr t);
+            [DllImport(\"kernel32.dll\")] public static extern bool CloseHandle(IntPtr h);'
+            $h = [N.C]::CreateFileW(\"$PWD\\{name}\", 0x40000000, 7, 0, 3, 0, 0)
+            [N.C]::CfDehydratePlaceholder($h, 0, -1, 0, 0) -eq 0
+            [void][N.C]::CloseHandle($h)"
+        ))
+    };
+    assert_eq!(free(&r, "a.jpg"), "True");
+    assert!(!r.file(None, "a.jpg").here);
+    r.other(get);
+    let mut cloud = r.net.0.lock().unwrap().0.clone();
+    cloud.photos.remove(A);
+    r.shell.stored(&cloud);
+    assert_eq!(free(&r, "a.jpg"), "False");
+    // Also while the app does not run, and nobody can be asked.
+    r.shell.look().unwrap();
+    assert!(!r.shell.wishes());
+    r.shell.connection = None;
+    assert_eq!(free(&r, "a.jpg"), "False");
+    assert!(r.file(None, "a.jpg").here);
+    // Before the account was asked, nothing is known of any photo.
+    r.shell = Rig::connected(&r.root, &r.net);
+    r.other("attrib -p a.jpg");
+    r.shell.look().unwrap();
+    assert!(!r.shell.wishes());
+    let pinned = |r: &Rig, name: &str| {
+        std::fs::metadata(r.root.join(name))
+            .unwrap()
+            .file_attributes()
+            & 0x80000
+            != 0
+    };
+    assert!(!pinned(&r, "a.jpg") && !pinned(&r, "b.jpg"));
+    r.shell.stored(&cloud);
+    // And as the person asks for it in the menu.
+    r.other("attrib -p +u a.jpg; attrib +u b.jpg");
+    // Another program can have the file open for a moment: then it is for the next look.
+    let done = (0..50).any(|_| {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        r.shell.look().unwrap();
+        !r.shell.wishes()
+    });
+    assert!(done);
+    assert!(r.file(None, "a.jpg").here && !r.file(None, "b.jpg").here);
+    assert!(pinned(&r, "a.jpg") && !pinned(&r, "b.jpg"));
+    assert!(std::fs::read(r.root.join("a.jpg")).unwrap() == a);
+}
+
+#[test]
+#[ignore = "registers a cloud folder with Windows"]
 fn an_edit_that_keeps_the_size_and_the_date_is_not_lost() {
     let mut r = Rig::new("date");
     r.net.add(A, "a.jpg", bytes(1, 300_000), &[]);
@@ -608,4 +745,56 @@ fn it_goes_on_after_a_restart_and_leaves_what_is_here_when_it_is_switched_off() 
     std::fs::remove_dir(&r.root).unwrap();
     std::fs::rename(r.root.with_extension("moved"), &r.root).unwrap();
     assert!(r.shell.look().is_ok());
+}
+
+#[test]
+#[ignore = "registers a cloud folder with Windows"]
+fn photos_that_were_in_the_folder_go_to_the_account_once_each() {
+    let mut r = Rig::over("merge", |root| {
+        std::fs::create_dir(root.join("Trip")).unwrap();
+        std::fs::write(root.join("a.jpg"), bytes(1, 300_000)).unwrap();
+        std::fs::write(root.join("Trip").join("b.jpg"), bytes(2, 200_000)).unwrap();
+        std::fs::write(root.join("notes.txt"), b"mine").unwrap();
+    });
+    // The account has one of them already.
+    r.net.add(A, "a.jpg", bytes(1, 300_000), &[]);
+    r.settle();
+    let mut names = r.net.names();
+    names.sort();
+    assert_eq!(names, ["a.jpg", "b.jpg"]);
+    assert_eq!(r.file(None, "a.jpg").id.as_deref(), Some(A));
+    assert!(r.file(Some("Trip"), "b.jpg").id.is_some());
+    assert_eq!(r.net.0.lock().unwrap().0.albums.len(), 1);
+    assert_eq!(std::fs::read(r.root.join("notes.txt")).unwrap(), b"mine");
+    assert_eq!(
+        std::fs::read(r.root.join("Trip").join("b.jpg")).unwrap(),
+        bytes(2, 200_000)
+    );
+}
+
+#[test]
+#[ignore = "registers a cloud folder with Windows"]
+fn a_folder_that_another_program_keeps_in_a_cloud_is_told_apart() {
+    let mut r = Rig::new("holder");
+    // As in the app: nothing is connected while a folder is registered. Windows ends the process otherwise.
+    r.shell.connection = None;
+    let inside = r.root.join("Inside");
+    std::fs::create_dir(&inside).unwrap();
+    let other = format!("test-other-{}", std::process::id());
+    assert_eq!(holder(&r.root, &r.who).unwrap(), None);
+    // To another copy of the app it is taken, and so are the folders in it and around it.
+    let around = r.root.parent().unwrap().to_path_buf();
+    assert!(holder(&around, &other).unwrap().is_some());
+    for root in [&r.root, &inside] {
+        let by = holder(root, &other).unwrap();
+        assert_eq!(by.as_deref(), Some("Another copy of Editmamei Desktop"));
+        assert!(register(root, &other).is_err());
+    }
+    // One beside it is free, also after those refusals.
+    let beside = r.root.with_extension("beside");
+    std::fs::create_dir(&beside).unwrap();
+    let _left = Left(beside.clone(), other.clone());
+    assert_eq!(holder(&beside, &other).unwrap(), None);
+    register(&beside, &other).unwrap();
+    assert!(Shell::is_ours(&beside, &other));
 }

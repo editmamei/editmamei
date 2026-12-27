@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::time::Duration;
 
-use super::photos::{Me, UNREACHED, refused};
+use super::photos::{Me, NO_STORAGE, UNREACHED, refused};
 use crate::connect::ConnectState;
 
 const PATH: &str = "/desktop/photos";
@@ -84,6 +84,7 @@ async fn get(me: &Me<'_>, path: &str, query: &str, max: usize) -> Result<Vec<u8>
         .map_err(|_| UNREACHED.to_string())?;
     match res.status().as_u16() {
         200 => body(res, max).await.ok_or_else(|| UNREACHED.into()),
+        403 => Err(NO_STORAGE.into()),
         s => Err(refused(s)),
     }
 }
@@ -194,6 +195,7 @@ mod tests {
             answer(200, "", 5, b"<svg>"),
             answer(200, "", huge.len(), &huge),
             answer(404, "", 0, b""),
+            answer(403, "", 0, b""),
         ];
         let a = account("stored-small", answers).await;
         let url = small(&a.me(), ID).await.unwrap();
@@ -201,6 +203,7 @@ mod tests {
         for _ in 0..3 {
             assert!(small(&a.me(), ID).await.is_err());
         }
+        assert_eq!(small(&a.me(), ID).await, Err(NO_STORAGE.into()));
         let first = &a.seen.lock().unwrap()[0].first;
         assert_eq!(*first, format!("GET /desktop/photos/{ID}/small HTTP/1.1"));
     }

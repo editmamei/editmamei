@@ -260,7 +260,8 @@ is kept on its tool message, so a reopened chat has the same tools). On Anthropi
 every tool is declared up front and the unloaded ones are deferred, so the cached start of the request never changes. `ollama.ts`
 and `anthropic.ts` convert the conversation for each API. A tool the chat does not have is refused without reaching the engine.
 Tools that run code or other tools (`ps_execute_script`, `ps_play_action`, `ps_batch`, `ps_sequence`, `gimp_batch`) are never offered in any
-mode and are refused if the model asks for them (`CHAT_DENIED` in `tools.ts`). Two verbs of the same group, `apply_look` and `product_shot`,
+mode and are refused if the model asks for them (`CHAT_DENIED` in `tools.ts`). A server that runs the shared loop may allow two of them,
+`batch` and `run_steps`, when each photo or step in them is held to rules of its own (`HOST_MAY_ALLOW`); the app allows neither. Two verbs of the same group, `apply_look` and `product_shot`,
 only run a built-in recipe and may be offered where a server lists them; the app's own gate (`gate.rs`) still refuses them.
 A tool whose MCP annotations do not say `readOnlyHint: true`
 shows an Allow / Deny card in the conversation before it runs; Deny gives the model "The user declined this action."; "Allow for this chat"
@@ -335,16 +336,30 @@ identifier `com.editmamei.desktop`. A trial needs an identifier of its own (as i
   chosen folder, and the page says which.
 - **The photo folder** (`folder/`, Windows only): the photo storage of the person's account as a folder in File Explorer, made with
   Windows' own Cloud Files. It is on the Cloud photos page, off until the person turns it on, and does not need remote control to be
-  on. Turning it on signs this computer in to their account when it is in none, and starts the app with Windows from then on, without
+  on. Turning it on adds this computer to their account when it is in none: without a browser within 15 minutes of signing in to the
+  app (Connect decides, once for each sign-in), and otherwise with a sign-in in the browser. It also starts the app with Windows from then on, without
   a window: photos that are not downloaded can be opened only while it runs. The page has a switch for that, and what the person says
   there stays when the folder is turned off and on again. Each photo is there once, with its real size and date: in the folder of an album, or beside those
   folders. Its bytes come when a program opens it, and "Always keep on this device" and "Free up space" work as in other cloud
   folders. While it is on, the app goes on with its window closed, as it does for remote control.
+  - A folder with photos in it can be the photo folder: the page says how many there are, and they go to the account only with a yes to
+    those photos. The person can also have a new folder inside it. It asks nothing about a folder that was this person's photo folder
+    last. Refused with the reason: one that another program keeps in a cloud, one that was last the photo folder of another account,
+    and one that cannot be read whole.
   - `plan.rs` compares the folder, the account and what was last the same in both, and does nothing itself; `sync.rs` carries it out
     one step at a time; `shell.rs` is Windows; `line.rs` is the account, each request signed with this computer's key.
   - A photo that is saved again is stored as a new version and the original stays beside it. A later save replaces only the version that
     this folder made. A photo that is deleted goes to the trash of the account. More than 10 going at once is a question
-    first, on either side.
+    first, on either side. Photos that are gone in the account are counted over 24 hours, so a few at a time are a question too. A
+    question stays one until it is answered, also after a restart and when fewer photos are left of it.
+  - The account names its photo storage with an id, and each request about the list says which one the folder is the same as. When it is
+    another one, because the first was deleted, nothing goes on either side: the folder turns itself off, the downloaded photos stay
+    as ordinary files, and they go to the account only with a yes to those photos.
+  - A photo that is gone in the account goes here too: a downloaded one to the Recycle Bin (`bin.rs`), never for good. Where Windows
+    has no bin for it, or not enough room left in it, the file stays, does not go back to the account, and the page says why: Windows
+    would delete older things in the bin to make room. The bytes of a photo that the account does not have are never freed: not for
+    "Free up space", nor when Windows wants room. Such a file gets the mark of "Always keep on this device", which Windows also heeds
+    while the app does not run.
   - Some programs write to a file and put its date back. So a file that Windows does not say is unchanged is read, and only one with the
     same bytes as its photo counts as that photo.
   - A file that cannot be kept (another kind, over 100 MB, in a folder inside a folder, no room) stays where it is, and the page says why.
@@ -352,15 +367,19 @@ identifier `com.editmamei.desktop`. A trial needs an identifier of its own (as i
     minutes or photos are coming, and every minute otherwise. A folder that was deleted, moved or replaced
     never counts as deleted photos.
   - Turned off, and when the app is uninstalled: photos that are only in the account leave the folder, downloaded ones stay as ordinary files.
-  - The tests of `shell.rs` make a cloud folder of their own in the temporary folder, so they run only when asked for:
-    `cargo test --features remote -- --ignored shell`. `FOLDER_SEEDS=1-100000` runs more of the random histories in `tests.rs`.
+  - The tests of `shell.rs` make a cloud folder of their own in the temporary folder, with a stand-in for the Recycle Bin, so they run
+    only when asked for: `cargo test --features remote -- --ignored folder::shell`. Those of `bin.rs` use the Recycle Bin itself and
+    can empty it, so they run only on a computer that is thrown away afterwards, as in `desktop.yml`.
+    `FOLDER_SEEDS=1-100000` runs more of the random histories in `tests.rs`.
 - **The photos of the account in the window** (`stored.rs`, `src/lib/StoredPhotos.svelte`): the list and the small pictures, asked for by
   this computer with its key. The window names a photo by its id and gets text and pictures, never an address or a token. "Open in"
   opens the file in the photo folder, so what is saved over it goes to the account.
 - **What was done** (`activity.rs`): a list on this computer only, which the person can clear. Open photos that could not be kept
   are on it too, so that it is still said after the app was closed.
 
-A step that is stopped has 20 seconds to end before the engine is stopped with it. Turning off allows 15 seconds when there is
+A step that is stopped has 20 seconds to end before the engine is stopped with it. The engine is told at once
+(`notifications/editmamei/stop`), so a set, and a batch that goes photo by photo, ends before its next photo and the photos stay open.
+Photoshop's own batch loop does not end early. Turning off allows 15 seconds when there is
 unsaved work and 5 when there is none.
 
 ## Notes

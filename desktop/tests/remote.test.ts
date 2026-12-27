@@ -8,7 +8,7 @@ import Sidebar from '../src/lib/Sidebar.svelte';
 import FromConnect from '../src/screens/FromConnect.svelte';
 import Remote from '../src/screens/Remote.svelte';
 import { remote } from '../src/lib/remote-state.svelte';
-import { entryText, folderText, LEFT, missing, phaseText, sleepText, staysText, SWITCHES, when, type Included, type PhotoFolder, type RemoteStatus } from '../src/lib/remote';
+import { entryText, folderText, foundText, LEFT, missing, phaseText, sleepText, staysText, SWITCHES, when, type Included, type PhotoFolder, type RemoteStatus } from '../src/lib/remote';
 
 const plan = async (has: Included | null) => {
   vi.mocked(invoke).mockResolvedValueOnce(has);
@@ -151,6 +151,7 @@ describe('the Remote control page', () => {
     message: null,
     photos: 12,
     question: null,
+    found: null,
     left: [],
     left_count: 0,
     rev: 1,
@@ -192,7 +193,7 @@ describe('the Remote control page', () => {
     await plan({ computer: true, storage: true });
     const card = folderCard({ stage: 'off' }, false);
     expect(button(card, 'photo-folder-on')).not.toContain('disabled=""');
-    expect(card).toContain('Your browser opens once');
+    expect(card).toContain('Your browser may open');
     const waiting = folderCard({ stage: 'sign_in' }, false);
     expect(waiting).toContain('photo-folder-cancel');
     expect(waiting).toContain('Finish signing in in your browser');
@@ -225,6 +226,14 @@ describe('the Remote control page', () => {
     const remove = folderCard({ question: { kind: 'remove', count: 24, of: 7 } });
     expect(remove).toContain('24 photos are gone from your account');
     expect(remove).toContain('Keep what is here');
+    expect(remove).toContain('Downloaded ones go to the Recycle Bin, or stay if Windows cannot put them there');
+    // Fewer can be left of a question that has no answer yet.
+    const one = folderCard({ question: { kind: 'remove', count: 1, of: 7 } });
+    expect(one).toContain('1 photo is gone from your account. Remove it from this computer too?');
+    expect(one).toContain('Remove it here');
+    const back = folderCard({ question: { kind: 'trash', count: 1, of: 7 } });
+    expect(back).toContain('1 photo is gone from the folder. Move it to the trash of your account too?');
+    expect(back).toContain('Bring it back');
   });
 
   it('answers the question that was on the page', async () => {
@@ -233,11 +242,29 @@ describe('the Remote control page', () => {
     expect(invoke).toHaveBeenLastCalledWith('remote_folder_answer', { yes: false, question: q });
   });
 
+  it('asks what to do with photos that are in the folder already', async () => {
+    const found = { photos: 240, bytes: 3_100_000_000, of: 7 };
+    const card = folderCard({ stage: 'off', found });
+    expect(card).toContain('This folder has 240 photos (3.1 GB)');
+    expect(card).toContain('a photo you delete in one is deleted in the other');
+    expect(card).toContain('Here it goes to the Recycle Bin, or stays if Windows cannot put it there. In your account it goes to the trash');
+    expect(button(card, 'photo-folder-on')).toContain('disabled=""');
+    for (const what of ['add', 'inside', 'no'] as const) {
+      expect(button(card, `photo-folder-found-${what}`)).not.toBe('');
+      await remote.mergeFolder(what, found);
+      expect(invoke).toHaveBeenLastCalledWith('remote_folder_merge', { what, of: 7 });
+    }
+    expect(folderCard({ stage: 'off' })).not.toContain('photo-folder-found');
+    expect(foundText({ photos: 1, bytes: 20, of: 1 })).toContain('1 photo (1 MB). Add it');
+    expect(foundText({ photos: 2, bytes: 999_900_000, of: 1 })).toContain('(1 GB)');
+  });
+
   it('names the files that are only here, with the reason, and counts the others', () => {
     const body = folderCard({ left: [{ file: 'Trip\\notes.txt', why: 'kind' }], left_count: 3 });
     expect(body).toContain('notes.txt');
     expect(body).toContain(LEFT.kind);
     expect(body).toContain('And 2 more');
+    expect(folderCard({ left: [{ file: 'a.jpg', why: 'no_bin' }], left_count: 1 })).toContain('cannot move it to the Recycle Bin');
   });
 
   it('never calls a folder that waits on', () => {

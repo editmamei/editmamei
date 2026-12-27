@@ -35,6 +35,8 @@ export interface PhotoFolder {
   message: string | null;
   photos: number;
   question: FolderQuestion | null;
+  /** Photos that are in the folder already, before it is on: they go to the account only with a yes. */
+  found: FoundPhotos | null;
   /** Files that did not go to the account: some of them by name, and how many there are. */
   left: { file: string; why: keyof typeof LEFT }[];
   left_count: number;
@@ -56,6 +58,16 @@ export interface FolderQuestion {
   /** Which photos, as a number to give back with the answer. */
   of: number;
 }
+
+export interface FoundPhotos {
+  photos: number;
+  bytes: number;
+  /** Which folder and photos, as a number to give back with the answer. */
+  of: number;
+}
+
+/** `add`: they go to the account. `inside`: they stay as they are, and a new folder beside them is used. */
+export type FolderMerge = 'add' | 'inside' | 'no';
 
 export interface RemoteStatus {
   /** False in every version without the feature. */
@@ -114,6 +126,9 @@ export const remoteSetAtLogin = (on: boolean) => invoke<RemoteStatus>('remote_se
 export const folderAnswer = (yes: boolean, question: FolderQuestion) =>
   invoke<RemoteStatus>('remote_folder_answer', { yes, question });
 
+export const folderMerge = (what: FolderMerge, found: FoundPhotos) =>
+  invoke<RemoteStatus>('remote_folder_merge', { what, of: found.of });
+
 export const folderAtLogin = (on: boolean) => invoke<RemoteStatus>('remote_folder_at_login', { on });
 
 /** Why a file is not in the account. */
@@ -123,7 +138,8 @@ export const LEFT = {
   too_deep: 'In a folder inside a folder. Move it up one level',
   no_room: 'Your storage is full',
   no_album: 'Its folder could not become an album. Give the folder another name',
-  refused: 'Your account did not take it'
+  refused: 'Your account did not take it',
+  no_bin: 'Deleted in your account. Windows cannot move it to the Recycle Bin, so it stays here'
 } as const;
 
 const photos = (n: number) => (n === 1 ? '1 photo' : `${n.toLocaleString()} photos`);
@@ -135,16 +151,30 @@ export function folderText(f: Pick<PhotoFolder, 'stage' | 'photos'>): string {
   return f.stage === 'waiting' ? 'Waiting' : `On, ${photos(f.photos)}`;
 }
 
+const size = (bytes: number) =>
+  bytes < 999.5e6 ? `${Math.max(1, Math.round(bytes / 1e6))} MB` : `${(bytes / 1e9).toLocaleString([], { maximumFractionDigits: 1 })} GB`;
+
+export function foundText(f: FoundPhotos): string {
+  const them = f.photos === 1 ? 'it' : 'them';
+  return `This folder has ${photos(f.photos)} (${size(f.bytes)}). Add ${them} to your Editmamei account? From then on the folder and your account are the same: a photo you delete in one is deleted in the other. Here it goes to the Recycle Bin, or stays if Windows cannot put it there. In your account it goes to the trash for 30 days. A folder in it becomes an album, and other files stay only on this computer.`;
+}
+
 export function folderQuestion(q: FolderQuestion): { ask: string; yes: string; no: string } {
+  const one = q.count === 1;
+  const gone = `${photos(q.count)} ${one ? 'is' : 'are'} gone`;
   return q.kind === 'trash'
     ? {
-        ask: `${photos(q.count)} are gone from the folder. Move them to the trash of your account too? They stay in the trash for 30 days.`,
+        ask: one
+          ? `${gone} from the folder. Move it to the trash of your account too? It stays in the trash for 30 days.`
+          : `${gone} from the folder. Move them to the trash of your account too? They stay in the trash for 30 days.`,
         yes: 'Move to trash',
-        no: 'Bring them back'
+        no: one ? 'Bring it back' : 'Bring them back'
       }
     : {
-        ask: `${photos(q.count)} are gone from your account. Remove them from this computer too?`,
-        yes: 'Remove them here',
+        ask: one
+          ? `${gone} from your account. Remove it from this computer too? If it is downloaded, it goes to the Recycle Bin, or stays if Windows cannot put it there.`
+          : `${gone} from your account. Remove them from this computer too? Downloaded ones go to the Recycle Bin, or stay if Windows cannot put them there.`,
+        yes: one ? 'Remove it here' : 'Remove them here',
         no: 'Keep what is here'
       };
 }

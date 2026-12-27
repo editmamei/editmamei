@@ -100,6 +100,7 @@ const APP_COMMANDS: &[&str] = &[
     "remote_folder_on",
     "remote_folder_off",
     "remote_folder_choose",
+    "remote_folder_merge",
     "remote_folder_answer",
     "remote_folder_again",
     "remote_folder_open",

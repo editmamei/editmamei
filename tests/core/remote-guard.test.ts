@@ -10,6 +10,7 @@ import {
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { InMemoryTransport } from '@modelcontextprotocol/client';
 import {
   REMOTE_NEVER_FIELDS,
   REMOTE_VERBS,
@@ -65,8 +66,7 @@ describe('the engine that serves another device', () => {
     for (const v of [
       'run_steps',
       'actions',
-      'batch',
-      'develop',
+      'relight',
       'execute_script',
       'report_problem',
       'make_video',
@@ -83,6 +83,116 @@ describe('the engine that serves another device', () => {
     expect(
       guard().problem('add_effect', { type: 'displace', file_path: join(photos, 'a.jpg') })
     ).toBeDefined();
+  });
+
+  it('develops an open photo, and no file', () => {
+    expect(guard().problem('develop', { op: 'adjust_layer', exposure: 0.5 })).toBeUndefined();
+    expect(guard('look').problem('develop', { op: 'read_layer' })).toBeUndefined();
+    expect(guard('look').problem('develop', { op: 'adjust_layer' })).toBeDefined();
+    for (const op of ['read_file', 'adjust_file', 'open_raw', 'list_presets'])
+      expect(guard().problem('develop', { op }), op).toBeDefined();
+    const raw = { op: 'adjust_layer', file_path: join(photos, 'raw.NEF') };
+    expect(guard().problem('develop', raw)).toBeDefined();
+  });
+
+  it('takes the name of a drawn path for no file, in that verb alone', () => {
+    const path = join(root, 'Private');
+    expect(guard().problem('path', { op: 'fill', path: 'Sail' })).toBeUndefined();
+    expect(guard().problem('path', { op: 'fill', file_path: path })).toBeDefined();
+    expect(guard('look').problem('path', { op: 'list' })).toBeUndefined();
+    expect(guard('look').problem('path', { op: 'fill', path: 'Sail' })).toBeDefined();
+    for (const v of ['guides', 'apply_image', 'warp_layer', 'read_scene', 'layer']) {
+      expect(guard().problem(v, {}), v).toBeUndefined();
+      expect(guard().problem(v, { path }), v).toBeDefined();
+    }
+  });
+
+  it('puts in a sky by its name only, and lists the names without a photo', () => {
+    const file = join(photos, 'a.jpg');
+    expect(guard().problem('replace_sky', { op: 'replace', sky: 'Blue Sky 002' })).toBeUndefined();
+    expect(guard().problem('replace_sky', { op: 'replace', sky_file: file })).toBeDefined();
+    expect(guard('look').problem('replace_sky', { op: 'list_skies' })).toBeUndefined();
+    expect(guard('look').problem('replace_sky', { op: 'replace' })).toBeDefined();
+  });
+
+  it('reads each photo of a list from the shared folders, and writes in the output folder or one straight in it', () => {
+    mkdirSync(join(out, 'spring'), { recursive: true });
+    mkdirSync(join(photos, 'Trip'), { recursive: true });
+    const a = join(photos, 'a.jpg');
+    const raw = join(photos, 'raw.NEF');
+    const verbs = [
+      ['batch', 'run', 'input_files', 'output_folder'],
+      ['edit_set', 'start', 'sources', 'out'],
+    ] as const;
+    for (const [verb, op, from, to] of verbs) {
+      const call = (files: unknown, folder: unknown, more = {}) =>
+        guard().problem(verb, { op, [from]: files, [to]: folder, ...more });
+      for (const folder of [out, join(out, 'spring'), join(out, 'new one')])
+        expect(call([a, raw], folder), folder).toBeUndefined();
+      for (const folder of [
+        undefined,
+        '',
+        root,
+        photos,
+        join(root, 'Private'),
+        join(out, 'done.jpg', 'x'),
+        join(out, 'spring', 'deeper'),
+        join(photos, 'way-out'),
+        `${out}/../Private`,
+        `${out}/../new`,
+        join(out, 'a:b'),
+        'spring',
+      ])
+        expect(call([a], folder), String(folder)).toBeDefined();
+      for (const files of [
+        undefined,
+        [],
+        a,
+        [a, join(root, 'Private', 'd.jpg')],
+        [join(photos, 'way-out', 'd.jpg')],
+        [join(photos, 'notes.txt')],
+        [join(photos, 'Trip')],
+        [a, 7],
+      ])
+        expect(call(files, out), JSON.stringify(files)).toBeDefined();
+      for (const f of ['overwrite', 'source_folder', 'destination_folder', 'raw', 'atn_path'])
+        expect(call([a], out, { [f]: true }), f).toBeDefined();
+      for (const allowed of ['edit', 'save', 'look,preview'])
+        expect(guard(allowed).problem(verb, { op, [from]: [a], [to]: out }), allowed).toBeDefined();
+    }
+    expect(guard().problem('batch', { op: 'export_action' })).toBeDefined();
+    expect(guard().problem('batch', { op: 'other', input_files: [a] })).toBeDefined();
+    expect(guard().problem('edit_set', { op: 'refit', set: 'ab12' })).toBeUndefined();
+    expect(guard().problem('edit_set', { op: 'refit', set: 'ab12', out })).toBeDefined();
+    expect(guard('look').problem('edit_set', { op: 'status', set: 'ab12' })).toBeUndefined();
+  });
+
+  it('does not take a link in the output folder for a folder in it', () => {
+    const link = join(out, 'elsewhere');
+    symlinkSync(join(root, 'Private'), link, 'junction');
+    try {
+      const call = { op: 'run', input_files: [join(photos, 'a.jpg')], output_folder: link };
+      expect(guard().problem('batch', call)).toBeDefined();
+    } finally {
+      rmSync(link, { force: true, recursive: false });
+    }
+  });
+
+  it('shows the person’s own mindsets, and makes or deletes none', () => {
+    for (const op of ['list', 'show'])
+      expect(guard('look').problem('my_mindset', { op }), op).toBeUndefined();
+    for (const op of ['questions', 'build', 'save', 'delete'])
+      expect(guard().problem('my_mindset', { op }), op).toBeDefined();
+  });
+
+  it('says which steps a plan may name', () => {
+    expect(guard().runs('retouch', 'heal')).toBe(true);
+    expect(guard().runs('crop')).toBe(true);
+    expect(guard().runs('retouch', 'generative_remove')).toBe(false);
+    expect(guard().runs('relight', 'apply')).toBe(false);
+    expect(guard('look').runs('crop')).toBe(false);
+    expect(guard('look').runs('layer_style', 'list')).toBe(true);
+    expect(guard('edit').runs('batch', 'run')).toBe(false);
   });
 
   it('holds previews, edits and saving to what the person allows', () => {
@@ -173,11 +283,20 @@ describe('the engine that serves another device', () => {
           folder?: string[];
           write?: string[];
           photos?: string[];
+          documents?: string[];
+          also?: string;
+          read_each?: string;
+          read_folder?: string;
+          write_folder?: string;
+          new_folder?: string;
         }
       >;
     };
-    expect(Object.keys(policy.verbs).sort()).toEqual(Object.keys(REMOTE_VERBS).sort());
-    for (const [name, v] of Object.entries(policy.verbs)) {
+    // Desktop takes run_steps apart, and never sends it.
+    const { run_steps, ...verbs } = policy.verbs;
+    expect(run_steps.fields).toEqual(['steps', 'on_error', 'return']);
+    expect(Object.keys(verbs).sort()).toEqual(Object.keys(REMOTE_VERBS).sort());
+    for (const [name, v] of Object.entries(verbs)) {
       const mine = REMOTE_VERBS[name];
       expect(v.needs ?? 'look', name).toBe(mine.need);
       expect(v.look_ops ?? [], name).toEqual(mine.look ?? []);
@@ -185,10 +304,15 @@ describe('the engine that serves another device', () => {
         (v.ops ?? []).filter((o) => mine.never?.includes(o)),
         name
       ).toEqual([]);
+      // Desktop puts the photos of a folder in the list, and never sends the folder.
       expect(
-        v.fields.filter((f) => REMOTE_NEVER_FIELDS.includes(f)),
+        v.fields.filter((f) => REMOTE_NEVER_FIELDS.includes(f) && f !== v.read_folder),
         name
       ).toEqual([]);
+      expect(v.also, name).toBe(mine.also);
+      expect(v.read_each, name).toBe(mine.files?.from);
+      expect(v.write_folder ?? v.new_folder, name).toBe(mine.files?.to);
+      expect(v.documents, name).toEqual(mine.documents ? ['documents'] : undefined);
       const path = v.read ? 'read' : v.folder ? 'folder' : v.write ? 'write' : undefined;
       expect(mine.path, name).toBe(path);
       expect(mine.raw, name).toBe(v.raw);
@@ -245,6 +369,21 @@ describe('the server under the guard', () => {
     const r = await s.handleToolCall('inspect', {});
     expect(ran).toEqual(['inspect']);
     expect(r.content.some((c) => c.type === 'image')).toBe(false);
+  });
+
+  it('does not say where the app keeps the person’s own mindsets, in PhotoCraft either', async () => {
+    const { s } = started('look');
+    const folder = 'C:\\Users\\me\\.editmamei\\mindsets';
+    s.toolRegistry.register('my_mindset', {
+      ...tool('my_mindset', []),
+      handler: async () => ({
+        content: [{ type: 'text' as const, text: `They are in ${folder}` }],
+        structuredContent: { folder },
+      }),
+    });
+    const r = await s.handleToolCall('my_mindset', { op: 'list' });
+    expect(JSON.stringify(r)).not.toContain('Users');
+    expect(r.structuredContent).toEqual({ folder: 'mindsets' });
   });
 
   it('changes nothing in an ordinary engine', async () => {
@@ -317,6 +456,63 @@ describe('the server under the guard', () => {
       expect(docs.isOurs(4)).toBe(true);
     });
 
+    it('tells a call that goes through several photos that the person stopped it, and no other call', async () => {
+      const stops = async (allowed: string | undefined, name: string, requestId: number) => {
+        for (const [k, v] of Object.entries(env(''))) vi.stubEnv(k, v);
+        vi.stubEnv('EDITMAMEI_REMOTE_CONTROL', allowed);
+        const s = new EditmameiServer() as unknown as Inside & { serve(wire: unknown): void };
+        vi.unstubAllEnvs();
+        let began = () => {};
+        const running = new Promise<void>((r) => (began = r));
+        answers(s, name, async () => {
+          const stopped = currentToolBudget()?.stopped;
+          const before = stopped?.();
+          began();
+          for (let i = 0; i < 20 && !stopped?.(); i++) await new Promise((r) => setTimeout(r, 5));
+          return { content: [], structuredContent: { before, after: stopped?.() } };
+        });
+        const [desktop, wire] = InMemoryTransport.createLinkedPair();
+        const said = new Map<unknown, (m: { result?: ToolResult }) => void>();
+        desktop.onmessage = (m) => said.get((m as { id?: unknown }).id)?.(m as object);
+        const ask = (id: number, method: string, params: Record<string, unknown>) =>
+          new Promise<{ result?: ToolResult }>((r) => {
+            said.set(id, r);
+            void desktop.send({ jsonrpc: '2.0', id, method, params });
+          });
+        s.serve(wire);
+        await desktop.start();
+        const clientInfo = { name: 'x', version: '1' };
+        await ask(1, 'initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo });
+        await desktop.send({ jsonrpc: '2.0', method: 'notifications/initialized' });
+        const args = {
+          op: 'run',
+          output_folder: join(out, 'small'),
+          input_files: [join(photos, 'a.jpg')],
+        };
+        const answer = ask(7, 'tools/call', {
+          name,
+          arguments:
+            name === 'batch' ? args : { op: name === 'edit_set' ? 'refit' : 'list', set: 'ab12' },
+        });
+        await Promise.race([running, answer]);
+        const method = 'notifications/editmamei/stop';
+        await desktop.send({ jsonrpc: '2.0', method, params: { requestId } });
+        // It gets its answer: Desktop goes by that to know when the call is over.
+        const r = await answer;
+        await desktop.close();
+        return r.result?.structuredContent;
+      };
+      expect(await stops('preview,edit,save', 'batch', 7)).toEqual({ before: false, after: true });
+      expect(await stops('preview,edit,save', 'batch', 6)).toEqual({ before: false, after: false });
+      expect(await stops('preview,edit,save', 'edit_set', 7)).toEqual({
+        before: false,
+        after: true,
+      });
+      // One that ends by itself soon enough has nothing to ask.
+      expect(await stops('preview,edit,save', 'my_mindset', 7)).toEqual({});
+      expect(await stops(undefined, 'batch', 7)).toEqual({});
+    });
+
     it('lays out a design with photos it may reach, and goes on with what it made', async () => {
       const docs = new RemoteDocuments(false, [3], '77');
       const s = inPhotoshop(docs);
@@ -367,6 +563,44 @@ describe('the server under the guard', () => {
         new RemoteGuard('look,preview', [], undefined, docs).problem('make_graphic', page)
       ).toBeDefined();
       expect(guard().problem('layer', { op: 'set', photos: {} })).toBeDefined();
+    });
+
+    it('plans only for photos it may reach, and goes on with the hero a set opened', async () => {
+      const docs = new RemoteDocuments(false, [3, 5], '77');
+      const g = new RemoteGuard('edit,save', [photos], out, docs);
+      const plan = (a: object) => g.problem('plan_edit', { op: 'review', ...a });
+      expect(plan({ document: 'ps:3' })).toBeUndefined();
+      expect(plan({ documents: ['ps:3', 'ps:5'] })).toBeUndefined();
+      expect(plan({ op: 'find', request: 'warm' })).toBeUndefined();
+      for (const a of [
+        {},
+        { op: 'plan' },
+        { document: 'ps:4' },
+        { documents: ['ps:3', 'ps:4'] },
+        { documents: 'ps:3' },
+        { documents: [3] },
+        { document: 'ps:4', documents: ['ps:3', 'ps:5'] },
+      ])
+        expect(plan(a), JSON.stringify(a)).toBeDefined();
+      expect(
+        g.problem('layer', { op: 'set', document: 'ps:3', documents: ['ps:3'] })
+      ).toBeDefined();
+
+      const s = inPhotoshop(docs);
+      let left = 0;
+      answers(
+        s,
+        'edit_set',
+        async () => {
+          left = (currentToolBudget()?.deadline ?? Infinity) - Date.now();
+          return told('ps:9', { set: 'ab12' });
+        },
+        300_000
+      );
+      const sources = [join(photos, 'a.jpg'), join(photos, 'phone.HEIC')];
+      await s.handleToolCall('edit_set', { op: 'start', sources, out: join(out, 'set') });
+      expect(docs.isOurs(9)).toBe(true);
+      expect(left).toBeLessThanOrEqual(105_000);
     });
 
     it('says no path outside the shared folders, in a failure either', async () => {

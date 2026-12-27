@@ -15,7 +15,7 @@ struct F {
     id: Option<Id>,
 }
 
-#[derive(Default, Debug)]
+#[derive(Default, Debug, Clone)]
 struct World {
     dirs: BTreeMap<String, Option<Id>>,
     files: BTreeMap<Place, F>,
@@ -37,8 +37,21 @@ struct World {
     lost: BTreeSet<Id>,
     /// Files that cannot be marked.
     stuck: BTreeSet<Place>,
+    /// What was moved to the Recycle Bin, and whether this computer has none.
+    bin: Vec<String>,
+    no_bin: bool,
     /// Put in a file right after it was sent, with its old date.
     sneak: Option<String>,
+    /// Which storage the account says it is, and whether it took the place of another.
+    library: Option<Id>,
+    remade: bool,
+    /// It gives the list of another one, instead of saying that it is another. From here on it says so to every change.
+    blind: bool,
+    other: bool,
+    /// Photos whose bytes were here and that went without a yes to them, and when.
+    went: Vec<(u64, Id)>,
+    agreed: BTreeSet<Id>,
+    now: u64,
     /// The folder is switched off after so many calls.
     stop_after: Option<usize>,
 }
@@ -140,6 +153,7 @@ impl World {
 }
 
 impl Here for Pc {
+    fn stored(&mut self, _: &Cloud) {}
     fn look(&mut self) -> Result<Disk, String> {
         let w = self.0.borrow();
         let deep = |d: &str| d.contains('\\');
@@ -230,14 +244,29 @@ impl Here for Pc {
         w.files.insert(to.clone(), f);
         Ok(())
     }
-    fn remove(&mut self, at: &Place, was: (u64, u64)) -> Result<(), String> {
+    fn remove(&mut self, at: &Place, was: (u64, u64)) -> Result<bool, String> {
         let mut w = self.0.borrow_mut();
         let f = w.files.get(at).ok_or("gone")?;
         if (f.text.len() as u64, f.written) != was || (f.here && !f.clean) {
             return Err("changed".into());
         }
-        w.files.remove(at);
-        Ok(())
+        // One that stays counts now, and not again when it goes.
+        let (id, stays, now) = (f.id.clone(), f.here && w.no_bin, w.now);
+        if let Some(id) = id.filter(|id| f.here && !w.agreed.contains(id)) {
+            w.went.push((now, id.clone()));
+            if stays {
+                w.agreed.insert(id);
+            }
+        }
+        let f = &w.files[at];
+        if f.here && w.no_bin {
+            return Ok(false);
+        }
+        let f = w.files.remove(at).unwrap();
+        if f.here {
+            w.bin.push(f.text);
+        }
+        Ok(true)
     }
     fn bind(
         &mut self,
@@ -284,6 +313,9 @@ impl Net {
         f: impl FnOnce(&mut World) -> Result<T, Fail>,
     ) -> Result<T, Fail> {
         let mut w = self.0.borrow_mut();
+        if w.other {
+            return Err(Fail::Other);
+        }
         let lost = || Fail::Later("no answer".into());
         match w.lose.pop() {
             Some(false) => Err(lost()),
@@ -302,8 +334,17 @@ impl Net {
 const NO: fn() -> Fail = || Fail::No("no".into());
 
 impl There for Net {
-    fn look(&mut self, _: bool) -> Result<Option<Cloud>, Fail> {
+    fn look(&mut self, _: bool, who: &Reader) -> Result<Option<Cloud>, Fail> {
         let w = self.0.borrow();
+        // As the account does, where it knows of storages at all.
+        let other = match who {
+            Reader::Of(id) => w.library.as_ref().is_some_and(|l| l != id),
+            Reader::New => false,
+            Reader::Silent => w.remade,
+        };
+        if other && !w.blind {
+            return Err(Fail::Other);
+        }
         Ok(Some(Cloud {
             photos: w
                 .photos
@@ -312,6 +353,7 @@ impl There for Net {
                 .collect(),
             albums: w.albums.clone(),
             room: w.room,
+            library: w.library.clone(),
         }))
     }
     fn send(&mut self, s: Sending) -> Result<Id, Fail> {
@@ -456,6 +498,8 @@ struct Rig {
     kept: Base,
     /// The app ends before it keeps what need not be kept at once.
     late: bool,
+    /// The time, in seconds.
+    now: u64,
 }
 
 impl Rig {
@@ -469,23 +513,32 @@ impl Rig {
             s: Sync::default(),
             kept: Base::default(),
             late: false,
+            now: 1_800_000_000,
         }
     }
     fn w(&self) -> std::cell::RefMut<'_, World> {
         self.w.borrow_mut()
     }
     fn round(&mut self) -> Result<Done, Fail> {
+        self.w().now = self.now;
         let (kept, late) = (&mut self.kept, self.late);
-        self.s.round(
+        let r = self.s.round(
             &mut Pc(self.w.clone()),
             &mut Net(self.w.clone()),
             true,
+            self.now,
             &mut |b, now| {
                 if now || !late {
                     *kept = b.clone();
                 }
             },
-        )
+        );
+        let w = self.w();
+        let day = w.went.iter().filter(|(t, _)| self.now.abs_diff(*t) < DAY);
+        let day: BTreeSet<&Id> = day.map(|(_, id)| id).collect();
+        assert!(day.len() <= MANY, "{} went without a question", day.len());
+        drop(w);
+        r
     }
     /// Until nothing more happens. The question it ends with, if there is one.
     fn settle(&mut self) -> Done {
@@ -503,8 +556,26 @@ impl Rig {
         self.s = Sync::new(self.kept.clone());
     }
     fn answer(&mut self, yes: bool) {
+        let to = self.s.question().expect("something is asked");
+        self.answer_to(yes, to);
+    }
+    fn answer_to(&mut self, yes: bool, to: super::Question) {
+        if self.s.question() == Some(to) {
+            let mut w = self.w();
+            let mut open = self.s.base.open.clone();
+            if !yes {
+                // Of these there is nothing here that could stay.
+                let empty: BTreeSet<Id> = (w.files.values().filter(|f| !f.here))
+                    .filter_map(|f| f.id.clone())
+                    .collect();
+                open.retain(|id| empty.contains(id));
+            } else if to.kind == super::Kind::Remove {
+                w.went.clear();
+            }
+            w.agreed.extend(open);
+        }
         let kept = &mut self.kept;
-        self.s.answer(yes, &mut |b, _| *kept = b.clone());
+        self.s.answer(yes, to, &mut |b, _| *kept = b.clone());
     }
     fn show(&self) -> Vec<String> {
         self.w().show()
@@ -559,8 +630,10 @@ impl Rig {
                 let id =
                     f.id.as_ref()
                         .unwrap_or_else(|| panic!("{} is no photo", at.text()));
+                let known = self.s.base.photos.get(id);
+                let stays = w.no_bin && known.is_some_and(|k| k.stays.as_ref() == Some(at));
                 assert!(
-                    w.photos.contains_key(id),
+                    w.photos.contains_key(id) || stays,
                     "{} is a photo that is gone",
                     at.text()
                 );
@@ -788,6 +861,442 @@ fn many_of_a_large_folder_gone_in_the_account_are_a_question_as_well() {
         let left = if yes { 100 - n } else { 100 };
         assert_eq!((r.show().len(), r.count().0), (left, left));
     }
+}
+
+/// So many more of the photos are gone in the account.
+fn fewer(r: &mut Rig, n: usize) {
+    let mut w = r.w();
+    let ids: Vec<Id> = w.photos.keys().take(n).cloned().collect();
+    ids.iter().for_each(|id| drop(w.photos.remove(id)));
+}
+
+#[test]
+fn many_photos_gone_in_the_account_a_few_at_a_time_are_a_question_too() {
+    for restart in [false, true] {
+        for yes in [true, false] {
+            let mut r = Rig::new();
+            many(&mut r, 30);
+            r.w().files.values_mut().for_each(|f| f.here = true);
+            fewer(&mut r, MANY);
+            assert_eq!(r.settle().ask, None);
+            assert_eq!(r.w().files.len(), 20);
+            for left in [10, 0] {
+                r.now += 60;
+                fewer(&mut r, MANY);
+                if restart {
+                    r.restart();
+                }
+                let d = r.settle();
+                assert!(matches!(d.ask, Some(Ask::Remove(ids)) if ids.len() == 20 - left));
+                assert_eq!(r.w().files.len(), 20);
+            }
+            r.answer(yes);
+            assert_eq!(r.settle().ask, None);
+            r.agrees();
+            assert_eq!(r.w().files.len(), if yes { 0 } else { 20 });
+        }
+    }
+}
+
+#[test]
+fn photos_gone_in_the_account_count_for_a_day() {
+    // A clock that was set back does not keep them for longer.
+    for (later, asks) in [
+        (0, true),
+        (DAY as i64 - 1, true),
+        (DAY as i64, false),
+        (1 - DAY as i64, true),
+        (-(DAY as i64), false),
+    ] {
+        let mut r = Rig::new();
+        many(&mut r, 30);
+        fewer(&mut r, MANY);
+        assert_eq!(r.settle().ask, None);
+        r.now = r.now.checked_add_signed(later).unwrap();
+        fewer(&mut r, 1);
+        assert_eq!(r.settle().ask.is_some(), asks, "{later}");
+        assert_eq!(r.w().files.len(), if asks { 20 } else { 19 });
+    }
+}
+
+#[test]
+fn a_yes_ends_the_count_and_what_it_was_about_is_not_in_the_next() {
+    let mut r = Rig::new();
+    many(&mut r, 40);
+    fewer(&mut r, MANY);
+    r.settle();
+    fewer(&mut r, 1);
+    assert!(r.settle().ask.is_some());
+    r.answer(true);
+    assert_eq!(r.settle().ask, None);
+    assert!(r.kept.gone.is_empty() && r.kept.open.is_empty());
+    fewer(&mut r, MANY);
+    assert_eq!(r.settle().ask, None);
+    fewer(&mut r, 1);
+    assert!(r.settle().ask.is_some());
+    // With a no it goes on.
+    r.answer(false);
+    assert_eq!(r.settle().ask, None);
+    fewer(&mut r, 1);
+    assert!(r.settle().ask.is_some());
+}
+
+#[test]
+fn a_question_with_fewer_photos_left_is_still_one() {
+    for restart in [false, true] {
+        // Gone in the account, and one of them is edited here.
+        let mut r = Rig::new();
+        many(&mut r, 20);
+        r.w().files.values_mut().for_each(|f| f.here = true);
+        fewer(&mut r, MANY + 1);
+        let Some(Ask::Remove(ids)) = r.settle().ask else {
+            panic!()
+        };
+        let at = r.w().at(&ids[0]).remove(0);
+        r.w().write(Some("Coast"), &at.file, "own");
+        if restart {
+            r.restart();
+        }
+        let d = r.settle();
+        assert!(matches!(d.ask, Some(Ask::Remove(ids)) if ids.len() == MANY));
+        assert_eq!(r.w().files.len(), 20);
+        r.answer(true);
+        assert_eq!(r.settle().ask, None);
+        assert_eq!(r.w().files.len(), 20 - MANY);
+        r.agrees();
+
+        // Gone here, and one of them is back.
+        let mut r = Rig::new();
+        many(&mut r, 20);
+        let gone: Vec<(Place, F)> = {
+            let mut w = r.w();
+            let at: Vec<Place> = w.files.keys().take(MANY + 1).cloned().collect();
+            at.into_iter()
+                .map(|p| (p.clone(), w.files.remove(&p).unwrap()))
+                .collect()
+        };
+        assert!(r.settle().ask.is_some());
+        let (at, f) = gone[0].clone();
+        r.w().files.insert(at, f);
+        if restart {
+            r.restart();
+        }
+        let d = r.settle();
+        assert!(matches!(d.ask, Some(Ask::Trash(ids)) if ids.len() == MANY));
+        assert_eq!(r.count().0, 20);
+        // Either answer is to those that are left.
+        for yes in [true, false] {
+            let mut r = Rig {
+                w: Rc::new(RefCell::new(r.w().clone())),
+                s: Sync::new(r.kept.clone()),
+                kept: r.kept.clone(),
+                ..Rig::new()
+            };
+            assert!(r.settle().ask.is_some());
+            r.answer(yes);
+            assert_eq!(r.settle().ask, None);
+            r.agrees();
+            assert_eq!(r.count().0, if yes { 20 - MANY } else { 20 });
+        }
+        // All of them are back: there is nothing to ask, and nothing left of the question.
+        for (at, f) in gone.into_iter().skip(1) {
+            r.w().files.insert(at, f);
+        }
+        assert_eq!(r.settle().ask, None);
+        assert!(r.kept.open.is_empty());
+        r.w().files.pop_first();
+        assert_eq!(r.settle().ask, None);
+        assert_eq!(r.count().0, 19);
+    }
+}
+
+#[test]
+fn an_answer_is_to_what_the_page_shows_and_to_nothing_else() {
+    for here_too in [false, true] {
+        let mut r = Rig::new();
+        many(&mut r, 50);
+        fewer(&mut r, MANY + 1);
+        assert!(r.settle().ask.is_some());
+        let shown = r.s.question().unwrap();
+        r.w().write(None, "new.jpg", "new");
+        r.round().unwrap();
+        // More of them go, and that look fails before it is shown.
+        fewer(&mut r, MANY);
+        if here_too {
+            let mut w = r.w();
+            let left: Vec<Id> = w.photos.keys().take(MANY + 1).cloned().collect();
+            w.files
+                .retain(|_, f| f.id.as_ref().is_none_or(|i| !left.contains(i)));
+        }
+        let files = r.w().files.len();
+        for _ in 0..2 {
+            r.w().lose = vec![false; 5];
+            assert!(matches!(r.round(), Err(Fail::Later(_))));
+        }
+        r.w().lose.clear();
+        assert_ne!(r.s.question(), Some(shown));
+        for yes in [true, false] {
+            r.answer_to(yes, shown);
+            assert!(r.settle().ask.is_some());
+            let trash = r.count().1;
+            assert_eq!((r.w().files.len(), trash), (files, 0));
+        }
+    }
+}
+
+#[test]
+fn a_yes_is_for_once() {
+    let mut r = Rig::new();
+    many(&mut r, 30);
+    let all = r.w().photos.clone();
+    for _ in 0..2 {
+        fewer(&mut r, MANY + 1);
+        assert!(r.settle().ask.is_some());
+        r.answer(true);
+        assert_eq!(r.settle().ask, None);
+        // The account has them again.
+        r.w().photos = all.clone();
+        r.settle();
+        assert_eq!(r.w().files.len(), 30);
+    }
+}
+
+#[test]
+fn another_storage_is_never_taken_for_one_whose_photos_are_gone() {
+    let id = |s: &str| Some(s.to_string());
+    // Whether the first storage was known by its id, before another one took its place.
+    for known in [true, false] {
+        for left in [0, 1, 12] {
+            let mut r = Rig::new();
+            r.w().library = known.then(|| "l1".into());
+            many(&mut r, 12);
+            assert_eq!(r.kept.library, known.then(|| "l1".into()));
+            r.calls();
+            {
+                let mut w = r.w();
+                (w.library, w.remade) = (id("l2"), true);
+                while w.photos.len() > left {
+                    w.photos.pop_first();
+                }
+            }
+            for blind in [false, known, false] {
+                r.w().blind = blind;
+                assert!(matches!(r.round(), Err(Fail::Other)));
+                r.restart();
+            }
+            assert_eq!(r.calls(), Vec::<String>::new());
+            assert_eq!(r.w().files.len(), 12);
+            assert_eq!(r.kept.photos.len(), 12);
+        }
+    }
+    // Not known by its id, but still the same one: from now on it is known.
+    let mut r = Rig::new();
+    many(&mut r, 12);
+    r.w().library = id("l1");
+    r.settle();
+    assert_eq!(r.kept.library, id("l1"));
+    // It is known and no photo is: what is in the folder was for that one.
+    r.kept = Base {
+        library: id("l1"),
+        ..Base::default()
+    };
+    r.restart();
+    r.w().library = id("l2");
+    r.w().photos.clear();
+    assert!(matches!(r.round(), Err(Fail::Other)));
+    // It says so only when something is to be changed.
+    let mut r = Rig::new();
+    many(&mut r, 3);
+    r.w().other = true;
+    r.w().files.pop_first();
+    r.round().unwrap();
+    assert!(matches!(r.round(), Err(Fail::Other)));
+    assert_eq!((r.kept.photos.len(), r.count()), (3, (3, 0, 1)));
+    // Neither is known: whichever it is, it is the one.
+    let mut r = Rig::new();
+    r.w().library = id("l2");
+    r.w().remade = true;
+    r.w().add("a.jpg", "one", &[]);
+    r.settle();
+    r.agrees();
+    assert_eq!((r.kept.library.clone(), r.show().len()), (id("l2"), 1));
+    // An account that stops saying it is still the same one.
+    r.w().library = None;
+    r.settle();
+    assert_eq!(r.kept.library, id("l2"));
+}
+
+#[test]
+fn what_was_kept_before_storages_had_ids_is_still_read() {
+    let old = r#"{"photos":{},"dirs":{},"old":["a"]}"#;
+    let base: Base = serde_json::from_str(old).unwrap();
+    assert_eq!(base.old.len(), 1);
+    assert!(base.library.is_none() && base.gone.is_empty() && base.open.is_empty());
+    let new = Base {
+        library: Some("l1".into()),
+        gone: [("a".into(), 5)].into(),
+        open: ["b".into()].into(),
+        ..base
+    };
+    let text = serde_json::to_string(&new).unwrap();
+    assert_eq!(serde_json::from_str::<Base>(&text).unwrap(), new);
+}
+
+#[test]
+fn a_downloaded_photo_that_is_gone_in_the_account_goes_to_the_bin_or_stays() {
+    for no_bin in [false, true] {
+        let mut r = Rig::new();
+        let ids = ["one", "two"].map(|t| r.w().add(&format!("{t}.jpg"), t, &[]));
+        r.settle();
+        let at = Place::new(None, "one.jpg");
+        r.w().files.get_mut(&at).unwrap().here = true;
+        r.w().no_bin = no_bin;
+        ids.iter().for_each(|id| drop(r.w().photos.remove(id)));
+        let d = r.settle();
+        // Nothing of the other one is here.
+        if !no_bin {
+            assert_eq!((r.show().len(), d.left.len()), (0, 0));
+            assert_eq!(r.w().bin, ["one"]);
+            continue;
+        }
+        let stays = |r: &Rig, d: Done| {
+            assert_eq!(d.left, [(at.clone(), Why::NoBin)]);
+            assert_eq!((r.show(), r.calls()), (vec!["one.jpg".into()], vec![]));
+        };
+        stays(&r, d);
+        // Also after a restart it does not go back to the account it was deleted in.
+        r.restart();
+        let d = r.settle();
+        stays(&r, d);
+        // Written to since, also by a program that puts the date back, it is a photo of its own.
+        {
+            let mut w = r.w();
+            let f = w.files.get_mut(&at).unwrap();
+            (f.text, f.clean) = ("own".into(), false);
+        }
+        assert_eq!(r.settle().left, []);
+        r.agrees();
+        assert_eq!(r.calls(), ["send one.jpg from false"]);
+    }
+    // With a bin again, it goes.
+    let mut r = Rig::new();
+    let id = r.w().add("one.jpg", "one", &[]);
+    r.settle();
+    r.w().files.values_mut().for_each(|f| f.here = true);
+    r.w().no_bin = true;
+    r.w().photos.remove(&id);
+    r.settle();
+    r.w().no_bin = false;
+    assert_eq!(r.settle().left.len(), 1);
+    r.s.again();
+    r.settle();
+    assert_eq!((r.show().len(), r.w().bin.len()), (0, 1));
+}
+
+/// The folder is switched off and on again: the files are ordinary ones, and only what was kept tells of them.
+fn off_and_on(r: &mut Rig) {
+    {
+        let mut w = r.w();
+        w.files.retain(|_, f| f.here);
+        let all = w.files.values_mut();
+        all.for_each(|f| (f.id, f.clean) = (None, false));
+        w.dirs.values_mut().for_each(|d| *d = None);
+    }
+    let base = super::still_there(r.kept.clone(), &Pc(r.w.clone()).look().unwrap());
+    r.s = Sync::new(base);
+}
+
+#[test]
+fn what_stays_without_a_bin_never_goes_back_to_the_account() {
+    let mut r = Rig::new();
+    r.w().no_bin = true;
+    r.w().albums.insert("a1".into(), "Coast".into());
+    let id = r.w().add("one.jpg", "one", &[&"a1".into()]);
+    r.settle();
+    r.w().files.values_mut().for_each(|f| f.here = true);
+    r.settle();
+    r.calls();
+    // Its album goes with it.
+    let photo = r.w().photos.remove(&id).unwrap();
+    r.w().albums.clear();
+    let stays = |r: &mut Rig, at: &str| {
+        let d = r.settle();
+        let left: Vec<_> = d.left.iter().map(|(p, w)| (p.text(), *w)).collect();
+        assert_eq!(left, [(at.to_string(), Why::NoBin)]);
+        assert_eq!((r.calls(), r.count()), (vec![], (0, 0, 0)));
+    };
+    stays(&mut r, "Coast\\one.jpg");
+    off_and_on(&mut r);
+    stays(&mut r, "Coast\\one.jpg");
+    r.w().move_dir("Coast", "Old");
+    stays(&mut r, "Old\\one.jpg");
+    off_and_on(&mut r);
+    stays(&mut r, "Old\\one.jpg");
+    // Taken out of the trash in the account, it is an ordinary photo again.
+    r.w().photos.insert(id.clone(), photo);
+    r.w().photos.get_mut(&id).unwrap().0.albums.clear();
+    r.settle();
+    r.agrees();
+    assert_eq!((r.s.base.photos[&id].stays.clone(), r.count().0), (None, 1));
+}
+
+#[test]
+fn a_photo_that_stayed_is_new_when_the_account_has_it_again_and_its_file_is_deleted() {
+    let mut r = Rig::new();
+    r.w().no_bin = true;
+    let id = r.w().add("one.jpg", "one", &[]);
+    r.settle();
+    r.w().files.values_mut().for_each(|f| f.here = true);
+    let photo = r.w().photos.remove(&id).unwrap();
+    assert_eq!(r.settle().left.len(), 1);
+    // Both before the folder is looked at again: the file that is deleted was not the account's photo.
+    r.w().files.clear();
+    r.w().photos.insert(id, photo);
+    r.settle();
+    r.agrees();
+    assert_eq!((r.show().len(), r.calls()), (1, vec![]));
+}
+
+#[test]
+fn a_photo_that_stays_is_known_by_its_bytes_when_the_account_never_said_what_they_are() {
+    let mut r = Rig::new();
+    (r.w().no_bin, r.w().bare) = (true, true);
+    let id = r.w().add("one.jpg", "one", &[]);
+    r.settle();
+    r.w().files.values_mut().for_each(|f| f.here = true);
+    r.w().photos.remove(&id);
+    assert_eq!(r.settle().left.len(), 1);
+    off_and_on(&mut r);
+    assert_eq!(r.settle().left.len(), 1);
+    assert_eq!((r.show().len(), r.calls()), (1, vec![]));
+}
+
+#[test]
+fn a_yes_to_many_holds_for_those_that_stay_without_a_bin() {
+    let mut r = Rig::new();
+    many(&mut r, 20);
+    r.w().files.values_mut().for_each(|f| f.here = true);
+    r.settle();
+    r.calls();
+    r.w().no_bin = true;
+    let gone: Vec<Id> = r.w().photos.keys().take(MANY + 1).cloned().collect();
+    r.w().photos.retain(|id, _| !gone.contains(id));
+    assert!(matches!(r.settle().ask, Some(Ask::Remove(ids)) if ids.len() == MANY + 1));
+    r.answer(true);
+    assert_eq!(r.settle().left.len(), MANY + 1);
+    r.restart();
+    let d = r.settle();
+    assert_eq!((d.ask, d.left.len(), r.calls()), (None, MANY + 1, vec![]));
+    // They are none of those that go next.
+    let next = r.w().photos.keys().next().unwrap().clone();
+    r.w().photos.remove(&next);
+    let d = r.settle();
+    assert_eq!((d.ask, d.left.len()), (None, MANY + 2));
+    r.w().no_bin = false;
+    r.restart();
+    let d = r.settle();
+    assert_eq!((d.left.len(), r.show().len()), (0, 20 - MANY - 2));
+    r.agrees();
 }
 
 #[test]
@@ -1329,10 +1838,34 @@ fn whatever_happens_both_sides_agree_in_the_end_and_nothing_is_lost() {
     for seed in from.parse::<u64>().unwrap()..=to.parse().unwrap() {
         let mut d = Dice(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15));
         let mut r = Rig::new();
+        if seed % 4 == 0 {
+            many(&mut r, 25);
+            r.w().files.values_mut().for_each(|f| f.here = true);
+        }
+        // What goes in the account goes for good, so what was here is all there is.
+        let for_good = seed % 3 == 0;
         for _ in 0..3 {
             r.late = d.to(2) == 0;
+            r.w().no_bin = d.to(3) == 0;
             for _ in 0..d.to(12) + 1 {
                 something(&mut r.w(), &mut d);
+                r.now += d.to(20_000) as u64;
+                if d.to(6) == 0 {
+                    // Several at once are gone in the account.
+                    let n = d.to(8);
+                    let mut w = r.w();
+                    for _ in 0..n {
+                        if let Some((id, p)) = w.photos.pop_first()
+                            && !for_good
+                        {
+                            w.trash.insert(id, p);
+                        }
+                    }
+                    drop(w);
+                    if d.to(2) == 0 {
+                        let _ = r.round();
+                    }
+                }
                 if d.to(3) == 0 {
                     // Answers get lost, and the app ends at any moment.
                     let lose = (0..d.to(3)).map(|_| d.to(2) == 0).collect();
@@ -1371,11 +1904,17 @@ fn whatever_happens_both_sides_agree_in_the_end_and_nothing_is_lost() {
             }
             r.agrees();
             let after = texts(&r.w());
-            assert!(before.is_subset(&after), "seed {seed}");
+            let mut all = after.clone();
+            if for_good {
+                let w = r.w();
+                all.extend(w.bin.iter().cloned());
+                all.extend(w.files.values().filter(|f| f.here).map(|f| f.text.clone()));
+            }
+            assert!(before.is_subset(&all), "seed {seed}");
             for (at, f) in &r.w().files {
                 let deep = at.dir.as_deref().is_some_and(|d| d.contains('\\'));
                 assert!(
-                    deep || after.contains(&f.text),
+                    deep || (if for_good && f.here { &all } else { &after }).contains(&f.text),
                     "seed {seed}: {}",
                     at.text()
                 );
@@ -1434,6 +1973,184 @@ fn the_folder_stays_one_persons_and_a_no_to_starting_with_windows_is_kept() {
     assert!(of("two", "C:/Photos").is_err());
     // Another folder: nothing is known of it.
     assert!(of("two", "C:/Else").is_ok_and(|k| k.exe.is_none() && k.user == "two"));
+}
+
+#[test]
+fn what_is_in_a_folder_from_the_account_of_someone_else_is_not_added() {
+    use std::path::Path;
+    let root = Path::new("C:/Photos");
+    let kept = |user: &str| super::Kept {
+        user: user.into(),
+        folder: root.into(),
+        ..Default::default()
+    };
+    let set = |user: &str| super::Settings {
+        folder: Some(root.into()),
+        user: Some(user.into()),
+        ..Default::default()
+    };
+    let (no_kept, no_set) = (super::Kept::default(), super::Settings::default());
+    assert!(!super::was_others(&no_kept, &no_set, root, "two"));
+    assert!(super::was_others(&kept("one"), &no_set, root, "two"));
+    assert!(super::was_others(&no_kept, &set("one"), root, "two"));
+    assert!(!super::was_others(&kept("two"), &set("two"), root, "two"));
+    // One who comes after chooses a folder of their own, and then the first one's again.
+    let mut s = set("one");
+    s.choose("C:/Pictures".into());
+    assert!(!super::was_others(
+        &kept("one"),
+        &s,
+        Path::new("C:/Pictures"),
+        "two"
+    ));
+    s.choose(root.into());
+    assert!(super::was_others(&kept("one"), &s, root, "two"));
+    // Another folder has nothing to do with it.
+    assert!(!super::was_others(
+        &kept("one"),
+        &set("one"),
+        Path::new("C:/Else"),
+        "two"
+    ));
+}
+
+#[test]
+fn the_photos_in_a_folder_are_counted_and_a_yes_is_to_those_alone() {
+    let root = std::env::temp_dir().join(format!("editmamei-found-{}", std::process::id()));
+    std::fs::create_dir_all(root.join("Trip/Deep")).unwrap();
+    let put = |name: &str, n: usize| std::fs::write(root.join(name), vec![1u8; n]).unwrap();
+    // None of these goes to an account.
+    put("notes.txt", 5);
+    put("empty.jpg", 0);
+    put(".hidden.jpg", 5);
+    put("Trip/Deep/c.jpg", 5);
+    assert_eq!(super::found(&root), Ok(None));
+    put("a.jpg", 100);
+    put("Trip/b.png", 20);
+    let two = super::found(&root).unwrap().unwrap();
+    assert_eq!((two.photos, two.bytes), (2, 120));
+    assert_eq!(super::found(&root), Ok(Some(two)));
+    put("d.jpg", 1);
+    let three = super::found(&root).unwrap().unwrap();
+    assert_eq!(three.photos, 3);
+    assert_ne!(three.of, two.of);
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn no_photo_goes_to_an_account_without_a_yes_to_it() {
+    use super::{is_itself, to_ask};
+    let root = std::env::temp_dir().join(format!("editmamei-asks-{}", std::process::id()));
+    let inner = root.join("Editmamei Photos");
+    std::fs::create_dir_all(&inner).unwrap();
+    let ask = |dir: &std::path::Path, agreed| to_ask(dir, false, false, agreed).unwrap();
+    // Nothing in it, or nothing that would go.
+    assert_eq!(ask(&inner, None), None);
+    std::fs::write(root.join("notes.txt"), "mine").unwrap();
+    assert_eq!(ask(&root, None), None);
+    assert!(!is_itself(&root, false, None));
+    std::fs::write(root.join("a.jpg"), "one").unwrap();
+    let one = ask(&root, None).unwrap();
+    assert_eq!(ask(&root, Some(one.of)), None);
+    assert_eq!(ask(&root, Some(one.of ^ 1)), Some(one));
+    // One more, one that changed, one less, and the same in another folder: the yes was not to these.
+    std::fs::write(root.join("b.jpg"), "two").unwrap();
+    assert_eq!(ask(&root, Some(one.of)).unwrap().photos, 2);
+    std::fs::remove_file(root.join("b.jpg")).unwrap();
+    std::fs::write(root.join("a.jpg"), "longer").unwrap();
+    assert!(ask(&root, Some(one.of)).is_some());
+    std::fs::write(inner.join("a.jpg"), "one").unwrap();
+    assert!(ask(&inner, Some(one.of)).is_some());
+    // From another account: not even with a yes. Their own from before: nothing to ask.
+    let now = ask(&root, None).unwrap();
+    assert!(to_ask(&root, false, true, Some(now.of)).is_err());
+    assert_eq!(to_ask(&root, true, false, None), Ok(None));
+    // It is the photo folder itself with photos in it, unless it holds the whole home folder.
+    assert!(is_itself(&root, false, Some(&root.with_extension("home"))));
+    assert!(!is_itself(&root, false, Some(&inner)) && !is_itself(&root, true, Some(&root)));
+    std::fs::remove_dir_all(&root).unwrap();
+    // What cannot be read is no empty folder.
+    assert!(to_ask(&root, false, false, None).is_err());
+}
+
+#[test]
+fn a_folder_is_off_before_what_is_known_of_it_is_forgotten() {
+    use super::{Kept, forget, read, to_ask};
+    let root = std::env::temp_dir().join(format!("editmamei-forget-{}", std::process::id()));
+    std::fs::create_dir_all(&root).unwrap();
+    let known = root.with_extension("json");
+    let kept = Kept {
+        user: "one".into(),
+        folder: root.clone(),
+        ..Default::default()
+    };
+    super::write_own(&known, &kept).unwrap();
+    let knows = || read::<Kept>(Some(known.clone())).folder == root;
+    // Still on: nothing else may happen.
+    let no = forget(|| Err("no".into()), || panic!("left"), Some(&known));
+    assert!(no == Err("no".into()) && knows());
+    let off = std::cell::Cell::new(false);
+    let leave = || {
+        assert!(off.get() && knows());
+        // What was downloaded is an ordinary file from here on.
+        std::fs::write(root.join("a.jpg"), "one").unwrap();
+        Some("said".into())
+    };
+    let turn_off = || {
+        assert!(knows());
+        off.set(true);
+        Ok(())
+    };
+    assert_eq!(
+        forget(turn_off, leave, Some(&known)),
+        Ok(Some("said".into()))
+    );
+    // So it is a folder with a photo in it, and asks.
+    assert!(!knows());
+    let asks = to_ask(&root, knows(), false, None).unwrap();
+    assert_eq!(asks.map(|f| f.photos), Some(1));
+    std::fs::remove_dir_all(&root).unwrap();
+    std::fs::remove_file(&known).unwrap();
+}
+
+#[test]
+fn an_empty_folder_can_be_the_same_as_any_storage() {
+    let base = Base {
+        library: Some("l1".into()),
+        ..Base::default()
+    };
+    let r = Rig::new();
+    let still = |r: &Rig| {
+        let disk = Pc(r.w.clone()).look().unwrap();
+        super::still_there(base.clone(), &disk).library
+    };
+    assert_eq!(still(&r), None);
+    // With a file in it, that was for the one that is known.
+    r.w().write(None, "a.jpg", "one");
+    assert_eq!(still(&r), Some("l1".into()));
+}
+
+/// Another program has the folder in it for itself, so nobody can list it, an administrator neither.
+#[test]
+#[cfg(windows)]
+fn a_folder_that_cannot_be_read_whole_is_not_taken_for_one_without_photos() {
+    use std::os::windows::fs::OpenOptionsExt;
+    const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+    let root = std::env::temp_dir().join(format!("editmamei-shut-{}", std::process::id()));
+    let shut = root.join("Trip");
+    std::fs::create_dir_all(&shut).unwrap();
+    std::fs::write(shut.join("a.jpg"), "one").unwrap();
+    let alone = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+        .open(&shut)
+        .unwrap();
+    let asked = super::to_ask(&root, false, false, None);
+    drop(alone);
+    assert!(asked.unwrap_err().contains("could not be read"));
+    assert_eq!(super::found(&root).unwrap().unwrap().photos, 1);
+    std::fs::remove_dir_all(&root).unwrap();
 }
 
 #[test]

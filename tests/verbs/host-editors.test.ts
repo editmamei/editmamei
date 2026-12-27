@@ -474,7 +474,8 @@ describe('refusals through a host editor derived from GIMP', () => {
     const { registered, calls } = host([CLOUD]);
     const r = await registered.get(verb)!.handler({ document: 'cloud:7', ...args });
     expect(r.isError).toBe(true);
-    expect(calls).toEqual([]);
+    // What the photo is like may be read; nothing is changed.
+    expect(calls.filter((c) => c !== 'gimp_inspect')).toEqual([]);
     return text(r);
   };
 
@@ -489,7 +490,12 @@ describe('refusals through a host editor derived from GIMP', () => {
   });
 
   it('names the host editor when an adjustment field is refused', async () => {
-    const message = await refused('add_adjustment', { type: 'exposure', exposure: 1, gamma: 1.2 });
+    const message = await refused('add_adjustment', {
+      type: 'exposure',
+      exposure: 1,
+      gamma: 1.2,
+      edit: 4,
+    });
     expect(message).toContain('Editmamei Cloud has no gamma for exposure');
     expect(message).not.toContain('GIMP');
   });
