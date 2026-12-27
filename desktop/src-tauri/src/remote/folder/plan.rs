@@ -235,6 +235,8 @@ pub enum Act {
         from: Place,
         to: Place,
         dir: Option<Id>,
+        /// It was saved again, which is still to be sent: a name that either side gave it meanwhile stays to be seen.
+        edit: bool,
     },
     Remove {
         id: Id,
@@ -698,9 +700,7 @@ pub fn plan(base: &Base, disk: &Disk, cloud: &Cloud, notes: &Notes) -> Plan {
         // that album, and once it is none the file would be out of sight: it goes back first, and an edit goes on from there.
         let away = will_be_hidden(f);
         if changed {
-            if let Some(why) = held(f, notes) {
-                out.left.push((f.at.clone(), why));
-            } else if f.steady
+            if f.steady
                 && away
                 && let Some(dir) = &place
             {
@@ -710,7 +710,10 @@ pub fn plan(base: &Base, disk: &Disk, cloud: &Cloud, notes: &Notes) -> Plan {
                     from: f.at.clone(),
                     to: Place::new(dir.as_deref(), &file),
                     dir: want.map(str::to_string),
+                    edit: true,
                 });
+            } else if let Some(why) = held(f, notes) {
+                out.left.push((f.at.clone(), why));
             } else if f.steady {
                 out.acts.push(Act::Send {
                     at: f.at.clone(),
@@ -771,6 +774,8 @@ pub fn plan(base: &Base, disk: &Disk, cloud: &Cloud, notes: &Notes) -> Plan {
                     from,
                     to: album.map(str::to_string),
                 });
+            } else {
+                to_dir = known.dir.as_deref();
             }
         } else if want != album
             && let Some(dir) = place
@@ -795,6 +800,7 @@ pub fn plan(base: &Base, disk: &Disk, cloud: &Cloud, notes: &Notes) -> Plan {
                 from: f.at.clone(),
                 to,
                 dir: to_dir.map(str::to_string),
+                edit: false,
             });
         } else if p.name != known.name && f.at.file == known.file {
             // The new name makes the same one on the disk.

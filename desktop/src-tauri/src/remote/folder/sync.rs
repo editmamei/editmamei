@@ -325,12 +325,21 @@ impl Sync {
                 };
                 self.base.photos.insert(id, known);
             }
-            Act::Move { id, from, to, dir } => {
+            Act::Move {
+                id,
+                from,
+                to,
+                dir,
+                edit,
+            } => {
                 disk(here.rename(&from, &to))?;
                 if let Some(k) = self.base.photos.get_mut(&id) {
                     k.dir = dir;
-                    k.file = to.file;
-                    if let Some(p) = cloud.photos.get(&id) {
+                    k.stays = None;
+                    if !edit || k.file == from.file {
+                        k.file = to.file;
+                    }
+                    if let Some(p) = cloud.photos.get(&id).filter(|_| !edit) {
                         k.name = p.name.clone();
                     }
                 }
