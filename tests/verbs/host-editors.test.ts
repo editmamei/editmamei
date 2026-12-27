@@ -164,30 +164,31 @@ describe('a host editor list', () => {
       description: { label: editor, prefix, place: 'hosted' },
       listDocuments: async () => [{ id: '1', name: `${prefix}.jpg`, active: true }],
     });
-    const { registered } = host([adapter('cloud', 'cloud'), adapter('gimp_x', 'late')], undefined, {
-      missing: (e) => e === 'gimp_x' && missing,
-      onInvoke: (name) => {
-        if (name === 'gimp_x_ping' && installed) missing = false;
-      },
-    });
+    const { registered, m } = host(
+      [adapter('cloud', 'cloud'), adapter('gimp_x', 'late')],
+      undefined,
+      {
+        missing: (e) => e === 'gimp_x' && missing,
+        onInvoke: (name) => {
+          if (name === 'gimp_x_ping' && installed) missing = false;
+        },
+      }
+    );
     const listed = async () => {
       const r = await registered.get('status')!.handler({});
-      const { documents, families } = r.structuredContent as {
-        documents: { document: string }[];
-        families: { verbs: { ops: { editors: string[] }[] }[] }[];
-      };
-      const ops = families.flatMap((f) => f.verbs.flatMap((v) => v.ops));
-      return {
-        documents: documents.map((d) => d.document),
-        editors: [...new Set(ops.flatMap((o) => o.editors))],
-      };
+      const { documents } = r.structuredContent as { documents: { document: string }[] };
+      return documents.map((d) => d.document);
     };
-    expect(await listed()).toEqual({ documents: ['cloud:1'], editors: ['cloud'] });
+    expect(await listed()).toEqual(['cloud:1']);
     installed = true;
-    expect(await listed()).toEqual({
-      documents: ['cloud:1', 'late:1'],
-      editors: ['cloud', 'gimp_x'],
-    });
+    expect(await listed()).toEqual(['cloud:1', 'late:1']);
+    expect(m.available('gimp_x', 'open_photo')).toBe(m.available('cloud', 'open_photo'));
+  });
+
+  it('keeps status short: every tool is in tool_guide, not here', async () => {
+    const r = await host([CLOUD]).registered.get('status')!.handler({});
+    expect(r.structuredContent).not.toHaveProperty('families');
+    expect(text(r).length + JSON.stringify(r.structuredContent).length).toBeLessThan(2500);
   });
 
   it('lists only its own editor in status', async () => {
@@ -644,6 +645,16 @@ describe('text for where the editors run', () => {
     expect(cloud).not.toMatch(/ps_|gimp_|Photoshop/);
     expect(verbsInstructions()).toBe(VERBS_INSTRUCTIONS);
     expect(VERBS_INSTRUCTIONS).toContain('(Photoshop, GIMP, PhotoCraft)');
+  });
+
+  it('sends open requests and jobs with a look to a mindset, and spelled-out edits to none', () => {
+    for (const t of [VERBS_INSTRUCTIONS, verbsInstructions(EditorSet.of([CLOUD]))]) {
+      expect(t).toContain(
+        'leaves taste open ("make it better") or names a job with a look of its own'
+      );
+      expect(t).toContain('A request that spells out the edits gets exactly those.');
+      expect(t).toContain('A new design (poster, flyer, ad, schedule): make_graphic, if listed.');
+    }
   });
 
   it('tells the AI to offer a save when the edit is done, on every host', () => {

@@ -90,7 +90,7 @@ export function renamedMessage(name: string): string {
   const verb = legacyToVerb(name);
   const renamed = Object.hasOwn(RENAMED_TOOLS, name) ? RENAMED_TOOLS[name] : undefined;
   if (renamed) return `${name} is now ${renamed}: the same tool and fields under a new name.`;
-  return `${name} is now ${verb}. Call ${verb} instead: it works in every connected editor and takes a document id like "ps:1234". tool_guide tool=${verb} shows its fields; status lists every verb.`;
+  return `${name} is now ${verb}. Call ${verb} instead: it works in every connected editor and takes a document id like "ps:1234". tool_guide tool=${verb} shows its fields; tool_guide alone lists every verb.`;
 }
 
 /** What the verbs surface does with a top-level call to an old name that a verb covers. */
@@ -120,7 +120,7 @@ export function oldCall(
     const field = discriminatorOf(name, properties)!;
     return {
       run: false,
-      message: `${name} ${field}=${String(args[field])} is gone: ${home.retired} status lists every verb.`,
+      message: `${name} ${field}=${String(args[field])} is gone: ${home.retired} tool_guide lists every verb.`,
     };
   }
   const c = convertCall(name, args);

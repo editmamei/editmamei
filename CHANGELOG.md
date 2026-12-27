@@ -10,6 +10,23 @@ earlier versions are preserved in the archived wiki repository's
 
 ## [Unreleased]
 
+### Added
+
+- **An edit that washes a photo out says so.** After a change to the light or color, Editmamei compares the photo with how it
+  started. If much more of it is near white, or its blacks have turned gray, the answer says so with the numbers, and your AI
+  can put it right.
+- **A general plan for a good edit, for everyone.** Mindsets are part of Pro. Without Pro, `plan_edit` now answers with a
+  general plan, a critique to run and the measurements to check the edit by, instead of only saying that it needs Pro.
+
+### Changed
+
+- **`status` is much shorter.** It says which editors are connected and what is open. The list of every tool is now in
+  `tool_guide`, called with no fields.
+- **Your AI is told more clearly when to work in a mindset and how to start a design.** A job with a look of its own, such as a
+  menu or a headshot, now calls for a mindset. A request that spells out its edits still gets exactly those. A new poster,
+  flyer or ad starts with `make_graphic`, where it is there.
+- **Curves, levels and exposure say what each does to dark areas,** so your AI opens shadows without turning blacks gray.
+
 ## [Editmamei Desktop 0.12.5] — 2026-12-27
 
 ### Added
