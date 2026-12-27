@@ -21,6 +21,7 @@ import {
   correctRules,
   correctStray,
   newInstead,
+  movedInstead,
   otherVerb,
   DocReader,
   emptied,
@@ -314,12 +315,14 @@ export class VerbEngine {
       return withCorrections(await this.callUnsafe(verb, w, at), w);
     } catch (e) {
       if (!(e instanceof VerbError)) throw e;
+      const offered = (v: string, op: string): boolean =>
+        this.router.loaded().some((a) => !!this.router.available(a, v, op));
       const ready =
         at.op === undefined
-          ? otherVerb(verb, w.args, e, (v, op) =>
-              this.router.loaded().some((a) => this.router.available(a, v, op))
-            )
-          : (newInstead(verb, args, e) ?? withReadyCall(verb, at.op, w, at.editor, e, this.places));
+          ? otherVerb(verb, w.args, e, offered)
+          : (newInstead(verb, args, e) ??
+            movedInstead(verb, w.args, e, offered) ??
+            withReadyCall(verb, at.op, w, at.editor, e, this.places));
       const told = ready === e ? teach(verb, w.args, e) : ready;
       return withCorrections(errorResult(told), w, true);
     }

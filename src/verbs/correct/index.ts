@@ -128,6 +128,25 @@ export function newInstead(verb: VerbSpec, args: Args, e: VerbError): VerbError 
   );
 }
 
+/** A place for a text that is there, and nothing else to change: moving a layer does that. */
+export function movedInstead(
+  verb: VerbSpec,
+  args: Args,
+  e: VerbError,
+  offered: (verb: string, op: string) => boolean
+): VerbError | undefined {
+  if (verb.name !== 'text' || args.op !== 'set' || args.at === undefined) return undefined;
+  const move = CORE_VERBS.find((v) => v.name === 'transform_layer')!;
+  const { at, ...rest } = without(args, ['op']);
+  const call = { op: 'move', ...rest, to: at };
+  if (!offered(move.name, 'move') || !passes(move, 'move', call)) return undefined;
+  return new VerbError(
+    `A text that is there is moved like any layer. Send: ${written(move.name, call)}`,
+    e.code,
+    { ...e.extra, suggested_call: { verb: move.name, args: call } }
+  );
+}
+
 /**
  * An op that another verb has, with that call to send. It isn't run from here: apps ask the person about
  * a call by its verb, before the engine sees it.

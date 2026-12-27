@@ -850,6 +850,30 @@ describe('a new layer with another one named', () => {
   });
 });
 
+describe('a text changed with a place given', () => {
+  const change = { op: 'set', layer: 'Title', size_px: 340, at: [300, 50] };
+  const main = () => ok({ layer: 'Title' });
+
+  it('is changed, then moved there, in every editor', async () => {
+    for (const adapter of [photoshop, gimp, photocraft]) {
+      const r = await engineCall(adapter, 'text', change, { main });
+      expect(r.refused, r.text).toBe(false);
+      expect(r.ran.map((x) => x.op)).toEqual(['set', 'move']);
+      expect(r.ran[0]!.args).not.toHaveProperty('at');
+      expect(r.ran[1]!.args).toMatchObject({ layer: 'Title', to: [300, 50], anchor: 'top_left' });
+      expect(r.adjusted.join()).toContain('the text moved to');
+    }
+  });
+
+  it('is answered with the call that moves it when the place is all there is', async () => {
+    const { size_px: _, ...only } = change;
+    const r = await engineCall(photocraft, 'text', only, { main });
+    expect(r.refused).toBe(true);
+    expect(r.ran).toEqual([]);
+    expect(r.text).toMatch(/Send: transform_layer \{.*"op":"move".*"to":\[300,50\]/);
+  });
+});
+
 describe('an edit made and taken back again and again', () => {
   const done = { ...photoshop.bindings.history!.undo!, tool: undefined, run: async () => ok() };
   const bindings = {

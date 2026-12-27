@@ -28,13 +28,15 @@ earlier versions are preserved in the archived wiki repository's
   fills in what the photo itself can tell (a size, a free name, the newest checkpoint), and takes another route where an
   editor lacks a setting. The answer lists each change in `adjusted`, and anything you didn't get in `not_done`.
 - **The tool list is shorter and says what each action needs.** Your assistant reads the whole list with every message.
-  It now says each thing once, is about a seventh smaller, and names the fields an action can't go without. It no longer
+  It now says each thing once, is about a fifth smaller, and names the fields an action can't go without. It no longer
   mentions fields, values or tools that the editor in use doesn't have. `tool_guide` still gives every range and default.
 - **A selection comes back with a picture.** `select` answers with the photo, the selected part washed red, and the share of
   the photo it covers, and it says so when that is nothing or everything. Your assistant sees a wrong selection before it
   edits with it.
 - **A call that can't run says what to send.** Where the engine can work it out, the refusal ends with a whole call that
   works. File names, deletes and other steps that need your say are never decided for you.
+- **A text can be changed and moved in one call.** `text` `op=set` now takes `at` with another change: the text is changed,
+  then put there.
 
 ### Fixed
 

@@ -414,6 +414,24 @@ function aboveThat(beside: string, w: Work): void {
   });
 }
 
+/** A place given with a change to a text that is there: it is changed, then moved to that place. */
+function textTo(at: unknown, w: Work): void {
+  const { layer: named } = w.args;
+  w.asked ??= w.args;
+  w.later(without(w.args, ['at']), {
+    verb: 'transform_layer',
+    op: 'move',
+    args: async (made) => {
+      const layer = MADE.map((k) => made[k]).find((v) => typeof v === 'string') ?? named;
+      return { ...(layer === undefined ? {} : { layer }), to: at, anchor: 'top_left' };
+    },
+    told: {
+      done: `the text moved to ${show(at)}`,
+      lost: `at ${show(at)} (the text is where it was)`,
+    },
+  });
+}
+
 /** Fields that place a thing on a layer, in ops whose result is on none. */
 const ON_NO_LAYER: Readonly<Record<string, readonly string[]>> = { 'path create': ['layer'] };
 
@@ -450,6 +468,12 @@ function strayFields(verb: VerbSpec, op: string, w: Work): void {
   if (`${verb.name} ${op}` === 'layer create' && typeof layer === 'string' && layer)
     aboveThat(layer, w);
   const taken = new Set([...fieldsOfOp(verb, op), ...LAYER_FIELDS]);
+  const changes = verb.ops
+    .find((o) => o.name === op)
+    ?.fields?.some((k) => k !== 'layer' && w.args[k] !== undefined);
+  const { at } = w.args;
+  if (`${verb.name} ${op}` === 'text set' && changes && Array.isArray(at) && at.length === 2)
+    textTo(at, w);
   const stray = Object.keys(w.args).filter((k) => !taken.has(k) && w.args[k] !== undefined);
   const props = verb.input.properties ?? {};
   const { name } = w.args;
