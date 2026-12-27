@@ -803,6 +803,7 @@ export const manageFilters = defineVerb({
   ops: [
     {
       name: 'list',
+      readOnly: true,
       consistency: 'n/a',
       summary:
         'Each filter with its filter_id, name and whether it shows; filter_id for one. Read-only.',

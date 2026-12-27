@@ -80,6 +80,7 @@ export const layerStyle = defineVerb({
     },
     {
       name: 'list',
+      readOnly: true,
       consistency: 'n/a',
       summary: 'The styles on layer and their settings. Read-only.',
       fields: [],

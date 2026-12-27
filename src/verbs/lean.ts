@@ -32,6 +32,27 @@ const isBox = (s: Schema): boolean => {
   return keys.length === 4 && ['x', 'y', 'width', 'height'].every((k) => keys.includes(k));
 };
 
+/** The words of a text, a range counted as one: "0-100 percent." is "0-100" and "percent". */
+const wordsOf = (text: string): string[] =>
+  text
+    .toLowerCase()
+    .replace(/(-?\d[\d.,]*)\s*(?:to|–)\s*(-?\d)/g, '$1-$2')
+    .split(/[^\w.-]+/)
+    .map((w) => w.replace(/^\.+|\.+$/g, ''))
+    .filter(Boolean);
+
+/**
+ * Whether a nested field's text only gives a range the field around it gives already. Where that
+ * one gives several ranges, it has to name the field, or nothing says which range is whose.
+ */
+function saidAround(name: string, text: string, told: string): boolean {
+  if (!RANGE.test(text)) return false;
+  const around = new Set([...wordsOf(told), ...wordsOf(name.replace(/_/g, ' ')), name]);
+  const ranges = new Set(wordsOf(told).filter((w) => /^-?\d.*-/.test(w)));
+  const which = ranges.size === 1 || new RegExp(`\\b${name}\\b`).test(told);
+  return which && wordsOf(text).every((w) => around.has(w));
+}
+
 /** One field, at any depth. `told` is the text of the field around it. */
 function leanField(field: Schema, told = ''): Schema {
   let s = field;
@@ -46,12 +67,16 @@ function leanField(field: Schema, told = ''): Schema {
 
   if (s.properties) {
     const box = isBox(s);
+    const nested = (k: string, v: Schema): Schema =>
+      typeof v.description === 'string' && saidAround(k, v.description, text)
+        ? without(v, 'description')
+        : v;
     s = {
       ...s,
       properties: Object.fromEntries(
         Object.entries(s.properties).map(([k, v]) => [
           k,
-          box ? without(v, 'description', 'minimum') : leanField(v, said),
+          box ? without(v, 'description', 'minimum') : nested(k, leanField(v, said)),
         ])
       ),
     };

@@ -32,14 +32,16 @@ export function needsOf(verb: VerbSpec): VerbNeeds | undefined {
 }
 
 /**
- * The editor whose limits hold for an op: the built-in one a host's editor is made from. A host
- * that runs the op itself has limits of its own, which only it knows.
+ * The editor whose limits hold for an op: the one its binding names, else the built-in one a host's
+ * editor is made from. A host that runs the op itself has limits of its own, which only it knows.
  */
 export function rulesEditor(
   adapter: EditorAdapter | undefined,
   verb: string,
   op: string
 ): EditorId | undefined {
+  const named = adapter?.bindings[verb]?.[op]?.rulesOf;
+  if (named) return named;
   if (!adapter?.derive) return adapter?.editor;
   return adapter.derive.replace?.[verb]?.[op] ? undefined : adapter.derive.from;
 }

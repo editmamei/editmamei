@@ -1616,6 +1616,7 @@ export const exportPhoto = defineVerb({
   ops: [
     {
       name: 'default',
+      readOnly: true,
       consistency: 'n/a',
       summary:
         'long_edge_px downsizes the copy; overwrite replaces a file this session did not write.',

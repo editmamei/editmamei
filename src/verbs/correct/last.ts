@@ -25,11 +25,15 @@ export const SAME_OP_ONLY: ReadonlySet<string> = new Set(['text', 'layer_mask'])
 
 export const REPLACE_LAST = 'replace_last';
 
-export const replaceLastField = {
+/** The verbs whose edits move what is in the photo, so that a place in it is another one after. */
+const MOVES: ReadonlySet<string> = new Set(['crop', 'transform_layer']);
+
+export const replaceLastField = (verb: string) => ({
   type: 'boolean',
-  description:
-    'true takes back the last edit, when this same tool made it, and makes this one in its place: one call instead of history op=undo and another. Give every field, not edit; positions are in the photo as it was before that edit. Default false.',
-} as const;
+  description: `true takes back the last edit, when this same tool made it, and makes this one in its place. Give every field, not edit.${
+    MOVES.has(verb) ? ' Positions are in the photo as it was before that edit.' : ''
+  } Default false.`,
+});
 
 /** Whether an editor has an undo the engine can count, which replacing needs. */
 export const canReplace = (a: EditorAdapter | undefined): boolean =>

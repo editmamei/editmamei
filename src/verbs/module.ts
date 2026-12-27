@@ -78,7 +78,7 @@ export function surfaceModeFromEnv(
 const editorOptionsField = {
   type: 'object',
   description:
-    "Advanced: extra fields for the editor's own tool behind this call, for an option the verb doesn't name. Each is checked against that tool; one that didn't apply is reported back.",
+    "Rarely needed: fields of the editor's own tool that no field here gives. Each is checked, and one that didn't apply is reported.",
 } as const;
 
 /** How long status and inspect what=documents wait for one editor's document list. */
@@ -607,11 +607,14 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
       }
     }
     const scopes = new Set(verb.ops.map((o) => o.scope ?? verb.scope));
+    const here = editorsHere().map((a) => a.editor);
     if (scopes.has('document'))
-      properties.document = documentFieldFor(editorSet, !!opts.sessionKey);
-    if ([...scopes].some((sc) => sc !== 'document')) properties.editor = editorFieldFor(editorSet);
+      properties.document = documentFieldFor(editorSet, !!opts.sessionKey, here);
+    // With one editor here there is none to pick. A call that names it is still taken.
+    if (here.length !== 1 && [...scopes].some((sc) => sc !== 'document'))
+      properties.editor = editorFieldFor(editorSet);
     if (replaces(verb)) {
-      properties[REPLACE_LAST] = replaceLastField;
+      properties[REPLACE_LAST] = replaceLastField(verb.name);
     }
     // A host's own editor takes the verb's fields only, never the fields of the tool underneath.
     if (verb.name !== 'status' && verb.name !== 'run_steps' && editorSet.builtinOnly) {
@@ -679,7 +682,7 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
           common: [...(verb.common ?? []), REPLACE_LAST],
           input: {
             ...verb.input,
-            properties: { ...verb.input.properties, [REPLACE_LAST]: replaceLastField },
+            properties: { ...verb.input.properties, [REPLACE_LAST]: replaceLastField(verb.name) },
           },
         }
       : verb;

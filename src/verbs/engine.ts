@@ -1078,7 +1078,7 @@ export class VerbEngine {
       const k = this.photoKey(doc, key);
       const count = undoableIn(route.adapter, doc);
       if (verb.name === 'history') this.lastEdits.moved(k, op, args.steps);
-      else if (count !== undefined) {
+      else if (count !== undefined && !verb.ops.find((o) => o.name === op)?.readOnly) {
         const thing = aimed?.thing;
         this.lastEdits.made(
           k,

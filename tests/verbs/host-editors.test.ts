@@ -34,9 +34,11 @@ function host(
     missing?: (editor: string) => boolean;
     /** Runs as each tool underneath is called, before it answers. */
     onInvoke?: (name: string) => void;
+    /** The tools underneath that are registered. */
+    has?: (name: string) => boolean;
   } = {}
 ) {
-  const { onInvoke, ...options } = extra;
+  const { onInvoke, has, ...options } = extra;
   const registered = new Map<string, ToolDefinition>();
   const calls: string[] = [];
   const h = {
@@ -54,7 +56,8 @@ function host(
     },
     executeScript: async () => undefined,
     // GIMP's tools are registered underneath, as on Connect; the host's presence tool too.
-    hasTool: (n: string) => registered.has(n) || n.startsWith('gimp_') || n === 'cloud_ping',
+    hasTool: (n: string) =>
+      registered.has(n) || (has ? has(n) : n.startsWith('gimp_') || n === 'cloud_ping'),
   } as unknown as HostApi;
   const m = createVerbsModule({ spec: () => undefined, adapters, ops, ...options });
   m.register(h);
@@ -70,24 +73,42 @@ const props = (d: ToolDefinition | undefined) =>
   >;
 
 describe('a host editor list', () => {
-  it('offers only its own editor in the editor field and document ids', () => {
+  it('offers its own document ids, and no editor to pick where it is the only one', async () => {
     const { registered } = host([CLOUD]);
-    expect(props(registered.get('open_photo')).editor?.enum).toEqual(['cloud']);
+    expect(props(registered.get('open_photo'))).not.toHaveProperty('editor');
     const doc = props(registered.get('add_adjustment')).document?.description ?? '';
     expect(doc).toContain('"cloud:<id>"');
     expect(doc).not.toMatch(/ps:|gimp:|pc:/);
+    // A call that names it all the same is taken.
+    const r = await registered
+      .get('open_photo')!
+      .handler({ file_path: 'boat.jpg', editor: 'cloud' });
+    expect(r.isError, text(r)).toBeFalsy();
   });
 
-  it('leaves the built-in surface as it was', () => {
-    const { registered } = host(undefined);
-    expect(props(registered.get('open_photo')).editor?.enum).toEqual([
-      'photoshop',
-      'gimp',
-      'photocraft',
-    ]);
-    expect(props(registered.get('add_adjustment')).document?.description).toContain(
-      '"ps:<id>", "gimp:<id>" or "pc:<index>"'
-    );
+  it('lists the ids and the choice of the built-in editors that are here', () => {
+    const ids = (has: (tool: string) => boolean) => {
+      const { registered } = host(undefined, undefined, { has });
+      return {
+        editor: props(registered.get('open_photo')).editor?.enum,
+        document: props(registered.get('add_adjustment')).document?.description,
+      };
+    };
+    const built = ['photoshop', 'gimp', 'photocraft'];
+    const last = 'Default: the last one used, else the active one.';
+    expect(ids((n) => n.startsWith('gimp_'))).toEqual({
+      editor: undefined,
+      document: `The open document: "gimp:<id>". ${last}`,
+    });
+    expect(ids((n) => /^(ps|gimp)_/.test(n))).toEqual({
+      editor: built,
+      document: `The open document: "ps:<id>" or "gimp:<id>". ${last}`,
+    });
+    // None known to be here yet: every editor's, as it can start later.
+    expect(ids(() => false)).toEqual({
+      editor: built,
+      document: `The open document: "ps:<id>", "gimp:<id>" or "pc:<index>". ${last}`,
+    });
   });
 
   it('names documents with its own prefix and label, through the base editor’s bindings', async () => {
@@ -253,6 +274,43 @@ describe('an editor derived from another', () => {
       .handler({ document: 'cloud:7', file_path: 'out.jpg' });
     expect(text(r)).toContain('download link');
     expect(calls).not.toContain('gimp_export');
+  });
+
+  it('lists and corrects a replacement by the limits of the editor it names', async () => {
+    const seen: Record<string, unknown>[] = [];
+    const set = (rulesOf?: 'photocraft'): EditorAdapter => ({
+      ...CLOUD,
+      derive: {
+        from: 'gimp',
+        replace: {
+          layer: {
+            set: {
+              tool: 'gimp_layer',
+              ...(rulesOf ? { rulesOf } : {}),
+              run: async (a) => {
+                seen.push(a);
+                return { content: [], structuredContent: {} };
+              },
+            },
+          },
+        },
+      },
+    });
+    const own = host([set()]).registered.get('layer')!;
+    const ruled = host([set('photocraft')]).registered.get('layer')!;
+    expect(props(own).blend_space).toBeDefined();
+    expect(props(ruled).blend_space).toBeUndefined();
+
+    const call = {
+      document: 'cloud:7',
+      op: 'set',
+      layer: 'Sky',
+      opacity: 40,
+      blend_space: 'linear',
+    };
+    await own.handler(call);
+    await ruled.handler(call);
+    expect(seen.map((a) => a.blend_space)).toEqual(['linear', undefined]);
   });
 
   it('leaves out a whole verb, or one op, that it omits', () => {

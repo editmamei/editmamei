@@ -253,6 +253,7 @@ export const savedSelection = defineVerb({
     },
     {
       name: 'list',
+      readOnly: true,
       consistency: 'n/a',
       summary: 'The saved selections in the document. Read-only.',
       fields: [],

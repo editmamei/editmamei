@@ -59,6 +59,8 @@ function editor({ edit, history = {}, noUndo, session }: Setup = {}) {
       add_adjustment: ops('add_adjustment', ['exposure', 'curves']),
       crop: ops('crop', ['default']),
       text: ops('text', ['create', 'set']),
+      manage_filters: { list: bind(async () => ok()) },
+      export_photo: { default: bind(async () => ok()) },
       history: noUndo
         ? {}
         : {
@@ -185,6 +187,16 @@ describe('replace_last never takes back anything else', () => {
     await e.call('add_adjustment', exposure(1));
     e.byHand('a brush stroke');
     await refusesFor(e, exposure(2, again));
+  });
+
+  it('not after a call that only looks or saves', async () => {
+    const e = editor();
+    await e.call('add_adjustment', exposure(1));
+    await e.call('manage_filters', { op: 'list' });
+    await e.call('export_photo', { file_path: 'C:/out/a.jpg' });
+    const r = await e.call('add_adjustment', exposure(2, again));
+    expect([r.error, r.sc.replaced], r.text).toEqual([false, true]);
+    expect(e.photo()).toHaveLength(1);
   });
 
   it('when the last call left nothing to undo', async () => {

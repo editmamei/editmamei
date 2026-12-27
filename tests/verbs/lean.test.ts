@@ -88,6 +88,34 @@ describe('leanTool', () => {
     expect(p.each!.description).toBe('red, green, blue: one of them.');
   });
 
+  it('drops a nested field’s text that only repeats the range around it', () => {
+    const n = (description: string) => ({ type: 'number', description });
+    const inside = (description: string, properties: object) =>
+      leanProps({ f: { type: 'object', description, properties } }).f!.properties;
+    expect(
+      inside('Hue shift of each color, -100 to 100.', { red: n('red, -100 to 100.') })
+    ).toEqual({ red: { type: 'number' } });
+    const several = '{amount 0-150, radius_px 0.5-3, detail 0-100}.';
+    expect(
+      inside(several, {
+        amount: n('0-150.'),
+        radius_px: n('0.5-3 px.'),
+        detail: n('How fine, 0-100.'),
+        masking: n('0-100.'),
+      })
+    ).toEqual({
+      amount: { type: 'number' },
+      radius_px: { type: 'number' },
+      // It says more than its range; and nothing says which range is masking's.
+      detail: n('How fine, 0-100.'),
+      masking: n('0-100.'),
+    });
+    expect(inside('Each 0-100.', { a: n('0-50.'), b: n('Percent.') })).toEqual({
+      a: n('0-50.'),
+      b: n('Percent.'),
+    });
+  });
+
   it('gives what every key of an object takes once, where the words name the keys', () => {
     const ink = { type: 'object', properties: { cyan: { type: 'number' } } };
     const keys = ['reds', 'greens', 'blues', 'whites', 'blacks'];

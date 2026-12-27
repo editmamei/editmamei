@@ -75,6 +75,7 @@ export const actions = defineVerb({
   ops: [
     {
       name: 'list',
+      readOnly: true,
       consistency: 'n/a',
       scope: 'none',
       summary: 'Every action set and the actions in it.',
