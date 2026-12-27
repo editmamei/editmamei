@@ -745,6 +745,58 @@ describe('editor_options', () => {
   });
 });
 
+describe('an edit made and taken back again and again', () => {
+  const done = { ...photoshop.bindings.history!.undo!, tool: undefined, run: async () => ok() };
+  const bindings = {
+    history: { undo: done, redo: done },
+    add_adjustment: { exposure: done, vibrance: done },
+    select: { all: done },
+  };
+  const run = async (calls: [string, Args][]) => {
+    const e = new VerbEngine({
+      adapters: [{ ...photoshop, history: undefined, bindings }],
+      invoke: async () => ok(),
+      has: () => true,
+    });
+    e.remember({ editor: 'photoshop', id: '1' });
+    const said: string[] = [];
+    for (const [verb, args] of calls) {
+      const r = await e.call(verbNamed(verb), args);
+      expect(r.isError, JSON.stringify(r.content)).toBeFalsy();
+      const text = (r.content ?? []).map((c) => (c.type === 'text' ? c.text : '')).join('\n');
+      said.push(/That is (\d+) times in a row that (\S+ \S+)/.exec(text)?.slice(1).join(' ') ?? '');
+    }
+    return said;
+  };
+  const light = (exposure: number): [string, Args] => [
+    'add_adjustment',
+    { type: 'exposure', exposure },
+  ];
+  const undo: [string, Args] = ['history', { op: 'undo' }];
+  const select: [string, Args] = ['select', { mode: 'all' }];
+
+  it('is told so at the second undo, whatever is selected in between', async () => {
+    const said = await run([light(0.1), undo, select, light(0.2), undo, light(0.1), undo]);
+    expect(said).toEqual([
+      ...['', '', '', ''],
+      '2 add_adjustment type=exposure',
+      '',
+      '3 add_adjustment type=exposure',
+    ]);
+  });
+
+  it('counts only the same edit, with no other kept between', async () => {
+    const vibrance: [string, Args] = ['add_adjustment', { type: 'vibrance', vibrance: 20 }];
+    expect((await run([light(0.1), undo, vibrance, undo])).join('')).toBe('');
+    expect((await run([light(0.1), undo, vibrance, light(0.2), undo])).join('')).toBe('');
+    const both: [string, Args] = ['history', { op: 'undo', steps: 2 }];
+    const said = await run([select, light(0.1), both, select, light(0.2), both]);
+    expect(said.at(-1)).toBe('2 add_adjustment type=exposure');
+    const point: [string, Args] = ['history', { op: 'redo' }];
+    expect((await run([light(0.1), undo, point, light(0.2), undo])).join('')).toBe('');
+  });
+});
+
 describe('another way to the same', () => {
   it('does a gamma alone with levels, and beside an exposure with levels after it', async () => {
     const alone = { type: 'exposure', gamma: 1.25 };

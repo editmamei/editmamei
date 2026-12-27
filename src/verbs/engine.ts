@@ -32,6 +32,7 @@ import {
   type Args,
   type SideCall,
 } from './correct/index.js';
+import { TakenBack } from './correct/again.js';
 import { withCutOff } from './correct/edges.js';
 import { formatDoc, parseDoc } from './documents.js';
 import { BUILTIN_EDITORS, type EditorSet, isBuiltinEditor } from './editors.js';
@@ -112,6 +113,7 @@ export class VerbEngine {
   readonly router: Router;
   /** Each conversation's last-used document and editor, by session key ('' on Desktop). */
   private readonly sessions = new Map<string, Recent>();
+  private readonly takenBack = new TakenBack();
 
   constructor(private readonly deps: VerbEngineDeps) {
     this.router = new Router(
@@ -651,6 +653,12 @@ export class VerbEngine {
       if (tracker) await tracker.after(doc!, ctx, mark);
     }
     if (worked && verb.name === 'text') result = await withCutOff(result, reader());
+    if (worked && doc && !verb.readOnly && scopeOf(verb, op) === 'document') {
+      const told = this.takenBack.after(`${doc.editor}:${doc.id}`, verb, op, args);
+      if (told) {
+        result = { ...result, content: [...(result.content ?? []), { type: 'text', text: told }] };
+      }
+    }
     const direct = isDirect(route.binding);
     if (
       !result.isError &&
@@ -686,6 +694,7 @@ export class VerbEngine {
         else if (key !== undefined) this.forget(produced, key);
         route.adapter.history?.forget(produced);
         this.spans.delete(`${produced.editor}:${produced.id}`);
+        this.takenBack.forget(`${produced.editor}:${produced.id}`);
       } else this.remember(produced, key);
     }
     return envelope(result, route.editor, produced, route.why, this.router.editors);
