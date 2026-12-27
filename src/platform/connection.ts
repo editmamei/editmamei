@@ -125,16 +125,24 @@ export class PhotoshopConnection {
   private everReachedPhotoshop = false;
 
   /**
-   * Set when a script times out. A timeout stops the wait, not Photoshop, which
-   * can still be running that script, so the next script waits for Photoshop to
-   * answer first. It lives here because this object is the one thing the host
-   * and a separately bundled module both hold: state in a shared utility would
-   * exist once per bundle, and a timeout in one wouldn't be seen by the other.
+   * `awaited` once a script times out. A timeout stops the wait, not Photoshop,
+   * which can still be running that script, so the next script waits for
+   * Photoshop to answer first. After that, how the wait ended: `failed` when the
+   * check broke for another reason than a busy Photoshop. It lives here because
+   * this object is the one thing the host and a separately bundled module both
+   * hold: state in a shared utility would exist once per bundle, and a timeout in
+   * one wouldn't be seen by the other.
    */
-  private awaitingAnswerAfterTimeout = false;
+  private answer: 'answered' | 'awaited' | 'failed' = 'answered';
 
   /** Whether a full wait for that answer has already run out, so the next ones are short. */
   private waitedInFull = false;
+
+  /** When a call last gave up on a busy Photoshop, on `now()`. */
+  private gaveUpAt = -Infinity;
+
+  /** The end of the line of scripts and waits. See `inLine`. */
+  private line: Promise<unknown> = Promise.resolve();
 
   /** How full Photoshop was when last asked, and when that was. See `restart-notice.ts`. */
   private full: number | undefined;
@@ -253,7 +261,6 @@ export class PhotoshopConnection {
       }
 
       await this.ensureRunning(this.photoshopInfo);
-      await this.settleAfterTimeout();
 
       // Guarded rather than left to the logger's own level check: the argument
       // is built before the call, so the gate inside the logger cannot prevent
@@ -265,7 +272,7 @@ export class PhotoshopConnection {
         );
       }
 
-      const result = await this.runOnceTaken(script, timeout);
+      const result = await this.inLine((joinedAt) => this.runOnceTaken(script, timeout, joinedAt));
       // A script that ran is itself proof Photoshop is up, so refresh the latch
       // and spare a busy session the probe between calls.
       this.runningLatchUntil = this.now() + RUNNING_LATCH_TTL_MS;
@@ -280,11 +287,7 @@ export class PhotoshopConnection {
       // than trusting a Photoshop that just failed to run something.
       this.runningLatchUntil = 0;
       const timedOut = error instanceof Error && isScriptTimeoutMessage(error.message);
-      if (timedOut) {
-        this.awaitingAnswerAfterTimeout = true;
-        this.waitedInFull = false;
-      }
-      // Only now: this waits, and a call that comes meanwhile has to find both of the above.
+      // Only now: this waits, and a call that comes meanwhile has to find the above.
       const full = await this.blameFull(error);
       this.logFailure(script, error);
       if (timedOut) {
@@ -299,31 +302,67 @@ export class PhotoshopConnection {
   }
 
   /**
+   * One script or wait at a time, in the order they came. A script that is tried
+   * again keeps its place, so an export sent after an edit can't overtake it, and
+   * only one call at a time asks a busy Photoshop whether it is free.
+   */
+  private inLine<T>(work: (joinedAt: number) => Promise<T>): Promise<T> {
+    const joinedAt = this.now();
+    const done = this.line.then(() => work(joinedAt));
+    this.line = done.catch(() => undefined);
+    return done;
+  }
+
+  /**
    * Runs a script, trying again for a short while when Photoshop turns it away.
    * A script that was turned away never started, so nothing runs twice.
    */
-  private async runOnceTaken(script: string, timeout?: number): Promise<unknown> {
-    let until: number | undefined;
+  private async runOnceTaken(
+    script: string,
+    timeout: number | undefined,
+    joinedAt: number
+  ): Promise<unknown> {
+    await this.settleAfterTimeout(joinedAt);
+    const until = this.busyLimit(Math.min(PHOTOSHOP_BUSY_RETRY_MS, timeout ?? Infinity), joinedAt);
     for (;;) {
       try {
         return await this.host.adapter.run(script, timeout);
       } catch (error) {
-        if (!(error instanceof Error) || !isBusyRefusal(error.message)) throw error;
-        // Counted from the first refusal: a script can wait its turn in the queue before it.
-        until ??= this.now() + Math.min(PHOTOSHOP_BUSY_RETRY_MS, timeout ?? Infinity);
-        if (this.now() + PHOTOSHOP_BUSY_POLL_MS > until) throw error;
+        const message = error instanceof Error ? error.message : '';
+        // Here, before the next in line starts: it has to find this.
+        if (isScriptTimeoutMessage(message)) {
+          this.answer = 'awaited';
+          this.waitedInFull = false;
+        }
+        if (!isBusyRefusal(message)) throw error;
+        if (this.now() + PHOTOSHOP_BUSY_POLL_MS > until) {
+          this.gaveUpAt = this.now();
+          throw error;
+        }
       }
+      this.logger.debug('Photoshop is busy and took no script; trying again');
       await this.sleep(PHOTOSHOP_BUSY_POLL_MS);
     }
   }
 
   /**
+   * Until when to keep asking a busy Photoshop. A call that stood in line while
+   * another gave up on it has waited already: it asks once.
+   */
+  private busyLimit(limitMs: number, joinedAt: number): number {
+    return this.now() + (this.gaveUpAt > joinedAt ? 0 : limitMs);
+  }
+
+  /**
    * After a script timed out, waits up to `limitMs` for Photoshop to answer
    * again. True once it has, so whatever it was still doing has ended. False
-   * when it stayed busy, or failed in another way.
+   * when it stayed busy, or the check failed in another way.
    */
   async waitUntilFree(limitMs: number): Promise<boolean> {
-    return (await this.waitForAnswer(limitMs)) === 'answered';
+    return this.inLine(async (joinedAt) => {
+      await this.waitForAnswer(limitMs, joinedAt);
+      return this.answer === 'answered';
+    });
   }
 
   /**
@@ -332,45 +371,49 @@ export class PhotoshopConnection {
    * answered, or is gone, and the script that follows reports that better than
    * this can.
    */
-  private async settleAfterTimeout(): Promise<void> {
-    if (!this.awaitingAnswerAfterTimeout) return;
+  private async settleAfterTimeout(joinedAt: number): Promise<void> {
     const limitMs = this.waitedInFull ? PHOTOSHOP_BUSY_RETRY_MS : PHOTOSHOP_SETTLE_TIMEOUT_MS;
-    if ((await this.waitForAnswer(limitMs)) !== 'busy') return;
+    const cause = await this.waitForAnswer(limitMs, joinedAt);
+    if (this.answer !== 'awaited') return;
     throw new Error(
       `Photoshop did not answer within ${limitMs}ms: an earlier script ` +
         'timed out and may still be working, or a dialog may be open. This call did not run. ' +
-        'Try again once Photoshop is free.'
+        'Try again once Photoshop is free.',
+      { cause }
     );
   }
 
   /**
-   * A busy Photoshop either lets a script wait until it times out, or turns it
-   * away at once. Both mean it isn't free yet; only the second leaves time to
-   * ask again.
+   * Moves `answer` on from `awaited`, or leaves it there when `limitMs` runs out,
+   * and then returns what Photoshop said last. A busy Photoshop either lets a
+   * script wait until it times out, or turns it away at once. Both mean it isn't
+   * free yet; only the second leaves time to ask again.
    */
-  private async waitForAnswer(limitMs: number): Promise<'answered' | 'failed' | 'busy'> {
-    const until = this.now() + limitMs;
-    // Another call's wait may end this one.
-    while (this.awaitingAnswerAfterTimeout) {
+  private async waitForAnswer(limitMs: number, joinedAt: number): Promise<unknown> {
+    if (this.answer !== 'awaited') return undefined;
+    const until = this.busyLimit(limitMs, joinedAt);
+    this.logger.debug(`Waiting up to ${limitMs}ms for Photoshop to answer after a timeout`);
+    for (;;) {
       try {
         const left = Math.max(until - this.now(), MIN_ANSWER_CHECK_MS);
         await this.host.adapter.run("'ready';", left);
-        this.awaitingAnswerAfterTimeout = false;
+        this.answer = 'answered';
+        return undefined;
       } catch (error) {
         const message = error instanceof Error ? error.message : '';
         const timedOut = isScriptTimeoutMessage(message);
         if (!timedOut && !isBusyRefusal(message)) {
-          this.awaitingAnswerAfterTimeout = false;
-          return 'failed';
+          this.answer = 'failed';
+          return error;
         }
         if (timedOut || this.now() + PHOTOSHOP_BUSY_POLL_MS > until) {
+          this.gaveUpAt = this.now();
           if (limitMs >= PHOTOSHOP_SETTLE_TIMEOUT_MS) this.waitedInFull = true;
-          return 'busy';
+          return error;
         }
-        await this.sleep(PHOTOSHOP_BUSY_POLL_MS);
       }
+      await this.sleep(PHOTOSHOP_BUSY_POLL_MS);
     }
-    return 'answered';
   }
 
   /**

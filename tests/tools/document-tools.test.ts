@@ -1,3 +1,4 @@
+import { PhotoshopConnection } from '@editmamei/platform/connection.ts';
 import { describe, it, expect, beforeEach, beforeAll, afterAll, afterEach } from 'vitest';
 import { mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -930,6 +931,48 @@ describe('ps_save_psd timeout budget and post-timeout check', () => {
     );
     expect(res.isError).toBe(true);
     expect(textOf(res)).toContain('120000ms');
+  });
+
+  it('through the real connection: a refused check is waited out, and a broken one is no proof', async () => {
+    const REFUSED = 'The message filter indicated that the application is busy (0x8001010A)';
+    for (const [last, saved] of [
+      ['', true],
+      ['The remote procedure call failed (0x800706BE)', false],
+    ] as const) {
+      let now = 0;
+      let refusals = 3;
+      const info = { version: '28.1.0', path: 'C:/Photoshop.exe' };
+      const real = new PhotoshopConnection({
+        now: () => now,
+        sleep: async (ms) => {
+          now += ms;
+        },
+        host: {
+          os: 'win32',
+          detector: { detect: async () => info },
+          adapter: {
+            isRunning: async () => true,
+            launch: async () => {},
+            run: async (script: string) => {
+              if (isSave(script)) {
+                writeFileSync(out, 'layered psd bytes');
+                throw new Error(TIMEOUT_MSG);
+              }
+              if (script !== "'ready';") return { removed: 0 };
+              if (refusals-- > 0) throw new Error(REFUSED);
+              if (last) throw new Error(last);
+              return 'ready';
+            },
+          },
+        },
+      });
+      const res = await callTool(createDocumentTools(real, makeSnippetClient()), 'ps_save_psd', {
+        output_path: out,
+        overwrite: true,
+      });
+      expect(res.isError !== true).toBe(saved);
+      expect(refusals).toBeLessThan(0);
+    }
   });
 
   it('does not probe on a non-timeout failure', async () => {
