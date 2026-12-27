@@ -190,7 +190,7 @@ export const OPEN_TOO = {
 };
 
 export const SWITCHES: { key: keyof RemoteAllow; label: string; hint: string }[] = [
-  { key: 'preview', label: 'See previews', hint: 'Small copies of the photos it opens are sent to the AI app. Off: it works from text and numbers alone.' },
+  { key: 'preview', label: 'See previews', hint: 'Small copies of the photos it opens or looks through are sent to the AI app. Off: it works from text and numbers alone.' },
   { key: 'edit', label: 'Edit', hint: 'Change photos that are open for it. Off: it can only look.' },
   { key: 'save', label: 'Save', hint: 'Make new files in the folder you choose below.' },
   { key: 'receive', label: 'Get photos you add', hint: 'A photo you add in the AI app, from your phone for example, is copied to the folder below so it can be edited here.' },

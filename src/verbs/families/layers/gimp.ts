@@ -8,6 +8,8 @@ import { VerbError, type AdapterBindings, type BindContext, type Binding } from 
 import { editorLabelFor, must, sc, withFields } from '../../adapters/util.js';
 import { gimpLayerStyle } from './gimp-style.js';
 import { flattenGimpLayers } from '../core/gimp-read.js';
+import { placeCutOut } from './cut-out.js';
+import { GIMP_CUT_OUT, gimpCutOut } from './cut-out-gimp.js';
 import { anchorFraction, freeParts, scalePercents } from './fields.js';
 
 const E = 'gimp' as const;
@@ -244,5 +246,10 @@ const placeImage = bind(
 export const gimpLayers: AdapterBindings = {
   layer_style: gimpLayerStyle,
   transform_layer: transformOps,
-  place_image: { default: placeImage },
+  place_image: {
+    file: placeImage,
+    cut_out: bind(GIMP_CUT_OUT, (a, ctx) => placeCutOut(a, ctx, gimpCutOut), {
+      needs: ['gimp_inspect', 'gimp_close_document'],
+    }),
+  },
 };

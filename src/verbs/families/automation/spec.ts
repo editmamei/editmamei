@@ -51,7 +51,7 @@ export const runSteps = defineVerb({
         type: 'string',
         enum: ['stop', 'continue', 'rollback'],
         description:
-          'What a failing step does: stop (default), continue, or rollback (Photoshop only: every step is undone; the steps then act on the current document and can\u2019t open, close, export or move history).',
+          'What a failing step does: stop (default), continue, or rollback (Photoshop: every step is undone, and none may open, close, export or move history).',
       },
       return: {
         type: 'string',
@@ -134,8 +134,8 @@ export const batch = defineVerb({
   name: 'batch',
   family: 'automation',
   title: 'Run a recipe over many files',
-  what: "Run one recipe over many photos in the editor's own loop, with no call per photo: open, the recipe, export, close.",
-  when: 'Use it instead of looping open, crop, export and close when the same few steps apply to many photos. It cannot mask, retouch or adjust each photo on its own terms.',
+  what: 'Run one recipe over many photos with no call per photo: open, the recipe, export, close.',
+  when: 'For the same few steps on many photos. It cannot mask, retouch or adjust each photo on its own terms.',
   opField: 'op',
   ops: [
     {
@@ -155,7 +155,7 @@ export const batch = defineVerb({
       consistency: 'n/a',
       tier: 'pro',
       summary:
-        'Does the work in chunks: call again with the same fields and offset set to the next offset the result gives, until it gives none.',
+        'Works in chunks: call again with the same fields and the next offset the result gives, until it gives none.',
       fields: [...BATCH_FILES, ...BATCH_OUTPUT, 'atn_path'],
       example: {
         op: 'run',
@@ -208,7 +208,7 @@ export const batch = defineVerb({
         type: 'array',
         minItems: 1,
         description:
-          'The steps, in order, each {op, ...}: crop_to_aspect, resize, convert_mode, flip, rotate. An editor refuses a step it cannot run, by name; it never skips one. Each step\u2019s fields: tool_guide tool=batch.',
+          'The steps, in order, each {op, ...}: crop_to_aspect, resize, convert_mode, flip, rotate. Each step’s fields: tool_guide tool=batch.',
         items: {
           type: 'object',
           properties: {
@@ -222,7 +222,7 @@ export const batch = defineVerb({
             mode: { type: 'string', enum: ['rgb', 'grayscale', 'lab'] },
             axis: { type: 'string', enum: ['horizontal', 'vertical'] },
             degrees: { type: 'number' },
-            quality: { type: 'integer', minimum: 0, maximum: 12 },
+            quality: { type: 'integer', minimum: 0, maximum: 100 },
           },
           required: ['op'],
         },
@@ -265,7 +265,7 @@ export const batch = defineVerb({
       source_aspect: {
         type: 'object',
         description:
-          'crop_to_aspect: the aspect the photos share, {width, height}. Left out: the commonest among them, and a photo of another aspect is skipped and named, never cropped wrong.',
+          'crop_to_aspect: the aspect the photos share, {width, height}. Default: the commonest among them; a photo of another aspect is skipped and named.',
         properties: { width: { type: 'number' }, height: { type: 'number' } },
         required: ['width', 'height'],
       },
@@ -293,9 +293,9 @@ export const batch = defineVerb({
   replaces: ['ps_batch', 'gimp_batch'],
   guide: {
     notes: [
-      'Recipe steps: {op:"crop_to_aspect", aspect_width, aspect_height} a centered crop to that ratio (4, 5 for 4:5); {op:"resize", long_edge} the longer side scaled down to at most that many px, or {op:"resize", width, height, unit:"px"|"percent"} both sides; {op:"convert_mode", mode:"rgb"|"grayscale"|"lab"}; {op:"flip", axis:"horizontal"|"vertical"}; {op:"rotate", degrees}. {op:"save_as_jpeg", quality:0-12} is the older way to say format jpg.',
+      'Recipe steps: {op:"crop_to_aspect", aspect_width, aspect_height} a centered crop to that ratio (4, 5 for 4:5); {op:"resize", long_edge} the longer side scaled down to at most that many px, {op:"resize", width} or {op:"resize", height} one side, each photo keeping its own shape, or {op:"resize", width, height, unit:"px"|"percent"} both sides; {op:"convert_mode", mode:"rgb"|"grayscale"|"lab"}; {op:"flip", axis:"horizontal"|"vertical"}; {op:"rotate", degrees}. {op:"save_as_jpeg", quality} is the older way to say format jpg: 0 to 12 on the Photoshop scale, above that out of 100.',
       '⟦desktop|raw: white_balance "camera" or "auto"; exposure in stops, -2 to +3; highlights "clip", "blend" or "rebuild"; developer "libraw", "rawtherapee" or "darktable"; use_sidecar; lens_correction.⟧',
-      '⟦desktop|Photoshop writes jpg and png. A jpg recipe runs as an action in its own batch loop, whose action names and time budget go in editor_options (action_set_name, action_name, timeout_ms); png, a long_edge resize or raw settings run photo by photo instead.⟧',
+      '⟦desktop|Photoshop writes jpg and png. A jpg recipe runs as an action in its own batch loop, whose action names and time budget go in editor_options (action_set_name, action_name, timeout_ms); png, a resize by long_edge or one side, or raw settings run photo by photo instead.⟧',
     ],
   },
 });

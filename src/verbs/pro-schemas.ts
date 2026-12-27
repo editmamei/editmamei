@@ -192,14 +192,15 @@ export const MY_MINDSET_INPUT: ObjectSchema = {
     op: {
       type: 'string',
       enum: ['questions', 'build', 'save', 'list', 'show', 'delete'],
-      description: 'build, questions, save, list, show or delete.',
+      description:
+        'save and build take every field; questions takes from; show and delete take name.',
     },
     name: {
       type: 'string',
       maxLength: 40,
       pattern: '^[a-z0-9][a-z0-9-]{0,39}$',
       description:
-        "The mindset's name: lowercase letters, digits and hyphens, 1 to 40 characters, e.g. street-light. Needed by op=save, show and delete; op=build fills it in.",
+        "The mindset's name: lowercase letters, digits and hyphens, e.g. street-light. Needed by op=save, show and delete.",
     },
     from: {
       type: 'string',
@@ -218,7 +219,7 @@ export const MY_MINDSET_INPUT: ObjectSchema = {
         'hyperrealist',
       ],
       description:
-        'op=questions, build and save: the built-in mindset to tune. Every answer left out comes from it. Leave out to build from scratch.',
+        'op=questions, build and save: the built-in mindset to tune; every answer left out comes from it.',
     },
     eye: {
       type: 'string',
@@ -236,8 +237,7 @@ export const MY_MINDSET_INPUT: ObjectSchema = {
         'retoucher',
         'hyperrealist',
       ],
-      description:
-        'op=save and build: whose eye it has (what it looks at first, its questions, creed, voice and rubric).',
+      description: 'Whose eye it has (what it looks at first, its creed, voice and rubric).',
     },
     frame: {
       type: 'string',
@@ -255,7 +255,7 @@ export const MY_MINDSET_INPUT: ObjectSchema = {
         'retoucher',
         'hyperrealist',
       ],
-      description: 'op=save and build: whose frame habits it crops with.',
+      description: 'Whose frame habits it crops with.',
     },
     light: {
       type: 'string',
@@ -272,8 +272,7 @@ export const MY_MINDSET_INPUT: ObjectSchema = {
         'hyperrealist',
         'none',
       ],
-      description:
-        'op=save and build: whose way with light it has (its light and tone stages), or none.',
+      description: 'Whose way with light it has (its light and tone stages), or none.',
     },
     styles: {
       type: 'array',
@@ -320,20 +319,18 @@ export const MY_MINDSET_INPUT: ObjectSchema = {
           'glass_and_silk',
         ],
       },
-      description:
-        "op=save and build: 1 to 3 looks, any mindset's; the first is the one it starts from and decides its color stage.",
+      description: "1 to 3 looks, any mindset's; it starts from the first.",
     },
     removal: {
       type: 'string',
       enum: ['documentarian', 'family_photographer', 'cinematographer', 'art_director'],
       description:
-        'op=save and build: what it will remove: documentarian (nothing), family_photographer (small distractions), cinematographer (what breaks the scene), art_director (anything off-message).',
+        'What it will remove: documentarian nothing, family_photographer small distractions, cinematographer what breaks the scene, art_director anything off-message.',
     },
     skin: {
       type: 'string',
       enum: ['leave', 'even'],
-      description:
-        "op=save and build: leave the skin, or even it (the Retoucher's way: texture stays).",
+      description: "Leave the skin, or even it (the Retoucher's way: texture stays).",
     },
     finish: {
       type: 'string',
@@ -351,51 +348,46 @@ export const MY_MINDSET_INPUT: ObjectSchema = {
         'retoucher',
         'hyperrealist',
       ],
-      description: 'op=save and build: whose finish it ends with.',
+      description: 'Whose finish it ends with.',
     },
     intensity: {
       type: 'string',
       enum: ['light', 'moderate', 'strong'],
-      description: 'op=save and build: how strong its hand is (default moderate).',
+      description: 'How strong its hand is (default moderate).',
     },
     creed: {
       type: 'string',
       maxLength: 280,
-      description:
-        "op=save and build: What a photo is to them. In the user's own words, at most 280 characters.",
+      description: 'What a photo is to them. In their own words.',
     },
     looks_for: {
       type: 'string',
       maxLength: 200,
-      description:
-        "op=save and build: What they look for first. In the user's own words, at most 200 characters.",
+      description: 'What they look for first. In their own words.',
     },
     never: {
       type: 'string',
       maxLength: 200,
-      description:
-        "op=save and build: What they never do to a photo (it can only add limits). In the user's own words, at most 200 characters.",
+      description: 'What they never do to a photo (it can only add limits). In their own words.',
     },
     finished_when: {
       type: 'string',
       maxLength: 200,
-      description:
-        "op=save and build: When a photo is finished. In the user's own words, at most 200 characters.",
+      description: 'When a photo is finished. In their own words.',
     },
     voice: {
       type: 'string',
       maxLength: 160,
-      description:
-        "op=save and build: How it should talk to them. In the user's own words, at most 160 characters.",
+      description: 'How it should talk to them. In their own words.',
     },
     default: {
       type: 'boolean',
-      description: 'op=save and build: make it the mindset used for an open-ended request.',
+      description: 'Make it the mindset used for an open-ended request.',
     },
     panel: {
       type: 'boolean',
       description:
-        'op=build: false gives the questions as text to ask in the chat, with no form. Use it when the user says no form appeared.',
+        'op=build: false gives the questions as text, with no form, when the user says no form appeared.',
     },
   },
   required: ['op'],

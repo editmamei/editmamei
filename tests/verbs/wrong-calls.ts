@@ -95,6 +95,10 @@ export function breaking(verb: VerbSpec, op: string, need: Need): Args[] {
       );
       return [{ ...base, [need.list]: falling }];
     }
+    case 'at_most': {
+      const points = Array.from({ length: need.most + 1 }, (_, i) => [i * 10, i * 9]);
+      return [{ ...base, [need.list]: points }];
+    }
     case 'same_count': {
       const of = sample(need.of) as unknown[];
       return [

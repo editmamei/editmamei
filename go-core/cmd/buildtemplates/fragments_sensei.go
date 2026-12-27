@@ -2,6 +2,48 @@ package main
 
 import "editmamei-core/internal/vault"
 
+// layerForSensei: which layer Select Subject and Select Sky read, and why one
+// gave nothing. Both look only at the active layer, whatever sampleAllLayers
+// says, so with sampleAll the lowest visible picture layer is made active for
+// the call: the photo, in most documents. Making a hidden layer active shows
+// it, so the layer that was active gets its visibility back at the end.
+// No format verbs: it is joined to the fragments as it is.
+const layerForSensei = `
+    function __isEmptyLayer(l) {
+      try {
+        var b = l.bounds;
+        return Number(b[2]) - Number(b[0]) <= 0 || Number(b[3]) - Number(b[1]) <= 0;
+      } catch (e) { return false; }
+    }
+    function __isPicture(l) {
+      try { return l.kind === LayerKind.NORMAL || l.kind === LayerKind.SMARTOBJECT; } catch (e) { return false; }
+    }
+    function __lowestPicture(list) {
+      for (var li = list.length - 1; li >= 0; li--) {
+        var l = list[li];
+        if (!l.visible) continue;
+        if (l.typename === 'LayerSet') {
+          var inside = __lowestPicture(l.layers);
+          if (inside) return inside;
+        } else if (__isPicture(l) && !__isEmptyLayer(l)) return l;
+      }
+      return null;
+    }
+    // Why the layer that was read had nothing to give, or '' when it had.
+    function __nothingToRead(doc, sampleAll) {
+      var l = doc.activeLayer;
+      var why = '';
+      if (l.typename !== 'LayerSet' && __isEmptyLayer(l)) why = 'is empty';
+      for (var p = l; !why && p && p !== doc && p.typename !== 'Document'; p = p.parent) {
+        if (!p.visible) why = 'is hidden';
+      }
+      if (!why) return '';
+      return sampleAll
+        ? 'no visible layer has a picture in it. Show the layer with the photo, then try again.'
+        : 'the layer it read, "' + l.name + '", ' + why + '. Leave out sample_all_layers to read the whole photo, or make the layer with the photo the active one.';
+    }
+`
+
 // Sensei selection fragments (selectSubject / selectSky), community tier.
 // Moved VERBATIM from
 // fragments_pro.go so the community generator's templates.enc carries them and
@@ -10,7 +52,7 @@ import "editmamei-core/internal/vault"
 // initializes. Slot order per body: selectionTypeHelpers, getSelectionInfo,
 // selType, sampleAll.
 func init() {
-	fragments[vault.SelSubject] = `
+	fragments[vault.SelSubject] = layerForSensei + `
     %s
     %s
 
@@ -24,15 +66,18 @@ func init() {
     // Save existing selection (if any) so we can combine after detection.
     var savedCh = (selType === 'replace') ? null : saveSelectionToTempChannel(doc);
 
-    // PS 2026 "active layer only" workaround: temporarily target the
-    // bottom layer (typically the source photo) so AI detection sees
-    // photographic pixels even when the active layer is processed.
+    // See layerForSensei.
     var origActive = doc.activeLayer;
     var changedActive = false;
-    if (sampleAll && doc.layers.length > 1) {
+    var origVisible = origActive.visible;
+    if (sampleAll) {
       try {
-        doc.activeLayer = doc.layers[doc.layers.length - 1];
-        changedActive = true;
+        var bottom = doc.layers[doc.layers.length - 1];
+        var toRead = __lowestPicture(doc.layers) || (bottom.visible ? bottom : origActive);
+        if (toRead !== origActive) {
+          doc.activeLayer = toRead;
+          changedActive = true;
+        }
       } catch (eAct) {}
     }
 
@@ -46,6 +91,9 @@ func init() {
         // Early-exit contract — see selectionTypeHelpers docstring for why.
         restoreCompositeChannel(doc);
         var msg = String(eAm.message || eAm);
+        // What Photoshop says for a layer it can't read.
+        var nothing = eAm.number === -25920 || eAm.number === -25923 ? __nothingToRead(doc, sampleAll) : '';
+        if (nothing) throw new Error('Select Subject returned no result: ' + nothing);
         // Read the number first: the text follows Photoshop's language.
         // Recognize the ambiguous PS error pattern. The same string is
         // raised whether the AI model is unavailable OR ran fine but
@@ -57,7 +105,7 @@ func init() {
           throw new Error(
             'Select Subject returned no result. PS does not distinguish between (a) the AI model being unavailable and (b) the model running but finding no subject in this image, so either may be the cause:\n' +
             '  - If you have NOT successfully run Select Subject (menu or this tool) on any image in this Photoshop install recently, this is likely (a): open Photoshop > Preferences > Image Processing > Select Subject and Remove Background, switch from "Device" to "Cloud (Detailed Results)" (Adobe ID + internet, no hardware requirement), then retry. Alternative: run Select > Subject once from the menu to kick off the on-device model download.\n' +
-            '  - If Select Subject worked on a different image recently, this is likely (b): the AI ran and found no clear subject (low-contrast composition, abstract scene, blank background). Try ps_select (mode=magic_wand) on a representative subject region, or accept that this image has no detectable subject.\n' +
+            '  - If Select Subject worked on a different image recently, this is likely (b): the AI ran and found no clear subject (low-contrast composition, abstract scene, blank background). Try select mode=magic_wand on a representative subject region, or accept that this image has no detectable subject.\n' +
             'Underlying PS error: ' + msg
           );
         }
@@ -65,7 +113,10 @@ func init() {
       }
     } finally {
       if (changedActive) {
-        try { doc.activeLayer = origActive; } catch (eRestore) {}
+        try {
+          doc.activeLayer = origActive;
+          if (origActive.visible !== origVisible) origActive.visible = origVisible;
+        } catch (eRestore) {}
       }
     }
 
@@ -80,7 +131,7 @@ func init() {
       throw new Error(
         'Select Subject completed but found no subject in the image. ' +
         (sampleAll
-          ? 'Already analyzed the full composite. The image may have no detectable subject; try ps_select (mode=magic_wand) on a representative subject region.'
+          ? 'Already analyzed the full composite. The image may have no detectable subject; try select mode=magic_wand on a representative subject region.'
           : 'Try again with sample_all_layers=true so the model considers the full composite, not just the active layer.')
       );
     }
@@ -97,7 +148,7 @@ func init() {
       selection_info: getSelectionInfo()
     };
   `
-	fragments[vault.SelSky] = `
+	fragments[vault.SelSky] = layerForSensei + `
     %s
     %s
 
@@ -112,10 +163,15 @@ func init() {
 
     var origActive = doc.activeLayer;
     var changedActive = false;
-    if (sampleAll && doc.layers.length > 1) {
+    var origVisible = origActive.visible;
+    if (sampleAll) {
       try {
-        doc.activeLayer = doc.layers[doc.layers.length - 1];
-        changedActive = true;
+        var bottom = doc.layers[doc.layers.length - 1];
+        var toRead = __lowestPicture(doc.layers) || (bottom.visible ? bottom : origActive);
+        if (toRead !== origActive) {
+          doc.activeLayer = toRead;
+          changedActive = true;
+        }
       } catch (eAct) {}
     }
 
@@ -129,23 +185,28 @@ func init() {
         // Early-exit contract — see selectionTypeHelpers docstring.
         restoreCompositeChannel(doc);
         var msg = String(eAm.message || eAm);
-        // "This functionality may not be available in this version" is what an
-        // install without the sky model reports, on any image: say so in one line.
-        if (eAm.number === -25920 || eAm.number === -25923 || eAm.number === 8800 ||
-            msg.indexOf('may not be available') !== -1) {
+        // What Photoshop says for a layer it can't read.
+        var nothing = eAm.number === -25920 || eAm.number === -25923 ? __nothingToRead(doc, sampleAll) : '';
+        if (nothing) throw new Error('Select Sky returned no result: ' + nothing);
+        // -50 is an install without the sky model: the same number on any
+        // image. An empty layer gives -25923 and a hidden one -25920 with the
+        // model or without it, so the text alone names no cause.
+        if (eAm.number === -50) {
           throw new Error(
-            'Select Sky returned no result: this Photoshop install has no sky model. Run Select > Sky once from the Photoshop menu (or set Preferences > Image Processing to Cloud), then retry.'
+            'Select Sky returned no result: this Photoshop install has no sky model. Run Select > Sky once from the Photoshop menu (or set Preferences > Image Processing to Cloud), then retry. Without it, select mode=magic_wand with a point on the sky, or mode=object with a region around it.'
           );
         }
         // PS raises the same ambiguous error string for both "model
         // unavailable" and "model ran but found no sky" — never claim
         // one is the cause.
-        if (msg.indexOf('not currently valid') !== -1 ||
-            msg.indexOf('not currently available') !== -1) {
+        if (eAm.number === -25920 || eAm.number === -25923 || eAm.number === 8800 ||
+            msg.indexOf('not currently valid') !== -1 ||
+            msg.indexOf('not currently available') !== -1 ||
+            msg.indexOf('may not be available') !== -1) {
           throw new Error(
             'Select Sky returned no result. PS does not distinguish between (a) the AI model being unavailable and (b) the model running but finding no sky region in this image, so either may be the cause:\n' +
             '  - If you have NOT successfully run Select Sky (menu or this tool) recently, this is likely (a): open Photoshop > Preferences > Image Processing > Select Subject and Remove Background, switch from "Device" to "Cloud (Detailed Results)", then retry. Alternative: run Select > Sky once from the menu to kick off the on-device model download.\n' +
-            '  - If Select Sky worked on a different image recently, this is likely (b): the AI ran and found no sky region (indoor / closed composition, dense foreground, low contrast). Try ps_select (mode=magic_wand) on a representative sky pixel instead.\n' +
+            '  - If Select Sky worked on a different image recently, this is likely (b): the AI ran and found no sky region (indoor / closed composition, dense foreground, low contrast). Try select mode=magic_wand on a representative sky pixel instead.\n' +
             'Underlying PS error: ' + msg
           );
         }
@@ -153,7 +214,10 @@ func init() {
       }
     } finally {
       if (changedActive) {
-        try { doc.activeLayer = origActive; } catch (eRestore) {}
+        try {
+          doc.activeLayer = origActive;
+          if (origActive.visible !== origVisible) origActive.visible = origVisible;
+        } catch (eRestore) {}
       }
     }
 
@@ -535,7 +599,7 @@ func init() {
         throw new Error(
           'Sky Replacement returned no result. PS does not distinguish between (a) the sky model being unavailable and (b) the model running but finding no sky to replace, so either may be the cause:\n' +
           '  - For (a), TRY RESTARTING PHOTOSHOP FIRST. The sky model can stop responding partway through a session while other AI features keep working, and a restart restores it (observed 2026-08-16). If a restart does not help, check Photoshop > Preferences > Image Processing > Select Subject and Remove Background and try switching "Device" to "Cloud (Detailed Results)".\n' +
-          '  - Quick way to tell the two apart: run ps_select_sky on this same image. If that ALSO fails, the sky model is unavailable and no parameter change here will help. If it succeeds, the model is fine and the cause is (b).\n' +
+          '  - Quick way to tell the two apart: run select mode=sky on this same image. If that ALSO fails, the sky model is unavailable and no parameter change here will help. If it succeeds, the model is fine and the cause is (b).\n' +
           '  - For (b): the image may contain no detectable sky (indoor, closed composition, dense foreground).\n' +
           'Underlying PS error: ' + msg
         );

@@ -7,8 +7,11 @@ import { photoCraft } from '../../../editors/photocraft/connection.js';
 import { jpegBase64 } from '../../../editors/photocraft/image.js';
 import { relightLayer, relightPreview } from '../../../editors/photocraft/relight.js';
 import { readSceneIn } from '../../../editors/photocraft/scene.js';
+import { selectObject } from '../../../editors/photocraft/select.js';
 import { direct, docIndex, E, result, str, type Args } from '../../adapters/photocraft-lib.js';
 import { VerbError, type AdapterBindings, type Binding } from '../../types.js';
+import { photocraftCutOut } from '../layers/cut-out-photocraft.js';
+import { placeSkyFile, type OwnSkyKit } from './own-sky.js';
 import { measuredScene } from './photoshop.js';
 
 const readScene = direct(async (a, ctx) => {
@@ -104,7 +107,18 @@ const relightOps: Record<string, Binding> = {
   }),
 };
 
+/** PhotoCraft's own sky selection goes by color and leaves the clouds, so our model picks here. */
+const ownSky: OwnSkyKit = {
+  measure: photocraftCutOut.measure,
+  pick: async (ctx) => {
+    await selectObject(photoCraft(), docIndex(ctx), { sky: true });
+  },
+};
+
 export const photocraftScene: AdapterBindings = {
   read_scene: { default: readScene },
   relight: relightOps,
+  replace_sky: {
+    replace: direct((a, ctx) => placeSkyFile(a, ctx, ownSky, E, 'PhotoCraft')),
+  },
 };

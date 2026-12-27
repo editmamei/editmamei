@@ -38,7 +38,9 @@ import {
   type PlainTool,
 } from './guide.js';
 import { listsOpFields, opsTaking } from './define.js';
-import { withoutUnsupported } from './limits.js';
+import { leanTool, namesIn, toolWithoutNames } from './lean.js';
+import { withNeeds } from './needs-line.js';
+import { withoutMentions, withoutUnsupported } from './limits.js';
 import { withNativeOps } from './native.js';
 import { normalizeCall } from './check-args.js';
 import { runSteps } from './steps.js';
@@ -365,6 +367,8 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
   const verbs = new Map<string, VerbSpec>();
   /** The registered tool spec of each verb, kept to update its op list in place. */
   const specs = new Map<string, ToolSpec>();
+  /** Each spec's own words, before `settle` took out what this surface lacks. */
+  const worded = new Map<string, Pick<ToolSpec, 'description' | 'inputSchema'>>();
   /** A host-only verb's `_meta` from its first provider (an MCP Apps panel's address). */
   const hostMeta = new Map<string, Record<string, unknown>>();
   /** Host ops (no editor) modules supplied, by verb then op. */
@@ -490,6 +494,9 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
         };
       }
     }
+    const instead = verb.ops.flatMap((o) =>
+      gone.includes(o.name) && o.instead ? [o.instead] : []
+    );
     const opList = `${verb.opField}: `;
     const description = verb.description
       .split('\n')
@@ -503,13 +510,54 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
               .join(', ')}.`
           : l
       )
+      .map((l, i) => (i === 0 ? [l, ...instead].join(' ') : l))
+      .map((l) => {
+        // The example of an op that is left out gives way to that of one that isn't.
+        const shows = verb.ops.find((o) => l === `Example: ${JSON.stringify(o.example)}`);
+        const next = shows && gone.includes(shows.name) && ops.find((o) => o.example);
+        return next ? `Example: ${JSON.stringify(next.example)}` : l;
+      })
       .join('\n');
     // The tools behind the ops left out aren't old names anyone used here.
     const hidden = new Set(
       adapters.flatMap((a) => gone.map((g) => a.bindings[verb.name]?.[g]?.tool ?? ''))
     );
     const replaces = verb.replaces.filter((t) => !hidden.has(t));
-    return { ...verb, ops, description, replaces, input: { ...verb.input, properties } };
+    const kept = withoutMentions(verb, {
+      ...verb,
+      ops,
+      description,
+      replaces,
+      input: { ...verb.input, properties },
+    });
+    return ops.length === 1 && ops[0]!.name === verb.defaultOp ? withoutOpField(kept) : kept;
+  }
+
+  /** A verb left with the one op a call without an op means: there is nothing to choose. */
+  function withoutOpField(verb: VerbSpec): VerbSpec {
+    const field = verb.opField!;
+    const [op] = verb.ops;
+    const { [field]: _, ...properties } = verb.input.properties ?? {};
+    const { [field]: __, ...example } = op!.example ?? {};
+    const shown = (e: Record<string, unknown>) => `Example: ${JSON.stringify(e)}`;
+    return {
+      ...verb,
+      opField: undefined,
+      ops: [{ ...op!, ...(op!.example ? { example } : {}) }],
+      description: verb.description
+        .replace(`\n${field}:\n- ${op!.name}: `, ' ')
+        .replace(shown(op!.example ?? {}), shown(example)),
+      input: {
+        ...verb.input,
+        properties,
+        required: [
+          ...new Set([
+            ...(verb.input.required ?? []).filter((r) => r !== field),
+            ...(op!.requires ?? []),
+          ]),
+        ],
+      },
+    };
   }
 
   function toolSpec(whole: VerbSpec): ToolSpec {
@@ -517,9 +565,9 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
     const properties: Record<string, unknown> = servedProperties(verb, {
       ...(verb.input.properties ?? {}),
     });
+    const offered = verb.ops.map((o) => o.name).filter((op) => opOffered(verb.name, op));
     if (verb.opField && properties[verb.opField]) {
       const p = properties[verb.opField] as Record<string, unknown>;
-      const offered = verb.ops.map((o) => o.name).filter((op) => opOffered(verb.name, op));
       if (verb.name !== 'inspect' || offered.length) {
         properties[verb.opField] = {
           ...p,
@@ -542,10 +590,10 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
     if (verb.name !== 'status' && verb.name !== 'run_steps' && editorSet.builtinOnly) {
       properties.editor_options = editorOptionsField;
     }
-    return {
+    return leanTool({
       name: verb.name,
       title: verb.title,
-      description: verb.description,
+      description: withNeeds(verb, offered),
       inputSchema: { ...verb.input, type: 'object', properties },
       // All three hints, always as booleans: directory reviews refuse a tool that leaves one out.
       annotations: {
@@ -561,7 +609,7 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
         'editmamei/family': verb.family,
         'editmamei/family_title': FAMILIES[verb.family].title,
       },
-    } as ToolSpec;
+    }) as ToolSpec;
   }
 
   /** `viaEngine`: the handler ends in engine.call, which checks `required` after normalizing. */
@@ -573,6 +621,7 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
     verbs.set(verb.name, verb);
     const tool = toolSpec(verb);
     specs.set(verb.name, tool);
+    worded.set(verb.name, { description: tool.description, inputSchema: tool.inputSchema });
     const def: ToolDefinition = {
       tool,
       handler: handler ?? ((args) => engine!.call(verb, args)),
@@ -869,8 +918,28 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
     const verb = verbs.get(name);
     const spec = specs.get(name);
     if (!verb || !spec) return;
-    const fresh = toolSpec(verb);
-    spec.inputSchema = fresh.inputSchema;
+    const { inputSchema } = toolSpec(verb);
+    spec.inputSchema = inputSchema;
+    worded.set(name, { description: worded.get(name)?.description, inputSchema });
+  }
+
+  /**
+   * Once everything here is registered: no tool's words send a caller to a verb or an action that
+   * no verb on this surface has. Written from the words each tool came with, so what a module adds
+   * later is named again.
+   */
+  function settle(): void {
+    const left = new Set<string>(specs.keys());
+    for (const { inputSchema } of worded.values()) namesIn(inputSchema, left);
+    const gone = new Set(
+      CORE_VERBS.flatMap((v) => [v.name, ...v.ops.map((o) => o.name)]).filter((n) => !left.has(n))
+    );
+    for (const [name, spec] of specs) {
+      const own = worded.get(name)!;
+      const said = toolWithoutNames({ name, ...own }, gone);
+      spec.description = said.description;
+      spec.inputSchema = said.inputSchema as ToolSpec['inputSchema'];
+    }
   }
 
   /** A host-only verb's handler: host ops run here; editor ops go through the verb engine. */
@@ -1094,9 +1163,11 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
         pending = [...opts.ops.all()];
         applyPending();
         opts.ops.onRegister((p) => {
-          if (!applyProvider(p)) pending.push(p);
+          if (applyProvider(p)) settle();
+          else pending.push(p);
         });
       }
+      settle();
     },
     refresh(): void {
       if (!host) return;
@@ -1107,6 +1178,7 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
       });
       registerGenerated();
       applyPending();
+      settle();
     },
   };
   return mod;

@@ -301,7 +301,9 @@ identifier `com.editmamei.desktop`. A trial needs an identifier of its own (as i
   until the person presses Forget this computer.
 - **What may be asked** (`policy.rs`, `policy.json`): a fixed list of verbs and fields, checked here whatever the service allowed.
   Photos open only from the folders the person shared; finished photos are new files in one chosen folder. The person's switches
-  (previews, edits, saving) are checked in the same place.
+  (previews, edits, saving) are checked in the same place. `list_folder` with no path is about every shared folder, and its small
+  pictures count as previews. A folder or file name that is not a full path is looked for further down in the shared folders, and used
+  when only one fits.
 - **A layout** (`make_graphic`, where the engine has it): a page laid out as layers in a new document. It may show photos that are open here,
   by their ids, and each is checked like the document of any other call. It takes no files, and the engine draws the page without network or
   scripts. It has 105 seconds, less than the call itself, so that the engine is not ended in the middle of a build; one

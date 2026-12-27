@@ -14,11 +14,17 @@
   "list_folder": {
    "fields": [
     "path",
-    "kind"
+    "find",
+    "kind",
+    "sheet",
+    "page"
    ],
    "folder": [
     "path"
-   ]
+   ],
+   "field_needs": {
+    "sheet": "preview"
+   }
   },
   "open_photo": {
    "fields": [
@@ -652,7 +658,6 @@
     "ripple_size",
     "undefined_areas",
     "preserve_shape",
-    "map_fit",
     "stylization",
     "cleanliness",
     "shadows",

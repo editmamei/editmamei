@@ -18,11 +18,19 @@ const loose = (s: string): string =>
     .replace(/[\s_-]+/g, ' ')
     .trim();
 
-/** The one name that differs only in case, spaces or accents, when `name` itself isn't there. */
+/** What Photoshop and PhotoCraft call the Background once an edit has made it a normal layer. */
+const WAS_BACKGROUND = 'Layer 0';
+
+/**
+ * The one name that differs only in case, spaces or accents, when `name` itself isn't there; for
+ * the Background, the layer it has become.
+ */
 function meant(name: unknown, names: readonly string[]): string | undefined {
   if (typeof name !== 'string' || names.includes(name)) return undefined;
   const same = [...new Set(names)].filter((n) => loose(n) === loose(name));
-  return same.length === 1 ? same[0] : undefined;
+  if (same.length === 1) return same[0];
+  const was = loose(name) === 'background' && names.filter((n) => n === WAS_BACKGROUND);
+  return was && was.length === 1 ? WAS_BACKGROUND : undefined;
 }
 
 function cut(box: Box, size: { width: number; height: number }): Box | undefined {

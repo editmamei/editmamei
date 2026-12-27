@@ -42,8 +42,9 @@ const BMP_PIXEL_OFFSET = BMP_FILE_HEADER_SIZE + BMP_INFO_HEADER_SIZE + BMP_PALET
  * small: BITMAPFILEHEADER + BITMAPINFOHEADER + a 256-entry grayscale palette, then
  * bottom-up pixel rows padded to a 4-byte boundary (the BMP spec's row alignment
  * rule). Every mask value round-trips pixel-exact — no JPEG ringing near edges.
+ * `soft`: the mask holds 0 to 255 instead, how much of each pixel is selected.
  */
-export function encodeMaskBmp(mask: Uint8Array, w: number, h: number): Buffer {
+export function encodeMaskBmp(mask: Uint8Array, w: number, h: number, soft = false): Buffer {
   // Dimension validation: Photoshop cannot open a 0 (or negative/non-integer)
   // dimension BMP, so a degenerate w/h must throw rather than silently emit a
   // header-only file that would fail confusingly later at `app.open`.
@@ -113,7 +114,8 @@ export function encodeMaskBmp(mask: Uint8Array, w: number, h: number): Buffer {
     const srcRow = h - 1 - y;
     const rowStart = BMP_PIXEL_OFFSET + y * rowSize;
     for (let x = 0; x < w; x++) {
-      buf[rowStart + x] = mask[srcRow * w + x] ? 255 : 0;
+      const v = mask[srcRow * w + x];
+      buf[rowStart + x] = soft ? v : v ? 255 : 0;
     }
   }
 
@@ -121,14 +123,14 @@ export function encodeMaskBmp(mask: Uint8Array, w: number, h: number): Buffer {
 }
 
 /**
- * ExtendScript: open the mask image, upscale to the document, paste it into a fresh
+ * ExtendScript: open the mask image, upscale to the document, copy it into a fresh
  * full-canvas alpha channel, load that channel as the selection, and re-target the RGB
  * composite (leaving an alpha channel active makes a later Make — e.g. a layer mask —
  * fail "command not currently available").
  *
  * `selType` is the ExtendScript SelectionType member (REPLACE/EXTEND/DIMINISH/INTERSECT).
  * For a COMBINE (not REPLACE) the prior selection is saved to its own channel FIRST —
- * because the mask-paste setup (selectAll → paste-into → deselect) necessarily clears
+ * because loading the mask clears
  * the current selection — then re-combined: add = mask∪prior, subtract = prior−mask,
  * intersect = prior∩mask. Selection-existence is probed via `executeActionGet` (never
  * `doc.selection.bounds`, which throws uncatchable error 1302 when nothing is selected).
@@ -165,8 +167,6 @@ function buildLoadScript(maskPath: string, docW: number, docH: number, selType: 
       orig.selection.store(priorCh);
     }
 
-    // Bring the upscaled mask onto the clipboard, then paste it INTO a fresh full-canvas
-    // alpha channel on the original (selectAll + paste-into keeps it aligned to canvas).
     var maskDoc = app.open(new File(${jsLit(maskPath)}));
     // TRAP: encodeMaskBmp writes an 8bpp PALETTIZED bitmap (a 256-entry grayscale
     // palette over indexed pixel data — see sky-mask-transfer.ts's encodeMaskBmp),
@@ -183,15 +183,33 @@ function buildLoadScript(maskPath: string, docW: number, docH: number, selType: 
       null,
       ResampleMethod.BICUBIC
     );
-    maskDoc.selection.selectAll();
-    maskDoc.selection.copy();
-    maskDoc.close(SaveOptions.DONOTSAVECHANGES);
-
-    app.activeDocument = orig;
-    var maskCh = orig.channels.add();
-    orig.activeChannels = [maskCh];
-    orig.selection.selectAll();
-    orig.paste(true);
+    // The mask is as large as the document now, so its one channel can be copied straight across,
+    // which leaves the clipboard alone. A paste needs a visible layer to be active, even into a
+    // channel, so it is only the way out where Photoshop refuses the copy.
+    var maskCh = null;
+    try {
+      try {
+        if (maskDoc.bitsPerChannel !== orig.bitsPerChannel) maskDoc.bitsPerChannel = orig.bitsPerChannel;
+        var before = orig.channels.length;
+        maskDoc.channels[0].duplicate(orig);
+        app.activeDocument = orig;
+        if (orig.channels.length > before) maskCh = orig.channels[orig.channels.length - 1];
+      } catch (eDup) {}
+      if (!maskCh) {
+        app.activeDocument = maskDoc;
+        maskDoc.selection.selectAll();
+        maskDoc.selection.copy();
+      }
+    } finally {
+      maskDoc.close(SaveOptions.DONOTSAVECHANGES);
+      app.activeDocument = orig;
+    }
+    if (!maskCh) {
+      maskCh = orig.channels.add();
+      orig.activeChannels = [maskCh];
+      orig.selection.selectAll();
+      orig.paste(true);
+    }
     orig.selection.deselect();
 
     // Load the mask (REPLACE), then re-combine with the saved prior selection.
@@ -233,6 +251,28 @@ const SELECTION_TYPE_ENUM: Record<MaskSelectionType, string> = {
   intersect: 'INTERSECT',
 };
 
+/** loadMaskAsSelection for a caller that runs its own scripts: `run` takes the script's body. */
+export async function loadMaskWith(
+  run: (body: string) => Promise<unknown>,
+  mask: { data: Uint8Array; width: number; height: number; soft?: boolean },
+  docW: number,
+  docH: number,
+  selectionType: MaskSelectionType = 'replace'
+): Promise<void> {
+  const bmp = encodeMaskBmp(mask.data, mask.width, mask.height, mask.soft);
+  const dir =
+    process.platform === 'darwin'
+      ? await TempDir.createWithRoot(userOwnedTempRoot(), 'editmamei-mask-')
+      : await TempDir.create('editmamei-mask-');
+  try {
+    const maskPath = dir.path('mask.bmp');
+    await fs.writeFile(maskPath, bmp);
+    await run(buildLoadScript(maskPath, docW, docH, SELECTION_TYPE_ENUM[selectionType]));
+  } finally {
+    await dir.cleanup();
+  }
+}
+
 export async function loadMaskAsSelection(
   connection: PhotoshopConnection,
   mask: Uint8Array,
@@ -242,21 +282,13 @@ export async function loadMaskAsSelection(
   docH: number,
   selectionType: MaskSelectionType = 'replace'
 ): Promise<void> {
-  const bmp = encodeMaskBmp(mask, maskW, maskH);
-  const dir =
-    process.platform === 'darwin'
-      ? await TempDir.createWithRoot(userOwnedTempRoot(), 'editmamei-mask-')
-      : await TempDir.create('editmamei-mask-');
-  try {
-    const maskPath = dir.path('mask.bmp');
-    await fs.writeFile(maskPath, bmp);
-    await runScript(
-      connection,
-      buildLoadScript(maskPath, docW, docH, SELECTION_TYPE_ENUM[selectionType])
-    );
-  } finally {
-    await dir.cleanup();
-  }
+  await loadMaskWith(
+    (body) => runScript(connection, body),
+    { data: mask, width: maskW, height: maskH },
+    docW,
+    docH,
+    selectionType
+  );
 }
 
 /** Back-compat alias — the sky recipe (select-recipes.ts) predates the rename. */

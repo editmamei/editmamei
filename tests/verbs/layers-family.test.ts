@@ -191,7 +191,7 @@ describe('place_image', () => {
     const { calls, ctx } = harness('photoshop', '1', {
       tool: (t) => (t === 'ps_place_image' ? { layerName: 'logo' } : undefined),
     });
-    const r = await ps.place_image!.default!.run(
+    const r = await ps.place_image!.file!.run(
       { file_path: 'C:/a.png', at: [40, 40], scale_percent: 50, name: 'Logo' },
       ctx
     );
@@ -210,7 +210,7 @@ describe('place_image', () => {
     const { calls, ctx } = harness('photoshop', '1', {
       tool: (t) => (t === 'ps_place_image' ? { layerBounds: { width: 400 } } : undefined),
     });
-    await ps.place_image!.default!.run({ file_path: 'C:/a.png', width_px: 100 }, ctx);
+    await ps.place_image!.file!.run({ file_path: 'C:/a.png', width_px: 100 }, ctx);
     expect(calls[1]).toEqual({
       tool: 'ps_transform_layer',
       args: { op: 'scale', scale_percent: 25 },
@@ -221,7 +221,7 @@ describe('place_image', () => {
     const { calls, ctx } = harness('gimp', '3', {
       tool: (t) => (t === 'gimp_place_image' ? { layer_id: 9, name: 'Logo' } : undefined),
     });
-    const r = await gimp.place_image!.default!.run(
+    const r = await gimp.place_image!.file!.run(
       { file_path: 'C:/a.png', at: [40.4, 40], scale_percent: 50 },
       ctx
     );
@@ -446,7 +446,7 @@ describe('old calls', () => {
     });
     expect(convertCall('gimp_place_image', { image: 2, file_path: 'C:/a.png', x: 4 })).toEqual({
       verb: 'place_image',
-      args: { document: 'gimp:2', file_path: 'C:/a.png', at: [4, 0] },
+      args: { document: 'gimp:2', op: 'file', file_path: 'C:/a.png', at: [4, 0] },
       exact: true,
     });
     expect(convertCall('ps_selection_channel', { op: 'save', channel_name: 'S' })).toEqual({

@@ -27,6 +27,11 @@ export interface Outcome {
   main?: Args;
   /** Its reads of the photo. */
   read: string[];
+  /** The looks a call is answered with, at the selection or the photo: the arguments of each. */
+  seen: Args[];
+  /** The kinds of content in the answer, in order. */
+  kinds: string[];
+  warning?: string;
   refused: boolean;
   text: string;
   adjusted: string[];
@@ -78,11 +83,16 @@ export async function engineCall(
     fails?: readonly string[];
     /** Of the added calls, the ones the editor stops answering. */
     silent?: readonly string[];
+    /** What the look at the selection finds. */
+    selection?: ToolResult;
+    /** What the look at the photo renders. */
+    picture?: ToolResult;
   } = {}
 ): Promise<Outcome> {
   const verb = verbNamed(verbName);
   const ran: Ran[] = [];
   const read: string[] = [];
+  const seen: Args[] = [];
   const mains: Args[] = [];
   const photo = { ...PHOTO, ...opts.photo };
   const ok = (sc: Args = {}): ToolResult => ({
@@ -95,6 +105,14 @@ export async function engineCall(
       const key = `${v} ${op}`;
       // Only the call itself gets a place for its clean-up steps.
       if (!ctx.defer) {
+        if (v === 'selection_preview') {
+          seen.push(a);
+          return opts.selection ?? ok({ has_selection: true });
+        }
+        if (v === 'preview') {
+          seen.push(a);
+          return opts.picture ?? ok();
+        }
         if (/^(inspect|get_histogram)|list$/.test(key)) read.push(key);
         else ran.push({ verb: v, op, args: a });
         if (opts.silent?.includes(key)) {
@@ -149,6 +167,9 @@ export async function engineCall(
   return {
     ran,
     read,
+    seen,
+    kinds: r.content.map((c) => c.type),
+    ...(typeof sc.warning === 'string' ? { warning: sc.warning } : {}),
     refused: r.isError === true,
     text: r.content.map((c) => ('text' in c ? String(c.text) : '')).join('\n'),
     adjusted: (sc.adjusted as string[] | undefined) ?? [],

@@ -572,8 +572,10 @@ impl<H: Host> Session<H> {
                 && ["documents", "fonts"]
                     .iter()
                     .any(|w| args.get("what") == Some(&json!(w)));
-            if let Some(d) = made.as_ref().filter(|_| {
+            if let Some(d) = made.as_ref().filter(|d| {
                 policy::names_a_photo(&verb)
+                    // The photo that something is taken from is not the one it goes into.
+                    && policy::from_field(&verb).is_none_or(|f| args.get(f) != Some(*d))
                     && !args.contains_key("document")
                     && !asks_what
                     && !policy::about_no_photo(&verb, &args)
@@ -790,6 +792,11 @@ impl<H: Host> Session<H> {
                 .any(|w| args.get("what") == Some(&json!(w)));
             let about_none =
                 self.lasting() && verb == "inspect" && lists && !args.contains_key("document");
+            if let Some(f) = policy::from_field(&verb)
+                && let Err(why) = photos.open.aim_from(&mut args, f)
+            {
+                return (result(refusal(&why)), Outcome::Failed);
+            }
             if policy::names_a_photo(&verb) && !about_none && !policy::about_no_photo(&verb, &args)
             {
                 match photos.open.aim(&mut args) {

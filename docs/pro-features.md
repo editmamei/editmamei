@@ -48,7 +48,7 @@ The Community edition covers the core editing surface most photographers need da
 - **Vector shapes and pen paths (Photoshop and PhotoCraft):** `shape` (rectangle, ellipse, line) and `path` (editable paths, path-to-selection and back), with vector masks through `layer_mask` in Photoshop
 - **Channel compositing (Photoshop and PhotoCraft):** `apply_image` for luminosity blends and channel-math masks, plus saved selections
 - **Guides (Photoshop and PhotoCraft):** `guides` adds guides and guide layouts
-- **Folders of material:** `list_folder` lists what is in one folder (names, kinds, sizes; never file contents), so you can point your assistant at a folder of logos, photos or fonts instead of naming each file
+- **Folders of material:** `list_folder` finds files in a folder and the folders inside it by the words you use ("the red logo", "boat, June 2025"), says what each photo is (pixel size, date, camera, stars, keywords), and can show many of them small in one numbered picture. Point your assistant at a folder instead of naming each file
 - **Several steps at once:** `run_steps` runs up to 25 calls in one round trip
 - **Your recorded Actions (Photoshop and PhotoCraft):** `actions` lists the Actions palette and plays one by name. Playing follows the same allow-code setting as scripts, because an Action can hold a script step
 - **One-step diagnostics:** `report_problem` writes an anonymized, content-free bug-report bundle to your Downloads

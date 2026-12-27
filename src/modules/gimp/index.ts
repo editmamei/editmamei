@@ -28,6 +28,7 @@ import { createGimpTransformLayerTools } from '../../tools/gimp-transform-layer-
 import { createGimpComposeTools } from '../../tools/gimp-compose-tools.js';
 import { createGimpTextTools } from '../../tools/gimp-text-tools.js';
 import { createGimpSelectionTools } from '../../tools/gimp-selection-tools.js';
+import { createGimpObjectTools } from '../../tools/gimp-object-tools.js';
 import { createGimpMatchTools } from '../../tools/gimp-match-tools.js';
 import { createGimpRetouchTools } from '../../tools/gimp-retouch-tools.js';
 import { createGimpFillTools } from '../../tools/gimp-fill-tools.js';
@@ -50,6 +51,7 @@ export const gimpFactories = [
   createGimpComposeTools,
   createGimpTextTools,
   createGimpSelectionTools,
+  createGimpObjectTools,
   createGimpMatchTools,
   createGimpRetouchTools,
   createGimpFillTools,

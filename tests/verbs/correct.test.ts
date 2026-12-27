@@ -3,6 +3,7 @@
  * that an app asks the person about are never decided here.
  */
 import { afterAll, describe, expect, it } from 'vitest';
+import { runWithCallApproval } from '@editmamei/core/call-approval.ts';
 import { REMOTE_NEVER_FIELDS, REMOTE_VERBS, RemoteGuard } from '@editmamei/core/remote-guard.ts';
 import { CORE_VERBS } from '@editmamei/verbs/catalog.ts';
 import {
@@ -88,6 +89,16 @@ describe('what a correction may not decide', () => {
     expect(open.filter((k) => !(k in NOT_FILES))).toEqual([]);
   });
 
+  it('covers every field that names another open document', () => {
+    const named = CORE_VERBS.flatMap((v) =>
+      Object.keys(v.input.properties ?? {}).filter((f) => /document|photos/.test(f))
+    );
+    expect(named).toContain('from_document');
+    // Every verb takes a document, and make_graphic, which is not one of these, takes photos.
+    for (const field of [...named, 'document', 'photos'])
+      expect(GUARDED_FIELDS.has(field), field).toBe(true);
+  });
+
   it('covers every op Remote control refuses', () => {
     for (const [name, rule] of Object.entries(REMOTE_VERBS)) {
       const verb = CORE_VERBS.find((v) => v.name === name);
@@ -102,6 +113,14 @@ describe('what a correction may not decide', () => {
     ['export_photo', { file_path: 'C:/Photos/a.webp' }, 'file_path'],
     ['export_photo', { params: { file_path: 'C:/Photos/a.jpg', overwrite: true } }, 'file_path'],
     ['layer', { type: 'delete', layer: 'Logo' }, 'op'],
+    ['place_image', { op: 'cut_out', label: 'dog', from_photo: 'ps:12' }, 'from_document'],
+    ['place_image', { op: 'cut_out', label: 'dog', source_photo: 'ps:12' }, 'from_document'],
+    [
+      'place_image',
+      { op: 'cut_out', label: 'dog', file_path: 'C:/a.jpg', source_document: 'ps:12' },
+      'from_document',
+    ],
+    ['place_image', { op: 'cut_out', params: { from_document: 'ps:12' } }, 'from_document'],
     ['selection_preview', { new_name: 'Sky' }, 'name'],
     ['selection_preview', { params: { name: 'Sky' } }, 'name'],
   ])('%s %j is answered with the call to send', async (verb, args, field) => {
@@ -307,6 +326,35 @@ describe('calls the engine adds', () => {
   });
 });
 
+describe('words that run off the photo', () => {
+  const arch = { op: 'set', layer: 'Title', warp: { style: 'arc' } };
+  const answer = async (bounds: Args | number[] | undefined) =>
+    engineCall(photocraft, 'text', arch, {
+      main: () => ok({ layer: 'Title' }),
+      photo: { 'inspect layer': bounds && { bounds } },
+    });
+
+  it('are told, with the move that brings them back', async () => {
+    const r = await answer({ left: 100, top: -84, width: 900, height: 200 });
+    expect(r.text).toContain('the top edge by 84 px');
+    expect(r.text).toContain('op=move layer "Title" by [0,84]');
+    // The photo is 1200 by 800.
+    const both = await answer([400, 700, 900, 200]);
+    expect(both.text).toContain('by [-100,-100]');
+  });
+
+  it('are not said to come back when they are larger than the photo', async () => {
+    const r = await answer([-50, 10, 1400, 200]);
+    expect(r.text).toContain('make it smaller');
+    expect(r.text).not.toContain('op=move');
+  });
+
+  it('are not told of text inside it, at its very edge, or nowhere to be read', async () => {
+    for (const b of [[0, 0, 1200, 800], [-2, 5, 90, 90], undefined])
+      expect((await answer(b)).text).not.toContain('cut off');
+  });
+});
+
 describe('a second try', () => {
   it('follows a refusal the photo explains, once', async () => {
     const call = { op: 'set', layer: 'logo', opacity: 50 };
@@ -475,6 +523,8 @@ describe('a call it can’t be sure of', () => {
     relight: 'new_layer',
     replace_sky:
       'edge_light_pct fade_edge foreground_light_pct harmonize_pct shift_edge sky sky_brightness sky_name sky_warmth',
+    // label is never left out: with it, op=file is read as cut_out (correct/rules.ts).
+    place_image: 'label shadow',
     shape: 'corner_radius_px fill',
     path: 'anti_alias closed color current_brush feather_px flatness handles size_px tolerance_px tool',
     guides: 'columns orientation position_px rows',
@@ -516,6 +566,160 @@ describe('a call it can’t be sure of', () => {
     const r = await engineCall(photoshop, 'add_effect', args, { main: () => ok() });
     expect(r.refused, r.text).toBe(false);
     expect(r.notDone).toHaveLength(2);
+  });
+
+  it('reads one layer in a list as the layer, and one alone as the list', async () => {
+    const set = { op: 'set', layers: ['Logo'], group: '', blend_mode: 'screen' };
+    const r = await engineCall(photoshop, 'layer', set, { main: () => ok() });
+    expect(r.main).toMatchObject({ layer: 'Logo', blend_mode: 'screen' });
+    expect(r.notDone).toEqual([]);
+    const two = await engineCall(photoshop, 'layer', { ...set, layers: ['Logo', 'Photo'] });
+    expect(two.code).toBe('unsupported_field');
+    const group = { op: 'group', layer: 'Logo', name: 'Marks' };
+    const g = await engineCall(photoshop, 'layer', group, { main: () => ok() });
+    expect(g.main).toMatchObject({ layers: ['Logo'] });
+  });
+
+  it('never turns the list of a delete into the layer to delete', async () => {
+    const r = await engineCall(photoshop, 'layer', { op: 'delete', layers: ['Logo'] });
+    expect([r.refused, r.ran]).toEqual([true, []]);
+    expect(r.code).toBe('unsupported_field');
+  });
+
+  it('drops a place that names none, and keeps one that does', async () => {
+    const mask = { op: 'create', source: 'selection', layer: 'Logo' };
+    for (const nothing of [
+      { from: [0, 0], to: [0, 0] },
+      { to: [0, 0] },
+      { from: [5, 9], to: [5, 9] },
+    ]) {
+      const r = await engineCall(
+        photocraft,
+        'layer_mask',
+        { ...mask, ...nothing },
+        { main: () => ok() }
+      );
+      expect(r.refused, r.text).toBe(false);
+      expect(r.notDone).toEqual([]);
+    }
+    for (const fade of [{ from: [0, 0], to: [0, 500] }, { to: [300, 0] }]) {
+      const r = await engineCall(photocraft, 'layer_mask', { ...mask, ...fade });
+      expect(r.code).toBe('unsupported_field');
+    }
+    const move = { op: 'move', layer: 'Logo', by: [0, 150] };
+    const square = [
+      [0, 0],
+      [1, 0],
+      [1, 1],
+      [0, 1],
+    ];
+    const m = await engineCall(
+      photocraft,
+      'transform_layer',
+      { ...move, corners: square },
+      { main: () => ok() }
+    );
+    expect(m.refused, m.text).toBe(false);
+    const other = [
+      [0, 0],
+      [90, 0],
+      [80, 70],
+      [0, 60],
+    ];
+    const d = await engineCall(photocraft, 'transform_layer', { ...move, corners: other });
+    expect(d.code).toBe('unsupported_field');
+  });
+
+  it('drops an edge softened by 0 and a full opacity where a fill has neither, and no other', async () => {
+    const fill = { op: 'color', layer: 'Shadow', color: '#000000' };
+    const r = await engineCall(
+      photocraft,
+      'fill',
+      { ...fill, feather_px: 0, opacity: 100 },
+      { main: () => ok() }
+    );
+    expect(r.refused, r.text).toBe(false);
+    expect(r.main).not.toHaveProperty('feather_px');
+    expect(r.main).not.toHaveProperty('opacity');
+    expect(r.notDone).toEqual([]);
+    const soft = await engineCall(photocraft, 'fill', { ...fill, feather_px: 12 });
+    expect(soft.refused).toBe(true);
+    const thin = await engineCall(photocraft, 'fill', { ...fill, opacity: 40 });
+    expect(thin.refused).toBe(true);
+  });
+
+  it('places a new picture outside every group when the group is said to be none', async () => {
+    const place = { file_path: 'C:/a/logo.png', group: 'none' };
+    const r = await engineCall(photocraft, 'place_image', place, { main: () => ok() });
+    expect(r.refused, r.text).toBe(false);
+    expect(r.main).not.toHaveProperty('group');
+    const named = await engineCall(
+      photocraft,
+      'place_image',
+      { ...place, group: 'Marks' },
+      { main: () => ok() }
+    );
+    expect(named.main).toHaveProperty('group', 'Marks');
+  });
+
+  it('starts new text that is to fit at what the box can hold, and never at the usual size', async () => {
+    const box = { width: 3600, height: 700 };
+    const words = { op: 'create', text: 'SUMMER', at: [0, 60], box, fit: true };
+    for (const e of [gimp, photocraft]) {
+      const r = await engineCall(e, 'text', words, { main: () => ok() });
+      expect(r.main, r.text).toMatchObject({ size_px: 700, fit: true });
+      const least = { ...words, min_size_px: 2000 };
+      const m = await engineCall(e, 'text', least, { main: () => ok() });
+      expect(m.main).not.toHaveProperty('min_size_px');
+      const own = await engineCall(e, 'text', { ...words, size_px: 90 }, { main: () => ok() });
+      expect(own.main).toMatchObject({ size_px: 90 });
+      // Text that is there keeps its size as the largest.
+      const set = { op: 'set', layer: 'Title', box, fit: true };
+      const s = await engineCall(e, 'text', set, { main: () => ok() });
+      expect(s.main).not.toHaveProperty('size_px');
+    }
+  });
+
+  it('keeps a fit that was turned off, and drops the smallest size beside it', async () => {
+    const set = { op: 'set', layer: 'Title', size_px: 320, fit: false, min_size_px: 8 };
+    const r = await engineCall(photocraft, 'text', set, { main: () => ok() });
+    expect(r.main, r.text).toMatchObject({ size_px: 320, fit: false });
+    expect(r.main).not.toHaveProperty('min_size_px');
+  });
+
+  it('adds a new adjustment when the one to re-tune is said to be none', async () => {
+    const args = { type: 'exposure', exposure: -1, invert_mask: true, edit: 'none', group: '' };
+    const r = await engineCall(photocraft, 'add_adjustment', args, { main: () => ok() });
+    expect(r.refused, r.text).toBe(false);
+    expect(r.main).toMatchObject({ exposure: -1, invert_mask: true });
+    expect(r.main).not.toHaveProperty('edit');
+  });
+
+  it('offers a new adjustment for a re-tune of one that is not there, with all it asked', async () => {
+    const args = { type: 'exposure', exposure: -1, invert_mask: true, edit: 'backdrop' };
+    const main = refuse('No layer named "backdrop". Layers: Photo.');
+    const r = await engineCall(photocraft, 'add_adjustment', args, { main });
+    expect(r.refused).toBe(true);
+    expect(r.suggested).toEqual({
+      verb: 'add_adjustment',
+      args: { type: 'exposure', exposure: -1, invert_mask: true, name: 'backdrop' },
+    });
+  });
+
+  it('says that a path needs points, whatever else came with it', async () => {
+    const path = { op: 'create', name: 'Edge', color: '#000000', layer: 'Logo' };
+    const r = await engineCall(photocraft, 'path', path);
+    expect(r.text).toContain('needs points');
+    const drawn = {
+      ...path,
+      points: [
+        [0, 0],
+        [9, 9],
+      ],
+    };
+    const p = await engineCall(photocraft, 'path', drawn, { main: () => ok() });
+    expect(p.refused, p.text).toBe(false);
+    expect(p.notDone).toHaveLength(2);
   });
 
   it('answers a field named like a part of every object', async () => {
@@ -580,6 +784,165 @@ describe('editor_options', () => {
   });
 });
 
+describe('an amount on another scale', () => {
+  it('turns an amount of saturation into the factor, unless it could be one', async () => {
+    const scaleOf = async (args: Args) =>
+      (await engineCall(photocraft, 'add_adjustment', { type: 'saturation', ...args })).main?.scale;
+    expect(await scaleOf({ saturation: 10 })).toBe(1.1);
+    expect(await scaleOf({ saturation: -100 })).toBe(0);
+    expect(await scaleOf({ saturation: 1.2 })).toBeUndefined();
+    expect(await scaleOf({ saturation: 200 })).toBeUndefined();
+    expect(await scaleOf({ saturation: 10, scale: 0.8 })).toBe(0.8);
+  });
+});
+
+describe('an op that another verb has', () => {
+  const suggested = async (verb: string, args: Args, editor = photoshop) => {
+    const e = new VerbEngine({ adapters: [editor], invoke: async () => ok(), has: () => true });
+    e.remember({ editor: 'photoshop', id: '1' });
+    const r = await e.call(verbNamed(verb), args);
+    expect(r.isError).toBe(true);
+    return (r.structuredContent as { suggested_call?: unknown }).suggested_call;
+  };
+
+  it('is answered with the whole call for that verb, and never run', async () => {
+    const amount = { document: 'ps:1', shadows: 40, mask_from_selection: true };
+    expect(await suggested('add_adjustment', { type: 'shadows_highlights', ...amount })).toEqual({
+      verb: 'add_effect',
+      args: { type: 'shadows_highlights', document: 'ps:1', shadows: 40 },
+    });
+    expect(await suggested('add_effect', { type: 'vibrance', vibrance: 20 })).toEqual({
+      verb: 'add_adjustment',
+      args: { type: 'vibrance', vibrance: 20 },
+    });
+    expect(await suggested('select', { mode: 'selection_preview' })).toEqual({
+      verb: 'selection_preview',
+      args: {},
+    });
+    expect(await suggested('retouch', { op: 'find', label: 'dog' })).toEqual({
+      verb: 'find_objects',
+      args: { label: 'dog' },
+    });
+    expect(await suggested('inspect', { what: 'histogram', document: 'ps:1' })).toEqual({
+      verb: 'get_histogram',
+      args: { document: 'ps:1' },
+    });
+    expect(await suggested('retouch', { op: 'constructor' })).toBeUndefined();
+    const { add_effect: _, ...bindings } = photoshop.bindings;
+    const type = 'shadows_highlights';
+    expect(
+      await suggested('add_adjustment', { type, shadows: 40 }, { ...photoshop, bindings })
+    ).toBeUndefined();
+  });
+});
+
+describe('a new layer with another one named', () => {
+  const create = { op: 'create', name: 'Backdrop', fill: 'white', layer: 'Background' };
+  const tree = ['Backdrop', 'Bottle', 'Background'].map((name) => ({
+    name,
+    kind: 'LayerKind.NORMAL',
+    visible: true,
+  }));
+  const photo = { 'inspect layers': { tree } };
+
+  it('is made, then moved to just above that one', async () => {
+    const main = () => ok({ layer: 'Backdrop' });
+    const r = await engineCall(photocraft, 'layer', create, { main, photo });
+    expect(r.refused, r.text).toBe(false);
+    expect(r.ran.map((x) => x.op)).toEqual(['create', 'reorder']);
+    expect(r.ran[1]!.args).toMatchObject({
+      layer: 'Backdrop',
+      position: 'above',
+      relative_to: 'Background',
+    });
+    expect(r.adjusted.join()).toContain('the new layer moved to just above Background');
+  });
+
+  it('stays where it is when that one is not there', async () => {
+    const main = () => ok({ layer: 'Backdrop' });
+    const gone = { ...create, layer: 'Sky' };
+    const r = await engineCall(photocraft, 'layer', gone, { main, photo });
+    expect(r.ran.map((x) => x.op)).toEqual(['create']);
+    expect(r.notDone.join()).toContain('layer Sky');
+  });
+});
+
+describe('a text changed with a place given', () => {
+  const change = { op: 'set', layer: 'Title', size_px: 340, at: [300, 50] };
+  const main = () => ok({ layer: 'Title' });
+
+  it('is changed, then moved there, in every editor', async () => {
+    for (const adapter of [photoshop, gimp, photocraft]) {
+      const r = await engineCall(adapter, 'text', change, { main });
+      expect(r.refused, r.text).toBe(false);
+      expect(r.ran.map((x) => x.op)).toEqual(['set', 'move']);
+      expect(r.ran[0]!.args).not.toHaveProperty('at');
+      expect(r.ran[1]!.args).toMatchObject({ layer: 'Title', to: [300, 50], anchor: 'top_left' });
+      expect(r.adjusted.join()).toContain('the text moved to');
+    }
+  });
+
+  it('is answered with the call that moves it when the place is all there is', async () => {
+    const { size_px: _, ...only } = change;
+    const r = await engineCall(photocraft, 'text', only, { main });
+    expect(r.refused).toBe(true);
+    expect(r.ran).toEqual([]);
+    expect(r.text).toMatch(/Send: transform_layer \{.*"op":"move".*"to":\[300,50\]/);
+  });
+});
+
+describe('an edit made and taken back again and again', () => {
+  const done = { ...photoshop.bindings.history!.undo!, tool: undefined, run: async () => ok() };
+  const bindings = {
+    history: { undo: done, redo: done },
+    add_adjustment: { exposure: done, vibrance: done },
+    select: { all: done },
+  };
+  const run = async (calls: [string, Args][]) => {
+    const e = new VerbEngine({
+      adapters: [{ ...photoshop, history: undefined, bindings }],
+      invoke: async () => ok(),
+      has: () => true,
+    });
+    e.remember({ editor: 'photoshop', id: '1' });
+    const said: string[] = [];
+    for (const [verb, args] of calls) {
+      const r = await e.call(verbNamed(verb), args);
+      expect(r.isError, JSON.stringify(r.content)).toBeFalsy();
+      const text = (r.content ?? []).map((c) => (c.type === 'text' ? c.text : '')).join('\n');
+      said.push(/That is (\d+) times in a row that (\S+ \S+)/.exec(text)?.slice(1).join(' ') ?? '');
+    }
+    return said;
+  };
+  const light = (exposure: number): [string, Args] => [
+    'add_adjustment',
+    { type: 'exposure', exposure },
+  ];
+  const undo: [string, Args] = ['history', { op: 'undo' }];
+  const select: [string, Args] = ['select', { mode: 'all' }];
+
+  it('is told so at the second undo, whatever is selected in between', async () => {
+    const said = await run([light(0.1), undo, select, light(0.2), undo, light(0.1), undo]);
+    expect(said).toEqual([
+      ...['', '', '', ''],
+      '2 add_adjustment type=exposure',
+      '',
+      '3 add_adjustment type=exposure',
+    ]);
+  });
+
+  it('counts only the same edit, with no other kept between', async () => {
+    const vibrance: [string, Args] = ['add_adjustment', { type: 'vibrance', vibrance: 20 }];
+    expect((await run([light(0.1), undo, vibrance, undo])).join('')).toBe('');
+    expect((await run([light(0.1), undo, vibrance, light(0.2), undo])).join('')).toBe('');
+    const both: [string, Args] = ['history', { op: 'undo', steps: 2 }];
+    const said = await run([select, light(0.1), both, select, light(0.2), both]);
+    expect(said.at(-1)).toBe('2 add_adjustment type=exposure');
+    const point: [string, Args] = ['history', { op: 'redo' }];
+    expect((await run([light(0.1), undo, point, light(0.2), undo])).join('')).toBe('');
+  });
+});
+
 describe('another way to the same', () => {
   it('does a gamma alone with levels, and beside an exposure with levels after it', async () => {
     const alone = { type: 'exposure', gamma: 1.25 };
@@ -603,6 +966,131 @@ describe('another way to the same', () => {
     const r = await engineCall(gimp, 'retouch', args, { main: () => ok() });
     expect(r.main).toMatchObject({ spots: [{ x: 90, y: 90, radius_px: 10 }] });
     expect(r.notDone.join()).toContain('hardness_pct 40');
+  });
+});
+
+describe('a selection answered with its picture', () => {
+  const RECT = { mode: 'rectangle', region: { x: 0, y: 0, width: 100, height: 100 } };
+  const found = (percent: number, has = true) => ({
+    content: [
+      { type: 'text' as const, text: 'overlay' },
+      { type: 'image' as const, data: 'AAAA', mimeType: 'image/jpeg' },
+    ],
+    structuredContent: { has_selection: has, selected_percent: percent },
+  });
+  const main = () => ok({ has_selection: true });
+
+  it.each(PROBED.map((e) => [e.editor, e] as const))(
+    'shows what was selected in %s',
+    async (_n, e) => {
+      const r = await engineCall(e, 'select', RECT, { main, selection: found(12.5) });
+      expect(r.seen).toEqual([{ view: 'overlay', max_px: 640 }]);
+      expect(r.kinds.at(-1)).toBe('image');
+      expect(r.text).toContain('12.5% of the photo is selected');
+      expect(r.warning).toBeUndefined();
+      expect(r.adjusted).toEqual([]);
+    }
+  );
+
+  it.each([
+    [0.01, /Next to nothing is selected/],
+    [99, /Nearly the whole photo/],
+  ])('warns when %s%% is selected', async (percent, says) => {
+    const r = await engineCall(photoshop, 'select', RECT, { main, selection: found(percent) });
+    expect(r.warning).toMatch(says);
+    expect(r.text).toMatch(says);
+  });
+
+  it.each([0.05, 97.9])('says nothing more at %s%%', async (percent) => {
+    const r = await engineCall(photoshop, 'select', RECT, { main, selection: found(percent) });
+    expect(r.warning).toBeUndefined();
+  });
+
+  it('says so when the call left nothing selected', async () => {
+    const r = await engineCall(photoshop, 'select', RECT, { main, selection: found(0, false) });
+    expect(r.warning).toMatch(/Nothing is selected now/);
+    expect(r.kinds).not.toContain('image');
+    // Also when the editor's own answer says so: the next edit would change everything.
+    const known = await engineCall(photocraft, 'select', RECT, {
+      main: () => ok({ has_selection: false }),
+      selection: found(0, false),
+    });
+    expect(known.warning).toMatch(/Nothing is selected now/);
+  });
+
+  it('keeps the picture the editor drew itself', async () => {
+    const drawn = { type: 'image' as const, data: 'BBBB', mimeType: 'image/jpeg' };
+    const r = await engineCall(
+      photocraft,
+      'select',
+      { mode: 'object', region: RECT.region },
+      {
+        main: () => ({ ...main(), content: [drawn] }),
+        selection: found(12.5),
+      }
+    );
+    expect(r.kinds.filter((k) => k === 'image')).toHaveLength(1);
+    expect(r.text).toContain('12.5% of the photo is selected');
+  });
+
+  it('answers as before when the picture fails, and looks only after a selecting call', async () => {
+    const failed = { content: [{ type: 'text' as const, text: 'no' }], isError: true };
+    const r = await engineCall(photoshop, 'select', RECT, { main, selection: failed });
+    expect(r.refused).toBe(false);
+    expect(r.kinds).not.toContain('image');
+    for (const [verb, args] of [
+      ['select', { mode: 'all' }],
+      ['select', { mode: 'none' }],
+      ['modify_selection', { op: 'feather', px: 4, save_as: 'Soft' }],
+      ['saved_selection', { op: 'save', name: 'Soft' }],
+      ['layer', { op: 'hide', layer: 'Logo' }],
+    ] as const) {
+      expect((await engineCall(photoshop, verb, args, { main })).seen, verb).toEqual([]);
+    }
+  });
+
+  it('draws nothing for a step of run_steps', async () => {
+    const run = () => engineCall(photoshop, 'select', RECT, { main, selection: found(12.5) });
+    const step = await runWithCallApproval({ supportsForm: false }, 'run_steps', run);
+    expect(step.result.seen).toEqual([]);
+    const own = await runWithCallApproval({ supportsForm: false }, 'select', run);
+    expect(own.result.seen).toHaveLength(1);
+  });
+});
+
+describe('a result answered with the photo', () => {
+  const positions = 'The document is 1200x800 px and this picture shows all of it at 640x427.';
+  const picture = {
+    content: [
+      { type: 'text' as const, text: 'rendered' },
+      { type: 'image' as const, data: 'AAAA', mimeType: 'image/jpeg' },
+    ],
+    structuredContent: { positions },
+  };
+  const main = () => ok({ layer: 'Dog' });
+  const place = { op: 'cut_out', label: 'dog', file_path: 'C:/Photos/dog.jpg' };
+
+  it.each([
+    ['place_image', place],
+    ['place_image', { op: 'file', file_path: 'C:/Photos/dog.jpg' }],
+    ['layer_mask', { op: 'create', layer: 'Logo', source: 'selection' }],
+  ])('shows %s %j', async (verb, args) => {
+    const r = await engineCall(photoshop, verb, args, { main, picture });
+    expect(r.seen).toEqual([{ max_px: 640 }]);
+    expect(r.kinds.at(-1)).toBe('image');
+    expect(r.text).toContain(positions);
+  });
+
+  it('answers as before when the picture fails, in a step, or for another op', async () => {
+    const failed = { content: [], isError: true };
+    const r = await engineCall(photoshop, 'place_image', place, { main, picture: failed });
+    expect(r.refused).toBe(false);
+    expect(r.kinds).not.toContain('image');
+    const run = () => engineCall(photoshop, 'place_image', place, { main, picture });
+    const step = await runWithCallApproval({ supportsForm: false }, 'run_steps', run);
+    expect(step.result.seen).toEqual([]);
+    const set = { op: 'set', layer: 'Logo', enabled: false };
+    expect((await engineCall(photoshop, 'layer_mask', set, { main, picture })).seen).toEqual([]);
   });
 });
 
@@ -770,5 +1258,51 @@ describe('the parts', () => {
 
   it('finds a name nothing has', () => {
     expect(freeName('Group', ['Group', 'Group 2'])).toBe('Group 3');
+  });
+});
+
+describe('a curve with more points than the editor takes', () => {
+  const points = Array.from({ length: 24 }, (_, i) => [i * 11, i * 10]);
+  it.each([
+    ['photoshop', photoshop, 16],
+    ['photocraft', photocraft, 19],
+  ] as const)('is thinned in %s, and the answer says so', async (_name, editor, most) => {
+    const r = await engineCall(editor, 'add_adjustment', { type: 'curves', points });
+    expect(r.refused, r.text).toBe(false);
+    expect(r.adjusted.join()).toContain(`points thinned from 24 to ${most}`);
+  });
+
+  it('goes through whole in GIMP', async () => {
+    const r = await engineCall(gimp, 'add_adjustment', { type: 'curves', points });
+    expect(r.refused, r.text).toBe(false);
+    expect(r.adjusted.join()).not.toContain('thinned');
+  });
+});
+
+describe('the Background after an edit made it a normal layer', () => {
+  const call = { op: 'set', layer: 'Background', opacity: 50 };
+  const after = (...names: string[]) => ({
+    ...PHOTO,
+    'inspect layers': {
+      tree: names.map((name) => ({ name, kind: 'LayerKind.NORMAL', visible: true })),
+    },
+  });
+  const main = (a: Args) => (a.layer === 'Background' ? refuse('No layer is named that')() : ok());
+
+  it.each([
+    ['photoshop', photoshop],
+    ['photocraft', photocraft],
+  ] as const)('is still found by that name in %s', async (_name, editor) => {
+    const r = await engineCall(editor, 'layer', call, { photo: after('Logo', 'Layer 0'), main });
+    expect(r.refused, r.text).toBe(false);
+    expect(r.main?.layer).toBe('Layer 0');
+    expect(r.adjusted.join()).toContain('Layer 0');
+  });
+
+  it('is not guessed at when two layers could be it, or none', async () => {
+    for (const names of [['Layer 0', 'Layer 0'], ['Logo']]) {
+      const r = await engineCall(photoshop, 'layer', call, { photo: after(...names), main });
+      expect(r.refused, names.join()).toBe(true);
+    }
   });
 });

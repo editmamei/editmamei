@@ -17,6 +17,7 @@ import {
   type FakeLayerSeed,
   type FakeOptions,
 } from '../fixtures/photocraft-fake.ts';
+import { withPhotoCraftBeside } from '../fixtures/beside.ts';
 import { BEFORE, LAYERS, SETUP } from '../fixtures/photocraft-examples.ts';
 import {
   ABSENT,
@@ -49,6 +50,7 @@ afterAll(() => {
  * lacks the field needs no entry.
  */
 const NOT_SENT: [RegExp, string][] = [
+  [/^replace_sky replace sky_(file|name)$/, "the file's size is read first, and it isn't there"],
   [/^add_effect \w+ edit$/, "edit is a Smart Filter's number there"],
   [/^add_effect \w+ name$/, 'PhotoCraft names its Smart Filters itself'],
   [
@@ -168,7 +170,11 @@ async function run(c: (typeof cases)[number], value: string, name = value): Prom
         ? readdirSync(pc.backend.writeRoot, { recursive: true, encoding: 'utf8' }).sort()
         : []),
     ],
-    () => photocraftAdapter.bindings[verb.name]![op]!.run(args, CTX)
+    () =>
+      photocraftAdapter.bindings[verb.name]![op]!.run(
+        args,
+        op === 'cut_out' ? withPhotoCraftBeside(CTX) : CTX
+      )
   );
 }
 

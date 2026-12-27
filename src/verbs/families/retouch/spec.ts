@@ -73,7 +73,7 @@ export const retouch = defineVerb({
   family: 'editing',
   title: 'Retouch',
   what: 'Repair part of a photo from its own pixels: fill an area from its surroundings, patch it from a clean area nearby, move something and fill the hole, or heal and clone along a brush stroke.',
-  when: 'Use it to remove wires, spots, blemishes, dust or small objects. Each op paints a copy of the layer unless in_place is true. Check the repair with preview at full size.',
+  when: 'For wires, spots, blemishes, dust or small objects. Each op paints a copy of the layer unless in_place is true. Check the repair with preview at full size.',
   opField: 'op',
   common: ['layer', 'in_place'],
   ops: [
@@ -81,7 +81,7 @@ export const retouch = defineVerb({
       name: 'fill',
       consistency: 'intent',
       summary:
-        'Content-aware fill: replace the area with texture made from its surroundings, to remove wires, spots or objects. object names a thing to remove instead of an area, and around sets how much of it goes. color_adaptation, rotate, scale and mirror widen what it may sample; opacity and blend_mode set how it sits.',
+        'Content-aware fill: replace the area, or the thing object names, with texture made from its surroundings.',
       fields: [
         ...AREA,
         ...TARGET,
@@ -98,15 +98,14 @@ export const retouch = defineVerb({
       name: 'generative_remove',
       consistency: 'intent',
       summary:
-        'Photoshop’s generative Remove: rebuild the area, or the object, with Adobe’s generative AI. Spends Adobe Firefly credits and asks the person first, every time; use fill first. confirm_adobe_credits is only for apps that can’t show the question.',
+        'Photoshop’s generative Remove: rebuild the area, or the object, with Adobe’s generative AI. Spends Adobe Firefly credits and asks the person first, every time; use fill first.',
       fields: [...AREA, ...TARGET, 'confirm_adobe_credits'],
       example: { op: 'generative_remove', object: { label: 'car' } },
     },
     {
       name: 'patch',
       consistency: 'intent',
-      summary:
-        'Replace the area with the clean pixels offset_px away, blended into its edges (a content-aware patch). structure and color_amount set how closely it keeps their shape and color.',
+      summary: 'Replace the area with the clean pixels offset_px away, blended into its edges.',
       fields: [...AREA, 'offset_px', ...SLIDERS, ...TUNING, 'use_source'],
       requires: ['offset_px'],
       example: {
@@ -118,8 +117,7 @@ export const retouch = defineVerb({
     {
       name: 'move',
       consistency: 'intent',
-      summary:
-        'Move what is in the area by offset_px and fill the hole it leaves (content-aware move). structure and color_amount as for patch.',
+      summary: 'Move what is in the area by offset_px and fill the hole it leaves.',
       fields: [...AREA, 'offset_px', ...SLIDERS, ...TUNING, 'reshuffle'],
       requires: ['offset_px'],
       example: {
@@ -132,7 +130,7 @@ export const retouch = defineVerb({
       name: 'heal',
       consistency: 'intent',
       summary:
-        'Paint a healing stroke along points that samples texture offset_px away and blends it into its surroundings: blemishes, dust, scratches. size_px and hardness_pct shape the brush.',
+        'Paint a healing stroke along points that blends in texture from offset_px away: blemishes, dust, scratches.',
       fields: [...BRUSH],
       requires: ['points', 'offset_px'],
       example: {
@@ -149,7 +147,7 @@ export const retouch = defineVerb({
       name: 'clone',
       consistency: 'intent',
       summary:
-        'Paint a stroke along points that copies the pixels offset_px away exactly, for edges and patterns healing would smear; source_layer samples another layer (GIMP, PhotoCraft).',
+        'Paint a stroke along points that copies the pixels offset_px away exactly, for edges and patterns healing would smear.',
       fields: [...BRUSH, 'source_layer'],
       requires: ['points', 'offset_px'],
       example: {
@@ -165,8 +163,7 @@ export const retouch = defineVerb({
     {
       name: 'spot_heal',
       consistency: 'intent',
-      summary:
-        'Heal round spots, each from a nearby source picked to match its surroundings. spots gives each center and radius_px.',
+      summary: 'Heal round spots, each from a matching source nearby.',
       fields: ['spots'],
       requires: ['spots'],
       example: {
@@ -189,27 +186,27 @@ export const retouch = defineVerb({
       in_place: {
         type: 'boolean',
         description:
-          'Paint the layer itself instead of a copy above it. Default false. GIMP needs it for a layer below 100% opacity, not in normal mode, or with a mask.',
+          'Paint the layer itself, not a copy; a smart object gets a copy all the same. Default false. GIMP needs it for a layer below 100% opacity, not in normal mode, or with a mask.',
       },
       region: {
         ...REGION,
         description:
-          'The rectangle to repair, in document pixels: all of it is replaced. For a thing the finder knows, give object instead. With a selection too, only their overlap is repaired.',
+          'The rectangle to repair, in document pixels: all of it is replaced. For a thing with a common name, give object instead.',
       },
       object: {
         type: 'object',
         description:
-          'fill, generative_remove: the thing to remove, by name, in place of region or the selection. The object finder locates it.',
+          'fill, generative_remove: the thing to remove, by name, in place of region or the selection.',
         properties: {
           label: {
             type: 'string',
             description:
-              'A common object name the finder knows, like person, car, bottle or chair. find_objects lists what is in the photo.',
+              'A common object, like person, car, bottle or chair. find_objects lists what is in the photo.',
           },
           which: {
             type: 'string',
             description:
-              'Which one when several match: best (the surest, default), leftmost, rightmost, topmost, bottommost, largest, smallest, a left-to-right index ("0" is leftmost), or all of them.',
+              'Which one when several match: best (the surest, default), leftmost, rightmost, topmost, bottommost, largest, smallest, an index from the left ("0" is leftmost), or all of them.',
           },
           min_confidence: {
             type: 'number',
@@ -222,7 +219,7 @@ export const retouch = defineVerb({
             minimum: 256,
             maximum: 4096,
             description:
-              'The long edge, in pixels, of the image the finder looks at, 256-4096. Larger finds smaller things. Default 1024.',
+              'The long edge the finder looks at, 256-4096 pixels. Larger finds smaller things. Default 1024.',
           },
         },
         required: ['label'],
@@ -232,12 +229,12 @@ export const retouch = defineVerb({
         type: 'string',
         enum: ['auto', 'box', 'outline'],
         description:
-          'With object: box replaces its whole box, so its shadow, reflection and soft edges go too; outline replaces only the thing itself, a little grown, and keeps what else is in the box. auto picks for the photo. Default auto.',
+          'With object: box replaces its whole box, so its shadow, reflection and soft edges go too; outline only the thing itself, a little grown. Default auto, which picks for the photo.',
       },
       confirm_adobe_credits: {
         type: 'boolean',
         description:
-          'generative_remove: only for apps that can’t show the approval question. true after the person said yes in the chat to spending the Adobe Firefly credits. Default false.',
+          'generative_remove: only for apps that can’t show the approval question: true after the person said yes in the chat to spending the Adobe Firefly credits.',
       },
       color_adaptation: {
         type: 'boolean',
@@ -265,7 +262,7 @@ export const retouch = defineVerb({
         type: 'string',
         enum: [...FILL_BLENDS],
         description:
-          'fill: the fill’s blend mode. Default normal. multiply or darken keeps darker edges around hair; lighten helps highlights.',
+          'fill: default normal. multiply or darken keeps darker edges around hair; lighten helps highlights.',
       },
       smoothing: {
         type: 'integer',
@@ -285,12 +282,12 @@ export const retouch = defineVerb({
       use_source: {
         type: 'boolean',
         description:
-          'patch: true (default) repairs the area. false inverts to destination-mode patching, Photoshop’s Patch tool setting.',
+          'patch: true (default) repairs the area; false sets the Patch tool to Destination.',
       },
       reshuffle: {
         type: 'boolean',
         description:
-          'move: let Photoshop recompose the moved content from non-contiguous pixels; false keeps it whole. Default true.',
+          'move: false keeps the moved content whole. Default true: Photoshop may recompose it.',
       },
       offset_px: {
         type: 'array',
@@ -298,7 +295,7 @@ export const retouch = defineVerb({
         minItems: 2,
         maxItems: 2,
         description:
-          '[dx, dy] in pixels, positive x to the right and positive y down. For move, how far the content goes; otherwise, where the clean pixels to sample are, from the area or the stroke.',
+          '[dx, dy] in pixels, right and down. For move, how far the content goes; otherwise, where the clean pixels are, from the area or the stroke.',
       },
       structure: {
         type: 'integer',
@@ -335,13 +332,12 @@ export const retouch = defineVerb({
       },
       brush: {
         type: 'string',
-        description:
-          'heal, clone: a brush preset by name, like "Soft Round" (Photoshop). size_px, hardness_pct, opacity and flow override it.',
+        description: 'heal, clone: a brush preset by name, like "Soft Round" (Photoshop).',
       },
       source_layer: {
         type: 'string',
         description:
-          'clone: sample from this pixel layer, by name, instead of the one being painted. The sampled spot and the stroke must lie inside it. Photoshop samples the layer it paints.',
+          'clone: sample this pixel layer, by name, instead of the painted one (GIMP, PhotoCraft). The sampled spot and the stroke must lie inside it.',
       },
       hardness_pct: {
         type: 'number',
@@ -375,13 +371,12 @@ export const findObjects = defineVerb({
   family: 'editing',
   title: 'Find objects',
   what: 'Find faces and everyday objects (person, dog, car, chair and 76 more kinds; not sky or scenery) and give each one’s box in document pixels.',
-  when: 'Use it to aim an edit at a thing instead of reading coordinates off a preview: pass a box as region to select mode=object, or to crop. It finds faces that look toward the camera. Read-only; computed ⟦desktop|on this computer⟧⟦hosted|on the server⟧. read_scene adds the horizon and the tonal zones.',
+  when: 'Pass a box as region to select mode=object, or to crop, instead of reading coordinates off a preview. It finds faces that look toward the camera. Read-only; computed ⟦desktop|on this computer⟧⟦hosted|on the server⟧. read_scene adds the horizon and the tonal zones.',
   ops: [
     {
       name: 'default',
       consistency: 'n/a',
-      summary:
-        'kind narrows it to faces or objects; label keeps one kind of object; min_confidence drops weak finds (min_face_confidence and min_object_confidence set the two kinds apart); max_px sizes the image it looks at; show_boxes adds a preview with the boxes drawn.',
+      summary: 'kind or label narrows it.',
       fields: [
         'kind',
         'label',
@@ -432,7 +427,7 @@ export const findObjects = defineVerb({
         minimum: 256,
         maximum: 4096,
         description:
-          'The long edge, in pixels, of the image it looks at, 256-4096. Smaller is faster; boxes come back in full document pixels either way. Default 1024.',
+          'The long edge it looks at, 256-4096 pixels. Smaller is faster; boxes come back in document pixels either way. Default 1024.',
       },
       max_objects: {
         type: 'integer',
@@ -454,3 +449,9 @@ export const findObjects = defineVerb({
 });
 
 export const RETOUCH_FAMILY_VERBS: VerbSpec[] = [retouch, findObjects];
+
+/** Why a copy was painted when the call said in_place. */
+export const smartNote = (name: string | undefined): string =>
+  name === undefined
+    ? ''
+    : ` "${name}" is a smart object, which has no pixels of its own to paint on: it is as it was, under the copy.`;

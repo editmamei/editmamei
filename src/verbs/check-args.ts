@@ -172,7 +172,8 @@ export function normalizeCall(
 /**
  * The op a call without one means: the verb's defaultOp when it gives no field of its own, else
  * the one op that takes every field given and has what it requires, unless that op deletes or
- * flattens (or the verb is destructive). Undefined when that's not one.
+ * flattens (or the verb is destructive); with none like that, the defaultOp if it takes them all.
+ * Undefined when that's not one.
  */
 function inferOp(
   verb: VerbSpec,
@@ -191,12 +192,24 @@ function inferOp(
       given.every((k) => (o.fields ?? []).includes(k)) &&
       (o.requires ?? []).every((r) => args[r] !== undefined)
   );
-  return fits.length === 1 && !DESTRUCTIVE_OP.test(fits[0].name) ? fits[0].name : undefined;
+  if (fits.length) {
+    return fits.length === 1 && !DESTRUCTIVE_OP.test(fits[0].name) ? fits[0].name : undefined;
+  }
+  // The default op, when what it lacks may only have another name.
+  const usual = verb.ops.find((o) => o.name === verb.defaultOp);
+  return usual && given.every((k) => (usual.fields ?? []).includes(k)) ? usual.name : undefined;
 }
 
 /** Ops never guessed from the fields alone: each deletes, merges or replaces something. */
 const DESTRUCTIVE_OP =
   /^(remove|delete|clear|flatten|merge|apply|rasterize|bake|discard|replace|reset)(_|$)/;
+
+/** What the op can't run without and the call lacks. A call that re-tunes something lacks nothing. */
+function missingOf(verb: VerbSpec, op: string, args: Record<string, unknown>): string[] {
+  if (verb.editField !== undefined && args[verb.editField] !== undefined) return [];
+  const needed = verb.ops.find((o) => o.name === op)?.requires ?? [];
+  return needed.filter((k) => args[k] === undefined || args[k] === null);
+}
 
 /** `args` checked for `op`, with numeric and boolean strings coerced. Throws VerbError. */
 export function checkVerbArgs(
@@ -237,18 +250,16 @@ export function checkVerbArgs(
           ? `${k} is for ${verb.opField}=${users.join(' or ')}`
           : `${k} isn't used here`;
       });
+      const lacks = missingOf(verb, op, args);
       throw new VerbError(
         `${opLabel(verb, op)} doesn't take ${misplaced.join(', ')} (${where.join('; ')}). ` +
-          `It takes: ${takes(verb, op)}.`,
+          `It takes: ${takes(verb, op)}.` +
+          (lacks.length ? ` It also needs ${lacks.join(', ')}.` : ''),
         'unsupported_field',
         { fields: misplaced }
       );
     }
-    const spec = verb.ops.find((o) => o.name === op);
-    const editing = verb.editField !== undefined && args[verb.editField] !== undefined;
-    const missing = editing
-      ? []
-      : (spec?.requires ?? []).filter((k) => args[k] === undefined || args[k] === null);
+    const missing = missingOf(verb, op, args);
     if (missing.length) {
       throw new VerbError(`${opLabel(verb, op)} needs ${missing.join(', ')}.`, 'bad_input', {
         fields: missing,

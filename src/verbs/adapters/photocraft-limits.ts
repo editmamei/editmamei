@@ -3,6 +3,7 @@
  * these; limits.ts leaves them out of the list where PhotoCraft is the only editor.
  */
 import { CODECS } from '../families/adjust/photocraft-effects.js';
+import { RELIT } from '../families/scene/own-sky.js';
 import type { Limits } from '../limits.js';
 
 /** GIMP's own blend modes. */
@@ -47,6 +48,8 @@ export const PHOTOCRAFT_LIMITS: Record<string, Record<string, Limits>> = {
   },
   add_adjustment: { clarity: lacks('group') },
   transform_image: { rotate: lacks('expand') },
+  // Skies of its own, and a model that relights the photo to match one.
+  replace_sky: { replace: lacks('sky', ...RELIT) },
   develop: { adjust_layer: lacks('lens') },
   layer: {
     create: { ...lacks('width_px', 'height_px'), ...BLENDS },

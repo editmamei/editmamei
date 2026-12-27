@@ -5,8 +5,9 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::OnceLock;
+use std::time::{Duration, Instant};
 
 use crate::files::local_path;
 
@@ -43,6 +44,9 @@ struct Rule {
     /// Fields that list open photos.
     #[serde(default)]
     documents: Vec<String>,
+    /// The field that names a second open photo, which the call takes something from. With it, no file has to be read.
+    #[serde(default)]
+    from: Option<String>,
     /// The field that lists files to read.
     #[serde(default)]
     read_each: Option<String>,
@@ -58,6 +62,9 @@ struct Rule {
     /// Numbers that go no higher than this, also when they are left out.
     #[serde(default)]
     most: HashMap<String, u64>,
+    /// Fields under a switch of their own.
+    #[serde(default)]
+    field_needs: HashMap<String, Need>,
 }
 
 #[derive(Deserialize, Clone, Copy, PartialEq, Debug)]
@@ -231,7 +238,144 @@ fn within(path: &Path, folder: &Path) -> bool {
     !folder.as_os_str().is_empty() && path.starts_with(folder)
 }
 
+/// `raw` when it only names something, like "Trip" or "Trip/boat.jpg": no drive, no root, no way up.
+fn plain_place(raw: &str) -> Option<&Path> {
+    let path = Path::new(raw);
+    let mut parts = path.components().peekable();
+    let plain = parts.peek().is_some() && parts.all(|c| matches!(c, Component::Normal(_)));
+    (plain && !raw.contains(':')).then_some(path)
+}
+
+/// Where a plain name would be for `folder`: in it, or the folder itself when the name begins with its own.
+fn places_of(name: &Path, folder: &Path) -> Vec<PathBuf> {
+    let mut parts = name.components();
+    let own = parts.next().map(|c| c.as_os_str().to_ascii_lowercase())
+        == folder.file_name().map(|n| n.to_ascii_lowercase());
+    let mut places = vec![folder.join(name)];
+    if own {
+        places.push(folder.join(parts.as_path()));
+    }
+    places
+}
+
+/// What a name that is not straight in a shared folder may turn out to be.
+#[derive(Clone, Copy, PartialEq)]
+enum Wanted {
+    Folder,
+    Photo,
+}
+
+/// How far down a name is looked for, among how many names, and for how long.
+const MAX_LOOK_DEPTH: usize = 8;
+const MAX_LOOKED_AT: usize = 20_000;
+const LOOK_FOR: Duration = Duration::from_secs(2);
+/// The places an answer names when there are several.
+const MAX_CHOICES: usize = 5;
+
+/// Whether `path` ends with `name`, letter case aside. A photo may be named without its extension.
+fn ends_as(path: &Path, name: &Path, wanted: Wanted) -> bool {
+    let lower = |p: &std::ffi::OsStr| p.to_string_lossy().to_lowercase();
+    let mut have = path.components().rev().map(|c| lower(c.as_os_str()));
+    let mut want = name.components().rev().map(|c| lower(c.as_os_str()));
+    let last = want.next().unwrap_or_default();
+    let first = have.next().is_some_and(|h| {
+        h == last
+            || wanted == Wanted::Photo
+                && opens(&ext_of(path))
+                && path.file_stem().is_some_and(|s| lower(s) == last)
+    });
+    first && want.all(|w| have.next().is_some_and(|h| h == w))
+}
+
+/// The places in these folders, however deep, that go by this name, and whether everything was looked at. Links are not
+/// followed, and neither they nor hidden names are ever an answer.
+fn deeper(name: &Path, folders: &[&PathBuf], wanted: Wanted) -> (Vec<PathBuf>, bool) {
+    let until = Instant::now() + LOOK_FOR;
+    let mut looked_at = 0;
+    let mut found = Vec::new();
+    let mut queue: std::collections::VecDeque<(PathBuf, usize)> =
+        folders.iter().map(|f| ((*f).clone(), 0)).collect();
+    while let Some((folder, depth)) = queue.pop_front() {
+        let Ok(entries) = std::fs::read_dir(&folder) else {
+            continue;
+        };
+        for e in entries.flatten() {
+            looked_at += 1;
+            if looked_at > MAX_LOOKED_AT || Instant::now() > until {
+                return (found, false);
+            }
+            let Ok(kind) = e.file_type() else { continue };
+            if kind.is_symlink() || e.file_name().to_string_lossy().starts_with('.') {
+                continue;
+            }
+            let path = e.path();
+            let fits = match wanted {
+                Wanted::Folder => kind.is_dir(),
+                Wanted::Photo => kind.is_file(),
+            };
+            if fits && ends_as(&path, name, wanted) {
+                found.push(path.clone());
+            }
+            if kind.is_dir() {
+                if depth + 1 >= MAX_LOOK_DEPTH {
+                    return (found, false);
+                }
+                queue.push_back((path, depth + 1));
+            }
+        }
+    }
+    (found, true)
+}
+
+/// One answer for "not there" and "not shared": what is outside the shared folders is not theirs to learn.
+const NOT_SHARED: &str = "That is not in a folder this computer shares. list_folder with no path shows what is there, and with find it looks for a name.";
+
 impl Shared {
+    /// Like `real_within`, and a name that is further down in a shared folder is found when there is only one of it.
+    fn find_within(&self, raw: &str, wanted: Wanted) -> Result<PathBuf, String> {
+        let direct = self.real_within(raw);
+        let right = |p: &PathBuf| match wanted {
+            Wanted::Folder => p.is_dir(),
+            Wanted::Photo => p.is_file(),
+        };
+        let Some(name) = plain_place(raw) else {
+            return direct;
+        };
+        match &direct {
+            Ok(p) if right(p) => return direct,
+            Err(why) if why != NOT_SHARED => return direct,
+            _ => {}
+        }
+        let readable = self.readable();
+        let (places, all) = deeper(name, &readable, wanted);
+        let mut found: Vec<PathBuf> = places
+            .iter()
+            .filter_map(|p| self.real_within(&p.to_string_lossy()).ok())
+            .collect();
+        found.sort();
+        found.dedup();
+        match found.len() {
+            0 => direct,
+            1 if all => Ok(found.remove(0)),
+            n => {
+                let named: Vec<String> = found
+                    .iter()
+                    .take(MAX_CHOICES)
+                    .map(|p| format!("\n- {}", p.to_string_lossy()))
+                    .collect();
+                let more = if n > MAX_CHOICES || !all {
+                    "\nThere may be more: list_folder with find looks for them."
+                } else {
+                    ""
+                };
+                Err(format!(
+                    "Nothing was done yet. Say which one, by its full path:{}{more}",
+                    named.concat()
+                ))
+            }
+        }
+    }
+
     /// Folders an AI app may read from: the shared ones and its own output. Resolved again at each use, so a folder
     /// that has since become a link to somewhere else is not followed there.
     fn readable(&self) -> Vec<&PathBuf> {
@@ -243,17 +387,27 @@ impl Shared {
     }
 
     pub fn real_within(&self, raw: &str) -> Result<PathBuf, String> {
-        // One answer for "not there" and "not shared": what is outside the shared folders is not theirs to learn.
-        let no = || {
-            "That is not in a folder this computer shares. list_folder with no path says which are."
-                .to_string()
+        let no = || NOT_SHARED.to_string();
+        let readable = self.readable();
+        let shared = |p: &Path| {
+            let real = local_path(&p.to_string_lossy()).ok()?;
+            readable.iter().any(|f| within(&real, f)).then_some(real)
         };
-        let real = local_path(raw).map_err(|_| no())?;
-        self.readable()
-            .iter()
-            .any(|f| within(&real, f))
-            .then_some(real)
-            .ok_or_else(no)
+        if let Some(name) = plain_place(raw) {
+            let mut found: Vec<PathBuf> = readable
+                .iter()
+                .flat_map(|f| places_of(name, f))
+                .filter_map(|p| shared(&p))
+                .collect();
+            found.sort();
+            found.dedup();
+            return match found.len() {
+                0 => Err(no()),
+                1 => Ok(found.remove(0)),
+                _ => Err("More than one shared place has that name. Give the full path, as list_folder gives it.".into()),
+            };
+        }
+        shared(Path::new(raw)).ok_or_else(no)
     }
 }
 
@@ -407,6 +561,15 @@ fn account_photo(raw: &str) -> Option<&str> {
     (id.len() == len && id.bytes().all(hex)).then_some(id)
 }
 
+/// The name of a photo written as if it were one of the account's ("upload:boat.jpg"): it is looked for in the shared
+/// folders, like any other.
+fn without_account(raw: &str) -> &str {
+    match raw.trim().split_once(':') {
+        Some(("upload" | "storage", name)) if opens(&ext_of(Path::new(name))) => name,
+        _ => raw,
+    }
+}
+
 /// Where to keep the layers of a photo that is open when remote control ends: beside the finished ones, never over
 /// anything.
 pub fn unfinished_file(name: &str, output: &Path) -> Option<PathBuf> {
@@ -449,6 +612,11 @@ pub fn photo_fields(verb: &str) -> &'static [String] {
 /// The fields of this verb that list open photos.
 pub fn document_lists(verb: &str) -> &'static [String] {
     policy().verbs.get(verb).map_or(&[], |r| &r.documents)
+}
+
+/// The field of this verb that names a second open photo.
+pub fn from_field(verb: &str) -> Option<&'static String> {
+    policy().verbs.get(verb).and_then(|r| r.from.as_ref())
 }
 
 /// Whether a call names open photos in a field of either kind.
@@ -501,31 +669,12 @@ pub fn names_a_photo(verb: &str) -> bool {
         .is_some_and(|r| r.fields.iter().any(|f| f == "document"))
 }
 
-fn shared_list(shared: &Shared) -> Value {
-    let list = |v: &[String]| {
-        v.iter()
-            .map(|f| format!("- {f}"))
-            .collect::<Vec<_>>()
-            .join("\n")
-    };
+fn none_shared(shared: &Shared) -> Value {
     let output = shared.output.to_string_lossy().into_owned();
-    let folders: Vec<String> = shared
-        .readable()
-        .iter()
-        .map(|f| f.to_string_lossy().into_owned())
-        .filter(|f| *f != output)
-        .collect();
-    let text = if folders.is_empty() {
-        format!(
-            "No folder of photos is shared yet. Ask the person to add one under Remote control in Editmamei Desktop.\nSaved files go to: {output}"
-        )
-    } else {
-        format!(
-            "Shared folders:\n{}\nSaved files go to: {output}",
-            list(&folders)
-        )
-    };
-    json!({ "content": [{ "type": "text", "text": text }], "structuredContent": { "folders": folders, "output_folder": output } })
+    let text = format!(
+        "No folder of photos is shared yet. Ask the person to add one under Remote control in Editmamei Desktop.\nSaved files go to: {output}"
+    );
+    json!({ "content": [{ "type": "text", "text": text }], "structuredContent": { "shared_folders": [], "output_folder": output, "notes": [text] } })
 }
 
 /// The rule for a call, when there is such a verb and it has all the fields and the op that the call names.
@@ -609,7 +758,7 @@ fn listed_photo(raw: &str, rule: &Rule, shared: &Shared) -> Result<PathBuf, Stri
 
 /// The photos straight in a shared folder, by name.
 fn photos_in(raw: &str, rule: &Rule, shared: &Shared) -> Result<Vec<PathBuf>, String> {
-    let folder = shared.real_within(raw)?;
+    let folder = shared.find_within(raw, Wanted::Folder)?;
     let entries = std::fs::read_dir(&folder).map_err(|_| "That is a file, not a folder.")?;
     // One that leads out of the shared folders is passed over, like a file that is no photo.
     let mut photos: Vec<PathBuf> = entries
@@ -622,6 +771,17 @@ fn photos_in(raw: &str, rule: &Rule, shared: &Shared) -> Result<Vec<PathBuf>, St
     Ok(photos)
 }
 
+fn switched_off(need: Need) -> String {
+    let what = match need {
+        Need::Preview => "Seeing previews",
+        Need::Edit => "Editing",
+        Need::Save => "Saving photos",
+    };
+    format!(
+        "{what} is switched off on this computer. The person can switch it on under Remote control in Editmamei Desktop."
+    )
+}
+
 /// Decides one call. `Err` is a sentence for the AI app.
 pub fn decide(verb: &str, args: &Map<String, Value>, shared: &Shared) -> Result<Decision, String> {
     if serde_json::to_string(args).map_or(true, |s| s.len() > MAX_ARGS) {
@@ -631,6 +791,15 @@ pub fn decide(verb: &str, args: &Map<String, Value>, shared: &Shared) -> Result<
     if verb == STEPS {
         return steps(args).map(Decision::Steps);
     }
+    decide_by(rule, verb, args, shared)
+}
+
+fn decide_by(
+    rule: &Rule,
+    verb: &str,
+    args: &Map<String, Value>,
+    shared: &Shared,
+) -> Result<Decision, String> {
     let op = args.get("op");
     let looks = op
         .and_then(Value::as_str)
@@ -641,19 +810,28 @@ pub fn decide(verb: &str, args: &Map<String, Value>, shared: &Shared) -> Result<
         .find(|n| !shared.allow.has(*n))
         && !looks
     {
-        let what = match need {
-            Need::Preview => "Seeing previews",
-            Need::Edit => "Editing",
-            Need::Save => "Saving photos",
-        };
-        return Err(format!(
-            "{what} is switched off on this computer. The person can switch it on under Remote control in Editmamei Desktop."
-        ));
+        return Err(switched_off(need));
+    }
+    let on = |v: &Value| !matches!(v, Value::Null | Value::Bool(false));
+    if let Some((_, need)) = rule
+        .field_needs
+        .iter()
+        .find(|(f, n)| args.get(*f).is_some_and(on) && !shared.allow.has(**n))
+    {
+        return Err(switched_off(*need));
     }
     if let Some(d) = args.get("document")
         && !is_photo_id(d)
     {
         return Err("document takes an id like \"pc:0\", as open_photo gave it.".into());
+    }
+    let from = rule.from.as_ref().and_then(|f| args.get(f).map(|d| (f, d)));
+    if let Some((f, d)) = from
+        && !is_photo_id(d)
+    {
+        return Err(format!(
+            "{f} takes the id of an open photo, like \"pc:0\", as open_photo gave it."
+        ));
     }
     for f in &rule.photos {
         let good = |v: &Value| {
@@ -691,11 +869,16 @@ pub fn decide(verb: &str, args: &Map<String, Value>, shared: &Shared) -> Result<
             .unwrap_or_default()
     };
     for f in &rule.folder {
-        // No path, or an empty one: which folders there are.
+        // No path, or an empty one: all the shared folders, which the engine knows from its start.
         let Some(raw) = text(f)?.filter(|s| !s.trim().is_empty()) else {
-            return Ok(Decision::Answer(shared_list(shared)));
+            out.remove(f);
+            if shared.folders.is_empty() {
+                return Ok(Decision::Answer(none_shared(shared)));
+            }
+            about = "the shared folders".into();
+            continue;
         };
-        let real = shared.real_within(raw)?;
+        let real = shared.find_within(raw, Wanted::Folder)?;
         if !real.is_dir() {
             return Err("That is a file, not a folder.".into());
         }
@@ -703,7 +886,14 @@ pub fn decide(verb: &str, args: &Map<String, Value>, shared: &Shared) -> Result<
         out.insert(f.clone(), real.to_string_lossy().into());
     }
     for f in &rule.read {
-        let raw = text(f)?.ok_or_else(|| format!("{f} is needed."))?;
+        let raw = match text(f)? {
+            Some(raw) => raw,
+            None if from.is_some() => {
+                out.remove(f);
+                continue;
+            }
+            None => return Err(format!("{f} is needed.")),
+        };
         if let Some(id) = account_photo(raw) {
             if !shared.allow.receive {
                 return Err("Getting photos from the person's account is switched off on this computer. The person can switch it on under Remote control in Editmamei Desktop.".into());
@@ -713,7 +903,7 @@ pub fn decide(verb: &str, args: &Map<String, Value>, shared: &Shared) -> Result<
                 id: id.into(),
             });
         }
-        let real = shared.real_within(raw)?;
+        let real = shared.find_within(without_account(raw), Wanted::Photo)?;
         if !real.is_file() {
             return Err("That is a folder, not a photo.".into());
         }
@@ -1103,6 +1293,40 @@ mod tests {
     }
 
     #[test]
+    fn a_second_open_photo_stands_in_for_the_file() {
+        let p = place("second");
+        let rule: Rule = serde_json::from_value(json!({
+            "needs": "edit",
+            "fields": ["label", "file_path", "from_document", "document"],
+            "read": ["file_path"],
+            "from": "from_document",
+        }))
+        .unwrap();
+        let ask = |a: Value| decide_by(&rule, "place_image", a.as_object().unwrap(), &p.shared);
+        let Ok(Decision::Run { args, .. }) =
+            ask(json!({ "label": "dog", "from_document": "pc:7", "file_path": null }))
+        else {
+            panic!("not run")
+        };
+        assert_eq!(
+            Value::Object(args),
+            json!({ "label": "dog", "from_document": "pc:7" })
+        );
+        assert!(ask(json!({ "file_path": at(&p, "Photos/a.jpg") })).is_ok());
+        for bad in [
+            json!({ "label": "dog" }),
+            json!({ "from_document": null }),
+            json!({ "from_document": 7 }),
+            json!({ "from_document": "ps:7" }),
+            json!({ "from_document": at(&p, "Photos/a.jpg") }),
+            // A file that is named is held to the shared folders, whatever else is given.
+            json!({ "from_document": "pc:7", "file_path": at(&p, "Private/d.jpg") }),
+        ] {
+            assert!(ask(bad.clone()).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
     fn a_photo_of_the_account_is_named_by_its_id_and_nothing_else() {
         let mut p = place("account");
         let id = "0011223344aabbcc";
@@ -1206,7 +1430,7 @@ mod tests {
             at(&p, "Photos/sigma.x3f"),
             at(&p, "Photos"),
             up,
-            "a.jpg".into(),
+            "d.jpg".into(),
             String::new(),
             r"\\host\share\a.jpg".into(),
             "//host/share/a.jpg".into(),
@@ -1218,6 +1442,52 @@ mod tests {
         }
         assert!(run(&p, "open_photo", json!({})).is_err());
         assert!(run(&p, "open_photo", json!({"file_path": ["x"]})).is_err());
+    }
+
+    #[test]
+    fn a_plain_name_is_looked_for_in_the_shared_folders_alone() {
+        let p = place("named");
+        let opens = |f: &str| run(&p, "open_photo", json!({ "file_path": f }));
+        let real = |f: &str| {
+            let Ok(Decision::Run { args, .. }) = opens(f) else {
+                panic!("{f}")
+            };
+            args["file_path"].clone()
+        };
+        for (f, is) in [
+            ("a.jpg", "Photos/a.jpg"),
+            ("Trip/b.PNG", "Photos/Trip/b.PNG"),
+            ("Photos/a.jpg", "Photos/a.jpg"),
+            ("photos/Trip/b.PNG", "Photos/Trip/b.PNG"),
+            ("done.jpg", "Out/done.jpg"),
+        ] {
+            assert_eq!(real(f), json!(at(&p, is)), "{f}");
+        }
+        for d in ["Trip", "Photos", "Photos/Trip"] {
+            assert!(run(&p, "list_folder", json!({ "path": d })).is_ok(), "{d}");
+        }
+        for f in [
+            "Private/d.jpg",
+            "../Private/d.jpg",
+            "Trip/../../Private/d.jpg",
+            "Photos/../../Private/d.jpg",
+            "/a.jpg",
+            "C:a.jpg",
+            "a.jpg:stream",
+            "Trip",
+            "notes.txt",
+            "..",
+            ".",
+        ] {
+            assert!(opens(f).is_err(), "{f}");
+        }
+        assert!(run(&p, "list_folder", json!({ "path": "Private" })).is_err());
+        // What is outside answers like what is nowhere.
+        assert_eq!(opens("Private/d.jpg"), opens("Nowhere/d.jpg"));
+        // A name that two shared places have is not guessed.
+        std::fs::copy(p.root.join("Photos/a.jpg"), p.root.join("Out/a.jpg")).unwrap();
+        assert!(opens("a.jpg").unwrap_err().contains("More than one"));
+        assert!(opens(&at(&p, "Photos/a.jpg")).is_ok());
     }
 
     #[test]
@@ -1254,10 +1524,20 @@ mod tests {
     #[test]
     fn folders_are_listed_only_when_shared() {
         let p = place("list");
-        let Ok(Decision::Answer(a)) = run(&p, "list_folder", json!({})) else {
+        // With no path the engine looks through what it was started with, and is told of no other place.
+        for none in [json!({}), json!({ "path": "" }), json!({ "path": " " })] {
+            let Ok(Decision::Run { args, .. }) = run(&p, "list_folder", none) else {
+                panic!()
+            };
+            assert_eq!(Value::Object(args), json!({}));
+        }
+        let nothing = Shared {
+            folders: vec![],
+            ..p.shared.clone()
+        };
+        let Ok(Decision::Answer(a)) = decide("list_folder", &Map::new(), &nothing) else {
             panic!()
         };
-        assert_eq!(a["structuredContent"]["folders"], json!([at(&p, "Photos")]));
         assert_eq!(
             a["structuredContent"]["output_folder"],
             json!(at(&p, "Out"))
@@ -1272,6 +1552,92 @@ mod tests {
             "/".into(),
         ] {
             assert!(run(&p, "list_folder", json!({"path": d})).is_err(), "{d}");
+        }
+    }
+
+    #[test]
+    fn a_name_further_down_is_found_when_there_is_only_one() {
+        let p = place("deeper");
+        for d in [
+            "Photos/2026/June/Harbor",
+            "Photos/2025/Lake",
+            "Photos/2026/Lake",
+            "Photos/.hid/Attic",
+        ] {
+            std::fs::create_dir_all(p.root.join(d)).unwrap();
+        }
+        for f in [
+            "Photos/2026/June/Harbor/boat.jpg",
+            "Photos/2025/Lake/dock.jpg",
+            "Photos/2026/Lake/dock.jpg",
+            "Photos/2026/Lake/dock.txt",
+            "Photos/.hid/Attic/old.jpg",
+        ] {
+            std::fs::write(p.root.join(f), "x").unwrap();
+        }
+        let path_of = |verb: &str, field: &str, raw: &str| {
+            run(&p, verb, json!({ field: raw })).map(|d| match d {
+                Decision::Run { args, .. } => args[field].as_str().unwrap().to_string(),
+                _ => panic!(),
+            })
+        };
+        let folder = |raw: &str| path_of("list_folder", "path", raw);
+        let photo = |raw: &str| path_of("open_photo", "file_path", raw);
+        assert_eq!(folder("harbor"), Ok(at(&p, "Photos/2026/June/Harbor")));
+        assert_eq!(folder("June/Harbor"), Ok(at(&p, "Photos/2026/June/Harbor")));
+        for raw in ["boat.jpg", "BOAT", "Harbor/boat.jpg", "harbor/boat"] {
+            assert_eq!(
+                photo(raw),
+                Ok(at(&p, "Photos/2026/June/Harbor/boat.jpg")),
+                "{raw}"
+            );
+        }
+        // A file's name behind the word for an added photo is that file, held to the same folders.
+        assert_eq!(
+            photo("upload:boat.jpg"),
+            Ok(at(&p, "Photos/2026/June/Harbor/boat.jpg"))
+        );
+        for raw in [
+            "upload:old.jpg",
+            "upload:boat",
+            "upload:../boat.jpg",
+            "sample:boat.jpg",
+        ] {
+            assert!(photo(raw).is_err(), "{raw}");
+        }
+        // Several: the answer names them, and picks none.
+        for why in [folder("Lake").unwrap_err(), photo("dock").unwrap_err()] {
+            assert!(why.contains(&at(&p, "Photos/2025/Lake")), "{why}");
+            assert!(why.contains(&at(&p, "Photos/2026/Lake")), "{why}");
+            assert!(!why.contains("dock.txt"), "{why}");
+        }
+        assert_eq!(
+            photo("2025/Lake/dock.jpg"),
+            Ok(at(&p, "Photos/2025/Lake/dock.jpg"))
+        );
+        // Hidden, outside, or only like the end of a name: the same answer as for nothing at all.
+        let nowhere = folder("Nowhere").unwrap_err();
+        assert_eq!(nowhere, NOT_SHARED);
+        for raw in ["Attic", "Private", "arbor", "../Private", "boat.jpg"] {
+            assert_eq!(folder(raw).unwrap_err(), nowhere, "{raw}");
+        }
+        for raw in ["old.jpg", "d.jpg", "oat.jpg", "Private/d.jpg", "Harbor"] {
+            assert_eq!(photo(raw).unwrap_err(), nowhere, "{raw}");
+        }
+    }
+
+    #[test]
+    fn small_pictures_need_the_switch_for_previews() {
+        let mut p = place("sheet");
+        assert!(run(&p, "list_folder", json!({ "sheet": true })).is_ok());
+        p.shared.allow.preview = false;
+        let why = run(&p, "list_folder", json!({ "sheet": true })).unwrap_err();
+        assert!(why.contains("previews is switched off"), "{why}");
+        for args in [
+            json!({ "sheet": false }),
+            json!({ "find": "boat", "page": 2 }),
+        ] {
+            assert!(run(&p, "list_folder", args).is_ok());
         }
     }
 
@@ -1303,6 +1669,11 @@ mod tests {
             .is_err()
         );
         assert!(run(&p, "list_folder", json!({"path": at(&p, "Photos/way-out")})).is_err());
+        assert!(run(&p, "list_folder", json!({"path": "way-out"})).is_err());
+        std::fs::create_dir_all(p.root.join("Private/Safe")).unwrap();
+        assert!(run(&p, "list_folder", json!({"path": "Safe"})).is_err());
+        assert!(run(&p, "open_photo", json!({"file_path": "d.jpg"})).is_err());
+        assert!(run(&p, "open_photo", json!({"file_path": "way-out/d.jpg"})).is_err());
         // The link goes first, so clearing up cannot follow it.
         #[cfg(windows)]
         std::fs::remove_dir(&link).unwrap();

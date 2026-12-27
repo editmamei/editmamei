@@ -21,6 +21,7 @@ import {
   requireMode,
   startEngine,
   START_TIMEOUT_MS,
+  textOf,
   type Answer,
   type LiveEngine,
 } from './support.ts';
@@ -112,9 +113,19 @@ describe('retouching', () => {
     await d.ok('retouch', heal(SPOTS[0]!));
     expect((await d.at(...SPOTS)).map(red)).toEqual([false, true]);
     expect((await d.ok('manage_filters', { op: 'list', layer: e.layer })).filters).toHaveLength(1);
-    expect(await d.refused('retouch', heal(SPOTS[1]!, { layer: e.layer, in_place: true }))).toMatch(
-      /in_place/
-    );
+  });
+
+  live('in_place on a layer with no pixels of its own heals a copy, and says so', async (d) => {
+    const e = await d.ok('add_effect', { type: 'gaussian_blur', radius_px: 1 });
+    const heals = heal(SPOTS[0]!, { layer: e.layer, in_place: true });
+    const answer = await d.engine.ok('retouch', { document: d.id, ...heals });
+    const r = answer.structuredContent as Answer;
+    expect(r.layer).not.toBe(e.layer);
+    expect(textOf(answer)).toMatch(/no pixels of its own/);
+    expect((await d.at(...SPOTS)).map(red)).toEqual([false, true]);
+    expect((await d.ok('manage_filters', { op: 'list', layer: e.layer })).filters).toHaveLength(1);
+    await d.ok('layer', { op: 'set', layer: r.layer, visible: false });
+    expect((await d.at(...SPOTS)).map(red)).toEqual([true, true]);
   });
 
   live('passes over the adjustment just added', async (d) => {

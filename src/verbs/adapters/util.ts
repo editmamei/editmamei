@@ -16,6 +16,26 @@ export function withFields(result: ToolResult, fields: Record<string, unknown>):
   return { ...result, structuredContent: { ...sc(result), ...fields } };
 }
 
+/**
+ * A result whose fields later steps changed: set on the structured content, and in the JSON the
+ * text ends with.
+ */
+export function restated(result: ToolResult, fields: Record<string, unknown>): ToolResult {
+  const said = withFields(result, fields);
+  const content = result.content?.map((c) => {
+    if (c.type !== 'text' || typeof c.text !== 'string') return c;
+    const at = c.text.indexOf('{');
+    if (at < 0) return c;
+    try {
+      const was = JSON.parse(c.text.slice(at)) as Record<string, unknown>;
+      return { ...c, text: c.text.slice(0, at) + JSON.stringify({ ...was, ...fields }, null, 2) };
+    } catch {
+      return c;
+    }
+  });
+  return content ? { ...said, content } : said;
+}
+
 /** Throw if the call sets a field this editor can't honour. Silent drops make wrong edits. */
 export function refuseFields(
   /** The editor, or the editor and the name this call's text gives it (editorLabelFor). */
@@ -69,10 +89,13 @@ export function hexToRgb(hex: unknown): [number, number, number] {
   return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
 }
 
-/** Validate curve points: [in, out] pairs, 0-255, ascending input, at least two. */
-export function curvePoints(value: unknown): [number, number][] {
+/** Validate curve points: [in, out] pairs, 0-255, ascending input, at least two, `most` at most. */
+export function curvePoints(value: unknown, most: number): [number, number][] {
   if (!Array.isArray(value) || value.length < 2) {
     throw new VerbError('curves needs points: at least two [input, output] pairs.', 'bad_input');
+  }
+  if (value.length > most) {
+    throw new VerbError(`curves takes at most ${most} points here.`, 'bad_input');
   }
   const pts = value.map((p) => {
     if (!Array.isArray(p) || p.length !== 2) {
@@ -103,4 +126,9 @@ export function docIdFor(ctx: BindContext, fallback: string, id: string | number
 /** This call's editor's name, for text the AI reads: `fallback` is the binding's own editor's. */
 export function editorLabelFor(ctx: BindContext | undefined, fallback: string): string {
   return ctx?.editor?.label ?? fallback;
+}
+
+/** What an undo or redo says when there were fewer calls to step over than it was asked for. */
+export function allThereWas(asked: number, moved: number): string {
+  return moved < asked ? ` ${asked} were asked for; that was all there was.` : '';
 }

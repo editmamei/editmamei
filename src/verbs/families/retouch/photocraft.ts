@@ -29,14 +29,18 @@ import {
   str,
   type Args,
 } from '../../adapters/photocraft-lib.js';
+import { smartNote } from './spec.js';
 import { VerbError, type AdapterBindings } from '../../types.js';
 import { findArgs, foundObjects, growFor, OVERLAP_SHARE, PART_OF_SHARE } from './photoshop.js';
 
 const painted = (what: string, p: Painted, more: Args = {}) =>
-  result(`${what} ${p.copy ? `on a copy, "${p.layer}"` : `on "${p.layer}"`}.`, {
-    layer: p.layer,
-    ...more,
-  });
+  result(
+    `${what} ${p.copy ? `on a copy, "${p.layer}"` : `on "${p.layer}"`}.${smartNote(p.smart)}`,
+    {
+      layer: p.layer,
+      ...more,
+    }
+  );
 
 const offsetOf = (a: Args): Pt => {
   const [dx, dy] = a.offset_px as number[];
@@ -197,7 +201,7 @@ const fill = direct(async (a, ctx) => {
         ? 'their outlines'
         : 'its outline';
   return result(
-    `Removed ${what}, replacing ${part} (${t.why}), ${p.copy ? `on a new layer "${p.layer}"` : `on "${p.layer}"`}.`,
+    `Removed ${what}, replacing ${part} (${t.why}), ${p.copy ? `on a new layer "${p.layer}"` : `on "${p.layer}"`}.${smartNote(p.smart)}`,
     {
       layer: p.layer,
       object: t.label,

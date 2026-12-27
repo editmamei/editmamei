@@ -70,6 +70,14 @@ describe('select subject and sky sample_all_layers', () => {
     }
   });
 
+  it('GIMP finds the sky in the photo as it looks, and refuses only false', async () => {
+    const x = run(gimpAdapter, 'select', 'sky', gimp, { mode: 'sky' });
+    await x.go();
+    expect(sent(x.r, 'gimp_select_object')).toMatchObject([{ image: 3, sky: true }]);
+    const no = run(gimpAdapter, 'select', 'sky', gimp, { mode: 'sky', sample_all_layers: false });
+    expect(await refused(no.go)).toBe('unsupported_field');
+  });
+
   it('old calls convert', () => {
     expect(
       convertCall('ps_select_subject', { selection_type: 'add', sample_all_layers: false })

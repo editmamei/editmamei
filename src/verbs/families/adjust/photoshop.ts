@@ -32,6 +32,7 @@ import { developAndOpen, givenSettings } from '../../raw-develop.js';
 import { RAW_DEVELOP_CALL_BUDGET_MS } from '../../../utils/operation-timeouts.js';
 import { js } from '../text/photoshop.js';
 import { describeFilter } from '../core/ps-layer.js';
+import { photoshopMatch } from './ps-match.js';
 import { EFFECT_STYLES } from './spec.js';
 import {
   filterCodec,
@@ -1611,5 +1612,6 @@ export const photoshopAdjust: AdapterBindings = {
     }),
   },
   fill: fillOps,
+  match_layer: { default: photoshopMatch },
   develop: developOps,
 };

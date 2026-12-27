@@ -4,6 +4,7 @@
  * here lacks is left out of what the verb offers, so nobody asks for what is always refused.
  */
 import { listsOpFields, opsTaking } from './define.js';
+import { withoutNames } from './lean.js';
 import type { Binding, OpSpec, VerbSpec } from './types.js';
 
 /** `bindingsFor` gives an op's bindings in the editors that are here. */
@@ -69,7 +70,7 @@ export function withoutUnsupported(
     (field === verb.opField || field in properties) &&
     !lacks(op, field) &&
     !goneValues[field]?.includes(v);
-  return {
+  return withoutMentions(verb, {
     ...verb,
     ops: ops.map((o) =>
       o.example
@@ -87,7 +88,56 @@ export function withoutUnsupported(
         : o
     ),
     input: { ...verb.input, properties },
+  });
+}
+
+/** Every action, field and value a verb has. */
+function namesOf(verb: VerbSpec): Set<string> {
+  return new Set([
+    ...verb.ops.map((o) => o.name),
+    ...Object.entries(verb.input.properties ?? {}).flatMap(([f, p]) => [
+      f,
+      ...(f === verb.opField ? [] : ((p as { enum?: unknown[] }).enum ?? []).map(String)),
+    ]),
+  ]);
+}
+
+interface Described {
+  description?: unknown;
+  properties?: Record<string, Described>;
+}
+
+/** `verb` with no words left about `gone`: in its text, its fields' and its actions'. */
+function unsaid(verb: VerbSpec, gone: ReadonlySet<string>): VerbSpec {
+  if (!gone.size) return verb;
+  const clean = (p: Described): Described => ({
+    ...p,
+    ...(typeof p.description === 'string'
+      ? { description: withoutNames(p.description, gone) }
+      : {}),
+    ...(p.properties
+      ? {
+          properties: Object.fromEntries(
+            Object.entries(p.properties).map(([f, x]) => [f, clean(x)])
+          ),
+        }
+      : {}),
+  });
+  const { properties } = clean({
+    properties: (verb.input.properties ?? {}) as Described['properties'],
+  });
+  return {
+    ...verb,
+    description: withoutNames(verb.description, gone),
+    ops: verb.ops.map((o) => (o.summary ? { ...o, summary: withoutNames(o.summary, gone) } : o)),
+    input: { ...verb.input, properties },
   };
+}
+
+/** `now`, what is left of `was`, with no words about what isn't. */
+export function withoutMentions(was: VerbSpec, now: VerbSpec): VerbSpec {
+  const left = namesOf(now);
+  return unsaid(now, new Set([...namesOf(was)].filter((name) => !left.has(name))));
 }
 
 export type Limits = Pick<Binding, 'unsupportedFields' | 'unsupportedValues'>;

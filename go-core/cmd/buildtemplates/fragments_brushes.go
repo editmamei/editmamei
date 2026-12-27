@@ -63,17 +63,22 @@ func init() {
       throw new Error('brush-stroke: active layer is locked. Unlock before stroking.');
     }
 
+    %s
+
+    // Only the layer that takes the paint is promoted: a copy of the Background is an
+    // ordinary layer already, and the Background itself stays what it is under it. A
+    // promoted one keeps its name, so a later call can still name it.
     var __bw_backgroundPromoted = false;
-    if (layer.isBackgroundLayer) {
+    if (doc.activeLayer.isBackgroundLayer) {
       try {
-        layer.isBackgroundLayer = false;
+        var __bw_bgName = doc.activeLayer.name;
+        doc.activeLayer.isBackgroundLayer = false;
+        doc.activeLayer.name = __bw_bgName;
         __bw_backgroundPromoted = true;
       } catch (eBg) {
         throw new Error('brush-stroke: could not promote background layer: ' + eBg.message);
       }
     }
-
-    %s
 
     var __bw_savedFg = app.foregroundColor;
     var __bw_savedTool = null;

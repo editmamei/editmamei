@@ -163,7 +163,7 @@ function gimpPlaceImage(a: Args) {
   }
   // Index 0 is the top, which is where the verb puts the layer.
   if (a.position !== undefined && a.position !== 0) return undefined;
-  const out: Args = withDocument('gimp', { image: a.image, file_path: a.file_path });
+  const out: Args = withDocument('gimp', { image: a.image, op: 'file', file_path: a.file_path });
   if (a.x !== undefined || a.y !== undefined) out.at = [a.x ?? 0, a.y ?? 0];
   set(out, 'width_px', a.width);
   set(out, 'height_px', a.height);

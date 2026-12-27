@@ -117,6 +117,7 @@ const selectionPreview = bind(
       output: inverted,
     });
     if (made.isError) return made;
+    const { fraction } = sc(made);
     try {
       const r = await ctx.invoke('gimp_get_selection_preview', {
         image: img,
@@ -124,7 +125,9 @@ const selectionPreview = bind(
         style: view,
         max_px: gimpPreviewSize(a.max_px),
       });
-      return r.isError ? r : selectionImages(r, view);
+      return r.isError
+        ? r
+        : selectionImages(r, view, typeof fraction === 'number' ? 1 - fraction : undefined);
     } finally {
       await ctx.invoke('gimp_modify_selection', { image: img, channel: inverted, op: 'delete' });
     }
