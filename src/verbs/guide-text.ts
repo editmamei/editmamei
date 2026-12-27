@@ -17,6 +17,12 @@ export function guideHint(verb: string, op?: string): string {
   return ` How to call it: tool_guide tool=${verb}${op ? ` op=${op}` : ''}.`;
 }
 
+/** The actions a field's text starts with (defineVerb): "fill, patch: " of "fill, patch: How far.". */
+export function takersIn(text: string, ops: readonly string[]): string[] {
+  const names = /^([a-z]\w*(?:, [a-z]\w*)*): /.exec(text)?.[1]!.split(', ') ?? [];
+  return names.every((n) => ops.includes(n)) ? names : [];
+}
+
 /**
  * The leading whole sentences of `text` that fit in `cap` characters, so a warning in a second
  * sentence ("Photoshop. false bakes it.") still reaches the AI. A first sentence longer than `cap`

@@ -15,7 +15,7 @@
  */
 import { checkVerbArgs } from './check-args.js';
 import { listsOpFields } from './define.js';
-import { GUIDED_DESCRIPTION_CAP, GUIDED_FIELD_CAP } from './guide-text.js';
+import { GUIDED_DESCRIPTION_CAP, GUIDED_FIELD_CAP, takersIn } from './guide-text.js';
 import { servedProperties } from './guide.js';
 import type { Schema } from './schema-check.js';
 import { VerbError, type VerbSpec } from './types.js';
@@ -121,8 +121,13 @@ export function lintVerb(verb: VerbSpec, ctx: LintContext): string[] {
   }
   if (verb.guide) {
     for (const [k, s] of Object.entries(servedProperties(verb, props))) {
-      const d = (s as Schema).description;
-      if (typeof d === 'string' && d.length > GUIDED_FIELD_CAP) {
+      const text = String((s as Schema).description ?? '');
+      const takers = takersIn(
+        text,
+        verb.ops.map((o) => o.name)
+      ).join(', ');
+      const d = takers ? text.slice(takers.length + 2) : text;
+      if (d.length > GUIDED_FIELD_CAP) {
         out.push(at(`field ${k} serves ${d.length} chars (cap ${GUIDED_FIELD_CAP})`));
       }
     }

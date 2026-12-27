@@ -6,6 +6,7 @@
  *
  * A pure function of the served tool, so a host that rewrites a tool's texts runs it on its own.
  */
+import { takersIn } from './guide-text.js';
 import type { Schema } from './schema-check.js';
 
 export interface ServedTool {
@@ -93,6 +94,31 @@ function listedOnce(properties: Record<string, Schema>): Record<string, Schema> 
   );
 }
 
+/** Which actions take a field, said the short way: once, and by the few that don't when most do. */
+function takersOnce(text: string, { field, ops }: { field: string; ops: string[] }): string {
+  const takers = takersIn(text, ops);
+  if (!takers.length) return text;
+  const lead = `${takers.join(', ')}: `;
+  const rest = text.slice(lead.length);
+  if (takers.length === 1 && new RegExp(`^${takers[0]}[:,] `).test(rest)) return rest;
+  const others = ops.filter((op) => !takers.includes(op));
+  const but = `every ${field} but ${others.join(', ')}: `;
+  return others.length > 0 && but.length < lead.length ? but + rest : text;
+}
+
+/** An object whose text names every key and whose values are all alike gives that value once. */
+function alikeOnce(s: Schema): Schema {
+  const entries = Object.entries(s.properties ?? {});
+  const text = String(s.description ?? '');
+  const [first] = entries.map(([, v]) => JSON.stringify(v));
+  const alike =
+    entries.length > 3 &&
+    !s.required &&
+    entries.every(([k, v]) => JSON.stringify(v) === first && new RegExp(`\\b${k}\\b`).test(text));
+  if (!alike) return s;
+  return { ...without(s, 'properties'), additionalProperties: entries[0]![1] } as Schema;
+}
+
 /** The tool as served: its texts and its schema without what the other already says. */
 export function leanTool<T extends ServedTool>(tool: T): T {
   const actions = actionsOf(tool);
@@ -100,9 +126,12 @@ export function leanTool<T extends ServedTool>(tool: T): T {
     Object.fromEntries(
       Object.entries((tool.inputSchema.properties ?? {}) as Record<string, Schema>).map(
         ([k, v]) => {
-          const s = leanField(v);
-          const empty = k === actions?.field && OP_TEXT.test(String(s.description));
-          return [k, empty ? without(s, 'description') : s];
+          const s = alikeOnce(leanField(v));
+          if (k === actions?.field)
+            return [k, OP_TEXT.test(String(s.description)) ? without(s, 'description') : s];
+          return typeof s.description === 'string' && actions
+            ? [k, { ...s, description: takersOnce(s.description, actions) }]
+            : [k, s];
         }
       )
     )

@@ -298,38 +298,27 @@ const num = (description: string, extra: Record<string, unknown> = {}) => ({
   description,
   ...extra,
 });
+const NUMBER = { type: 'number' } as const;
 
-/** One preview overlay; the fields each type uses are named in its descriptions. */
+/** One preview overlay; the text of annotations names the fields each type uses. */
 const ANNOTATION = {
   type: 'object',
   properties: {
     type: {
       type: 'string',
       enum: ['rectangle', 'guide', 'point', 'selection', 'grid', 'composition'],
-      description: 'What to draw.',
     },
-    left: num('rectangle: left edge.'),
-    top: num('rectangle: top edge.'),
-    right: num('rectangle: right edge.'),
-    bottom: num('rectangle: bottom edge.'),
-    layer: { type: 'string', description: 'rectangle: a layer to outline, by name.' },
-    orientation: {
-      type: 'string',
-      enum: ['horizontal', 'vertical'],
-      description: 'guide: the line direction.',
-    },
-    pixel: num('guide: its position in pixels; wins over canvas_pct.'),
-    canvas_pct: num('guide: its position as a 0-1 fraction of the canvas.', {
-      minimum: 0,
-      maximum: 1,
-    }),
-    x: num('point: x.'),
-    y: num('point: y.'),
-    marker: {
-      type: 'string',
-      enum: ['cross', 'dot', 'crosshair'],
-      description: 'point: the marker. Default cross.',
-    },
+    left: NUMBER,
+    top: NUMBER,
+    right: NUMBER,
+    bottom: NUMBER,
+    layer: { type: 'string' },
+    orientation: { type: 'string', enum: ['horizontal', 'vertical'] },
+    pixel: NUMBER,
+    canvas_pct: num('0-1.', { minimum: 0, maximum: 1 }),
+    x: NUMBER,
+    y: NUMBER,
+    marker: { type: 'string', enum: ['cross', 'dot', 'crosshair'] },
     style: {
       type: 'string',
       enum: [
@@ -342,25 +331,24 @@ const ANNOTATION = {
         'fibonacci_grid',
         'golden_spiral',
       ],
-      description:
-        'grid: every, thirds, quarters or phi. composition: diagonals, triangles, fibonacci_grid or golden_spiral.',
+      description: 'The first four are for grid, the others for composition.',
     },
-    spacing_px: num('grid style every: line spacing in pixels, 10-4000. Default 50.', {
+    spacing_px: num('For every: 10-4000 pixels. Default 50.', {
       minimum: 10,
       maximum: 4000,
     }),
     orientation_corner: {
       type: 'string',
       enum: ['tl', 'tr', 'bl', 'br'],
-      description: 'composition fibonacci_grid or golden_spiral: the corner it starts from.',
+      description: 'For fibonacci_grid and golden_spiral: where it starts.',
     },
     color: {
       type: 'string',
       description:
-        'A name (red, blue, green, yellow, magenta, cyan, orange, white, black) or "#rrggbb". Default red.',
+        'Red (the default), blue, green, yellow, magenta, cyan, orange, white, black or "#rrggbb".',
     },
-    label: { type: 'string', description: 'Text drawn beside it.' },
-    stroke_width: num('Line width in pixels, 1-100. Default 4.', { minimum: 1, maximum: 100 }),
+    label: { type: 'string' },
+    stroke_width: num('1-100 pixels. Default 4.', { minimum: 1, maximum: 100 }),
   },
   required: ['type'],
 } as const;
@@ -401,7 +389,7 @@ export const preview = defineVerb({
       annotations: {
         type: 'array',
         description:
-          'Overlays to check placement by eye: rectangles (bounds, or a layer by name), guides, points, the selection, grids and composition guides, in document pixels. Photoshop only.',
+          'Drawn on the picture, to check placement by eye (Photoshop only), in document pixels. rectangle: left, top, right and bottom, or a layer by name. guide: orientation, and pixel or canvas_pct, a fraction of the canvas. point: x, y, marker. selection. grid and composition: style.',
         items: ANNOTATION,
       },
     },
@@ -618,7 +606,7 @@ export const select = defineVerb({
       which: {
         type: 'string',
         description:
-          'Which one when several match: best (the surest, default), leftmost, rightmost, topmost, bottommost, largest, smallest, or an index from the left ("0" is leftmost).',
+          'Which of several: best (the surest, default), leftmost, rightmost, topmost, bottommost, largest, smallest, or an index from the left ("0" is leftmost).',
       },
       anti_alias: {
         type: 'boolean',
@@ -627,7 +615,7 @@ export const select = defineVerb({
       sample_all_layers: {
         type: 'boolean',
         description:
-          'Read every visible layer, not just the selected one. Default false for magic_wand in Photoshop; true in GIMP, and for subject and sky.',
+          'Read every visible layer, not just the selected one. Default true, but false for magic_wand in Photoshop.',
       },
       invert: {
         type: 'boolean',
@@ -638,15 +626,13 @@ export const select = defineVerb({
         type: 'integer',
         minimum: 0,
         maximum: 255,
-        description:
-          'highlights or midtones: the lower brightness bound, 0-255. Default 190 for highlights, 105 for midtones.',
+        description: 'The darkest tone taken, 0-255. Default 190 for highlights, 105 for midtones.',
       },
       upper_limit: {
         type: 'integer',
         minimum: 0,
         maximum: 255,
-        description:
-          'shadows or midtones: the upper brightness bound, 0-255. Default 65 for shadows, 150 for midtones.',
+        description: 'The brightest tone taken, 0-255. Default 65 for shadows, 150 for midtones.',
       },
       combine: COMBINE,
       feather_px: FEATHER_PX,
@@ -1190,21 +1176,23 @@ export const addAdjustment = defineVerb({
       monochrome: { type: 'boolean', description: 'One gray channel, from gray. Default false.' },
       red: {
         ...MIX,
-        description: 'What the new red is made of, -200 to 200 percent of each. Default all red.',
+        description:
+          'What the new red is made of: red, green, blue and constant, -200 to 200 percent. Default all red.',
       },
       green: {
         ...MIX,
         description:
-          'What the new green is made of, -200 to 200 percent of each. Default all green.',
+          'What the new green is made of: red, green, blue and constant, -200 to 200 percent. Default all green.',
       },
       blue: {
         ...MIX,
-        description: 'What the new blue is made of, -200 to 200 percent of each. Default all blue.',
+        description:
+          'What the new blue is made of: red, green, blue and constant, -200 to 200 percent. Default all blue.',
       },
       gray: {
         ...MIX,
         description:
-          'What the gray is made of, -200 to 200 percent of each. Default red 40, green 40, blue 20.',
+          'What the gray is made of: red, green, blue and constant, -200 to 200 percent. Default red 40, green 40, blue 20.',
       },
       colors: {
         type: 'object',

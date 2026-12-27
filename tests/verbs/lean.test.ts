@@ -8,6 +8,7 @@ import type { HostApi } from '@editmamei/kernel/host-api.ts';
 import { CORE_VERBS } from '@editmamei/verbs/catalog.ts';
 import { correctRules } from '@editmamei/verbs/correct/rules.ts';
 import { Work } from '@editmamei/verbs/correct/work.ts';
+import { servedProperties } from '@editmamei/verbs/guide.ts';
 import { actionsOf, leanTool, withoutNames, type ServedTool } from '@editmamei/verbs/lean.ts';
 import { NEEDS } from '@editmamei/verbs/needs/index.ts';
 import { needsLine, withNeeds } from '@editmamei/verbs/needs-line.ts';
@@ -72,6 +73,37 @@ describe('leanTool', () => {
     expect(leanTool(tool(op, told)).description).toBe(told);
   });
 
+  it('names the few actions that don’t take a field when most do, and one action once', () => {
+    const modes = ['all', 'none', 'box', 'color_range', 'subject', 'sky', 'object'];
+    const p = leanProps({
+      mode: { type: 'string', enum: modes },
+      soft: { type: 'number', description: 'box, color_range, subject, sky, object: How soft.' },
+      near: { type: 'number', description: 'color_range, sky: How near.' },
+      label: { type: 'string', description: 'object: object, Photoshop: which one.' },
+      each: { type: 'string', description: 'red, green, blue: one of them.' },
+    });
+    expect(p.soft!.description).toBe('every mode but all, none: How soft.');
+    expect(p.near!.description).toBe('color_range, sky: How near.');
+    expect(p.label!.description).toBe('object, Photoshop: which one.');
+    expect(p.each!.description).toBe('red, green, blue: one of them.');
+  });
+
+  it('gives what every key of an object takes once, where the words name the keys', () => {
+    const ink = { type: 'object', properties: { cyan: { type: 'number' } } };
+    const keys = ['reds', 'greens', 'blues', 'whites', 'blacks'];
+    const properties = Object.fromEntries(keys.map((k) => [k, ink]));
+    const p = leanProps({
+      named: { type: 'object', description: `Families (${keys.join(', ')}).`, properties },
+      unnamed: { type: 'object', description: 'Families.', properties },
+    });
+    expect(p.named).toEqual({
+      type: 'object',
+      description: 'Families (reds, greens, blues, whites, blacks).',
+      additionalProperties: ink,
+    });
+    expect(p.unnamed!.properties).toEqual(properties);
+  });
+
   it('changes nothing the second time, and never the tool it was given', () => {
     const given = tool({
       op: { type: 'string', enum: ['add'], description: 'What to do. One per call.' },
@@ -86,6 +118,14 @@ describe('leanTool', () => {
     expect(given).toEqual(before);
     expect(once).not.toEqual(before);
     expect(leanTool(once)).toEqual(once);
+  });
+});
+
+describe('a guided field’s short line', () => {
+  it('is never cut for the room the list of actions takes', () => {
+    const v = verb('select');
+    const served = servedProperties(v, { ...v.input.properties }) as Props;
+    expect(served.invert!.description).toMatch(/: Invert the new shape before it .*\.$/);
   });
 });
 
