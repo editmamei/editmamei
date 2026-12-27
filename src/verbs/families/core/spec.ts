@@ -1329,7 +1329,7 @@ export const layer = defineVerb({
       name: 'flatten',
       consistency: 'exact',
       summary:
-        'Merge everything into one layer; hidden layers are discarded (discard_hidden false refuses instead, in GIMP).',
+        'Merge everything into one layer; hidden layers are discarded. discard_hidden false refuses instead, in GIMP.',
       fields: ['discard_hidden'],
       example: { op: 'flatten' },
     },
