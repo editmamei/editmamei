@@ -246,8 +246,21 @@ const maybeCorners = (v: unknown): boolean =>
 /** A name that says there is none. */
 const NO_NAME = /^\s*(none|null|no group)?\s*$/i;
 
+/** An amount of -100 to 100, as hue_saturation takes it, as the factor. A small one above 0 could be a factor itself. */
+function saturationScale(w: Work): void {
+  const amount = Number(w.args.saturation);
+  if (w.args.scale !== undefined || w.args.saturation === undefined) return;
+  if (!(Math.abs(amount) <= 100) || (amount >= 0 && amount < 5)) return;
+  const scale = Math.round(100 + amount) / 100;
+  w.replace(
+    { ...without(w.args, ['saturation']), scale },
+    `saturation ${amount} read as scale ${scale}`
+  );
+}
+
 function formValues(verb: VerbSpec, op: string, w: Work): void {
   const props = (verb.input.properties ?? {}) as Record<string, Schema>;
+  if (verb.name === 'add_adjustment' && op === 'saturation') saturationScale(w);
   const names = (k: string): boolean => {
     const v = w.args[k];
     return typeof v !== 'string' || !NO_NAME.test(v);
@@ -357,13 +370,7 @@ export const namesAPlace = (verb: VerbSpec, k: string): boolean =>
 const REMARKS = new Set(['comment', 'description', 'explanation', 'note', 'notes', 'reason']);
 
 /** Ops that make a layer and take no name for it. */
-const MAKES_A_LAYER = new Set([
-  'layer copy_selection',
-  'shape ellipse',
-  'shape line',
-  'shape rectangle',
-  'text create',
-]);
+const MAKES_A_LAYER = new Set(['shape ellipse', 'shape line', 'shape rectangle', 'text create']);
 
 /** Where the editors' answers name the layer a call made. */
 const MADE = ['layer_name', 'layerName', 'target_layer_name', 'layer'];

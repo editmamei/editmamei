@@ -1077,11 +1077,16 @@ const layerOps: Record<string, Binding> = {
       await targetLayer(ctx, a);
       if (a.group !== undefined) await requireGroup(ctx, a.group);
       const r = await ctx.invoke('ps_copy_to_new_layer', {});
-      if (r.isError || a.group === undefined) return r;
-      await moveActiveIntoGroup(ctx, a.group);
-      return r;
+      if (r.isError) return r;
+      // The copy is the selected layer now, so the rename needs no target.
+      const last =
+        typeof a.name === 'string'
+          ? await must(ctx, 'ps_set_layer', { property: 'name', name: a.name })
+          : r;
+      if (a.group !== undefined) await moveActiveIntoGroup(ctx, a.group);
+      return last;
     },
-    { alsoTools: ['ps_group'] }
+    { needs: ['ps_set_layer'], alsoTools: ['ps_group'] }
   ),
 };
 

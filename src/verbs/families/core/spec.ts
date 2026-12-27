@@ -1347,7 +1347,7 @@ export const layer = defineVerb({
       name: 'copy_selection',
       consistency: 'exact',
       summary: 'A new layer holding the selected part of layer.',
-      fields: ['layer', 'group'],
+      fields: ['layer', 'name', 'group'],
       example: { op: 'copy_selection', layer: 'Background' },
     },
   ],

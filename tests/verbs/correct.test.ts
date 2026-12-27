@@ -745,6 +745,18 @@ describe('editor_options', () => {
   });
 });
 
+describe('an amount on another scale', () => {
+  it('turns an amount of saturation into the factor, unless it could be one', async () => {
+    const scaleOf = async (args: Args) =>
+      (await engineCall(photocraft, 'add_adjustment', { type: 'saturation', ...args })).main?.scale;
+    expect(await scaleOf({ saturation: 10 })).toBe(1.1);
+    expect(await scaleOf({ saturation: -100 })).toBe(0);
+    expect(await scaleOf({ saturation: 1.2 })).toBeUndefined();
+    expect(await scaleOf({ saturation: 200 })).toBeUndefined();
+    expect(await scaleOf({ saturation: 10, scale: 0.8 })).toBe(0.8);
+  });
+});
+
 describe('an op that another verb has', () => {
   const suggested = async (verb: string, args: Args, editor = photoshop) => {
     const e = new VerbEngine({ adapters: [editor], invoke: async () => ok(), has: () => true });
@@ -771,6 +783,10 @@ describe('an op that another verb has', () => {
     expect(await suggested('retouch', { op: 'find', label: 'dog' })).toEqual({
       verb: 'find_objects',
       args: { label: 'dog' },
+    });
+    expect(await suggested('inspect', { what: 'histogram', document: 'ps:1' })).toEqual({
+      verb: 'get_histogram',
+      args: { document: 'ps:1' },
     });
     expect(await suggested('retouch', { op: 'constructor' })).toBeUndefined();
     const { add_effect: _, ...bindings } = photoshop.bindings;

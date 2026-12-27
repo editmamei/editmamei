@@ -1204,7 +1204,7 @@ const layerBindings: Record<string, Binding> = {
     return changed(`Rasterized ${c.name}.`, c);
   }),
   copy_selection: layerOp('copy_selection', async (a, index) => {
-    const c = await copySelection(photoCraft(), index, str(a.layer), str(a.group));
+    const c = await copySelection(photoCraft(), index, str(a.layer), str(a.group), str(a.name));
     return changed(`Copied the selection to ${c.name}.`, c);
   }),
 };

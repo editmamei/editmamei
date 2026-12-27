@@ -135,6 +135,7 @@ export const OTHER_VERBS: Readonly<Record<string, string>> = {
   detect_objects: 'find_objects',
   find: 'find_objects',
   find_objects: 'find_objects',
+  histogram: 'get_histogram',
   selection_preview: 'selection_preview',
 };
 
