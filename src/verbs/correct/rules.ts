@@ -2,6 +2,7 @@
  * The rules a call breaks (needs/), each put right the way its `fix` says. What can't be is left
  * as it is, and the checks after this refuse it.
  */
+import { thinned } from '../../editors/curve-points.js';
 import { fieldsOfOp, LAYER_FIELDS } from '../check-args.js';
 import { unmet, type FieldIs, type Need, type Unmet, type VerbNeeds } from '../needs.js';
 import type { EditorId, VerbSpec } from '../types.js';
@@ -105,6 +106,15 @@ async function put(
       return true;
     }
     case 'limit': {
+      if (need.kind === 'at_most') {
+        const list = w.args[need.list] as [number, number][];
+        if (guarded || !list.every((p) => Array.isArray(p) && p.length === 2)) return false;
+        w.replace(
+          { ...w.args, [need.list]: thinned(list, need.most) },
+          `${need.list} thinned from ${list.length} to ${need.most}, the most this editor takes; the curve keeps its shape`
+        );
+        return true;
+      }
       if (guarded || need.kind !== 'takes' || !need.range) return false;
       const v = Number(w.args[need.field]);
       const [lo, hi] = need.range;

@@ -234,6 +234,17 @@ describe('a history span around a whole call', () => {
     expect(undone).toEqual([4]);
   });
 
+  it('undoes all there is when more is asked for, and says so', async () => {
+    const { engine, undone, verb } = photoshop();
+    await engine.call(verb('add_adjustment'), { document: 'ps:5', type: 'exposure', exposure: 1 });
+    const r = await engine.call(verb('history'), { document: 'ps:5', op: 'undo', steps: 3 });
+    expect(r.isError).toBeFalsy();
+    expect(undone).toEqual([1]);
+    expect(JSON.stringify(r.content)).toContain('3 were asked for; that was all there was.');
+    const again = await engine.call(verb('history'), { document: 'ps:5', op: 'undo' });
+    expect(again.isError).toBe(true);
+  });
+
   it('without a span, work around the call is outside it, and undo refuses', async () => {
     const { engine, add, undone, verb } = photoshop();
     await engine.call(verb('add_adjustment'), { document: 'ps:5', type: 'exposure', exposure: 1 });

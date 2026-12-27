@@ -35,6 +35,11 @@ earlier versions are preserved in the archived wiki repository's
 
 ### Fixed
 
+- **A curve with many points no longer fails in Photoshop and PhotoCraft.** Photoshop takes 16 points and answered a longer
+  curve with "a program error"; PhotoCraft takes 19. A longer curve is now thinned to that, and keeps its shape.
+- **Undo in Photoshop takes back what it can.** Asked for more steps than there were, it undid nothing.
+- **A new adjustment in Photoshop says rightly whether it is clipped, inverted and in a group.** The answer said no to each,
+  though the layer was right.
 - **An adjustment clipped to a layer in Photoshop stays clipped when that layer is copied or repaired.** Photoshop let go of
   it, and it then changed everything below.
 - **A second repair of the same layer in Photoshop shows.** It goes on the copy the first repair made, where it used to land

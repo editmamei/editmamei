@@ -72,7 +72,8 @@ import {
 } from '../../../editors/photocraft/steps.js';
 import type { ToolResult } from '../../../core/tool-registry.js';
 import { VerbError, type AdapterBindings, type Binding } from '../../types.js';
-import { curvePoints, hexToRgb, refuseFields } from '../../adapters/util.js';
+import { PC_CURVE_POINTS } from '../../../editors/curve-points.js';
+import { allThereWas, curvePoints, hexToRgb, refuseFields } from '../../adapters/util.js';
 import {
   saturationSlider,
   temperatureFilter,
@@ -404,7 +405,7 @@ function adjustment(a: Args, current?: Args): { kind: AdjustmentKind; settings: 
   switch (a.type) {
     case 'curves': {
       if (retune && a.points === undefined) return { kind: 'curves', settings: {} };
-      const pts = curvePoints(a.points);
+      const pts = curvePoints(a.points, PC_CURVE_POINTS);
       const ch = String(a.channel ?? 'value');
       return { kind: 'curves', settings: ch === 'value' ? { points: pts } : { [ch]: pts } };
     }
@@ -1306,15 +1307,17 @@ const maskBindings: Record<string, Binding> = {
 
 const historyBindings: Record<string, Binding> = {
   undo: direct(async (a, ctx) => {
-    const r = await undo(photoCraft(), docIndex(ctx), Number(a.steps ?? 1));
-    return result(`Undid ${r.count} step(s); now at "${r.state}".`, {
+    const asked = Number(a.steps ?? 1);
+    const r = await undo(photoCraft(), docIndex(ctx), asked);
+    return result(`Undid ${r.count} step(s); now at "${r.state}".${allThereWas(asked, r.count)}`, {
       undone: r.count,
       state: r.state,
     });
   }),
   redo: direct(async (a, ctx) => {
-    const r = await redo(photoCraft(), docIndex(ctx), Number(a.steps ?? 1));
-    return result(`Redid ${r.count} step(s); now at "${r.state}".`, {
+    const asked = Number(a.steps ?? 1);
+    const r = await redo(photoCraft(), docIndex(ctx), asked);
+    return result(`Redid ${r.count} step(s); now at "${r.state}".${allThereWas(asked, r.count)}`, {
       redone: r.count,
       state: r.state,
     });

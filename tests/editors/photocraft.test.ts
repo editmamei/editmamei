@@ -203,6 +203,9 @@ describe('history by verb calls', () => {
     const end = rows(fake).length;
     await verb('history', 'undo', { steps: 2 });
     expect(rows(fake).length).toBe(afterA);
+    const rest = await verb('history', 'undo', { steps: 9 });
+    expect(JSON.stringify(rest)).toContain('9 were asked for; that was all there was.');
+    await verb('history', 'redo', {});
     await verb('history', 'redo', {});
     expect(rows(fake).at(-1)).toBe('layer.new.layer');
     await verb('history', 'redo', {});

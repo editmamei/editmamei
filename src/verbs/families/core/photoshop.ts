@@ -32,7 +32,9 @@ import {
   HAS_SELECTION,
   SELECTION_NOW,
 } from '../../adapters/photoshop-lib.js';
+import { PS_CURVE_POINTS } from '../../../editors/curve-points.js';
 import {
+  allThereWas,
   curvePoints,
   extOf,
   hexToRgb,
@@ -40,6 +42,7 @@ import {
   ok,
   pick,
   refuseFields,
+  restated,
   sc,
   withFields,
 } from '../../adapters/util.js';
@@ -879,7 +882,7 @@ async function addAdjustment(type: string, a: Args, ctx: BindContext): Promise<T
   const name = typeof a.name === 'string' ? a.name : undefined;
   const layerOf = (r: unknown) => (r as { layer?: string } | undefined)?.layer;
   if (type === 'curves') {
-    const pts = curvePoints(a.points);
+    const pts = curvePoints(a.points, PS_CURVE_POINTS);
     const r = await script(ctx, curvesScript(pts, String(a.channel ?? 'value'), name));
     return ok(`Added a Curves layer "${layerOf(r) ?? 'Curves'}".`, { type, layer: layerOf(r) });
   }
@@ -926,6 +929,11 @@ async function moveActiveIntoGroup(ctx: BindContext, group: unknown) {
   await must(ctx, 'ps_group', { op: 'add_layer', layer_name: now.name, group_name: group });
 }
 
+/** Whether the active layer is clipped, and the groups it is in, outermost first. */
+const WHERE_ACTIVE = `var l=app.activeDocument.activeLayer,up=[];
+for(var p=l.parent;p&&p.typename==='LayerSet';p=p.parent)up.unshift(p.name);
+return {clipped:l.grouped===true,parent_path:up};`;
+
 /**
  * A new adjustment, then where it goes and what masks it: mask_from_selection false drops the
  * selection first; invert_mask inverts the mask the selection made; group moves it into a group
@@ -949,10 +957,18 @@ const adjustment = (type: string): Binding => {
       if (a.mask_from_selection === false) await must(ctx, 'ps_select', { mode: 'none' });
       const r = await base.run(a, ctx);
       if (r.isError) return r;
-      if (a.invert_mask === true && selected) await script(ctx, INVERT_MASK);
+      const inverted = a.invert_mask === true && selected;
+      if (inverted) await script(ctx, INVERT_MASK);
       if (a.group !== undefined) await moveActiveIntoGroup(ctx, a.group);
       if (a.clip_to_below === true) await must(ctx, 'ps_clipping_mask', { op: 'create' });
-      return r;
+      if (!inverted && a.group === undefined && a.clip_to_below !== true) return r;
+      const now = (await script(ctx, WHERE_ACTIVE)) as
+        { clipped?: boolean; parent_path?: string[] } | undefined;
+      return restated(r, {
+        ...(typeof now?.clipped === 'boolean' ? { clipped: now.clipped } : {}),
+        ...(Array.isArray(now?.parent_path) ? { parent_path: now.parent_path } : {}),
+        ...(inverted ? { mask_inverted: true } : {}),
+      });
     },
   };
 };
@@ -1441,7 +1457,7 @@ async function stepHistory(direction: 'undo' | 'redo', a: Args, ctx: BindContext
   const doc = ctx.doc;
   if (!doc) throw new VerbError('No Photoshop document.', 'no_document');
   const h = trackedHistory(doc);
-  const n = Number(a.steps ?? 1);
+  const asked = Number(a.steps ?? 1);
   const stack = direction === 'undo' ? h?.undo : h?.redo;
   if (!h || !stack || stack.length === 0) {
     throw new VerbError(
@@ -1453,13 +1469,7 @@ async function stepHistory(direction: 'undo' | 'redo', a: Args, ctx: BindContext
     forgetTrackedHistory(doc);
     throw new VerbError(NOTHING_TO_UNDO, 'bad_input');
   }
-  if (n > stack.length) {
-    throw new VerbError(
-      `Only ${stack.length} verb call${stack.length === 1 ? '' : 's'} can be ${direction === 'undo' ? 'undone' : 'redone'} here.`,
-      'bad_input',
-      { available: stack.length }
-    );
-  }
+  const n = Math.min(asked, stack.length);
   const calls = stack.splice(stack.length - n, n);
   const states = calls.reduce((s, c) => s + c, 0);
   if (states > 0) await must(ctx, direction === 'undo' ? 'ps_undo' : 'ps_redo', { steps: states });
@@ -1468,7 +1478,7 @@ async function stepHistory(direction: 'undo' | 'redo', a: Args, ctx: BindContext
   setTrackedHistory(doc, h);
   const verb = direction === 'undo' ? 'Undid' : 'Redid';
   return ok(
-    `${verb} ${n} verb call${n === 1 ? '' : 's'} (${states} history state${states === 1 ? '' : 's'}).`,
+    `${verb} ${n} verb call${n === 1 ? '' : 's'} (${states} history state${states === 1 ? '' : 's'}).${allThereWas(asked, n)}`,
     {
       calls: n,
       history_states: states,

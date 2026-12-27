@@ -3,6 +3,7 @@
  * spread transfer per channel at a strength, the ring around a layer it is measured against, and
  * the Curves points that carry it. The same numbers as GIMP's match.
  */
+import { PC_CURVE_POINTS, PS_CURVE_POINTS } from './curve-points.js';
 
 /** Pixels as an editor renders them: RGBA, 4 bytes a pixel, row by row. */
 export interface Pixels {
@@ -18,8 +19,7 @@ const GAIN_MAX = 2.0;
 const FLAT_SD = 0.5;
 const SURROUND_MIN = 16;
 const SURROUND_MAX = 400;
-/** Photoshop's and PhotoCraft's Curves take 2 to 19 points. */
-const MAX_POINTS = 19;
+const MAX_POINTS = Math.min(PS_CURVE_POINTS, PC_CURVE_POINTS);
 
 export type MatchMode = 'both' | 'color' | 'tone';
 export type MatchReference = 'surround' | 'below';

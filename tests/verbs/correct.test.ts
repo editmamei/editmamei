@@ -1219,3 +1219,21 @@ describe('the parts', () => {
     expect(freeName('Group', ['Group', 'Group 2'])).toBe('Group 3');
   });
 });
+
+describe('a curve with more points than the editor takes', () => {
+  const points = Array.from({ length: 24 }, (_, i) => [i * 11, i * 10]);
+  it.each([
+    ['photoshop', photoshop, 16],
+    ['photocraft', photocraft, 19],
+  ] as const)('is thinned in %s, and the answer says so', async (_name, editor, most) => {
+    const r = await engineCall(editor, 'add_adjustment', { type: 'curves', points });
+    expect(r.refused, r.text).toBe(false);
+    expect(r.adjusted.join()).toContain(`points thinned from 24 to ${most}`);
+  });
+
+  it('goes through whole in GIMP', async () => {
+    const r = await engineCall(gimp, 'add_adjustment', { type: 'curves', points });
+    expect(r.refused, r.text).toBe(false);
+    expect(r.adjusted.join()).not.toContain('thinned');
+  });
+});
