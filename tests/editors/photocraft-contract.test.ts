@@ -21,9 +21,10 @@ import { setPathPlatformForTests } from '@editmamei/utils/local-path.ts';
 import { resolvePlaces } from '@editmamei/verbs/places.ts';
 
 // Whether this machine has the outline model must not change the result.
+const model = vi.hoisted(() => ({ here: true }));
 vi.mock('@editmamei/detection/sam-segmenter.ts', async (original) => ({
   ...(await original<typeof import('@editmamei/detection/sam-segmenter.ts')>()),
-  hasSegmenter: () => true,
+  hasSegmenter: () => model.here,
 }));
 
 // What raw developers this machine has must not change the result.
@@ -51,6 +52,7 @@ const EXPECTED_THROWS = new Set([
   // The local AI reads a composite the fake doesn't write (and needs its models).
   'select object',
   'select named_object',
+  'select subject',
   'find_objects default',
   'read_scene default',
   // No raw developer on the stand-in machine (and no raw file at the example's path).
@@ -251,6 +253,19 @@ describe('PhotoCraft binding contract', () => {
       expect(pc.sent.flatMap((s) => problems(s.id, s.params))).toEqual([]);
     }
   );
+
+  it('select subject without the outline model sends only what PhotoCraft has', async () => {
+    const pc = fakePhotoCraft({ mode: 'headless', layers: LAYERS });
+    setPhotoCraft(pc.backend);
+    model.here = false;
+    try {
+      await call(['select', 'subject', { mode: 'subject', feather_px: 2 }]);
+    } finally {
+      model.here = true;
+    }
+    expect(pc.commands()).toContain('select.subject');
+    expect(pc.sent.flatMap((s) => problems(s.id, s.params))).toEqual([]);
+  });
 
   it.each(cases)(
     '%s %s sends only commands and parameters PhotoCraft has',

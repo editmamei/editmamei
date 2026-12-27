@@ -1,5 +1,13 @@
 import { describe, it, expect } from 'vitest';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -65,6 +73,24 @@ describe('build pipeline scaffolding', () => {
     } finally {
       rmSync(dest, { recursive: true, force: true });
     }
+  });
+
+  it('copyModels stages every model the community code loads, and NOTICES.md names each', () => {
+    const dir = join(REPO_ROOT, 'src', 'detection');
+    const loads = readdirSync(dir)
+      .flatMap((f) => [...readFileSync(join(dir, f), 'utf8').matchAll(/= '([\w.-]+\.onnx)'/g)])
+      .map((m) => m[1]!)
+      .sort();
+    expect(loads).toContain('mobile_sam_encoder.onnx');
+    const dest = mkdtempSync(join(tmpdir(), 'em-models-all-'));
+    try {
+      copyModels(dest);
+      expect(readdirSync(join(dest, 'models')).sort()).toEqual(loads);
+    } finally {
+      rmSync(dest, { recursive: true, force: true });
+    }
+    const notices = readFileSync(join(REPO_ROOT, 'NOTICES.md'), 'utf8');
+    for (const file of loads) expect(notices, file).toContain(`\`${file}\``);
   });
 
   it('copyProModels stages models/pro/*.onnx into <dist>/models/pro', () => {

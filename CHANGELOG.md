@@ -21,8 +21,10 @@ earlier versions are preserved in the archived wiki repository's
 - **Put a person or a thing from one photo into another in one call.** `place_image` `op=cut_out` takes it out of a file or
   another open photo, which stays as it is, and places it as a layer with a mask you can still change. Editmamei works out
   the size and place when you don't give them. A side that its own photo cuts off goes to the edge, and `shadow` puts a soft
-  shadow on the ground under it. In Photoshop and PhotoCraft. In PhotoCraft's community edition, select the thing in its
-  own photo first.
+  shadow on the ground under it. In Photoshop and PhotoCraft.
+- **PhotoCraft selects things by name or by a box in the free edition.** `select` with `mode=named_object` or `mode=object`
+  works there without Pro, on your computer, and so does everything that names a thing. The model that does it adds about
+  23 MB to Editmamei.
 
 ### Changed
 
@@ -47,14 +49,15 @@ earlier versions are preserved in the archived wiki repository's
 - **An edit can name what it is for.** `on` takes a thing in the photo, like "the red car", "subject", "background" or
   "sky", and `not_on` everything but it. Editmamei selects it, makes the edit and puts your own selection back, in one
   call. When the thing isn't found, or several fit and the call doesn't say which, nothing changes and the answer says
-  so. It works for `add_adjustment`, `add_effect` and a new `layer_mask`, in Photoshop and PhotoCraft. PhotoCraft always
-  knows "subject", "background" and "sky", and other things where `select` can find them by name.
+  so. It works for `add_adjustment`, `add_effect` and a new `layer_mask`, in Photoshop and PhotoCraft.
 - **Trying another value takes one call.** `replace_last` takes back the last edit and makes the new one in its place. It
   only ever takes back your assistant's own last call of the same tool, and it puts that edit back when the new one
   fails. In Photoshop and PhotoCraft; GIMP has no undo that Editmamei can use.
 - **An edit answers with a picture of the result.** Your assistant used to ask for it in a call of its own. A repair shows
   the part it repaired, undo and redo list the layers, and a list of steps shows one picture at the end. With previews
   turned off there are none.
+- **Selections in PhotoCraft follow hair and fur, and `mode=subject` takes the whole subject.** The subject used to be found
+  by color and contrast, which left parts out and took in what was behind it.
 - **The tool list leaves out more that the editor in use can't do,** most of all in GIMP.
 
 ### Fixed

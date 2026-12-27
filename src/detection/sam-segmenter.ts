@@ -1,10 +1,9 @@
 /**
  * Box-promptable segmentation via MobileSAM converted to ONNX
- * (`models/pro/mobile_sam_{encoder,decoder}.onnx`, Apache-2.0). Runs HEADLESS on
- * the same onnxruntime-web (WASM) backend as the CE detectors + the Pro face mesh.
+ * (`models/mobile_sam_{encoder,decoder}.onnx`, Apache-2.0). Runs HEADLESS on
+ * the same onnxruntime-web (WASM) backend as the detectors.
  *
- * Pro-tier: a pixel-accurate organic MASK from a detection box — the augmentation
- * of PS's unreliable native "Select Object".
+ * A MASK from a detection box, for the editors with no object selection of their own.
  * The CE detectors return boxes; SAM turns a box into a clean object cutout.
  *
  * Contract (verified live, 2026-07-04; spike scratch-smoke/sam/):
@@ -45,8 +44,8 @@ import {
 } from './runtime.js';
 import type { BBox } from './detection-client.js';
 
-const MODEL_ENCODER = 'pro/mobile_sam_encoder.onnx';
-const MODEL_DECODER = 'pro/mobile_sam_decoder.onnx';
+const MODEL_ENCODER = 'mobile_sam_encoder.onnx';
+const MODEL_DECODER = 'mobile_sam_decoder.onnx';
 /** SAM's fixed long-edge input frame; box coords scale into it (apply_coords). */
 const SAM_INPUT = 1024;
 

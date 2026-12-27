@@ -21,9 +21,11 @@ import {
   selectAll,
   selectClassical,
   selectObject,
+  selectSubject,
   selectWith,
   type Modifiers,
   type ObjectPrompt,
+  type ObjectSelected,
 } from '../../../editors/photocraft/select.js';
 import { addAdjustment, retuneAdjustment } from '../../../editors/photocraft/add-adjustment.js';
 import { exportPhoto } from '../../../editors/photocraft/export-photo.js';
@@ -176,6 +178,14 @@ function tonal(a: Args): number | [number, number] | undefined {
   throw new VerbError('luminance_range needs range: shadows, midtones or highlights.', 'bad_input');
 }
 
+/** What the local AI's selection says about itself. */
+const aiFound = (o: Partial<ObjectSelected>) => ({
+  found: o.found,
+  mask_quality: o.maskQuality,
+  coverage: o.coverage,
+  ...(o.hairPx === undefined ? {} : { hair_edge_px: o.hairPx }),
+});
+
 const selectOp = (mode: SelectMode): Binding =>
   direct(async (a, ctx) => {
     if (a.sample_all_layers === false && mode !== 'magic_wand') {
@@ -211,7 +221,12 @@ const selectOp = (mode: SelectMode): Binding =>
         }
         s = await selectWith(pc(), index, 'inverse', selectSteps.inverse());
         break;
-      case 'subject':
+      case 'subject': {
+        const o = await selectSubject(pc(), index, { ...m, hair: true });
+        s = o;
+        extra = o.found ? aiFound(o) : { coverage: o.coverage, engine: 'photocraft (classical)' };
+        break;
+      }
       case 'sky':
         s = await selectClassical(pc(), index, mode, m);
         if (s.coverage !== undefined)
@@ -352,9 +367,9 @@ const selectOp = (mode: SelectMode): Binding =>
           if (!label) throw new VerbError('named_object needs label: what to select.', 'bad_input');
           prompt = { label, ...(str(a.which) ? { which: str(a.which) } : {}) };
         }
-        const o = await selectObject(pc(), index, prompt, m);
+        const o = await selectObject(pc(), index, prompt, { ...m, hair: true });
         s = o;
-        extra = { found: o.found, mask_quality: o.maskQuality, coverage: o.coverage };
+        extra = aiFound(o);
         break;
       }
     }
