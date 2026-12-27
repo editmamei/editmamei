@@ -138,7 +138,14 @@ describe('what a photo says of itself', () => {
     expect(factsOf(xmp('<xmp:Rating>5</xmp:Rating>'), 'jpg')).toEqual({ stars: 5 });
   });
 
-  it('never reads out where a photo was taken', () => {
+  it('is quick with a keyword list made to be slow', () => {
+    const b = xmp(`<dc:subject>${'<rdf:li '.repeat(30_000)}</dc:subject>`);
+    const from = performance.now();
+    expect(factsOf(b, 'jpg')).toEqual({});
+    expect(performance.now() - from).toBeLessThan(500);
+  });
+
+  it('never reads out the GPS position or the place fields', () => {
     const b = Buffer.concat([
       tiff({ 0x100: 10, 0x101: 10, 0x8825: 2048 }),
       xmp('<rdf:Description exif:GPSLatitude="12,34.5N" photoshop:City="Sampletown"/>'),

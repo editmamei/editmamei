@@ -302,8 +302,14 @@ interface Source {
 }
 
 /** The temporary document the thing is cut from. */
-async function openSource(a: Args, beside: BesideCalls, kit: CutOutKit): Promise<Source> {
+async function openSource(
+  a: Args,
+  beside: BesideCalls,
+  kit: CutOutKit,
+  into: DocRef
+): Promise<Source> {
   const copyOf = async (own: DocRef): Promise<Source> => {
+    checkTarget(a, into, own);
     const { box, ...photo } = await kit.measure(await beside.at(own));
     const use = meansSelection(box, photo, a.region as Box | undefined);
     const doc = await kit.copy(await beside.at(own), use);
@@ -311,7 +317,11 @@ async function openSource(a: Args, beside: BesideCalls, kit: CutOutKit): Promise
   };
   if (a.from_document !== undefined) return copyOf(beside.parse(a.from_document));
   const before = await beside.open();
-  const r = await beside.run('open_photo', 'default', { file_path: a.file_path });
+  const r = await beside.run('open_photo', 'default', {
+    file_path: a.file_path,
+    // Photoshop would write its raw settings beside the photo.
+    ...(into.editor === 'photoshop' ? { raw_setup: false } : {}),
+  });
   const id = sc(r).document;
   if (r.isError || typeof id !== 'string') {
     const said = r.content?.find((c) => c.type === 'text');
@@ -341,6 +351,19 @@ async function groundUnder(
   );
 }
 
+/**
+ * The photo last worked on is where a call that names no document goes, and it may be the very one
+ * the thing comes from, which is only read. A call that names both means what it says.
+ */
+function checkTarget(a: Args, doc: DocRef, from: DocRef): void {
+  if (a.document !== undefined || from.id !== doc.id || from.editor !== doc.editor) return;
+  throw new VerbError(
+    'That is the photo the thing comes from. Say which photo it goes into with document.',
+    'no_document',
+    { fields: ['document'] }
+  );
+}
+
 /** Fields that say the same thing twice, or a photo that isn't named. */
 function checkFields(a: Args): void {
   const refuse = (text: string, fields: string[]) => {
@@ -367,7 +390,7 @@ export async function placeCutOut(a: Args, ctx: BindContext, kit: CutOutKit): Pr
   if (!beside || !doc) throw new VerbError('No photo to put it in.', 'no_document');
   const label = String(a.label ?? 'subject');
   const canvas = await kit.measure(ctx);
-  const { doc: source, selected } = await openSource(a, beside, kit);
+  const { doc: source, selected } = await openSource(a, beside, kit, doc);
   const there = await beside.at(source);
   let plan: Plan;
   let made: { layer: string };

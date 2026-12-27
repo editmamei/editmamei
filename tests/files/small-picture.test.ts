@@ -2,6 +2,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { deflateSync } from 'node:zlib';
 import { decode } from 'jpeg-js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { drawSheet, TILE } from '../../src/files/sheet.js';
@@ -15,6 +16,26 @@ beforeAll(() => {
   dir = mkdtempSync(join(tmpdir(), 'em-small-'));
 });
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
+
+/** A gray PNG of one bit a pixel, holding `rows`. */
+function onePixelBits(width: number, height: number, rows: Buffer): Buffer {
+  const chunk = (type: string, data: Buffer) => {
+    const length = Buffer.alloc(4);
+    length.writeUInt32BE(data.length);
+    return Buffer.concat([length, Buffer.from(type, 'latin1'), data, Buffer.alloc(4)]);
+  };
+  const head = Buffer.alloc(13);
+  head.writeUInt32BE(width, 0);
+  head.writeUInt32BE(height, 4);
+  head[8] = 1;
+  const signature = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  return Buffer.concat([
+    signature,
+    chunk('IHDR', head),
+    chunk('IDAT', deflateSync(rows)),
+    chunk('IEND', Buffer.alloc(0)),
+  ]);
+}
 
 /** Every fixture is the same picture, 96 by 64: these four colours in its quarters. */
 const COLORS = [
@@ -132,16 +153,22 @@ describe('a small picture of a file', () => {
     const huge = Buffer.from(png);
     huge.writeUInt32BE(60_000, 16);
     huge.writeUInt32BE(60_000, 20);
+    // One bit a pixel: small as a file and in bytes, and far more pixels than may be drawn.
+    const line = (width: number, height: number) =>
+      onePixelBits(width, height, Buffer.alloc((Math.ceil(width / 8) + 1) * height));
     for (const path of [
       file('a.webp', 'RIFF'),
       file('b.jpg', 'no picture'),
       file('c.png', png.subarray(0, 60)),
       file('d.png', huge),
+      file('wide.png', line(65_536, 1)),
+      file('tall.png', line(20_000, 5_001)),
       file('e.cr2', 'II*\0'),
       file('f.jpg', ''),
       join(dir, 'missing.jpg'),
     ])
       expect(await smallPicture(path, 100), path).toBeUndefined();
+    expect(await smallPicture(file('wide-ok.png', line(65_535, 1)), 100)).toBeDefined();
   });
 
   it('is turned the way each of the eight ways to hold a camera asks for', () => {

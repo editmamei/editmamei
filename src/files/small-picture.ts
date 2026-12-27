@@ -16,6 +16,9 @@ const EMBEDDED_WITHIN = 6 * 1024 * 1024;
 /** Decoded whole when an eighth of it would be too small to look at. */
 const MAX_WHOLE_PIXELS = 4_000_000;
 const MAX_PNG_BYTES = 200 * 1024 * 1024;
+/** A PNG of one bit a pixel holds far more pixels than bytes, and each is drawn, so they have limits of their own. */
+const MAX_PNG_PIXELS = 100_000_000;
+const MAX_PNG_WIDTH = 65_535;
 const CARRIES_ONE = new Set(['psd', 'psb', 'tif', 'tiff', 'heic', 'heif', 'hif']);
 
 /** Adds a picture up into a smaller one, row by row, so that a large one never has to be held whole. */
@@ -127,6 +130,7 @@ function fromPng(b: Buffer, side: number): SmallPicture | undefined {
   const channels = CHANNELS[color];
   if (!width || !height || !channels || interlaced || ![1, 2, 4, 8, 16].includes(depth))
     return undefined;
+  if (width > MAX_PNG_WIDTH || width * height > MAX_PNG_PIXELS) return undefined;
   const stride = Math.ceil((width * channels * depth) / 8);
   if ((stride + 1) * height > MAX_PNG_BYTES) return undefined;
   const packed: Buffer[] = [];

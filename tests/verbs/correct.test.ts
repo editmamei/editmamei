@@ -89,6 +89,11 @@ describe('what a correction may not decide', () => {
     expect(open.filter((k) => !(k in NOT_FILES))).toEqual([]);
   });
 
+  it('covers every field that names another open document', () => {
+    for (const field of ['document', 'documents', 'from_document', 'photos'])
+      expect(GUARDED_FIELDS.has(field), field).toBe(true);
+  });
+
   it('covers every op Remote control refuses', () => {
     for (const [name, rule] of Object.entries(REMOTE_VERBS)) {
       const verb = CORE_VERBS.find((v) => v.name === name);
@@ -103,6 +108,14 @@ describe('what a correction may not decide', () => {
     ['export_photo', { file_path: 'C:/Photos/a.webp' }, 'file_path'],
     ['export_photo', { params: { file_path: 'C:/Photos/a.jpg', overwrite: true } }, 'file_path'],
     ['layer', { type: 'delete', layer: 'Logo' }, 'op'],
+    ['place_image', { op: 'cut_out', label: 'dog', from_photo: 'ps:12' }, 'from_document'],
+    ['place_image', { op: 'cut_out', label: 'dog', source_photo: 'ps:12' }, 'from_document'],
+    [
+      'place_image',
+      { op: 'cut_out', label: 'dog', file_path: 'C:/a.jpg', source_document: 'ps:12' },
+      'from_document',
+    ],
+    ['place_image', { op: 'cut_out', params: { from_document: 'ps:12' } }, 'from_document'],
     ['selection_preview', { new_name: 'Sky' }, 'name'],
     ['selection_preview', { params: { name: 'Sky' } }, 'name'],
   ])('%s %j is answered with the call to send', async (verb, args, field) => {
@@ -505,9 +518,8 @@ describe('a call it can’t be sure of', () => {
     relight: 'new_layer',
     replace_sky:
       'edge_light_pct fade_edge foreground_light_pct harmonize_pct shift_edge sky sky_brightness sky_name sky_warmth',
-    // from_document and label are never left out: with either, op=file is read
-    // as cut_out (correct/rules.ts).
-    place_image: 'from_document label shadow',
+    // label is never left out: with it, op=file is read as cut_out (correct/rules.ts).
+    place_image: 'label shadow',
     shape: 'corner_radius_px fill',
     path: 'anti_alias closed color current_brush feather_px flatness handles size_px tolerance_px tool',
     guides: 'columns orientation position_px rows',

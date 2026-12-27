@@ -96,8 +96,12 @@ function photoRule(verb: string, op: string, editor: EditorId, r: Refusal): bool
   );
 }
 
-/** A refusal for the call itself, not a fault or a reading the stand-in can't give. */
-const forItsForm = (r: Refusal): boolean => r.code !== 'edit_failed' && r.code !== 'fault';
+/**
+ * A refusal for the call itself, not a fault, a reading the stand-in can't give, or a photo it left
+ * unnamed: which one is meant then is the conversation's to say, not a rule about fields.
+ */
+const forItsForm = (r: Refusal): boolean =>
+  !['edit_failed', 'fault', 'no_document'].includes(r.code);
 
 describe('the rules name what the verbs have', () => {
   it('look for every layer a call can name, so another spelling of it is understood', () => {

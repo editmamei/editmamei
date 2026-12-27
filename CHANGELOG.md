@@ -22,8 +22,8 @@ earlier versions are preserved in the archived wiki repository's
 - **Your assistant finds a photo in one step.** `list_folder` looks through a folder and the folders inside it, and
   `find` takes your own words: part of a name, a date, a type, a keyword. It says what each photo is: pixel size, date
   taken, camera, stars and keywords. With `sheet` it shows up to 20 photos small in one numbered picture. For this it
-  now reads the photos themselves, where it used to read names and sizes only. It never says where a photo was taken,
-  and it doesn't download photos that are only in the cloud.
+  now reads the photos themselves, where it used to read names and sizes only. It never gives a photo's GPS
+  position, and it doesn't download photos that are only in the cloud.
 - **A call that is slightly wrong now runs instead of failing.** Editmamei reads a field given under another name,
   fills in what the photo itself can tell (a size, a free name, the newest checkpoint), and takes another route where an
   editor lacks a setting. The answer lists each change in `adjusted`, and anything you didn't get in `not_done`.

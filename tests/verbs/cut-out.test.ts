@@ -160,6 +160,30 @@ describe('cutting something out', () => {
     }
   });
 
+  it('asks which photo it goes into when that would be the one it comes from', async () => {
+    for (const [args, id, open] of [
+      [{ from_document: 'ps:2' }, '2', ['1', '2']],
+      [{ file_path: 'C:/a.jpg' }, '7', ['1', '7']],
+    ] as const) {
+      const { ctx, kit, log } = stage({ open: [...open] });
+      const here = { ...ctx, doc: { editor: 'photoshop', id } } as typeof ctx;
+      await expect(placeCutOut({ label: 'dog', ...args }, here, kit)).rejects.toMatchObject({
+        code: 'no_document',
+        extra: { fields: ['document'] },
+      });
+      expect(log.filter((l) => /^(copy|put|select|close)/.test(l))).toEqual([]);
+      // Named on purpose: another one of the same thing in the same photo.
+      const both = { label: 'dog', ...args, document: `ps:${id}` };
+      await expect(placeCutOut(both, here, kit)).resolves.toBeDefined();
+    }
+  });
+
+  it('writes no raw settings beside a photo it only reads', async () => {
+    const { ctx, kit, ran } = stage();
+    await placeCutOut({ label: 'dog', file_path: 'C:/a.nef' }, ctx, kit);
+    expect(ran.find((c) => c.verb === 'open_photo')!.args).toMatchObject({ raw_setup: false });
+  });
+
   it('takes the box when there is one, and the main subject for a name it cannot find', async () => {
     const boxed = stage();
     const region = { x: 1, y: 2, width: 30, height: 40 };

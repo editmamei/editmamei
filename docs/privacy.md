@@ -608,7 +608,8 @@ your behalf, exactly as if you'd dropped the file into a chat with it. Previews 
 the long edge by default, and your AI assistant can ask for up to 8192, so a smaller photo can go at
 full size. Tool results go to the same provider, and they can include file paths, layer names,
 measurements, and document metadata. When it looks for a photo in a folder you name, they also
-include the date, camera, stars, title and keywords of the photos there, never where they were taken.
+include the date, camera, stars, title and keywords of the photos there. A photo's GPS position and
+place fields are not included. A title or keyword is passed on as written, even when it names a place.
 That's a property of using a cloud AI, and a function of which assistant you choose, not a hop
 Editmamei adds.
 

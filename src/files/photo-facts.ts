@@ -1,6 +1,7 @@
 /**
  * What a picture file says of itself: its size in pixels, when and with what it was taken, its stars and its keywords.
- * Only the beginning of the file is read, and the picture is not decoded. Where it was taken is never read out.
+ * Only the beginning of the file is read, and the picture is not decoded. Its GPS position and place fields are never read out;
+ * a title or a keyword is given as the person wrote it.
  *
  * The files are anyone's, so every offset is checked, and text out of one is cut short and kept on one line.
  */
@@ -25,6 +26,8 @@ export interface PhotoFacts {
 
 const HEAD = 256 * 1024;
 const MAX_KEYWORDS = 8;
+/** How much of one list of titles or keywords is looked through. */
+const MAX_LIST = 64 * 1024;
 
 /** One line of plain text, cut short. */
 export function plain(text: string, most: number): string {
@@ -261,7 +264,9 @@ function xmpFacts(b: Buffer): Pick<PhotoFacts, 'stars' | 'title' | 'keywords'> {
     const open = xmp.indexOf(`<dc:${name}`);
     const close = open < 0 ? -1 : xmp.indexOf(`</dc:${name}>`, open);
     if (close < 0) return [];
-    return [...xmp.slice(open, close).matchAll(/<rdf:li[^>]*>([^<]*)<\/rdf:li>/g)]
+    // Both limits keep a file made to be slow to read from holding up the rest.
+    const said = xmp.slice(open, Math.min(close, open + MAX_LIST));
+    return [...said.matchAll(/<rdf:li[^>]{0,200}>([^<]*)<\/rdf:li>/g)]
       .map((m) => plain(unescaped(m[1]), 40))
       .filter(Boolean);
   };
