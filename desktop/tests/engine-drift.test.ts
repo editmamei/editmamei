@@ -9,7 +9,7 @@ import { VERB_FAMILIES as VERB_FAMILY_LIST } from '../../src/verbs/verb-names';
 import { HIDDEN_FOR_APP_PLANNING } from '../src/lib/chat/preplan';
 import { deriveEdition } from '../src/lib/edition';
 import { toolsOnPlan } from '../src/lib/gating';
-import { mindsetTool, PRO_MARKERS } from '../src/lib/tool-names';
+import { mindsetTool, PRO_MARKERS, PRO_STUB_DESCRIPTION } from '../src/lib/tool-names';
 import { FACET_TITLES, SAVE_KEYS, WORD_TITLES } from '../src/lib/mindsets';
 import { TOOL_GROUPS } from '../../src/core/tool-groups';
 import { TOOL_TIERS } from '../../src/core/tool-tiers';
@@ -18,6 +18,24 @@ import { createVerbsModule } from '../../src/verbs/module';
 import { SMALL_TOOLS, toVerbCall } from '../src/lib/chat/small-tools';
 
 const root = resolve(__dirname, '../..');
+
+// A locked Pro tool is told from a working one by its description.
+it('the engine still describes a locked Pro tool the way the app knows it', () => {
+  const src = readFileSync(resolve(root, 'src/kernel/module-lifecycle.ts'), 'utf8');
+  const literal = /const PRO_STUB_DESCRIPTION =\s*((?:'[^'\n]*'[\s+]*)+);/.exec(src)?.[1] ?? '';
+  expect([...literal.matchAll(/'([^'\n]*)'/g)].map((m) => m[1]).join('')).toBe(PRO_STUB_DESCRIPTION);
+  expect(src).toContain('description: PRO_STUB_DESCRIPTION');
+});
+
+// Rust tells "both places are taken" by this code in what a failed `activate` prints (FULL_CODE in src-tauri/src/pro.rs).
+it('the engine still names a license with no place left by the code the app looks for', () => {
+  const read = (p: string) => readFileSync(resolve(root, p), 'utf8');
+  const code = /const FULL_CODE: &str = "([a-z_]+)"/.exec(read('desktop/src-tauri/src/pro.rs'))?.[1];
+  expect(code).toBeTruthy();
+  expect(read('src/license/polar-client.ts')).toMatch(new RegExp(`403,\\s+'${code}'`));
+  expect(read('src/cli/activate.ts')).toContain('throw new Error(e.code');
+  expect(read('src/cli/router.ts')).toContain('logger.error(`${subcommand} failed: ${msg}`)');
+});
 /** The Pro module source, when it sits next to this checkout or EDITMAMEI_PRO_SRC points at it. The Pro tools are defined only there. */
 const proRoot = process.env.EDITMAMEI_PRO_SRC ?? resolve(root, '../desktop-pro-v2');
 const hasPro = existsSync(resolve(proRoot, 'src/core/tool-tiers.ts'));

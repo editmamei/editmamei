@@ -10,6 +10,13 @@ earlier versions are preserved in the archived wiki repository's
 
 ## [Unreleased]
 
+### Added
+
+- **Signing in to Editmamei Desktop turns Pro on.** If you bought Pro with the email of your Editmamei account, you no longer
+  need to paste the license key. If you are signed in already, it turns on when the app starts. Signing out turns it off on
+  that computer and frees its place. Pasting a key still works, with or without an account, and Pro you turned on that way
+  stays on when you sign out.
+
 ### Changed
 
 - **A call that is slightly wrong now runs instead of failing.** Editmamei reads a field given under another name,

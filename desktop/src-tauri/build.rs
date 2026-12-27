@@ -13,6 +13,8 @@ const APP_COMMANDS: &[&str] = &[
     "repair",
     "activate",
     "deactivate",
+    "pro_turn_on",
+    "pro_from_account",
     "use_desktop",
     "stop_using_desktop",
     "launcher_path",

@@ -17,6 +17,8 @@
     "allow-repair",
     "allow-activate",
     "allow-deactivate",
+    "allow-pro-turn-on",
+    "allow-pro-from-account",
     "allow-use-desktop",
     "allow-stop-using-desktop",
     "allow-launcher-path",

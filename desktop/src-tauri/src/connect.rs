@@ -1423,11 +1423,6 @@ pub async fn connect_link(
 }
 
 #[tauri::command]
-pub async fn connect_unlink(state: State<'_, ConnectState>) -> Result<Status, AppError> {
-    state.unlink().await.map_err(AppError::from)
-}
-
-#[tauri::command]
 pub async fn connect_http(
     state: State<'_, ConnectState>,
     method: String,
