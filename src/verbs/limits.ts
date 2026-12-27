@@ -92,7 +92,7 @@ export function withoutUnsupported(
 }
 
 /** Every action, field and value a verb has. */
-export function namesOf(verb: VerbSpec): Set<string> {
+function namesOf(verb: VerbSpec): Set<string> {
   return new Set([
     ...verb.ops.map((o) => o.name),
     ...Object.entries(verb.input.properties ?? {}).flatMap(([f, p]) => [
@@ -108,7 +108,7 @@ interface Described {
 }
 
 /** `verb` with no words left about `gone`: in its text, its fields' and its actions'. */
-export function unsaid(verb: VerbSpec, gone: ReadonlySet<string>): VerbSpec {
+function unsaid(verb: VerbSpec, gone: ReadonlySet<string>): VerbSpec {
   if (!gone.size) return verb;
   const clean = (p: Described): Described => ({
     ...p,

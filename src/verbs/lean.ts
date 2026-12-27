@@ -150,3 +150,41 @@ export function withoutNames(text: string, gone: ReadonlySet<string>): string {
     })
     .join('\n');
 }
+
+/** Every field and value a schema has, at any depth, added to `into`. */
+export function namesIn(schema: unknown, into: Set<string>): void {
+  const s = schema as Schema;
+  for (const v of s.enum ?? []) into.add(String(v));
+  for (const [field, p] of Object.entries(s.properties ?? {})) {
+    into.add(field);
+    namesIn(p, into);
+  }
+  if (s.items) namesIn(s.items, into);
+  for (const one of s.oneOf ?? []) namesIn(one, into);
+}
+
+/** The tool with no words left about `gone`, in its text and its fields'. */
+export function toolWithoutNames<T extends ServedTool>(tool: T, gone: ReadonlySet<string>): T {
+  if (![...gone].some((n) => n.includes('_'))) return tool;
+  const clean = (s: Schema): Schema => ({
+    ...s,
+    ...(typeof s.description === 'string'
+      ? { description: withoutNames(s.description, gone) }
+      : {}),
+    ...(s.properties
+      ? {
+          properties: Object.fromEntries(
+            Object.entries(s.properties).map(([f, p]) => [f, clean(p)])
+          ),
+        }
+      : {}),
+    ...(s.items ? { items: clean(s.items) } : {}),
+  });
+  return {
+    ...tool,
+    ...(tool.description === undefined
+      ? {}
+      : { description: withoutNames(tool.description, gone) }),
+    inputSchema: clean(tool.inputSchema as Schema) as Record<string, unknown>,
+  };
+}

@@ -38,9 +38,9 @@ import {
   type PlainTool,
 } from './guide.js';
 import { listsOpFields, opsTaking } from './define.js';
-import { leanTool } from './lean.js';
+import { leanTool, namesIn, toolWithoutNames } from './lean.js';
 import { withNeeds } from './needs-line.js';
-import { namesOf, unsaid, withoutMentions, withoutUnsupported } from './limits.js';
+import { withoutMentions, withoutUnsupported } from './limits.js';
 import { withNativeOps } from './native.js';
 import { normalizeCall } from './check-args.js';
 import { runSteps } from './steps.js';
@@ -367,6 +367,8 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
   const verbs = new Map<string, VerbSpec>();
   /** The registered tool spec of each verb, kept to update its op list in place. */
   const specs = new Map<string, ToolSpec>();
+  /** Each spec's own words, before `settle` took out what this surface lacks. */
+  const worded = new Map<string, Pick<ToolSpec, 'description' | 'inputSchema'>>();
   /** A host-only verb's `_meta` from its first provider (an MCP Apps panel's address). */
   const hostMeta = new Map<string, Record<string, unknown>>();
   /** Host ops (no editor) modules supplied, by verb then op. */
@@ -464,16 +466,6 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
     };
   }
 
-  /** The actions and verbs nothing here offers, that no verb here uses as a name for something else. */
-  function absentNames(): Set<string> {
-    const all = [...CORE_VERBS];
-    const here = all.filter((v) => !offeredNowhere(v));
-    const left = new Set(here.flatMap((v) => [v.name, ...namesOf(served(v))]));
-    return new Set(
-      all.flatMap((v) => [v.name, ...v.ops.map((o) => o.name)]).filter((name) => !left.has(name))
-    );
-  }
-
   function withoutUnoffered(verb: VerbSpec): VerbSpec {
     if (!verb.opField) return verb;
     const gone = verb.ops
@@ -569,7 +561,7 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
   }
 
   function toolSpec(whole: VerbSpec): ToolSpec {
-    const verb = unsaid(served(whole), absentNames());
+    const verb = served(whole);
     const properties: Record<string, unknown> = servedProperties(verb, {
       ...(verb.input.properties ?? {}),
     });
@@ -629,6 +621,7 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
     verbs.set(verb.name, verb);
     const tool = toolSpec(verb);
     specs.set(verb.name, tool);
+    worded.set(verb.name, { description: tool.description, inputSchema: tool.inputSchema });
     const def: ToolDefinition = {
       tool,
       handler: handler ?? ((args) => engine!.call(verb, args)),
@@ -925,8 +918,28 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
     const verb = verbs.get(name);
     const spec = specs.get(name);
     if (!verb || !spec) return;
-    const fresh = toolSpec(verb);
-    spec.inputSchema = fresh.inputSchema;
+    const { inputSchema } = toolSpec(verb);
+    spec.inputSchema = inputSchema;
+    worded.set(name, { description: worded.get(name)?.description, inputSchema });
+  }
+
+  /**
+   * Once everything here is registered: no tool's words send a caller to a verb or an action that
+   * no verb on this surface has. Written from the words each tool came with, so what a module adds
+   * later is named again.
+   */
+  function settle(): void {
+    const left = new Set<string>(specs.keys());
+    for (const { inputSchema } of worded.values()) namesIn(inputSchema, left);
+    const gone = new Set(
+      CORE_VERBS.flatMap((v) => [v.name, ...v.ops.map((o) => o.name)]).filter((n) => !left.has(n))
+    );
+    for (const [name, spec] of specs) {
+      const own = worded.get(name)!;
+      const said = toolWithoutNames({ name, ...own }, gone);
+      spec.description = said.description;
+      spec.inputSchema = said.inputSchema as ToolSpec['inputSchema'];
+    }
   }
 
   /** A host-only verb's handler: host ops run here; editor ops go through the verb engine. */
@@ -1150,9 +1163,11 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
         pending = [...opts.ops.all()];
         applyPending();
         opts.ops.onRegister((p) => {
-          if (!applyProvider(p)) pending.push(p);
+          if (applyProvider(p)) settle();
+          else pending.push(p);
         });
       }
+      settle();
     },
     refresh(): void {
       if (!host) return;
@@ -1163,6 +1178,7 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
       });
       registerGenerated();
       applyPending();
+      settle();
     },
   };
   return mod;
