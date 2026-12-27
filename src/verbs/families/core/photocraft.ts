@@ -73,7 +73,13 @@ import {
 import type { ToolResult } from '../../../core/tool-registry.js';
 import { VerbError, type AdapterBindings, type Binding } from '../../types.js';
 import { PC_CURVE_POINTS } from '../../../editors/curve-points.js';
-import { allThereWas, curvePoints, hexToRgb, refuseFields } from '../../adapters/util.js';
+import {
+  ANOTHER_SINCE,
+  allThereWas,
+  curvePoints,
+  hexToRgb,
+  refuseFields,
+} from '../../adapters/util.js';
 import {
   saturationSlider,
   temperatureFilter,
@@ -81,7 +87,7 @@ import {
 } from '../../adapters/photoshop-lib.js';
 import {
   applyEffect,
-  filtersMasked,
+  assertOwnMask,
   listEffects,
   retuneEffect,
   verbBlend,
@@ -675,23 +681,10 @@ const addClarity = direct(async (a, ctx) => {
     throw new VerbError('invert_mask needs a selection to mask from.', 'bad_input');
   }
   const on = await findEditLayer(pc, index, str(a.layer));
-  // A layer's Smart Filters share one mask, which the first of them makes.
-  if (Array.isArray(on.raw.smartFilters) && on.raw.smartFilters.length) {
-    const shared = `and PhotoCraft gives all of a layer's live effects one mask, so clarity`;
-    if (await filtersMasked(pc, on.id)) {
-      throw new VerbError(
-        `"${on.name}" has live effects kept to an earlier selection, ${shared} would be kept to that one too. Bake them first (bake op=in_place). Nothing was changed.`,
-        'bad_input'
-      );
-    }
-    if (masked) {
-      throw new VerbError(
-        `"${on.name}" has live effects, ${shared} can't be kept to the selection there. Bake them first (bake op=in_place), or pass mask_from_selection false to put clarity on the whole layer. Nothing was changed.`,
-        'unsupported_field',
-        { editor: E, fields: ['mask_from_selection'] }
-      );
-    }
-  }
+  await assertOwnMask(pc, on, masked, 'clarity', {
+    unmasked:
+      ', or put clarity on the whole layer (mask_from_selection false, and no on or not_on)',
+  });
   if (!Object.keys(params).length) params.clarity = 0;
   const r = await applyEffect(pc, index, on, {
     command: 'filter.cameraRaw',
@@ -1308,6 +1301,9 @@ const maskBindings: Record<string, Binding> = {
 const historyBindings: Record<string, Binding> = {
   undo: direct(async (a, ctx) => {
     const asked = Number(a.steps ?? 1);
+    if (ctx.undoableIs !== undefined && photoCraft().undoable(docIndex(ctx)) !== ctx.undoableIs) {
+      throw new VerbError(ANOTHER_SINCE, 'bad_input');
+    }
     const r = await undo(photoCraft(), docIndex(ctx), asked);
     return result(`Undid ${r.count} step(s); now at "${r.state}".${allThereWas(asked, r.count)}`, {
       undone: r.count,

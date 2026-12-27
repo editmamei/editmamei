@@ -158,6 +158,17 @@ export function knownObject(words: string): string | undefined {
   return forms(key, (k) => BY_KEY.get(k));
 }
 
+/** Whether a word names one of them, or a kind of one: "man", "horses". */
+export function namesObject(word: string): boolean {
+  return (knownObject(word) ?? forms(labelKey(word), (w) => NEAR.get(w))) !== undefined;
+}
+
+/** Whether `words` names more than one of a thing the finder knows. */
+export function severalOf(words: string): boolean {
+  const key = labelKey(words);
+  return !BY_KEY.has(key) && knownObject(words) !== undefined;
+}
+
 /** Why `words` finds nothing: the finder has no such name. Suggests the nearest it has. */
 export function unknownObject(words: string): string {
   const parts = words.toLowerCase().match(/[a-z]+/g) ?? [];

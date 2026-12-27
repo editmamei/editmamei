@@ -76,11 +76,13 @@ export async function engineCall(
   verbName: string,
   args: Args,
   opts: {
-    photo?: Readonly<Record<string, Args | undefined>>;
+    photo?: Readonly<Record<string, Args | (() => Args) | undefined>>;
     /** Stands in for the main call's own binding. */
     main?: (args: Args, times: number) => ToolResult | Promise<ToolResult>;
     /** Of the added calls, the ones that fail. */
     fails?: readonly string[];
+    /** What a failing one says. */
+    because?: string;
     /** Of the added calls, the ones the editor stops answering. */
     silent?: readonly string[];
     /** What the look at the selection finds. */
@@ -94,6 +96,7 @@ export async function engineCall(
   const read: string[] = [];
   const seen: Args[] = [];
   const mains: Args[] = [];
+  let worked = false;
   const photo = { ...PHOTO, ...opts.photo };
   const ok = (sc: Args = {}): ToolResult => ({
     content: [{ type: 'text', text: 'ok' }],
@@ -113,23 +116,33 @@ export async function engineCall(
           seen.push(a);
           return opts.picture ?? ok();
         }
-        if (/^(inspect|get_histogram)|list$/.test(key)) read.push(key);
-        else ran.push({ verb: v, op, args: a });
+        if (/^(inspect|get_histogram)|list$/.test(key)) {
+          // What is read once the call has worked is for its answer, and puts nothing right.
+          if (!worked) read.push(key);
+        } else ran.push({ verb: v, op, args: a });
         if (opts.silent?.includes(key)) {
           const text = `The editor did not answer ${key} within 60 s.`;
           return { content: [{ type: 'text', text }], isError: true };
         }
         if (opts.fails?.includes(key) || (key in photo && !photo[key])) {
-          return { ...ok(), isError: true };
+          const text = opts.because ?? 'ok';
+          return { content: [{ type: 'text', text }], isError: true };
         }
-        return ok(photo[key]);
+        const says = photo[key];
+        return ok(typeof says === 'function' ? says() : says);
       }
       ran.push({ verb: v, op, args: a });
       mains.push(a);
       try {
-        if (opts.main) return await opts.main(a, mains.length);
+        if (opts.main) {
+          const r = await opts.main(a, mains.length);
+          worked = !r.isError;
+          return r;
+        }
         await setStage(editor, v, op, ctx);
-        return await b.run(a, ctx);
+        const r = await b.run(a, ctx);
+        worked = !r.isError;
+        return r;
       } catch (e) {
         if (e instanceof VerbError) throw e;
         // The stand-ins reach no file or program: a call that got that far is past every check.

@@ -128,6 +128,10 @@ export function editorLabelFor(ctx: BindContext | undefined, fallback: string): 
   return ctx?.editor?.label ?? fallback;
 }
 
+/** Why `history op=undo` kept back (`undoableIs` in types.ts). */
+export const ANOTHER_SINCE =
+  'Another edit was made on this photo in the meantime. Nothing was undone.';
+
 /** What an undo or redo says when there were fewer calls to step over than it was asked for. */
 export function allThereWas(asked: number, moved: number): string {
   return moved < asked ? ` ${asked} were asked for; that was all there was.` : '';

@@ -6,10 +6,11 @@
 import { CORE_VERBS } from '@editmamei/verbs/catalog.ts';
 import { fieldsOfOp } from '@editmamei/verbs/check-args.ts';
 import { listsOpFields } from '@editmamei/verbs/define.ts';
-import { applies, type FieldIs, type Need } from '@editmamei/verbs/needs.ts';
+import { applies, fieldsNamed, type FieldIs, type Need } from '@editmamei/verbs/needs.ts';
 import { NEEDS } from '@editmamei/verbs/needs/index.ts';
 import type { Schema } from '@editmamei/verbs/schema-check.ts';
 import type { EditorId, VerbSpec } from '@editmamei/verbs/types.ts';
+import { isTarget } from './needs-calls.ts';
 import { exampleOf, PROBED, runsIn, sampleOf, type Args } from './probe.ts';
 
 export interface WrongCall {
@@ -172,6 +173,7 @@ export function wrongCalls(): WrongCall[] {
         if (!runsIn(editor, verb.name, op)) continue;
         for (const need of NEEDS[verb.name]?.rules ?? []) {
           if (!applies(need, op, editor.editor)) continue;
+          if (fieldsNamed(need).some(isTarget)) continue;
           for (const args of breaking(verb, op, need)) {
             out.push({ verb: verb.name, op, editor: editor.editor, need, args });
           }

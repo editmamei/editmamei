@@ -96,6 +96,8 @@ export interface BindContext {
    * this around each binding). Steps run last-in first-out; a failing step is ignored.
    */
   defer?(step: () => Promise<void>): void;
+  /** For `history op=undo`: only while exactly this many calls can be undone, else it refuses. */
+  undoableIs?: number;
   /** The engine provides this around each binding. */
   beside?: BesideCalls;
 }
@@ -306,6 +308,21 @@ export interface EditorAdapter {
    * ASCII. Read after `focus` (see respell.ts), and never changes the document.
    */
   documentNames?(doc: DocRef, ctx: BindContext): Promise<DocumentNames>;
+  /**
+   * Runs a call and the calls put before it as one step of the editor's own undo, where each would
+   * be a step of its own.
+   */
+  together?<T>(run: () => Promise<T>): Promise<T>;
+  /**
+   * Its object finder takes any words ("the red car"), not only the names of common objects: set by
+   * a host whose finder does.
+   */
+  findsPhrases?: boolean;
+  /**
+   * How many calls on a document can be undone now, as the editor's record has them. Undefined:
+   * not known. Absent: this editor has no undo to count.
+   */
+  undoable?(doc: DocRef): number | undefined;
   /** Counts the editor's history in verb calls, so `history op=undo` undoes whole calls. */
   history?: HistoryTracker;
   /**
@@ -327,7 +344,14 @@ export interface HistoryTracker {
    * engine then skips `focus`. Fails only as focus does (the document isn't open).
    */
   focusAndBefore?(doc: DocRef, ctx: BindContext): Promise<unknown>;
-  after(doc: DocRef, ctx: BindContext, mark: unknown): Promise<void>;
+  /**
+   * The history as it is, and whether nothing was added to it `since` such a look: how a call that
+   * failed after others were put before it is told from one that left part of its work behind.
+   */
+  look?(ctx: BindContext): Promise<unknown>;
+  addedNothing?(ctx: BindContext, since: unknown): Promise<boolean>;
+  /** `refused`: the call did none of its own work, so what it added is no edit to undo. */
+  after(doc: DocRef, ctx: BindContext, mark: unknown, refused?: boolean): Promise<void>;
   forget(doc: DocRef): void;
 }
 

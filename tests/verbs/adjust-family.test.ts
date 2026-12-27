@@ -4,7 +4,7 @@
  */
 import { afterEach, describe, expect, it } from 'vitest';
 import type { ToolResult } from '@editmamei/core/tool-registry.ts';
-import { photoshopAdjust } from '@editmamei/verbs/families/adjust/photoshop.ts';
+import { EFFECTS_MASKED, photoshopAdjust } from '@editmamei/verbs/families/adjust/photoshop.ts';
 import {
   clockwise,
   gimpAdjust,
@@ -48,7 +48,7 @@ describe('add_effect in Photoshop', () => {
   it('targets the layer’s pixels first, so a selected layer mask never takes the filter', async () => {
     const { calls, ctx } = harness('photoshop', {}, [{}, { smart: true }]);
     await run(fx.gaussian_blur, { type: 'gaussian_blur', radius_px: 4, layer: 'Blur' }, ctx);
-    expect(tools(calls)).toEqual(['ps_select_layer', 'script', 'script', 'ps_filter']);
+    expect(tools(calls)).toEqual(['ps_select_layer', 'script', 'script', 'script', 'ps_filter']);
     expect(calls[1].args).toEqual({ body: effectTargetScript(true) });
     expect(effectTargetScript(true)).toContain(TARGET_PIXELS_BODY);
     expect(TARGET_PIXELS_BODY).toContain("'DocumentMode.RGB':'RGB '");
@@ -143,6 +143,7 @@ describe('add_effect in Photoshop', () => {
         args: { type: 'grain', grain_amount: 20, grain_size: 30 },
       },
       { tool: 'script', args: { body: effectTargetScript(false) } },
+      { tool: 'script', args: { body: expect.stringContaining('filterFX') } },
       {
         tool: 'ps_apply_camera_raw',
         args: { mode: 'apply', post_crop_vignette: { amount: -30 } },
@@ -150,6 +151,76 @@ describe('add_effect in Photoshop', () => {
     ]);
     await expect(run(fx.grain, { type: 'grain', smart: false }, ctx)).rejects.toMatchObject({
       code: 'unsupported_field',
+    });
+  });
+
+  describe('on a layer whose live effects share one mask', () => {
+    const smart = { smart: true };
+    const there = { name: 'Photo', effects: 1, selected: false };
+    const part = (p: boolean) => ({ result: { part: p }, before: null, after: null });
+    const blur = { type: 'gaussian_blur', radius_px: 4 };
+
+    it('refuses one meant for the selection, as it would land where the first did', async () => {
+      const { calls, ctx } = harness('photoshop', {}, [{}, smart, { ...there, selected: true }]);
+      await expect(run(fx.gaussian_blur, blur, ctx)).rejects.toMatchObject({
+        code: 'bad_input',
+        message: expect.stringMatching(/"Photo" has live effects, .*or pass on_copy=true/),
+      });
+      expect(tools(calls)).not.toContain('ps_filter');
+    });
+
+    it('refuses one for the whole layer when the first is kept to a part', async () => {
+      const { calls, ctx } = harness('photoshop', {}, [{}, smart, there, part(true)]);
+      await expect(run(fx.gaussian_blur, blur, ctx)).rejects.toThrow(/kept to an earlier/);
+      expect(tools(calls)).not.toContain('ps_filter');
+    });
+
+    it('adds one for the whole layer when the first covers it all', async () => {
+      const { calls, ctx } = harness('photoshop', {}, [{}, smart, there, part(false)]);
+      await run(fx.gaussian_blur, blur, ctx);
+      expect(tools(calls).at(-1)).toBe('ps_filter');
+    });
+
+    it('doesn’t look when the effects have no mask, and never guesses when it can’t', async () => {
+      const none = harness('photoshop', {}, [{}, smart, { ...there, mask: false }]);
+      await run(fx.gaussian_blur, blur, none.ctx);
+      expect(tools(none.calls)).toEqual(['script', 'script', 'script', 'ps_filter']);
+      const unread = { result: { part: false, unread: true }, before: null, after: null };
+      const { calls, ctx } = harness('photoshop', {}, [{}, smart, there, unread]);
+      await expect(run(fx.gaussian_blur, blur, ctx)).rejects.toThrow(/could not be read/);
+      expect(tools(calls)).not.toContain('ps_filter');
+    });
+
+    it('adds the first one to the selection, and a baked one or a copy anywhere', async () => {
+      const first = harness('photoshop', {}, [{}, smart, { effects: 0, selected: true }]);
+      await run(fx.gaussian_blur, blur, first.ctx);
+      expect(tools(first.calls).at(-1)).toBe('ps_filter');
+      for (const more of [{ on_copy: true }, { smart: false }]) {
+        const { calls, ctx } = harness('photoshop');
+        await run(fx.gaussian_blur, { ...blur, ...more }, ctx);
+        expect(tools(calls)).toEqual(['script', 'ps_filter']);
+      }
+    });
+
+    it('refuses the vignette and develop there too', async () => {
+      const v = harness('photoshop', {}, [{}, { ...there, selected: true }]);
+      await expect(run(fx.vignette, { type: 'vignette' }, v.ctx)).rejects.toThrow(
+        /the vignette.*clear the selection first/
+      );
+      const d = harness('photoshop', { 'ps_filter list': { filters: [] } }, [
+        {},
+        there,
+        part(true),
+      ]);
+      const layer = photoshopAdjust.develop!.adjust_layer;
+      await expect(run(layer, { op: 'adjust_layer', exposure: 1 }, d.ctx)).rejects.toThrow(
+        /so develop would be kept/
+      );
+      expect(tools([...v.calls, ...d.calls])).not.toContain('ps_apply_camera_raw');
+    });
+
+    it('steps back over the states the look at the mask took, whatever happens', () => {
+      expect(EFFECTS_MASKED).toContain('finally{d.activeHistoryState=at;}');
     });
   });
 

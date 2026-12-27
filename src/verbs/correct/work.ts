@@ -11,6 +11,12 @@ export interface SideCall {
   args: Args | ((result: Args, read: DocReader) => Promise<Args | undefined>);
   /** Before the call: what puts this one back once the call is over, whether it worked or not. */
   undo?: SideCall;
+  /** Put it back also when this call failed, as it may have changed something first. */
+  undoAlways?: true;
+  /** Before the call: what is wrong with how it went although it worked, which stops the call. */
+  check?: (result: Args, read: DocReader) => Promise<string | undefined>;
+  /** Before the call: the refusal when it failed or `check` found something wrong. */
+  refuse?: (why: string) => string;
   /** Of an undo: only when the call failed. */
   onlyIfFailed?: boolean;
   /** Of a call after: what the answer says when it worked, and when it didn't. */

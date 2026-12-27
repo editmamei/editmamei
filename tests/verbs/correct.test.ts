@@ -777,9 +777,11 @@ describe('editor_options', () => {
     const both = { type: 'exposure', exposure: 0.5, gamma: 1.25, editor_options: { extra: 7 } };
     const r = await engine.call(verbNamed('add_adjustment'), both);
     expect(r.isError, JSON.stringify(r.content)).toBeFalsy();
+    // The call, the step beside it, and the picture of the result.
     expect(sent.map(([, a]) => [a.type, a.extra])).toEqual([
       ['exposure', 7],
       ['levels', undefined],
+      [undefined, undefined],
     ]);
   });
 });

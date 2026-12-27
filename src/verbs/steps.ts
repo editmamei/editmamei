@@ -9,6 +9,7 @@
  * A failed step is classed as it would be on its own. When every failed step has the same class,
  * the result names it (`error_class`), so the call is counted under its cause.
  */
+import { REPLACE_LAST, saysReplace } from './correct/last.js';
 import type { ToolResult } from '../core/tool-registry.js';
 import { stepErrorClass } from '../telemetry/activity.js';
 import { RENAMED_TOOLS } from './catalog.js';
@@ -148,6 +149,17 @@ function firstLine(r: ToolResult): string {
   return text.split('\n')[0].slice(0, 300);
 }
 
+/** What a step's own answer says beyond its line: where it landed, and what became of the last edit. */
+function toldBy(r: ToolResult): { told?: Record<string, unknown> } {
+  const sc = r.structuredContent ?? {};
+  const told = Object.fromEntries(
+    ['target', 'replaced', 'last_edit', 'checkpoint_id', 'note'].flatMap((k) =>
+      sc[k] === undefined ? [] : [[k, sc[k]]]
+    )
+  );
+  return Object.keys(told).length ? { told } : {};
+}
+
 /** Old names in the list and the verb that replaces each. */
 function legacyHints(steps: Step[]): { step: number; tool: string; verb: string }[] {
   const out: { step: number; tool: string; verb: string }[] = [];
@@ -229,6 +241,12 @@ export async function runSteps(
           'bad_input'
         );
       }
+      if (verb && saysReplace(s.args[REPLACE_LAST] ?? false) !== false) {
+        throw new VerbError(
+          `step ${i + 1}: rollback can't undo ${REPLACE_LAST}, which takes back an edit made before. Use on_error stop or continue, or leave ${REPLACE_LAST} out.`,
+          'bad_input'
+        );
+      }
       if (verb && (s.args.document !== undefined || s.args.editor !== undefined)) {
         throw new VerbError(
           `step ${i + 1}: rollback steps act on the current document only; leave out document and editor.`,
@@ -274,6 +292,7 @@ export async function runSteps(
     ok: boolean;
     message: string;
     error_class?: string;
+    told?: Record<string, unknown>;
   }[] = [];
   const full: ToolResult['content'] = [];
   const now = deps.now ?? Date.now;
@@ -308,6 +327,7 @@ export async function runSteps(
       ok: !r.isError,
       message: firstLine(r),
       ...(r.isError ? { error_class: stepErrorClass(s.tool, r) } : {}),
+      ...toldBy(r),
     });
     if (args.return === 'full') full.push(...(r.content ?? []));
     // A failed open always stops: the steps after it would otherwise land on whatever document
@@ -317,7 +337,10 @@ export async function runSteps(
   const failures = results.filter((r) => !r.ok);
   const failed = failures.length;
   const cause = sharedClass(failures.map((r) => r.error_class));
-  const lines = results.map((r) => `${r.ok ? 'ok' : 'FAILED'} ${r.step}. ${r.tool}: ${r.message}`);
+  const lines = results.map(
+    (r) =>
+      `${r.ok ? 'ok' : 'FAILED'} ${r.step}. ${r.tool}: ${r.message}${typeof r.told?.note === 'string' ? ` ${r.told.note}` : ''}`
+  );
   const stopped = capped !== null || results.length < steps.length;
   // With continue, a failed step is the caller's accepted outcome and is reported (and counted) as
   // that step; the call itself fails only when it couldn't run every step (a failed open, or the

@@ -12,6 +12,7 @@ import { matchLayer } from '../../../editors/photocraft/match.js';
 import { matchRequest, matchResult } from './match.js';
 import {
   applyEffect,
+  assertOwnMask,
   bakeAll,
   bakeInPlace,
   bakeToNewLayer,
@@ -23,6 +24,7 @@ import {
   showEffect,
   verbBlend,
 } from '../../../editors/photocraft/effects.js';
+import { findEditLayer, layerState } from '../../../editors/photocraft/layers.js';
 import { codecFor, CODECS, paramsOf, readFilter, UNNAMED } from './photocraft-effects.js';
 import {
   addFillLayer,
@@ -230,7 +232,12 @@ const effect = (type: string): Binding =>
     }
     const k = codecFor(type, a.style);
     const smart = a.on_copy === true ? false : a.smart !== false;
-    const r = await applyEffect(pc, index, str(a.layer), {
+    const on = await findEditLayer(pc, index, str(a.layer));
+    if (smart && !k.bakeOnly) {
+      const masked = (await layerState(pc)).hasSelection;
+      await assertOwnMask(pc, on, masked, type, { instead: ', or pass on_copy=true' });
+    }
+    const r = await applyEffect(pc, index, on, {
       command: k.command,
       params: paramsOf(k, a, size),
       smart,

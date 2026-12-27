@@ -8,13 +8,17 @@
  *   focus   the document, for editors whose own tools act on the active one;
  *   respell names the document stores with their accents spelled the other way (respell.ts);
  *   run     the binding;
+ *   show    a picture of the photo, where the call changed how it looks (correct/looks.ts);
  *   wrap    the result in one envelope: the editor, the document, and why that editor.
  */
-import { delegateApprovalTo } from '../core/call-approval.js';
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { delegateApprovalTo, isNestedCall } from '../core/call-approval.js';
 import type { ToolResult, ToolSpec } from '../core/tool-registry.js';
 import { CORE_VERBS } from './catalog.js';
 import { checkVerbArgs, LAYER_FIELDS, normalizeCall } from './check-args.js';
 import {
+  aim,
+  aims,
   assertUnguarded,
   correctForm,
   correctPhoto,
@@ -27,18 +31,34 @@ import {
   emptied,
   needsOf,
   rulesEditor,
+  settleTarget,
+  thingIn,
+  toldOf,
   waitsForDocument,
   withCorrections,
   withReadyCall,
   Work,
+  type Aimed,
   type Args,
   type SideCall,
 } from './correct/index.js';
 import { TakenBack } from './correct/again.js';
-import { withCutOff } from './correct/edges.js';
 import {
-  changesPicture,
+  canReplace,
+  editName,
+  LastEdits,
+  REPLACE_LAST,
+  REPLACING,
+  SAME_OP_ONLY,
+  saysReplace,
+} from './correct/last.js';
+import { withCutOff } from './correct/edges.js';
+import { without } from './correct/work.js';
+import { repairedAt, roomAround, showsLook } from './correct/looks.js';
+import type { Box } from './correct/read.js';
+import {
   changesSelection,
+  withLayersListed,
   withPhotoSeen,
   withSelectionSeen,
 } from './correct/seen.js';
@@ -85,6 +105,8 @@ export interface VerbEngineDeps {
    * lands on another chat's photo. Absent: one conversation, as on Desktop.
    */
   sessionKey?(): string | undefined;
+  /** Whether pictures may go to the AI. Absent: they may. */
+  previewsAllowed?(): boolean;
 }
 
 /** An editor that stopped answering may have done the work all the same: never run it again. */
@@ -123,6 +145,9 @@ export class VerbEngine {
   /** Each conversation's last-used document and editor, by session key ('' on Desktop). */
   private readonly sessions = new Map<string, Recent>();
   private readonly takenBack = new TakenBack();
+  private readonly lastEdits = new LastEdits();
+  /** Set around a list of steps: the last document a step changed the look of. */
+  private readonly listed = new AsyncLocalStorage<{ doc?: DocRef }>();
 
   constructor(private readonly deps: VerbEngineDeps) {
     this.router = new Router(
@@ -308,12 +333,314 @@ export class VerbEngine {
     }
   }
 
+  /**
+   * Run a list of steps, whose calls show no picture of their own, and answer with one picture of
+   * the last document a step changed the look of.
+   */
+  async withOnePicture(run: () => Promise<ToolResult>): Promise<ToolResult> {
+    const last: { doc?: DocRef } = {};
+    const result = await this.listed.run(last, run);
+    if (!last.doc || isNestedCall('run_steps')) return result;
+    const shown = await this.withLook(result, last.doc);
+    if (shown === result) return result;
+    const document = formatDoc(last.doc, this.router.editors);
+    return { ...shown, structuredContent: { ...shown.structuredContent, document } };
+  }
+
+  /** What a successful call's answer shows of `doc`: the photo, and after undo or redo its layers. */
+  private async shown(
+    result: ToolResult,
+    verb: VerbSpec,
+    op: string,
+    args: Args,
+    doc: DocRef
+  ): Promise<ToolResult> {
+    const looks = showsLook(verb.name, op, args);
+    const list = this.listed.getStore();
+    if (list) {
+      if (looks) list.doc = doc;
+      return result;
+    }
+    if (isNestedCall(verb.name)) return result;
+    let told = result;
+    if (verb.name === 'history' && (op === 'undo' || op === 'redo')) {
+      told = await this.withLayers(told, doc);
+    }
+    if (!looks) return told;
+    const places =
+      verb.name === 'retouch' ? repairedAt(op, args, result.structuredContent ?? {}) : [];
+    return this.withLook(told, doc, places);
+  }
+
+  /** The context for reading `doc`, made the one the editor acts on. Undefined when it can't be. */
+  private async lookingAt(doc: DocRef): Promise<BindContext | undefined> {
+    const ctx = this.context(doc, doc.editor);
+    try {
+      await this.deps.adapters.find((a) => a.editor === doc.editor)?.focus?.(doc, ctx);
+      return ctx;
+    } catch {
+      return undefined;
+    }
+  }
+
+  private async withLayers(result: ToolResult, doc: DocRef): Promise<ToolResult> {
+    const ctx = await this.lookingAt(doc);
+    if (!ctx) return result;
+    try {
+      return withLayersListed(result, await this.reader(doc.editor, ctx).layers());
+    } catch {
+      return result;
+    }
+  }
+
+  /**
+   * The result with a picture of `doc` as it stands, of the part around `places` when there are
+   * some. As it was when pictures are off, or there is none to show: the call itself went well.
+   */
+  private async withLook(
+    result: ToolResult,
+    doc: DocRef,
+    places: readonly Box[] = []
+  ): Promise<ToolResult> {
+    if (this.deps.previewsAllowed?.() === false) return result;
+    const ctx = await this.lookingAt(doc);
+    if (!ctx) return result;
+    let part: Box | undefined;
+    if (places.length) {
+      const size = await this.reader(doc.editor, ctx)
+        .size()
+        .catch(() => undefined);
+      part = size && roomAround(places, size);
+    }
+    return withPhotoSeen(
+      result,
+      async (a) => this.router.available(doc.editor, 'preview', 'default')?.run(a, ctx),
+      part
+    );
+  }
+
   async call(verb: VerbSpec, args: Record<string, unknown>): Promise<ToolResult> {
+    const asked = args[REPLACE_LAST];
+    if (asked === undefined || !REPLACING.has(verb.name)) return this.once(verb, args);
+    const replace = saysReplace(asked);
+    if (replace === undefined) {
+      return errorResult(
+        new VerbError(`Nothing was changed: ${REPLACE_LAST} is true or false.`, 'bad_input', {
+          fields: [REPLACE_LAST],
+        })
+      );
+    }
+    const plain = without(args, [REPLACE_LAST]);
+    return replace ? this.inPlaceOfLast(verb, plain) : this.once(verb, plain);
+  }
+
+  /**
+   * The key of a photo in what is remembered of its edits. Editors that each conversation has its
+   * own of number their photos alike.
+   */
+  private photoKey(doc: DocRef, by: string | undefined): string {
+    const own = this.router.adapter(doc.editor)?.documentsPerConversation?.() === true;
+    return `${doc.editor}:${doc.id}${own ? `:${by ?? ''}` : ''}`;
+  }
+
+  /**
+   * The call in place of the last edit (correct/last.ts). The edit it replaces is put back when
+   * this one fails, unless the editor stopped answering: it may have made it all the same.
+   */
+  private async inPlaceOfLast(verb: VerbSpec, args: Args): Promise<ToolResult> {
+    const by = this.keyNow();
+    const refuse = (why: string): ToolResult =>
+      errorResult(new VerbError(`Nothing was changed: ${why}`, 'bad_input', { replaced: false }));
+    const kept = (r: ToolResult, note: string): ToolResult =>
+      withNote(r, note, { replaced: false });
+
+    let op: string;
+    let editor: EditorId;
+    let doc: DocRef | undefined;
+    let thing: string | undefined;
+    try {
+      const w = new Work(args);
+      ({ op } = await this.corrected(verb, w));
+      const at = await this.target(verb, args);
+      if (!at?.document) return this.once(verb, args);
+      ({ editor } = at);
+      doc = parseDoc(at.document, this.router.here(), this.router.editors)!;
+      thing = aims(w.args) ? thingIn(w.args) : undefined;
+    } catch (e) {
+      if (!(e instanceof VerbError)) throw e;
+      return kept(await this.once(verb, args), 'The last edit is still there.');
+    }
+    const adapter = this.router.adapter(editor);
+    const label = this.router.editors.label(editor);
+    if (!adapter || !canReplace(adapter)) {
+      return refuse(
+        `${label} has no undo here, so ${REPLACE_LAST} can't take the last edit back. Remove or re-tune that edit, or send this without ${REPLACE_LAST} to add another.`
+      );
+    }
+    // The same photo from here on, whatever other calls make the current one meanwhile.
+    const here = { ...args, document: formatDoc(doc, this.router.editors) };
+    const k = this.photoKey(doc, by);
+    const last = this.lastEdits.get(k);
+    const own = last !== undefined && by !== undefined && last.by === by;
+    const name = last ? editName(last.verb, this.opFieldOf(last.verb), last.op) : '';
+    if (own && last.undone && last.verb === verb.name) {
+      return kept(
+        await this.once(verb, here),
+        `${name} was undone already, so nothing was replaced.`
+      );
+    }
+    const inTheWay = `the last edit on this photo isn't one by ${verb.name} that can be taken back. Delete or re-tune the edit to replace, or send this without ${REPLACE_LAST} to add another.`;
+    const stillLast = () =>
+      this.lastEdits.get(k) === last && undoableIn(adapter, doc) === last?.count;
+    // Around a whole call of a host's, the history is counted from outside: an undo in it is not.
+    if (!own || last.undone || !stillLast() || this.spans.has(`${doc.editor}:${doc.id}`)) {
+      return refuse(inTheWay);
+    }
+    if (last.verb !== verb.name) {
+      return refuse(
+        `the last edit was ${name}, not ${verb.name}, and ${REPLACE_LAST} takes back only the last one. Send this without ${REPLACE_LAST}, or take back both with history op=undo first.`
+      );
+    }
+    const edits = verb.editField !== undefined && args[verb.editField] !== undefined;
+    if (edits || (SAME_OP_ONLY.has(verb.name) && last.op !== op)) {
+      return kept(await this.once(verb, here), `${name} was kept, as this changes what is there.`);
+    }
+    // A thing the editor has not found yet is looked for while nothing is taken back.
+    if (thing !== undefined && thing !== last.thing) {
+      const looked = await this.once(verb, here, true);
+      if (looked.isError) return kept(looked, `${name} is still there.`);
+    }
+
+    const ctx = this.context(doc, editor);
+    let reason = '';
+    const step = async (
+      o: string,
+      a: Args = {},
+      more: Partial<BindContext> = {}
+    ): Promise<Args | undefined> => {
+      reason = '';
+      try {
+        await adapter.focus?.(doc, ctx);
+        return await this.side(editor, { ...ctx, ...more }, 'history', o, a, (m) => {
+          reason = m;
+        });
+      } catch (e) {
+        reason = e instanceof Error ? e.message : String(e);
+        return undefined;
+      }
+    };
+    // A call that fails part way can leave nothing to redo, so the photo as it is now is kept too.
+    let saved: unknown;
+    if (this.router.available(editor, 'history', 'checkpoint')) {
+      saved = (await step('checkpoint'))?.checkpoint_id;
+      if (saved === undefined) return refuse(`${name} could not be kept safe first. ${reason}`);
+    }
+    const drop = async () => {
+      if (saved !== undefined) await step('delete', { checkpoint_id: saved });
+    };
+    const keeps = saved === undefined ? {} : { checkpoint_id: saved };
+    const wayBack =
+      saved === undefined
+        ? ''
+        : ` history op=restore checkpoint_id=${String(saved)} has the photo with it.`;
+    // Another call may have edited the photo while these were awaited.
+    if (!stillLast()) {
+      await drop();
+      return refuse(inTheWay);
+    }
+    // Its count is checked again where the undo runs: an edit made meanwhile must not go for this one.
+    if (!(await step('undo', { steps: 1 }, { undoableIs: last.count }))) {
+      const why = reason;
+      if (UNANSWERED.test(why)) {
+        this.lastEdits.forget(k);
+        return errorResult(
+          new VerbError(
+            `Look at the photo first: ${name} was to be taken back, and ${label} stopped answering, so it may or may not be there. The new edit was not made.${wayBack} ${why}`,
+            'edit_failed',
+            { replaced: false, ...keeps }
+          )
+        );
+      }
+      await drop();
+      return refuse(`${name} could not be taken back. ${why}`);
+    }
+    this.lastEdits.moved(k, 'undo', 1);
+    const recount = this.takenBack.kept(k);
+    const told = this.takenBack.after(k, HISTORY, 'undo', { steps: 1 });
+
+    let result: ToolResult;
+    try {
+      result = await this.once(verb, here);
+    } catch (e) {
+      // Whatever went wrong, the edit that was taken back has to be dealt with.
+      result = errorResult(
+        new VerbError(e instanceof Error ? e.message : String(e), 'edit_failed')
+      );
+    }
+    if (!result.isError) {
+      await drop();
+      const said = `This is in place of the last edit (${name}).${told ? ` ${told}` : ''}`;
+      return withNote(result, said, { replaced: true });
+    }
+    recount();
+    const failed = (result.content ?? []).map((c) => (c.type === 'text' ? c.text : '')).join(' ');
+    // An edit that another call made since would go with a step back to before it.
+    const another = this.lastEdits.get(k) !== last;
+    if (another || UNANSWERED.test(failed)) {
+      if (!another) this.lastEdits.forget(k);
+      const why = another
+        ? 'and another edit was made since, so it was not put back'
+        : 'and this one may have been made: look at the photo before the next edit';
+      return withNote(result, `${name} was taken back before this, ${why}.${wayBack}`, {
+        replaced: false,
+        last_edit: 'taken_back',
+        ...keeps,
+      });
+    }
+    const redone = await step('redo', { steps: 1 });
+    const back =
+      redone ?? (saved !== undefined ? await step('restore', { checkpoint_id: saved }) : undefined);
+    if (!back) {
+      this.lastEdits.forget(k);
+      return withNote(
+        result,
+        `${name} was taken back before this and could not be put back.${wayBack}`,
+        { replaced: false, last_edit: 'taken_back', ...keeps }
+      );
+    }
+    const again = undoableIn(adapter, doc) === last.count;
+    if (again) delete last.undone;
+    else this.lastEdits.forget(k);
+    await drop();
+    const now = again
+      ? ''
+      : " Undo can't step back past this any more: to change that edit, delete or re-tune it.";
+    return withNote(result, `The photo is as it was, with ${name} still there.${now}`, {
+      replaced: false,
+      last_edit: 'kept',
+    });
+  }
+
+  private opFieldOf(verb: string): string | undefined {
+    return CORE_VERBS.find((v) => v.name === verb)?.opField;
+  }
+
+  /** One call. `look`: only as far as finding what it names; the edit itself is not made. */
+  private async once(
+    verb: VerbSpec,
+    args: Record<string, unknown>,
+    look = false
+  ): Promise<ToolResult> {
     const w = new Work(args);
     const at: { op?: string; editor?: EditorId } = {};
     try {
-      return withCorrections(await this.callUnsafe(verb, w, at), w);
+      return withCorrections(await this.callUnsafe(verb, w, at, look), w);
     } catch (e) {
+      if (e instanceof Found) {
+        if (!w.left.length) return { content: [] };
+        const undone = 'What was selected before could not be put back, so the edit was not made.';
+        return withCorrections(errorResult(new VerbError(undone, 'edit_failed')), w, true);
+      }
       if (!(e instanceof VerbError)) throw e;
       const offered = (v: string, op: string): boolean =>
         this.router.loaded().some((a) => !!this.router.available(a, v, op));
@@ -366,6 +693,7 @@ export class VerbEngine {
       }
     };
     await choose();
+    settleTarget(w);
     op = await correctRules(verb, op, needs, at.editor, w);
     correctStray(verb, op, w);
     op = await correctRules(verb, op, needs, at.editor, w);
@@ -379,7 +707,9 @@ export class VerbEngine {
     }
     const decides = assertUnguarded(verb, given, op, w);
     const waits =
-      !decides && problem === undefined && waitsForDocument(verb, op, needs, at.editor, w.args);
+      !decides &&
+      problem === undefined &&
+      (aims(w.args) || waitsForDocument(verb, op, needs, at.editor, w.args));
     const args = waits ? w.args : this.checked(verb, op, w.args);
     if (problem !== undefined) throw problem;
     return { given, op, args, editor, waits };
@@ -494,7 +824,7 @@ export class VerbEngine {
       if (!(await mend(typeof code === 'string' ? code : undefined))) return result;
     } catch (e) {
       if (!(e instanceof VerbError) || e.message.includes(RESTARTED)) throw e;
-      if (UNANSWERED.test(e.message)) throw e;
+      if (e instanceof Found || UNANSWERED.test(e.message)) throw e;
       if (!(await mend(e.code))) throw e;
     }
     return attempt();
@@ -503,7 +833,8 @@ export class VerbEngine {
   private async callUnsafe(
     verb: VerbSpec,
     w: Work,
-    at: { op?: string; editor?: EditorId }
+    at: { op?: string; editor?: EditorId },
+    look: boolean
   ): Promise<ToolResult> {
     const first = await this.corrected(verb, w, at);
     const { editor, given } = first;
@@ -535,6 +866,7 @@ export class VerbEngine {
       const { editor: id } = route;
       return this.reader(id, this.context(doc, id));
     };
+    let aimed: Aimed | undefined;
     if (first.waits) {
       // The rest of the call depends on the document, so it is looked at first.
       if (doc && route.adapter.focus) {
@@ -548,6 +880,8 @@ export class VerbEngine {
         route = routed();
         at.editor = rulesEditor(route.adapter, verb.name, op);
       }
+      aimed = await aim(verb.name, w, reader(), route.adapter.findsPhrases);
+      if (aimed) args = this.checked(verb, op, w.args);
     }
 
     const options = this.editorOptions(args.editor_options, route.binding, route.editor);
@@ -593,6 +927,7 @@ export class VerbEngine {
       }
       if (tracker) mark = await tracker.before(doc!, ctx);
     }
+    const couldUndo = doc && undoableIn(route.adapter, doc);
     // A tool that asks the person first (relight spends Adobe credits) may ask in this verb's
     // place, when the client called this verb itself.
     if (route.binding.tool) delegateApprovalTo(verb.name, route.binding.tool);
@@ -637,6 +972,10 @@ export class VerbEngine {
     let ran = 0;
     // A step that stopped answering may still land, so nothing can be put back for sure.
     let unsure = false;
+    // Whether the call's own work began, and not only what goes before it.
+    let started = false;
+    // The history once the calls before it are through, to tell what the call itself added.
+    let since: unknown;
     const attempt = async (): Promise<ToolResult> => {
       try {
         for (; ran < w.before.length; ran++) {
@@ -645,9 +984,12 @@ export class VerbEngine {
           const why = (m: string) => {
             reason = ` ${m}`;
           };
-          if (!(await this.beside(s, route.editor, plain, {}, why))) {
-            unsure = UNANSWERED.test(reason);
-            if (unsure && s.undo) undo.push(s.undo);
+          const made = await this.beside(s, route.editor, plain, {}, why);
+          const wrong = made && (await s.check?.(made, this.reader(route.editor, plain)));
+          if (!made || wrong) {
+            unsure = !made && UNANSWERED.test(reason);
+            if ((unsure || s.undoAlways) && s.undo) undo.push(s.undo);
+            if (!unsure && s.refuse) throw new VerbError(s.refuse(wrong ?? reason), 'edit_failed');
             throw new VerbError(
               `${unsure ? `Check the photo: ${verb.name} did not run, but the step before it may have` : 'Nothing was changed'}: this needs ${s.verb} ${s.op} first, and that failed.${reason}`,
               'edit_failed'
@@ -655,6 +997,9 @@ export class VerbEngine {
           }
           if (s.undo) undo.push(s.undo);
         }
+        if (look) throw new Found();
+        if (!started && w.before.length) since = await tracker?.look?.(ctx);
+        started = true;
         const inner = Object.fromEntries(
           Object.entries(args).filter(([k]) => !LAYER_FIELDS.has(k))
         );
@@ -666,57 +1011,82 @@ export class VerbEngine {
         await settle();
       }
     };
-    let result: ToolResult;
     let worked = false;
-    try {
-      result = await this.withASecondTry(attempt, async (code) => {
-        const { args: was } = w;
-        if (!(await correctPhoto(verb, op, needsOf(verb), at.editor, w, reader(), code))) {
-          return false;
+    const carry = async (): Promise<ToolResult> => {
+      let result: ToolResult;
+      try {
+        result = await this.withASecondTry(attempt, async (code) => {
+          const { args: was } = w;
+          if (!(await correctPhoto(verb, op, needsOf(verb), at.editor, w, reader(), code))) {
+            return false;
+          }
+          assertUnguarded(verb, given, op, w);
+          if (w.args !== was) args = this.checked(verb, op, w.args);
+          return true;
+        });
+        worked = !result.isError;
+        if (worked && w.after.length) {
+          const made = (result.structuredContent ?? {}) as Args;
+          const on =
+            typeof made.document === 'string'
+              ? parseDoc(made.document, [route.editor], this.router.editors)
+              : doc;
+          for (const s of w.after) {
+            if (!(await this.beside(s, route.editor, this.context(on, route.editor), made))) {
+              w.notDone.push(s.told?.lost ?? `${s.verb} ${s.op} after it (it failed)`);
+            } else if (s.told) w.adjusted.push(s.told.done);
+          }
         }
-        assertUnguarded(verb, given, op, w);
-        if (w.args !== was) args = this.checked(verb, op, w.args);
-        return true;
-      });
-      worked = !result.isError;
-      if (worked && w.after.length) {
-        const made = (result.structuredContent ?? {}) as Args;
-        const on =
-          typeof made.document === 'string'
-            ? parseDoc(made.document, [route.editor], this.router.editors)
-            : doc;
-        for (const s of w.after) {
-          if (!(await this.beside(s, route.editor, this.context(on, route.editor), made))) {
-            w.notDone.push(s.told?.lost ?? `${s.verb} ${s.op} after it (it failed)`);
-          } else if (s.told) w.adjusted.push(s.told.done);
+        if (worked && changesSelection(verb.name, op, args)) {
+          // Inside the counted history: Photoshop draws it from a channel it adds and removes.
+          result = await withSelectionSeen(
+            result,
+            async (a) =>
+              this.router.available(route.editor, 'selection_preview', 'default')?.run(a, plain),
+            this.deps.previewsAllowed?.() !== false
+          );
         }
+      } finally {
+        const idle =
+          !started || (!worked && !!since && (await tracker?.addedNothing?.(ctx, since)) === true);
+        const back = undo.reverse().filter((s) => !(s.onlyIfFailed && worked));
+        while (!unsure && back.length && (await this.beside(back[0]!, route.editor, plain, {})))
+          back.shift();
+        // What comes after a step that failed may throw away what that step still needs.
+        if (back.length) {
+          const calls = back.map((s) => `${s.verb} ${s.op} ${JSON.stringify(s.args)}`);
+          w.left.push(
+            `${unsure ? 'to put things back, if that step landed' : 'putting things back failed; still to do'}: ${calls.join(', then ')}`
+          );
+        }
+        if (tracker) await tracker.after(doc!, ctx, mark, idle);
       }
-      if (worked && changesSelection(verb.name, op, args)) {
-        // Inside the counted history: Photoshop draws it from a channel it adds and removes.
-        result = await withSelectionSeen(result, async (a) =>
-          this.router.available(route.editor, 'selection_preview', 'default')?.run(a, plain)
-        );
-      } else if (worked && changesPicture(verb.name, op)) {
-        result = await withPhotoSeen(result, async (a) =>
-          this.router.available(route.editor, 'preview', 'default')?.run(a, plain)
-        );
-      }
-    } finally {
-      const back = undo.reverse().filter((s) => !(s.onlyIfFailed && worked));
-      while (!unsure && back.length && (await this.beside(back[0]!, route.editor, plain, {})))
-        back.shift();
-      // What comes after a step that failed may throw away what that step still needs.
-      if (back.length) {
-        const calls = back.map((s) => `${s.verb} ${s.op} ${JSON.stringify(s.args)}`);
-        w.left.push(
-          `${unsure ? 'to put things back, if that step landed' : 'putting things back failed; still to do'}: ${calls.join(', then ')}`
-        );
-      }
-      if (tracker) await tracker.after(doc!, ctx, mark);
+      return result;
+    };
+    const { together } = route.adapter;
+    let result = await (w.before.length && together ? together(carry) : carry());
+    if (worked && aimed) {
+      const { text, target } = toldOf(aimed, !w.left.length);
+      result = {
+        ...result,
+        content: [...(result.content ?? []), { type: 'text', text }],
+        structuredContent: { ...(result.structuredContent ?? {}), target },
+      };
     }
     if (worked && verb.name === 'text') result = await withCutOff(result, reader());
     if (worked && doc && !verb.readOnly && scopeOf(verb, op) === 'document') {
-      const told = this.takenBack.after(`${doc.editor}:${doc.id}`, verb, op, args);
+      const k = this.photoKey(doc, key);
+      const count = undoableIn(route.adapter, doc);
+      if (verb.name === 'history') this.lastEdits.moved(k, op, args.steps);
+      else if (count !== undefined) {
+        const thing = aimed?.thing;
+        this.lastEdits.made(
+          k,
+          { by: key, verb: verb.name, op, count, ...(thing ? { thing } : {}) },
+          couldUndo
+        );
+      }
+      const told = this.takenBack.after(k, verb, op, args);
       if (told) {
         result = { ...result, content: [...(result.content ?? []), { type: 'text', text: told }] };
       }
@@ -756,8 +1126,31 @@ export class VerbEngine {
         else if (key !== undefined) this.forget(produced, key);
         route.adapter.history?.forget(produced);
         this.spans.delete(`${produced.editor}:${produced.id}`);
-        this.takenBack.forget(`${produced.editor}:${produced.id}`);
+        const k = this.photoKey(produced, key);
+        this.takenBack.forget(k);
+        this.lastEdits.forget(k);
+        // PhotoCraft numbers its photos by their place, so the ones after this are others now.
+        const others = produced.editor === 'photocraft';
+        if (others) {
+          const numbered = (d: string) => d.startsWith('photocraft:');
+          this.lastEdits.forgetWhere(numbered);
+          this.takenBack.forgetWhere(numbered);
+        }
+        const list = this.listed.getStore();
+        const at = list?.doc;
+        const gone = others ? Number(at?.id) >= Number(produced.id) : at?.id === produced.id;
+        if (list && at?.editor === produced.editor && gone) {
+          list.doc = undefined;
+        }
       } else this.remember(produced, key);
+    }
+    // A call that acts on no open document has one to show only when its result names it.
+    if (
+      !result.isError &&
+      produced &&
+      (scopeOf(verb, op) === 'document' || typeof sc.document === 'string')
+    ) {
+      result = await this.shown(result, verb, op, args, produced);
     }
     return envelope(result, route.editor, produced, route.why, this.router.editors);
   }
@@ -860,6 +1253,38 @@ export class VerbEngine {
     }
     return { editor: adapter.editor, id: active.id };
   }
+}
+
+/** Ends a call that only looked for the thing it names, once that was found. */
+class Found extends VerbError {
+  constructor() {
+    super('Found.', 'bad_input');
+  }
+}
+
+const HISTORY = CORE_VERBS.find((v) => v.name === 'history')!;
+
+/** How many calls can be undone in a document, where its editor can say. */
+function undoableIn(adapter: EditorAdapter, doc: DocRef): number | undefined {
+  try {
+    return adapter.undoable?.(doc);
+  } catch {
+    return undefined;
+  }
+}
+
+/** A result with one more thing said about it, in the text and in the fields. */
+function withNote(result: ToolResult, note: string, fields: Args): ToolResult {
+  const said = (result.structuredContent ?? {}) as Args;
+  return {
+    ...result,
+    content: [...(result.content ?? []), { type: 'text', text: note }],
+    structuredContent: {
+      ...said,
+      ...fields,
+      note: typeof said.note === 'string' ? `${said.note} ${note}` : note,
+    },
+  };
 }
 
 /** The tools a binding may run: none for a direct binding. */

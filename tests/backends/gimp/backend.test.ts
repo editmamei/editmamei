@@ -246,6 +246,17 @@ describe('GimpBackend', () => {
       expect(fake.calls[0]!.timeoutMs!).toBeGreaterThan(500_000);
     });
 
+    it('leaves the session its own limit for a budget without one: no timer takes Infinity', async () => {
+      const fake = makeFakeSession();
+      const { backend } = backendWithFakeSession(SAMPLE_INSTALL, fake);
+      const endless = Number.POSITIVE_INFINITY;
+      await runWithToolBudget({ toolName: 'run_steps', budgetMs: endless, deadline: endless }, () =>
+        backend.call('open', { path: 'C:/x.jpg' })
+      );
+      expect(fake.calls).toHaveLength(1);
+      expect(fake.calls[0]!.timeoutMs).toBeUndefined();
+    });
+
     it('an explicit timeoutMs always wins over the enclosing budget', async () => {
       const fake = makeFakeSession();
       const { backend } = backendWithFakeSession(SAMPLE_INSTALL, fake);

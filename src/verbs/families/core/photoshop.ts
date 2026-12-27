@@ -34,6 +34,7 @@ import {
 } from '../../adapters/photoshop-lib.js';
 import { PS_CURVE_POINTS } from '../../../editors/curve-points.js';
 import {
+  ANOTHER_SINCE,
   allThereWas,
   curvePoints,
   extOf,
@@ -1456,6 +1457,8 @@ const NOTHING_TO_UNDO =
 async function stepHistory(direction: 'undo' | 'redo', a: Args, ctx: BindContext) {
   const doc = ctx.doc;
   if (!doc) throw new VerbError('No Photoshop document.', 'no_document');
+  // Read first: another call's record may come in while this waits.
+  const now = await readHistory(ctx);
   const h = trackedHistory(doc);
   const asked = Number(a.steps ?? 1);
   const stack = direction === 'undo' ? h?.undo : h?.redo;
@@ -1465,9 +1468,12 @@ async function stepHistory(direction: 'undo' | 'redo', a: Args, ctx: BindContext
       'bad_input'
     );
   }
-  if (!sameHistory(h.last, await readHistory(ctx))) {
+  if (!sameHistory(h.last, now)) {
     forgetTrackedHistory(doc);
     throw new VerbError(NOTHING_TO_UNDO, 'bad_input');
+  }
+  if (ctx.undoableIs !== undefined && h.undo.length !== ctx.undoableIs) {
+    throw new VerbError(ANOTHER_SINCE, 'bad_input');
   }
   const n = Math.min(asked, stack.length);
   const calls = stack.splice(stack.length - n, n);
@@ -1515,7 +1521,14 @@ const historyOps: Record<string, Binding> = {
     return ok(`Restored checkpoint ${String(a.checkpoint_id)}.`, { restored: a.checkpoint_id });
   }),
   delete: bind('ps_undo', async (a, ctx) => {
-    noCheckpoint(await script(ctx, deleteSnapshotScript(String(a.checkpoint_id))), a.checkpoint_id);
+    const gone = await script(ctx, deleteSnapshotScript(String(a.checkpoint_id)));
+    noCheckpoint(gone, a.checkpoint_id);
+    if ((gone as { current?: boolean } | null)?.current) {
+      throw new VerbError(
+        `The photo stands at checkpoint ${String(a.checkpoint_id)} now, and deleting it would throw the work away. Delete it after the next edit, or leave it: it goes when the document is closed.`,
+        'bad_input'
+      );
+    }
     return ok(`Deleted checkpoint ${String(a.checkpoint_id)}.`, { deleted: a.checkpoint_id });
   }),
 };

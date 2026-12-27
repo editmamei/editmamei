@@ -989,3 +989,58 @@ describe('history checkpoints that are gone', () => {
     });
   }
 });
+
+describe('deleting a Photoshop checkpoint the photo stands at', () => {
+  /** Runs the delete script itself, over a document whose current state is `current`. */
+  async function remove(current: { snapshot: boolean; name: string }) {
+    const sent: string[] = [];
+    const r = recorder();
+    const ctx = {
+      ...r.ctx({ editor: 'photoshop', id: '1' }),
+      executeScript: async (body: string) =>
+        new Function(
+          'app',
+          'ActionReference',
+          'ActionDescriptor',
+          'executeAction',
+          'DialogModes',
+          'charIDToTypeID',
+          'stringIDToTypeID',
+          body
+        )(
+          { activeDocument: { activeHistoryState: current } },
+          class {
+            putName() {}
+          },
+          class {
+            putReference() {}
+          },
+          (id: string) => sent.push(id),
+          {},
+          (s: string) => s,
+          (s: string) => s
+        ),
+    };
+    const run = () =>
+      bind(photoshopAdapter, 'history', 'delete').run({ checkpoint_id: 'editmamei-one' }, ctx);
+    return { run, sent };
+  }
+
+  it('is refused, and deletes nothing', async () => {
+    const { run, sent } = await remove({ snapshot: true, name: 'editmamei-one' });
+    const refused = await run().catch((e: unknown) => e);
+    expect(refused).toBeInstanceOf(VerbError);
+    expect(refused).toMatchObject({ code: 'bad_input' });
+    expect((refused as VerbError).message).toContain('The photo stands at checkpoint');
+    expect(sent).toEqual([]);
+  });
+
+  it.each([
+    ['another checkpoint', { snapshot: true, name: 'editmamei-two' }],
+    ['an edit that has its name', { snapshot: false, name: 'editmamei-one' }],
+  ])('deletes it where the photo stands at %s', async (_n, current) => {
+    const { run, sent } = await remove(current);
+    expect((await run()).structuredContent).toMatchObject({ deleted: 'editmamei-one' });
+    expect(sent).toEqual(['Dlt ']);
+  });
+});

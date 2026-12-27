@@ -317,3 +317,56 @@ describe('run_steps error class', () => {
     expect(r.structuredContent).not.toHaveProperty('error_class');
   });
 });
+
+describe('run_steps with replace_last', () => {
+  const edit = { tool: 'add_adjustment', args: { type: 'exposure', exposure: 1 } };
+
+  it.each([true, 'yes', 'maybe'])(
+    'rollback refuses replace_last=%s in any step before anything runs',
+    async (replace_last) => {
+      const { d, calls } = deps([], ['photoshop']);
+      const steps = [edit, { tool: 'add_adjustment', args: { ...edit.args, replace_last } }];
+      await expect(runSteps(d, { steps, on_error: 'rollback' })).rejects.toThrow(
+        /^step 2: rollback can't undo replace_last/
+      );
+      expect(calls).toEqual([]);
+    }
+  );
+
+  it('rollback takes a step whose replace_last says no', async () => {
+    const { d, calls } = deps([], ['photoshop']);
+    const steps = [{ ...edit, args: { ...edit.args, replace_last: false } }];
+    await runSteps(d, { steps, on_error: 'rollback' });
+    expect(calls.map((c) => c.tool)).toEqual(['ps_sequence']);
+  });
+
+  it('carries what each step said of its target and of the last edit', async () => {
+    const { d } = deps();
+    const told = {
+      target: { on: 'dog' },
+      replaced: false,
+      last_edit: 'kept',
+      checkpoint_id: 'cp-1',
+      note: 'The photo is as it was.',
+    };
+    const answers: ToolResult[] = [
+      {
+        content: [{ type: 'text', text: 'first' }],
+        structuredContent: { ...told, layer: 'Photo' },
+        isError: true,
+      },
+      { content: [{ type: 'text', text: 'second' }], structuredContent: { layer: 'Photo' } },
+      { content: [{ type: 'text', text: 'third' }], structuredContent: { replaced: true } },
+    ];
+    d.invoke = async () => answers.shift()!;
+    const r = await runSteps(d, { steps: [edit, edit, edit], on_error: 'continue' });
+    const [first, second, third] = (r.structuredContent as { steps: Record<string, unknown>[] })
+      .steps;
+    expect(first!.told).toEqual(told);
+    expect(second).not.toHaveProperty('told');
+    expect(third!.told).toEqual({ replaced: true });
+    expect((r.content[0] as { text: string }).text).toContain(
+      'FAILED 1. add_adjustment: first The photo is as it was.'
+    );
+  });
+});
