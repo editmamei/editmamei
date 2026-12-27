@@ -51,7 +51,7 @@ export const runSteps = defineVerb({
         type: 'string',
         enum: ['stop', 'continue', 'rollback'],
         description:
-          'What a failing step does: stop (default), continue, or rollback (Photoshop only: every step is undone; the steps then act on the current document and can\u2019t open, close, export or move history).',
+          'What a failing step does: stop (default), continue, or rollback (Photoshop: every step is undone, and none may open, close, export or move history).',
       },
       return: {
         type: 'string',
@@ -134,8 +134,8 @@ export const batch = defineVerb({
   name: 'batch',
   family: 'automation',
   title: 'Run a recipe over many files',
-  what: "Run one recipe over many photos in the editor's own loop, with no call per photo: open, the recipe, export, close.",
-  when: 'Use it instead of looping open, crop, export and close when the same few steps apply to many photos. It cannot mask, retouch or adjust each photo on its own terms.',
+  what: 'Run one recipe over many photos with no call per photo: open, the recipe, export, close.',
+  when: 'For the same few steps on many photos. It cannot mask, retouch or adjust each photo on its own terms.',
   opField: 'op',
   ops: [
     {
@@ -155,7 +155,7 @@ export const batch = defineVerb({
       consistency: 'n/a',
       tier: 'pro',
       summary:
-        'Does the work in chunks: call again with the same fields and offset set to the next offset the result gives, until it gives none.',
+        'Works in chunks: call again with the same fields and the next offset the result gives, until it gives none.',
       fields: [...BATCH_FILES, ...BATCH_OUTPUT, 'atn_path'],
       example: {
         op: 'run',
@@ -208,7 +208,7 @@ export const batch = defineVerb({
         type: 'array',
         minItems: 1,
         description:
-          'The steps, in order, each {op, ...}: crop_to_aspect, resize, convert_mode, flip, rotate. An editor refuses a step it cannot run, by name; it never skips one. Each step\u2019s fields: tool_guide tool=batch.',
+          'The steps, in order, each {op, ...}: crop_to_aspect, resize, convert_mode, flip, rotate. Each step’s fields: tool_guide tool=batch.',
         items: {
           type: 'object',
           properties: {
@@ -265,7 +265,7 @@ export const batch = defineVerb({
       source_aspect: {
         type: 'object',
         description:
-          'crop_to_aspect: the aspect the photos share, {width, height}. Left out: the commonest among them, and a photo of another aspect is skipped and named, never cropped wrong.',
+          'crop_to_aspect: the aspect the photos share, {width, height}. Default: the commonest among them; a photo of another aspect is skipped and named.',
         properties: { width: { type: 'number' }, height: { type: 'number' } },
         required: ['width', 'height'],
       },

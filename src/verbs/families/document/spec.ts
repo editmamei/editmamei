@@ -41,7 +41,7 @@ export const newCanvas = defineVerb({
   title: 'New canvas',
   destructive: false,
   what: 'Make a new, empty document and get its document id, which every other verb takes.',
-  when: 'Use it to start a design or composition from nothing; open_photo opens a file instead. Later calls that leave out document go to the new canvas.',
+  when: 'For a design or composition from nothing. Later calls that leave out document go to the new canvas.',
   ops: [
     {
       name: 'default',
@@ -66,7 +66,7 @@ export const newCanvas = defineVerb({
       fill: {
         ...FILL,
         description:
-          'The background: a color as "#rrggbb", or transparent. Default "#ffffff" (white). GIMP takes white, black or transparent.',
+          'The background: "#rrggbb" or transparent. Default white. GIMP takes white, black or transparent.',
       },
       bit_depth: {
         type: 'integer',
@@ -78,7 +78,7 @@ export const newCanvas = defineVerb({
         minimum: 1,
         maximum: 2400,
         description:
-          'Print resolution, in pixels per inch, 1-2400. Default 72. The pixel size stays width by height; this sets the printed size.',
+          'Print resolution, in pixels per inch, 1-2400. Default 72. The pixel size stays the same.',
       },
       name: {
         type: 'string',
@@ -97,13 +97,13 @@ export const crop = defineVerb({
   family: 'photos',
   title: 'Crop',
   what: 'Crop the document to a rectangle: everything outside it is cut away, in every layer.',
-  when: "Use it to reframe. For a ratio (a 4:5 post, a 16:9 banner) give aspect and keep, and the frame is worked out for you; for a post, platform also scales it to that place's size. resize changes the pixel size instead. GIMP has no undo here: take a checkpoint with history first.",
+  when: 'GIMP has no undo here: take a checkpoint with history first.',
   ops: [
     {
       name: 'default',
       consistency: 'exact',
       summary:
-        "region, the rectangle to keep; or aspect, which takes the largest frame of that ratio holding every box in keep; or platform, which does the same at that place's shape and then scales down to its size (never up).",
+        "Give region, the rectangle to keep; or aspect, which takes the largest frame of that ratio holding every box in keep; or platform, which also scales it down to that place's size.",
       fields: ['region', 'aspect', 'platform', 'keep'],
       example: { region: { x: 120, y: 0, width: 3000, height: 2000 } },
     },
@@ -123,7 +123,7 @@ export const crop = defineVerb({
         type: 'array',
         items: REGION,
         description:
-          'With aspect or platform: boxes that must stay in the frame (from find_objects or a preview). The frame centers on them.',
+          'With aspect or platform: boxes that must stay in the frame, which centers on them.',
       },
       platform: {
         type: 'string',
@@ -143,13 +143,13 @@ export const resize = defineVerb({
   family: 'photos',
   title: 'Resize',
   what: 'Resample the whole document to a new pixel size, every layer with it.',
-  when: 'Use it to downsize for delivery or to upsize for print. export_photo long_edge_px downsizes only the exported copy and leaves the document alone. GIMP refuses while a live filter is masked: resize before masking.',
+  when: 'export_photo long_edge_px downsizes only the exported copy. GIMP refuses while a live filter is masked: resize before masking.',
   ops: [
     {
       name: 'default',
       consistency: 'calibrated',
       summary:
-        'long_edge_px, or width and height; width or height alone keeps the aspect ratio. resample picks the method (Photoshop, PhotoCraft).',
+        'Give long_edge_px, or width and height; width or height alone keeps the aspect ratio.',
       fields: ['long_edge_px', 'width', 'height', 'resample'],
       example: { long_edge_px: 2048 },
     },
@@ -170,7 +170,7 @@ export const resize = defineVerb({
         type: 'string',
         enum: ['auto', 'bicubic', 'bicubic_sharper', 'bicubic_smoother', 'nearest'],
         description:
-          'How Photoshop computes the new pixels. Default auto: Photoshop picks bicubic_sharper to shrink and bicubic_smoother to enlarge. nearest keeps hard pixel edges. GIMP uses its own interpolation and refuses this field.',
+          'Photoshop and PhotoCraft: how the new pixels are made. Default auto: bicubic_sharper to shrink, bicubic_smoother to enlarge. nearest keeps hard pixel edges.',
       },
     },
   },
@@ -185,13 +185,12 @@ export const canvasSize = defineVerb({
   family: 'photos',
   title: 'Canvas size',
   what: 'Change the canvas size without scaling the image: a larger canvas adds space around it, a smaller one cuts it off.',
-  when: 'Use it to add a border or room for text. crop cuts to an exact rectangle instead. GIMP only enlarges.',
+  when: 'For a border or room for text. crop cuts to an exact rectangle instead. GIMP only enlarges.',
   ops: [
     {
       name: 'default',
       consistency: 'exact',
-      summary:
-        'width and height are required; anchor says where the image sits (default center), or offset puts its top-left corner at a point instead (GIMP, PhotoCraft); fill colors the added space.',
+      summary: 'anchor or offset says where the image sits.',
       fields: ['width', 'height', 'anchor', 'offset', 'fill'],
       requires: ['width', 'height'],
       example: { width: 4200, height: 3000, anchor: 'center', fill: '#ffffff' },
@@ -210,12 +209,12 @@ export const canvasSize = defineVerb({
       offset: {
         ...POINT,
         description:
-          'Instead of anchor: where the image’s top-left corner lands in the new canvas, [x, y] in pixels. It must keep the image inside the canvas. Photoshop takes anchor only.',
+          'Instead of anchor: [x, y] of the image’s top-left corner in the new canvas, in pixels. The image must stay inside. GIMP and PhotoCraft.',
       },
       fill: {
         ...FILL,
         description:
-          'The added space: a color as "#rrggbb", or transparent (the default). On a Background layer (Photoshop, PhotoCraft) a color fills the added space; otherwise it goes on a new layer under all the others, as it always does in GIMP. A Background layer can’t be transparent: there the default is white, and transparent makes it a normal layer first.',
+          'The added space: "#rrggbb", or transparent (the default). A color goes on a new layer under the others, or, on a Background layer (Photoshop, PhotoCraft), into it; there the default is white, and transparent makes it a normal layer first.',
       },
     },
   },
@@ -237,7 +236,7 @@ export const transformImage = defineVerb({
       name: 'rotate',
       consistency: 'exact',
       summary:
-        'angle_degrees clockwise (negative turns counterclockwise). Quarter and half turns are exact; other angles enlarge the canvas to hold the corners, unless expand is false (GIMP), which keeps the canvas size and crops what falls outside.',
+        'angle_degrees clockwise; negative turns counterclockwise. The canvas grows to hold the corners, unless expand is false (GIMP).',
       fields: ['angle_degrees', 'expand'],
       requires: ['angle_degrees'],
       example: { op: 'rotate', angle_degrees: 90 },
@@ -269,7 +268,7 @@ export const transformImage = defineVerb({
       expand: {
         type: 'boolean',
         description:
-          'rotate: grow the canvas to hold the turned image. Default true. false keeps the canvas size and crops the corners; Photoshop and PhotoCraft always grow it.',
+          'rotate: false keeps the canvas size and crops the corners (GIMP). Default true.',
       },
     },
   },
@@ -283,13 +282,12 @@ export const convertMode = defineVerb({
   family: 'photos',
   title: 'Color mode and bit depth',
   what: 'Change the color mode of the document, its bits per channel, or both.',
-  when: 'What happens to the layers: in Photoshop, bitmap always flattens to one layer; rgb, grayscale, cmyk and lab keep the layers unless the new mode lacks a layer’s blend mode or adjustment, when Photoshop merges them. PhotoCraft converts as Photoshop does, going to bitmap through grayscale. GIMP converts between rgb and grayscale only, keeps every layer, and refuses while any layer has a live filter. The result says whether it flattened. grayscale discards color for good.',
+  when: 'In Photoshop and PhotoCraft layers are kept, except that bitmap flattens, and so does a mode that lacks a layer’s blend mode or adjustment. GIMP converts between rgb and grayscale only, and refuses while any layer has a live filter. grayscale discards color for good.',
   ops: [
     {
       name: 'default',
       consistency: 'exact',
-      summary:
-        'color_mode, bit_depth or both. screen_lpi, screen_angle_degrees and dot_shape set the halftone for color_mode bitmap (Photoshop, PhotoCraft).',
+      summary: 'Give color_mode, bit_depth or both.',
       fields: ['color_mode', 'bit_depth', 'screen_lpi', 'screen_angle_degrees', 'dot_shape'],
       example: { color_mode: 'grayscale' },
     },
@@ -300,8 +298,7 @@ export const convertMode = defineVerb({
       color_mode: {
         type: 'string',
         enum: ['rgb', 'grayscale', 'cmyk', 'lab', 'bitmap'],
-        description:
-          'The new color mode. cmyk, lab and bitmap are Photoshop and PhotoCraft only; bitmap is a one-bit halftone.',
+        description: 'cmyk, lab and bitmap (a one-bit halftone) are Photoshop and PhotoCraft only.',
       },
       bit_depth: {
         type: 'integer',

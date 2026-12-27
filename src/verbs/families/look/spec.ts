@@ -12,14 +12,13 @@ export const getHistogram = defineVerb({
   name: 'get_histogram',
   family: 'photos',
   title: 'Histogram',
-  what: 'Measure the tones of the image as it looks now, every visible layer counted: for each channel its mean, spread, median, percentiles, the share clipped at 0 and at 255, and the 256-value histogram.',
-  when: 'Use it to check clipping and exposure by numbers before and after an edit. Read-only, and the selection does not limit it. The result names the weights the editor uses for luminance; Photoshop and GIMP use different ones; PhotoCraft’s are Photoshop’s.',
+  what: 'Measure the tones of the image as it looks now: for each channel its mean, spread, median, percentiles, the share clipped at 0 and at 255, and the 256-value histogram.',
+  when: 'For clipping and exposure by numbers, before and after an edit. Read-only; the selection does not limit it. Photoshop and GIMP weigh luminance differently; the result names the weights.',
   ops: [
     {
       name: 'default',
       consistency: 'calibrated',
-      summary:
-        'channels picks luminance, red, green and blue (default all four); region measures one rectangle; selected_only counts only the selected pixels.',
+      summary: 'region measures one rectangle.',
       fields: ['channels', 'region', 'selected_only'],
       example: { channels: ['luminance', 'red'] },
     },
@@ -42,7 +41,7 @@ export const getHistogram = defineVerb({
       selected_only: {
         type: 'boolean',
         description:
-          'Count only the pixels the current selection covers (with region: the part of it inside region). Needs a selection. GIMP and PhotoCraft count pixels selected at half or more; Photoshop weighs soft edges. Default false.',
+          'Count only the selected pixels (with region: those inside it). Needs a selection. Photoshop weighs soft edges; GIMP and PhotoCraft count pixels selected at half or more. Default false.',
       },
     },
   },
@@ -57,14 +56,14 @@ export const compare = defineVerb({
   family: 'photos',
   title: 'Compare',
   what: 'Measure parts of the image against each other by numbers, on the image as it looks now.',
-  when: 'Read-only: the selection and the active layer stay as they were. Use it when judging by eye is not enough: do two areas match in tone or color, what did the live filters change, did a layer land where it should.',
+  when: 'Read-only. For when judging by eye is not enough: do two areas match in tone or color, what did the live filters change, did a layer land where it should.',
   opField: 'op',
   ops: [
     {
       name: 'before_after',
       consistency: 'n/a',
       summary:
-        'The image without and with its live filters (GIMP; in PhotoCraft its visible adjustment layers and enabled Smart Filters), whole or in region: the stats of each and their difference, measured on a render max_px on its long edge (default 1024); channels limits the channels; include_previews also returns the two renders.',
+        'The stats of the image without and with its live filters (GIMP; in PhotoCraft its adjustment layers and Smart Filters), and their difference, whole or in region.',
       fields: ['region', 'channels', 'max_px', 'include_previews'],
       example: { op: 'before_after' },
     },
@@ -85,7 +84,7 @@ export const compare = defineVerb({
       name: 'layer_to_region',
       consistency: 'exact',
       summary:
-        'How far the pixels of layer sit from region (Photoshop, PhotoCraft): the offset of each edge in pixels, the scale, and aligned when every edge is within tolerance_px.',
+        'How far layer sits from region (Photoshop, PhotoCraft): the offset of each edge in pixels, the scale, and aligned when every edge is within tolerance_px.',
       fields: ['layer', 'region', 'tolerance_px'],
       requires: ['layer', 'region'],
       example: {
@@ -152,7 +151,7 @@ export const selectionPreview = defineVerb({
       name: 'default',
       consistency: 'n/a',
       summary:
-        'view overlay (default) washes the SELECTED area red over the image, the rest shown as it is; view mask shows the selection alone, black where selected and white where not. name previews a saved selection instead of the current one. max_px caps the long edge (default 1024).',
+        'view overlay (default) washes the SELECTED area red over the image; mask shows it alone, selected black and the rest white.',
       fields: ['view', 'max_px', 'name'],
       example: { view: 'overlay' },
     },
@@ -168,8 +167,7 @@ export const selectionPreview = defineVerb({
       name: {
         type: 'string',
         minLength: 1,
-        description:
-          'Preview this saved selection, by name, instead of the current one. The current selection is left as it was.',
+        description: 'A saved selection to preview, by name, instead of the current one.',
       },
       max_px: {
         type: 'integer',

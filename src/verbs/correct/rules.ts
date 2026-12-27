@@ -19,8 +19,24 @@ const PASSES = 8;
 const said = (c: FieldIs): string =>
   c.is?.length === 1 && c.is[0] !== undefined ? `${c.field} ${String(c.is[0])}` : c.field;
 
+/** The values of a field this editor has no way to do: the reason for a drop never offers one. */
+function lackedValues(field: string, needs: VerbNeeds | undefined, editor: EditorId | undefined) {
+  return new Set(
+    (needs?.rules ?? []).flatMap((n) =>
+      n.kind === 'lacks' && !n.when && n.editors.includes(editor as never)
+        ? (n.values?.[field] ?? [])
+        : []
+    )
+  );
+}
+
 /** Why a field was dropped, from the rule that says it means nothing here. */
-function because({ need, fields: lost }: Unmet, args: Args): string {
+function because(
+  { need, fields: lost }: Unmet,
+  args: Args,
+  needs: VerbNeeds | undefined,
+  editor: EditorId | undefined
+): string {
   switch (need.kind) {
     case 'one_way': {
       const used = need.ways.find(
@@ -28,10 +44,12 @@ function because({ need, fields: lost }: Unmet, args: Args): string {
       );
       return `${(used ?? []).filter((f) => args[f] !== undefined).join(' and ')} says it already`;
     }
-    case 'only_with':
-      return need.beside.field === '.ext'
-        ? 'not for this file type'
-        : `only with ${need.beside.field}${need.beside.is ? ` ${need.beside.is.join(' or ')}` : ''}`;
+    case 'only_with': {
+      if (need.beside.field === '.ext') return 'not for this file type';
+      const lacked = lackedValues(need.beside.field, needs, editor);
+      const values = need.beside.is?.filter((v) => !lacked.has(v));
+      return `only with ${need.beside.field}${values?.length ? ` ${values.join(' or ')}` : ''}`;
+    }
     case 'not_with':
       return `not beside ${said(need.beside)}`;
     default:
@@ -80,6 +98,8 @@ async function put(
   verb: VerbSpec,
   op: string,
   u: Unmet,
+  needs: VerbNeeds | undefined,
+  editor: EditorId | undefined,
   w: Work,
   read: DocReader | undefined
 ): Promise<boolean> {
@@ -92,7 +112,7 @@ async function put(
       return false;
     case 'drop':
       if (guarded || u.fields.some((f) => required.includes(f))) return false;
-      return w.drop(u.fields, because(u, w.args));
+      return w.drop(u.fields, because(u, w.args, needs, editor));
     case 'leave_out':
       if (guarded || u.fields.some((f) => required.includes(f))) return false;
       return w.leaveOut(u.fields, 'this editor has no control for it');
@@ -185,7 +205,7 @@ export async function correctRules(
     );
     let changed = false;
     for (const u of broken) {
-      if (await put(verb, now, u, w, read)) {
+      if (await put(verb, now, u, needs, editor, w, read)) {
         changed = true;
         break;
       }

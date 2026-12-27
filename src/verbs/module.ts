@@ -38,7 +38,9 @@ import {
   type PlainTool,
 } from './guide.js';
 import { listsOpFields, opsTaking } from './define.js';
-import { withoutUnsupported } from './limits.js';
+import { leanTool } from './lean.js';
+import { withNeeds } from './needs-line.js';
+import { namesOf, unsaid, withoutMentions, withoutUnsupported } from './limits.js';
 import { withNativeOps } from './native.js';
 import { normalizeCall } from './check-args.js';
 import { runSteps } from './steps.js';
@@ -462,6 +464,16 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
     };
   }
 
+  /** The actions and verbs nothing here offers, that no verb here uses as a name for something else. */
+  function absentNames(): Set<string> {
+    const all = [...CORE_VERBS];
+    const here = all.filter((v) => !offeredNowhere(v));
+    const left = new Set(here.flatMap((v) => [v.name, ...namesOf(served(v))]));
+    return new Set(
+      all.flatMap((v) => [v.name, ...v.ops.map((o) => o.name)]).filter((name) => !left.has(name))
+    );
+  }
+
   function withoutUnoffered(verb: VerbSpec): VerbSpec {
     if (!verb.opField) return verb;
     const gone = verb.ops
@@ -507,13 +519,25 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
           : l
       )
       .map((l, i) => (i === 0 ? [l, ...instead].join(' ') : l))
+      .map((l) => {
+        // The example of an op that is left out gives way to that of one that isn't.
+        const shows = verb.ops.find((o) => l === `Example: ${JSON.stringify(o.example)}`);
+        const next = shows && gone.includes(shows.name) && ops.find((o) => o.example);
+        return next ? `Example: ${JSON.stringify(next.example)}` : l;
+      })
       .join('\n');
     // The tools behind the ops left out aren't old names anyone used here.
     const hidden = new Set(
       adapters.flatMap((a) => gone.map((g) => a.bindings[verb.name]?.[g]?.tool ?? ''))
     );
     const replaces = verb.replaces.filter((t) => !hidden.has(t));
-    const kept = { ...verb, ops, description, replaces, input: { ...verb.input, properties } };
+    const kept = withoutMentions(verb, {
+      ...verb,
+      ops,
+      description,
+      replaces,
+      input: { ...verb.input, properties },
+    });
     return ops.length === 1 && ops[0]!.name === verb.defaultOp ? withoutOpField(kept) : kept;
   }
 
@@ -545,13 +569,13 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
   }
 
   function toolSpec(whole: VerbSpec): ToolSpec {
-    const verb = served(whole);
+    const verb = unsaid(served(whole), absentNames());
     const properties: Record<string, unknown> = servedProperties(verb, {
       ...(verb.input.properties ?? {}),
     });
+    const offered = verb.ops.map((o) => o.name).filter((op) => opOffered(verb.name, op));
     if (verb.opField && properties[verb.opField]) {
       const p = properties[verb.opField] as Record<string, unknown>;
-      const offered = verb.ops.map((o) => o.name).filter((op) => opOffered(verb.name, op));
       if (verb.name !== 'inspect' || offered.length) {
         properties[verb.opField] = {
           ...p,
@@ -574,10 +598,10 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
     if (verb.name !== 'status' && verb.name !== 'run_steps' && editorSet.builtinOnly) {
       properties.editor_options = editorOptionsField;
     }
-    return {
+    return leanTool({
       name: verb.name,
       title: verb.title,
-      description: verb.description,
+      description: withNeeds(verb, offered),
       inputSchema: { ...verb.input, type: 'object', properties },
       // All three hints, always as booleans: directory reviews refuse a tool that leaves one out.
       annotations: {
@@ -593,7 +617,7 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
         'editmamei/family': verb.family,
         'editmamei/family_title': FAMILIES[verb.family].title,
       },
-    } as ToolSpec;
+    }) as ToolSpec;
   }
 
   /** `viaEngine`: the handler ends in engine.call, which checks `required` after normalizing. */

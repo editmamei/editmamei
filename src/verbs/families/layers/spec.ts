@@ -34,8 +34,8 @@ export const layerStyle = defineVerb({
   name: 'layer_style',
   family: 'editing',
   title: 'Layer styles',
-  what: 'Add, change or remove layer styles: drop and inner shadows, outer and inner glows, a stroke and a color overlay. Styles stay editable, and every other style on the layer is kept.',
-  when: 'For depth on text and cut-outs, a border, or a flat color. A layer has one of each style: add on a style it already has replaces that one.',
+  what: 'Add, change or remove layer styles: drop and inner shadows, outer and inner glows, a stroke and a color overlay. Styles stay editable.',
+  when: 'For depth on text and cut-outs, a border, or a flat color. A layer has one of each style.',
   opField: 'op',
   common: ['layer'],
   ops: [
@@ -111,7 +111,7 @@ export const layerStyle = defineVerb({
         minimum: 0,
         maximum: 250,
         description:
-          'The blur size of a shadow or glow, or the width of stroke, in pixels, 0-250. Default 12, 3 for stroke.',
+          'The blur of a shadow or glow, or the width of stroke, in pixels, 0-250. Default 12, 3 for stroke.',
       },
       spread_percent: {
         type: 'number',
@@ -124,7 +124,7 @@ export const layerStyle = defineVerb({
         minimum: -360,
         maximum: 360,
         description:
-          'Where the light comes from, in degrees: 90 is from above, so a drop shadow falls below. Default 90.',
+          'Where the light comes from: 90 (default) is above, so a drop shadow falls below.',
       },
       distance_px: {
         type: 'number',
@@ -185,8 +185,8 @@ export const transformLayer = defineVerb({
   name: 'transform_layer',
   family: 'editing',
   title: 'Move, scale or reshape a layer',
-  what: 'Move, scale, fit, rotate, flip, skew or distort one whole layer, in document pixels, percent and degrees. The rest of the document is unchanged.',
-  when: 'It changes one layer; the whole image turns or flips with its own verb. anchor names the point that stays put (or, for move, the point that lands on to).',
+  what: 'Move, scale, fit, rotate, flip, skew or distort one whole layer; transform_image turns the whole photo.',
+  when: 'anchor names the point that stays put (default center).',
   opField: 'op',
   common: ['layer'],
   ops: [
@@ -194,15 +194,14 @@ export const transformLayer = defineVerb({
       name: 'move',
       consistency: 'exact',
       summary:
-        'to puts the anchor point of layer at a document point (default anchor top_left); by shifts it by [dx, dy] instead.',
+        'to puts the anchor point of layer (default top_left) at a document point; by shifts it by [dx, dy] instead.',
       fields: ['to', 'by', 'anchor'],
       example: { op: 'move', layer: 'Logo', to: [1800, 200], anchor: 'center' },
     },
     {
       name: 'scale',
       consistency: 'exact',
-      summary:
-        'percent scales evenly; width_percent and height_percent stretch one way. The anchor point stays put (default center).',
+      summary: 'percent scales evenly; width_percent and height_percent stretch one way.',
       fields: ['percent', 'width_percent', 'height_percent', 'anchor', 'interpolation'],
       example: { op: 'scale', layer: 'Logo', percent: 50 },
     },
@@ -210,14 +209,14 @@ export const transformLayer = defineVerb({
       name: 'fit',
       consistency: 'exact',
       summary:
-        'Scale layer evenly to fit inside region and center it there (default region: the whole canvas); cover fills region instead, letting the rest hang outside.',
+        'Scale layer evenly to fit inside region (default: the whole canvas), centered; cover fills region instead, letting the rest hang outside.',
       fields: ['region', 'cover', 'interpolation'],
       example: { op: 'fit', layer: 'Photo', region: { x: 100, y: 100, width: 800, height: 600 } },
     },
     {
       name: 'rotate',
       consistency: 'exact',
-      summary: 'Turn layer by angle_degrees, clockwise, around the anchor point (default center).',
+      summary: 'Turn layer by angle_degrees, clockwise.',
       fields: ['angle_degrees', 'anchor', 'interpolation'],
       requires: ['angle_degrees'],
       example: { op: 'rotate', layer: 'Logo', angle_degrees: 15 },
@@ -225,7 +224,7 @@ export const transformLayer = defineVerb({
     {
       name: 'flip',
       consistency: 'exact',
-      summary: 'Mirror layer in direction, around the anchor point (default center).',
+      summary: 'Mirror layer in direction.',
       fields: ['direction', 'anchor'],
       requires: ['direction'],
       example: { op: 'flip', layer: 'Logo', direction: 'horizontal' },
@@ -234,7 +233,7 @@ export const transformLayer = defineVerb({
       name: 'skew',
       consistency: 'exact',
       summary:
-        'Slant layer: horizontal_degrees moves the top edge right, vertical_degrees moves the left edge down. The anchor point stays put (default center).',
+        'Slant layer: horizontal_degrees moves the top edge right, vertical_degrees the left edge down.',
       fields: ['horizontal_degrees', 'vertical_degrees', 'anchor', 'interpolation'],
       example: { op: 'skew', layer: 'Logo', horizontal_degrees: 10 },
     },
@@ -243,7 +242,7 @@ export const transformLayer = defineVerb({
       consistency: 'exact',
       namedOnly: true,
       summary:
-        'Scale, rotate and move layer in one step, like Free Transform: percent (or width_percent and height_percent), angle_degrees clockwise and by [dx, dy], around the anchor point (default center). One undo step.',
+        'Scale, rotate and move layer in one step: percent (or width_percent and height_percent), angle_degrees and by.',
       fields: [
         'percent',
         'width_percent',
@@ -259,7 +258,7 @@ export const transformLayer = defineVerb({
       name: 'distort',
       consistency: 'exact',
       summary:
-        'Pull the four corners of layer to corners, in document pixels: top-left, top-right, bottom-right, bottom-left. Pins a picture onto a sign or a wall; check a preview and nudge the corners.',
+        'Pull layer’s corners to corners (top-left, top-right, bottom-right, bottom-left), to pin a picture onto a sign or a wall. Check a preview and nudge them.',
       fields: ['corners', 'from_selection', 'interpolation'],
       example: {
         op: 'distort',
@@ -285,8 +284,7 @@ export const transformLayer = defineVerb({
       },
       anchor: {
         ...ANCHOR,
-        description:
-          'The point of the layer\u2019s box that stays put, or that move puts on to. Default center, top_left for move.',
+        description: 'The point of the layer’s box that stays put, or that move puts on to.',
       },
       percent: {
         type: 'number',
@@ -348,13 +346,13 @@ export const transformLayer = defineVerb({
       from_selection: {
         type: 'boolean',
         description:
-          'distort, Photoshop: take the four corners from the selection’s outline, in place of corners: select the sign or screen (select mode=object), then distort the layer onto it. The selection stays. Default false.',
+          'distort, Photoshop: take the corners from the selection’s outline instead: select the sign or screen (select mode=object) first. Default false.',
       },
       interpolation: {
         type: 'string',
         enum: ['none', 'linear', 'cubic', 'nohalo', 'lohalo'],
         description:
-          'How pixels are resampled when the layer is scaled, fitted, turned, skewed or distorted. none keeps hard pixel edges (pixel art); linear is fast and soft; cubic is the smooth default; nohalo and lohalo are the sharpest for enlarging (GIMP). Photoshop takes none, linear and cubic.',
+          'How pixels are resampled: none keeps hard pixel edges (pixel art), linear is soft, cubic is the default; nohalo and lohalo (GIMP) are the sharpest for enlarging.',
       },
     },
   },
@@ -367,7 +365,7 @@ export const placeImage = defineVerb({
   name: 'place_image',
   family: 'editing',
   title: 'Place an image',
-  what: 'Add an image to the document as a new layer above the selected one: a smart object in Photoshop, so it scales without losing detail.',
+  what: 'Add an image as a new layer above the selected one: a smart object in Photoshop, so it scales without losing detail.',
   when: 'For a logo, a texture or a second photo. Use open_photo to edit the file on its own.',
   opField: 'op',
   defaultOp: 'file',
@@ -376,7 +374,7 @@ export const placeImage = defineVerb({
       name: 'file',
       consistency: 'exact',
       summary:
-        'file_path is required; at is where its top-left corner goes (default [0, 0]); width_px or height_px alone sizes it evenly, both together stretch it to that box, scale_percent sizes it evenly by percent; name names the new layer; group puts it inside that group, at its top.',
+        'The image at file_path, placed by at and sized by width_px, height_px or scale_percent.',
       fields: ['file_path', 'at', 'width_px', 'height_px', 'scale_percent', 'name', 'group'],
       requires: ['file_path'],
       example: {
@@ -391,7 +389,7 @@ export const placeImage = defineVerb({
       name: 'cut_out',
       consistency: 'intent',
       instead:
-        'To cut a subject onto a new background, place the photo, select mode=subject, then layer_mask op=create: no exported cutout needed.',
+        'To put a subject on a new background, place the photo, select mode=subject, then layer_mask op=create.',
       summary:
         '"Put this person in that photo" in one call, on the photo it goes into: label names it ("person", "dog"), or region is a box around it. The photo comes from from_document (open) or file_path, and is left as it is. Something selected in an open one is what gets cut out. Left out, size and place are worked out, and a side its own photo cuts off goes to the same edge here. at, width_px and height_px are for the visible thing. shadow true grounds a thing that stands here. It keeps a mask that can be changed later.',
       fields: [
@@ -434,7 +432,7 @@ export const placeImage = defineVerb({
       file_path: {
         ...FILE_PATH,
         description:
-          '⟦desktop|The image file, as an absolute path.⟧⟦hosted|The image: "upload:<id>" as request_upload or my_photos gives it, an upload’s name, or an https:// image link.⟧',
+          '⟦desktop|The image file, as an absolute path.⟧⟦hosted|The image: "upload:<id>", an upload’s name, or an https:// image link.⟧',
       },
       at: {
         ...POINT,
@@ -446,14 +444,14 @@ export const placeImage = defineVerb({
         minimum: 1,
         maximum: 300000,
         description:
-          'Scale it to this width in pixels: evenly when alone, stretched to a width by height box with height_px.',
+          'Its width in pixels: evenly when alone; with height_px it is stretched to that box.',
       },
       height_px: {
         type: 'number',
         minimum: 1,
         maximum: 300000,
         description:
-          'Scale it to this height in pixels: evenly when alone, stretched to a width by height box with width_px.',
+          'Its height in pixels: evenly when alone; with width_px it is stretched to that box.',
       },
       scale_percent: {
         type: 'number',
@@ -500,15 +498,15 @@ export const applyImage = defineVerb({
   name: 'apply_image',
   family: 'editing',
   title: 'Apply image and calculations',
-  what: 'Blend one channel of a layer, or of everything visible, into a layer (apply) or with a second channel into a new saved selection (calculations). Photoshop\u2019s Apply Image and Calculations.',
-  when: 'For luminosity blends, rejoining a frequency separation, or a mask built from channel math. apply bakes into pixels, so it works on a copy of layer unless in_place is true.',
+  what: 'Photoshop’s Apply Image and Calculations: blend one channel of a layer, or of everything visible, into a layer (apply) or with a second channel into a new saved selection (calculations).',
+  when: 'For luminosity blends, rejoining a frequency separation, or a mask from channel math.',
   opField: 'op',
   ops: [
     {
       name: 'apply',
       consistency: 'exact',
       summary:
-        'Blend channel of source into layer with blend_mode and opacity, confined to the selection if there is one. The result is a new copy of layer, unless in_place.',
+        'Blend channel of source into a copy of layer (or layer itself, with in_place), confined to the selection if there is one.',
       fields: ['layer', 'source', 'channel', 'selection_name', 'blend_mode', 'opacity', 'in_place'],
       requires: ['blend_mode'],
       example: {

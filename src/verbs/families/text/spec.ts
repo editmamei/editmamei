@@ -58,15 +58,15 @@ export const text = defineVerb({
   name: 'text',
   family: 'design',
   title: 'Text',
-  what: 'Add a live text layer, or change one: its words, font, size, color and alignment in one call. The text stays editable in the editor.',
-  when: 'size_px is the type size in document pixels, the same in every editor. at is where the top-left corner of the text layer goes; set keeps that corner where it is. inspect what=fonts lists the installed fonts.',
+  what: 'Add a live text layer, or change one: its words, font, size, color and alignment. The text stays editable.',
+  when: 'inspect what=fonts lists the installed fonts.',
   opField: 'op',
   ops: [
     {
       name: 'create',
       consistency: 'intent',
       summary:
-        'A new text layer: text at at, with font, size_px, color and align. Defaults: the editor’s own font, 48 px, black, left. box wraps it in a fixed box; fit shrinks it to fill the box (GIMP, PhotoCraft). warp bends it (Photoshop, PhotoCraft).',
+        'A new text layer with its top-left corner at at. Defaults: the editor’s own font, 48 px, black, left. fit is GIMP’s and PhotoCraft’s, warp Photoshop’s and PhotoCraft’s.',
       fields: [
         'text',
         'at',
@@ -94,7 +94,7 @@ export const text = defineVerb({
       name: 'set',
       consistency: 'intent',
       summary:
-        'Change the text layer named layer: text replaces its words; font, size_px, color and align restyle it; box resizes or adds its fixed box, fit and min_size_px as for create. What you leave out stays.',
+        'Change the text layer layer. What you leave out stays, and so does its top-left corner.',
       fields: [
         'layer',
         'text',
@@ -122,22 +122,22 @@ export const text = defineVerb({
       at: {
         ...POINT,
         description:
-          'Where the top-left corner of the text layer goes: [x, y] in document pixels. create needs it, unless on_object places the text (Photoshop).',
+          'The top-left corner of the text: [x, y] in document pixels. create needs it; on_object can place the text instead (Photoshop).',
       },
       on_object: {
         type: 'object',
         description:
-          'create, Photoshop: in place of at, center the text on a thing the object finder locates by name, sized so it spans width_share of the thing’s width (size_px is then ignored). The text stays editable.',
+          'create, Photoshop: in place of at, center the text on a thing the object finder locates by name, sized to width_share of its width (size_px is then ignored).',
         properties: {
           label: {
             type: 'string',
             description:
-              'A common object name the finder knows, like person, dog, car or bottle. find_objects lists what is in the photo.',
+              'A common object, like person, dog, car or bottle. find_objects lists what is in the photo.',
           },
           which: {
             type: 'string',
             description:
-              'Which one when several match: best (the surest, default), leftmost, rightmost, topmost, bottommost, largest, smallest, or a left-to-right index ("0" is leftmost).',
+              'Which one when several match: best (the surest, default), leftmost, rightmost, topmost, bottommost, largest, smallest, or an index from the left ("0" is leftmost).',
           },
           width_share: {
             type: 'number',
@@ -156,7 +156,7 @@ export const text = defineVerb({
             minimum: 256,
             maximum: 4096,
             description:
-              'The long edge, in pixels, of the image the finder looks at, 256-4096. Larger finds smaller things. Default 1024.',
+              'The long edge the finder looks at, 256-4096 pixels. Larger finds smaller things. Default 1024.',
           },
         },
         required: ['label'],
@@ -181,14 +181,14 @@ export const text = defineVerb({
       font: {
         type: 'string',
         description:
-          'A font family ("Arial") or its full name with the style ("Arial Bold"), any case. Photoshop and PhotoCraft also take the PostScript name. A name that matches nothing is refused with the closest installed ones.',
+          'A font family ("Arial") or its full name with the style ("Arial Bold"). Photoshop and PhotoCraft also take the PostScript name. An unknown name is refused with the closest installed ones.',
       },
       size_px: {
         type: 'number',
         minimum: 1,
         maximum: 10000,
         description:
-          'Type size in document pixels, 1-10000: the height of one line of type. Each editor converts it with the document ppi; Photoshop caps type at 1296 points.',
+          'Type size in document pixels, 1-10000: the height of one line. Photoshop caps type at 1296 points.',
       },
       color: { ...COLOR, description: 'The text color, as "#rrggbb".' },
       align: {
@@ -199,7 +199,7 @@ export const text = defineVerb({
       box: {
         type: 'object',
         description:
-          'Leave it out for a headline or a caption: the layer then grows to fit its words. A box, in pixels, is for a paragraph: the text wraps at width and sits at the top, and the box stays through later edits. GIMP and PhotoCraft: height is optional. Photoshop: height is required, and text taller than the box is cut off, as it is in PhotoCraft.',
+          'Only for a paragraph: the text wraps at width, from the top. Leave it out for a headline or a caption. GIMP and PhotoCraft: height is optional. Photoshop: height is required, and text taller than the box is cut off, as it is in PhotoCraft.',
         properties: {
           width: { type: 'integer', minimum: 1, maximum: 30000, description: 'Width in pixels.' },
           height: { type: 'integer', minimum: 1, maximum: 30000, description: 'Height in pixels.' },
@@ -210,7 +210,7 @@ export const text = defineVerb({
       fit: {
         type: 'boolean',
         description:
-          'Shrink the text to about the largest size, at most size_px (left out: create starts at what the box can hold, set at the current size), at which it fits inside box (which then needs height). The result says fitted false when even min_size_px overflows; in PhotoCraft it keeps words whole where a smaller size can, and the result says when none does. GIMP and PhotoCraft. Default false.',
+          'Shrink the text to the largest size, at most size_px, that fits box (which then needs height). The result says fitted false when even min_size_px overflows. GIMP and PhotoCraft. Default false.',
       },
       min_size_px: {
         type: 'number',
@@ -309,7 +309,7 @@ export const shape = defineVerb({
       group: {
         type: 'string',
         description:
-          'Put the new shape layer inside this group, by name, at its top (Photoshop, PhotoCraft). Default: where the selected layer is.',
+          'The group to put the new layer in, by name, at its top (Photoshop, PhotoCraft).',
       },
     },
   },
@@ -335,7 +335,7 @@ export const path = defineVerb({
   family: 'design',
   title: 'Paths',
   what: 'Make and use vector paths: from points you give or from the selection, back into a selection, stroked with a brush, or filled.',
-  when: 'stroke and fill paint onto a new layer above layer, so nothing is baked into the photo; the result names it. They work inside the current selection. Leave out path to use the unsaved work path.',
+  when: 'stroke and fill paint onto a new layer above layer, inside the selection if there is one. Leave out path to use the unsaved work path.',
   opField: 'op',
   ops: [
     {
@@ -375,7 +375,7 @@ export const path = defineVerb({
       name: 'stroke',
       consistency: 'exact',
       summary:
-        'Paint a line along path, size_px wide (default 4), in color (default black), on a new layer above layer, or on layer itself with in_place. tool picks another brush tool, and current_brush paints with the brush as it is set; both use the current brush (leave out size_px and color) and paint a copy of layer unless in_place.',
+        'Paint a line along path, size_px wide (default 4), in color (default black), on a new layer above layer, or on layer itself with in_place. tool or current_brush paint with the current brush instead (leave out size_px and color).',
       fields: ['path', 'size_px', 'color', 'layer', 'tool', 'current_brush', 'in_place'],
       example: { op: 'stroke', path: 'Arc', size_px: 6, color: '#ffffff' },
     },
@@ -383,7 +383,7 @@ export const path = defineVerb({
       name: 'fill',
       consistency: 'exact',
       summary:
-        'Fill the inside of path with color (default black) at opacity and blend_mode, feather_px softening its edge (anti_alias false makes it hard), on a new layer above layer, or on layer itself with in_place.',
+        'Fill the inside of path with color (default black), on a new layer above layer, or on layer itself with in_place.',
       fields: [
         'path',
         'color',
@@ -501,7 +501,7 @@ export const guides = defineVerb({
   family: 'design',
   title: 'Guides',
   what: 'Add or clear guides: layout marks for a person who opens the document in Photoshop.',
-  when: 'Guides never show in preview or in an export, so they don’t help you check a layout; use them when the person wants marks to work against.',
+  when: 'Guides never show in preview or in an export: use them only when the person wants marks to work against.',
   opField: 'op',
   ops: [
     {
@@ -596,7 +596,7 @@ export const paint = defineVerb({
   family: 'design',
   title: 'Brush strokes',
   what: 'Paint one brush stroke along points with a brush tool.',
-  when: 'It works on a copy of layer unless in_place is true, and the result names the layer it painted. It works inside the current selection. Many points make a smooth curve; jitter_px makes a clean line look hand-drawn.',
+  when: 'It works on a copy of layer unless in_place is true, inside the selection if there is one. Many points make a smooth curve; jitter_px looks hand-drawn.',
   opField: 'tool',
   common: PAINT_COMMON,
   ops: PAINT_TOOLS.map((name) => ({
