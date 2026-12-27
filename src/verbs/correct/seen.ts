@@ -1,9 +1,11 @@
 /**
  * Answers that show what the call did. A selection comes with what it covers: its picture, its
- * share of the photo, and what looks wrong. A placed picture or a new mask comes with the photo.
+ * share of the photo, and what looks wrong. A call that changes how the photo looks comes with the
+ * photo (looks.ts says which do).
  */
 import { isNestedCall } from '../../core/call-approval.js';
 import type { ToolResult } from '../../core/tool-registry.js';
+import type { Box, LayerRead } from './read.js';
 import type { Args } from './work.js';
 
 /** The picture's long edge: enough to see where the edge runs, small enough to send every time. */
@@ -38,17 +40,6 @@ const SELECTS: Record<string, (op: string, args: Args) => boolean> = {
   saved_selection: (op) => op === 'load',
 };
 
-/** The calls whose result only a look can judge: where a thing landed, what a mask hides. */
-const SHOWS: Record<string, readonly string[]> = {
-  place_image: ['file', 'cut_out'],
-  layer_mask: ['create', 'gradient', 'invert'],
-};
-
-/** Whether the client itself made this call, and its answer should show the photo. */
-export function changesPicture(verb: string, op: string): boolean {
-  return Boolean(own(SHOWS, verb)?.includes(op)) && !isNestedCall(verb);
-}
-
 /** Whether the client itself made this call, and it changed the selection. */
 export function changesSelection(verb: string, op: string, args: Args): boolean {
   // A step's picture would only fill the batch's answer.
@@ -65,8 +56,15 @@ function warning(percent: number): string | undefined {
   return undefined;
 }
 
-/** The result of a selecting call with the picture `look` renders. As it was when that fails. */
-export async function withSelectionSeen(result: ToolResult, look: Look): Promise<ToolResult> {
+/**
+ * The result of a selecting call with the picture `look` renders. As it was when that fails.
+ * `pictured` false: the numbers alone.
+ */
+export async function withSelectionSeen(
+  result: ToolResult,
+  look: Look,
+  pictured = true
+): Promise<ToolResult> {
   const said = result.structuredContent ?? {};
   const seen = await seenBy(look, { view: 'overlay', max_px: SEEN_PX });
   if (!seen) return result;
@@ -79,7 +77,8 @@ export async function withSelectionSeen(result: ToolResult, look: Look): Promise
       structuredContent: { ...said, has_selection: false, warning: told },
     };
   }
-  const images = hasImage(result) ? [] : (seen.content ?? []).filter((c) => c.type === 'image');
+  const images =
+    !pictured || hasImage(result) ? [] : (seen.content ?? []).filter((c) => c.type === 'image');
   const wrong = typeof percent === 'number' ? warning(percent) : undefined;
   const told = [
     ...(typeof percent === 'number' ? [`${percent}% of the photo is selected.`] : []),
@@ -101,20 +100,61 @@ export async function withSelectionSeen(result: ToolResult, look: Look): Promise
   };
 }
 
-/** The result of a call with the photo as it looks now, and how to read positions off that picture. */
-export async function withPhotoSeen(result: ToolResult, look: Look): Promise<ToolResult> {
+/**
+ * The result of a call with the photo as the call left it, or `part` of it alone, and how to read
+ * positions off that picture.
+ */
+export async function withPhotoSeen(
+  result: ToolResult,
+  look: Look,
+  part?: Box
+): Promise<ToolResult> {
   if (hasImage(result)) return result;
-  const seen = await seenBy(look, { max_px: SEEN_PX });
+  const seen = await seenBy(look, { max_px: SEEN_PX, ...(part ? { region: part } : {}) });
   const images = (seen?.content ?? []).filter((c) => c.type === 'image');
   if (!images.length) return result;
   const positions = seen!.structuredContent?.positions;
-  const told = `The picture shows the photo now.${typeof positions === 'string' ? ` ${positions}` : ''}`;
+  const shows = part
+    ? 'The picture shows the repaired part of the photo, not all of it.'
+    : 'The picture shows the photo now.';
+  const told = `${shows}${typeof positions === 'string' ? ` ${positions}` : ''}`;
   return {
     ...result,
     content: [...(result.content ?? []), { type: 'text', text: told }, ...images],
     structuredContent: {
       ...result.structuredContent,
       ...(typeof positions === 'string' ? { positions } : {}),
+    },
+  };
+}
+
+/** The most layers an answer lists. */
+const MOST_LAYERS = 20;
+
+/** The result with the document's layers, top to bottom: what a walk through the history left. */
+export function withLayersListed(
+  result: ToolResult,
+  layers: readonly LayerRead[] | undefined
+): ToolResult {
+  if (!layers?.length) return result;
+  const listed = layers
+    .slice(0, MOST_LAYERS)
+    .map((l) => ({ name: l.name, kind: l.kind, hidden: !l.visible }));
+  const more = layers.length - listed.length;
+  const said = listed.map((l) => `${l.name} (${l.kind}${l.hidden ? ', hidden' : ''})`).join(', ');
+  return {
+    ...result,
+    content: [
+      ...(result.content ?? []),
+      {
+        type: 'text',
+        text: `Layers now, top to bottom: ${said}${more ? `, and ${more} more` : ''}.`,
+      },
+    ],
+    structuredContent: {
+      ...result.structuredContent,
+      layers: listed,
+      ...(more ? { layers_more: more } : {}),
     },
   };
 }

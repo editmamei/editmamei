@@ -73,7 +73,7 @@ export const retouch = defineVerb({
   family: 'editing',
   title: 'Retouch',
   what: 'Repair part of a photo from its own pixels: fill an area from its surroundings, patch it from a clean area nearby, move something and fill the hole, or heal and clone along a brush stroke.',
-  when: 'For wires, spots, blemishes, dust or small objects. Each op paints a copy of the layer unless in_place is true. Check the repair with preview at full size.',
+  when: 'For wires, spots, blemishes, dust or small objects. Each op paints a copy of the layer unless in_place is true. The answer shows the place repaired; preview a region for a closer look.',
   opField: 'op',
   common: ['layer', 'in_place'],
   ops: [

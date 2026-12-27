@@ -142,6 +142,8 @@ describe('the Photoshop history tracker', () => {
         scripts.push(body);
         return reads.shift();
       },
+      // The history around the call is what this is about, not the picture after it.
+      previewsAllowed: () => false,
     });
     const verb = (n: string) => CORE_VERBS.find((v) => v.name === n)!;
     const r = await engine.call(verb('add_adjustment'), {
