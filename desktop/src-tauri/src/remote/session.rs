@@ -14,6 +14,7 @@ use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
 use super::activity::Outcome;
+use super::awake::stay_awake;
 use super::documents::{self, Found, Listed, Names, Open, Ours, Photo};
 use super::engine::{CallEnd, LAST_CHANCE};
 use super::jws::Grant;
@@ -1246,24 +1247,6 @@ fn kept_text(kept: &[String], lost: usize, may_save: bool) -> Option<String> {
         n => say.push(format!("{n} open photos {more}{why}.")),
     }
     (!say.is_empty()).then(|| say.join(" "))
-}
-
-/// For as long as an edit runs, Windows does not go to sleep by itself: the person at work is somewhere else, and the
-/// computer would look idle. The screen may still turn off. On macOS and Linux this does nothing.
-pub async fn stay_awake() {
-    loop {
-        #[cfg(windows)]
-        {
-            #[link(name = "kernel32")]
-            unsafe extern "system" {
-                fn SetThreadExecutionState(flags: u32) -> u32;
-            }
-            const ES_SYSTEM_REQUIRED: u32 = 1;
-            // SAFETY: it takes a number, and only starts the system's idle time over.
-            unsafe { SetThreadExecutionState(ES_SYSTEM_REQUIRED) };
-        }
-        tokio::time::sleep(Duration::from_secs(30)).await;
-    }
 }
 
 #[cfg(test)]

@@ -2,7 +2,7 @@
 # (x64 and arm64, as .deb and .rpm).
 #
 # The checks (app, render helper, panel isolation) run on pull requests to `dev`, on pushes to `dev` and to `feat/desktop-*`
-# branches, weekly, and by hand; the render helper and the macOS panel leg only when the change reaches their code (the
+# branches, weekly, and by hand; the render helper and the macOS jobs only when the change reaches their code (the
 # `changes` job), except in the weekly and by-hand runs, which run every check. On a pull request the macOS checks run on
 # Intel runners only, because Apple Silicon runners can sit unassigned until GitHub cancels the job; Apple Silicon runs
 # them on pushes, weekly and by hand. The installers and the Nix jobs run only for `feat/desktop-*` pushes and by hand. Nothing here publishes anything: the installers
@@ -233,6 +233,43 @@ jobs:
 
       - name: Rust tests
         run: cargo test --manifest-path desktop/src-tauri/Cargo.toml
+
+  # The app with remote control on a Mac: the start at sign-in and staying awake have code of their own there, tested against
+  # macOS itself. It runs when the macOS panel leg does, and on Intel for a pull request, for the same reasons.
+  remote-macos:
+    name: remote control (macos)
+    needs: changes
+    if: ${{ !cancelled() && inputs.only != 'render-helper' && inputs.only != 'nix' && contains(needs.changes.outputs.panel || 'macos', 'macos') }}
+    runs-on: ${{ github.event_name == 'pull_request' && 'macos-15-intel' || 'macos-15' }}
+    timeout-minutes: 45
+    env:
+      EDITMAMEI_REMOTE_CONNECT: https://connect.editmamei.com
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Rust toolchain
+        run: |
+          rustup toolchain install stable --profile minimal --component clippy
+          rustup default stable
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: desktop/src-tauri -> target
+          cache-on-failure: true
+
+      - name: stand-ins for the staged engine
+        run: |
+          mkdir -p desktop/src-tauri/resources/engine desktop/src-tauri/resources/fonts
+          touch desktop/src-tauri/resources/fonts/placeholder.txt desktop/src-tauri/resources/engine/placeholder.txt
+          touch desktop/src-tauri/resources/editmamei-engine desktop/src-tauri/resources/editmamei-render
+          # Not there on a new account. A test looks at it, and shares no folder in it.
+          mkdir -p ~/Library/LaunchAgents
+
+      - name: clippy with remote control
+        run: cargo clippy --manifest-path desktop/src-tauri/Cargo.toml --features remote --all-targets -- -D warnings
+
+      - name: Rust tests with remote control
+        run: cargo test --manifest-path desktop/src-tauri/Cargo.toml --features remote
 
   # Panel isolation, in the real app on each platform's webview: a frame built like a panel (same sandbox, same CSP)
   # tries every raw route to run an app command, and none may run, while the main frame's own call does. A debug build

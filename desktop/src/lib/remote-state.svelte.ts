@@ -52,10 +52,14 @@ class Remote {
   /** Reads the status once and follows it. Returns how to stop. */
   start(): () => void {
     const off = listenHere<RemoteStatus>('remote://status', (e) => (this.status = e.payload));
-    void remoteCall('remote_status')
-      .then((s) => (this.status = s))
-      .catch(() => {});
+    void this.refresh();
     return () => void off.then((f) => f());
+  }
+
+  /** What the person changed in the system's own settings is not told to the app. */
+  async refresh(): Promise<void> {
+    const now = await remoteCall('remote_status').catch(() => null);
+    if (now) this.status = now;
   }
 
   private async run(name: string, f: () => Promise<RemoteStatus>): Promise<void> {

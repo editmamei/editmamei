@@ -101,7 +101,8 @@ fn put(app: &AppHandle, l: &Look) -> tauri::Result<()> {
     let mut tray = TrayIconBuilder::with_id(TRAY)
         .menu(&menu)
         .tooltip(tip)
-        .show_menu_on_left_click(false)
+        // In the menu bar of a Mac, a click opens the menu.
+        .show_menu_on_left_click(cfg!(target_os = "macos"))
         .on_menu_event(|app, e| chosen(app, e.id().as_ref()))
         .on_tray_icon_event(|tray, e| {
             if let TrayIconEvent::Click {
@@ -109,6 +110,7 @@ fn put(app: &AppHandle, l: &Look) -> tauri::Result<()> {
                 button_state: MouseButtonState::Up,
                 ..
             } = e
+                && !cfg!(target_os = "macos")
             {
                 crate::show_main(tray.app_handle());
             }
