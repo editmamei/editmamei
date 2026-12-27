@@ -226,10 +226,13 @@ mod imp {
     pub(super) fn write(file: &Path, text: Option<&str>) -> std::io::Result<()> {
         // Not a .plist, so macOS takes no notice of it.
         let new = file.with_extension("new");
-        removed(&new)?;
         let Some(text) = text else {
-            return removed(file);
+            let gone = removed(file);
+            // What was left half written starts nothing, so it does not stand in the way.
+            let _ = removed(&new);
+            return gone;
         };
+        removed(&new)?;
         if let Some(dir) = file.parent() {
             std::fs::create_dir_all(dir)?;
         }
@@ -397,6 +400,12 @@ mod imp {
                 assert!(!file.with_extension("new").exists());
                 assert_eq!(is_written(&file, &mine), text.is_some());
             }
+            write(&file, Some(&other)).unwrap();
+            let stuck = file.with_extension("new");
+            std::fs::create_dir_all(&stuck).unwrap();
+            write(&file, None).unwrap();
+            assert!(!file.exists());
+            std::fs::remove_dir(&stuck).unwrap();
             write(&file, Some(&other)).unwrap();
 
             // One that cannot be put in its place leaves nothing beside it.

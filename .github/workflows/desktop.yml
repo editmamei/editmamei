@@ -448,12 +448,14 @@ jobs:
             arch: aarch64
             installer: desktop/src-tauri/target/release/bundle/dmg/*.dmg
             update: desktop/src-tauri/target/release/bundle/macos/*.app.tar.gz
+            features: --features remote
           - name: macos-x64
             os: macos-15-intel
             target: darwin-x64
             arch: x64
             installer: desktop/src-tauri/target/release/bundle/dmg/*.dmg
             update: desktop/src-tauri/target/release/bundle/macos/*.app.tar.gz
+            features: --features remote
           - name: windows-x64
             os: windows-latest
             target: win-x64
@@ -481,7 +483,8 @@ jobs:
       TAURI_BUNDLER_DMG_IGNORE_CI: 'true'
       # The app build's arguments, in one place so the step before the build can check them.
       TAURI_BUILD_ARGS: --config src-tauri/tauri.ci.conf.json ${{ matrix.features }}
-      # The account that remote control and the photo folder work with. Read only by a build with that feature.
+      # The account that remote control (Windows and macOS) and the photo folder (Windows) work with. Read only by a build with
+      # that feature.
       EDITMAMEI_REMOTE_CONNECT: https://connect.editmamei.com
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -585,11 +588,14 @@ jobs:
           if grep -n 'ipc-probe' desktop/package.json; then echo "a package script names ipc-probe"; exit 1; fi
           if printf '%s' "$BUILD_ARGS" | grep -q 'ipc-probe'; then echo "the release build's arguments name ipc-probe"; exit 1; fi
 
-      # The app's own Rust tests on a Mac; the checks jobs run them on Windows and Linux. Among them, the AI apps' shim:
-      # moving the app and dragging it to the Trash.
+      # The app's own Rust tests on a Mac, with the features of the build; the checks jobs run them on Windows and Linux.
+      # Among them, the AI apps' shim: moving the app and dragging it to the Trash.
       - name: Rust tests
         if: runner.os == 'macOS'
-        run: cargo test --manifest-path desktop/src-tauri/Cargo.toml
+        run: |
+          # Not there on a new account. A test looks at it, and shares no folder in it.
+          mkdir -p ~/Library/LaunchAgents
+          cargo test --manifest-path desktop/src-tauri/Cargo.toml ${{ matrix.features }}
 
       - name: build the app
         working-directory: desktop

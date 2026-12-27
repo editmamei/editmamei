@@ -9,6 +9,7 @@ import Sidebar from '../src/lib/Sidebar.svelte';
 import FromConnect from '../src/screens/FromConnect.svelte';
 import Remote from '../src/screens/Remote.svelte';
 import { remote, settle, settleOne } from '../src/lib/remote-state.svelte';
+import { stored } from '../src/lib/stored.svelte';
 import { entryText, folderText, foundText, LEFT, missing, phaseText, sleepText, staysText, SWITCHES, when, type Included, type PhotoFolder, type RemoteStatus } from '../src/lib/remote';
 
 const plan = async (has: Included | null) => {
@@ -222,6 +223,30 @@ describe('the Remote control page', () => {
   it('has the photo folder only where the app can make one', () => {
     expect(folderCard(null)).not.toContain('photo-folder');
     expect(folderCard({ stage: 'off' })).toContain('photo-folder-on');
+  });
+
+  it('offers nothing of the folder on a computer that cannot have one', async () => {
+    await plan({ computer: true, storage: true });
+    const photo = { id: 'a1', name: 'beach.jpg', bytes: 2_000_000, added_at: 1_780_000_000_000, original: null, small: false, here: false, album: null };
+    const page = (over: Partial<PhotoFolder> | null, photos: unknown[]) => {
+      Object.assign(stored, { photos, storage: true });
+      return folderCard(over);
+    };
+    try {
+      const mac = page(null, [photo]);
+      expect(mac).toContain('beach.jpg');
+      expect(mac).toContain('stored-export-first');
+      expect(mac).not.toMatch(/stored-open"|folder above|on this computer and ready|File Explorer|Windows/);
+      expect(page(null, [])).not.toContain('put them in the folder');
+
+      const windows = page({ stage: 'off' }, [photo]);
+      expect(windows).toContain('Turn on the folder above to open it here');
+      expect(windows).toContain('on this computer and ready');
+      expect(windows).not.toContain('stored-export-first');
+      expect(page({ stage: 'off' }, [])).toContain('put them in the folder');
+    } finally {
+      stored.clear();
+    }
   });
 
   it('is turned on in one step, also by someone who never used remote control', async () => {
