@@ -78,6 +78,8 @@ function stage(
     foot?: typeof THING;
     /** What is selected in the photo it comes from. */
     selected?: typeof THING;
+    /** Select finds no outline of a thing. */
+    noOutlines?: boolean;
     /** That is a rectangle: as wide at its top and bottom as in the middle. */
     drawn?: boolean;
   } = {}
@@ -108,6 +110,7 @@ function stage(
     parse: (id) => ({ editor: 'photoshop', id: String(id).slice(3) }) as DocRef,
   };
   const kit: CutOutKit = {
+    ...(o.noOutlines ? { findsThings: () => false } : {}),
     copy: async (c, selected) => {
       log.push(`copy ${c.doc!.id}${selected ? ' selected' : ''}`);
       return { editor: 'photoshop', id: '8' } as DocRef;
@@ -272,6 +275,31 @@ describe('cutting something out', () => {
   });
 });
 
+describe('where select finds no outlines', () => {
+  const from_document = 'ps:2';
+
+  it('says how to select the thing, and leaves nothing open or changed', async () => {
+    const region = { x: 1, y: 2, width: 30, height: 40 };
+    for (const args of [{ label: 'dog' }, { label: 'subject' }, { label: 'mug', region }]) {
+      const { ctx, kit, log } = stage({ noOutlines: true });
+      await expect(placeCutOut({ from_document, ...args }, ctx, kit)).rejects.toMatchObject({
+        code: 'bad_input',
+        message: expect.stringMatching(/select mode=polygon.*from_document/),
+      });
+      expect(log.join()).not.toMatch(/put|select/);
+      expect(log.slice(-2)).toEqual(['close 8', 'at 1']);
+    }
+  });
+
+  it('cuts out exactly what is selected in that photo', async () => {
+    const { ctx, kit, log } = stage({ noOutlines: true, selected: THING });
+    const r = await placeCutOut({ from_document, label: 'gnome' }, ctx, kit);
+    expect(log).toContain('copy 2 selected');
+    expect(log).toContain('put 8 "Gnome"');
+    expect(said(r).warning).toBeUndefined();
+  });
+});
+
 describe('the shadow under a cut-out', () => {
   const args = { label: 'dog', from_document: 'ps:2', shadow: true };
 
@@ -317,6 +345,17 @@ describe('the shadow under a cut-out', () => {
       op: 'delete',
       args: { layer: 'Dog shadow' },
     });
+  });
+
+  it('is taken back when it cannot be made light', async () => {
+    const { ctx, kit, ran, log } = stage({ fails: ['set'] });
+    await expect(placeCutOut(args, ctx, kit)).rejects.toThrow();
+    expect(ran.at(-1)).toMatchObject({
+      verb: 'layer',
+      op: 'delete',
+      args: { layer: 'Dog shadow' },
+    });
+    expect(log.join()).not.toMatch(/put/);
   });
 
   it('is a flat oval around the ground line, black, dark in the middle and clear at its edge', () => {

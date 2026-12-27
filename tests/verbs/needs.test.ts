@@ -42,6 +42,12 @@ vi.mock('@editmamei/utils/local-path.ts', async (original) => {
   };
 });
 
+// Whether this machine has the outline model must not change the result.
+vi.mock('@editmamei/detection/sam-segmenter.ts', async (original) => ({
+  ...(await original<typeof import('@editmamei/detection/sam-segmenter.ts')>()),
+  hasSegmenter: () => true,
+}));
+
 // What raw developers this machine has, and its path rules, must not change the result.
 setRawMachine(() => ({
   discover: { platform: 'linux', env: {}, isFile: () => false, readDir: () => [] },

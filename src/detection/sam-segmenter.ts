@@ -231,6 +231,10 @@ export function encoderInputOf(img: DecodedImage): {
   return { data: toEncoderInput(framed), dims: [framed.height, framed.width, 3] };
 }
 
+/** Whether this install has the model's files. Looked up each time: a module may bring them later. */
+export const hasSegmenter = (): boolean =>
+  [MODEL_ENCODER, MODEL_DECODER].every((file) => existsSync(resolveModelPath(file)));
+
 /** The real encoder call (loads + runs the encoder session). Default `runEncoder` dep. */
 async function realRunEncoder(img: DecodedImage): Promise<Tensor> {
   const file = resolveModelPath(MODEL_ENCODER);

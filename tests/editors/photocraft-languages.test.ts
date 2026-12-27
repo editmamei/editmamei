@@ -5,7 +5,7 @@
  * Photoshop and GIMP.
  */
 import { readdirSync } from 'node:fs';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { CORE_VERBS } from '@editmamei/verbs/catalog.ts';
 import { checkVerbArgs } from '@editmamei/verbs/check-args.ts';
 import { photocraftAdapter } from '@editmamei/verbs/adapters/photocraft.ts';
@@ -30,6 +30,12 @@ import {
   sweptFields,
   type Outcome,
 } from '../fixtures/languages.ts';
+
+// Whether this machine has the outline model must not change the result.
+vi.mock('@editmamei/detection/sam-segmenter.ts', async (original) => ({
+  ...(await original<typeof import('@editmamei/detection/sam-segmenter.ts')>()),
+  hasSegmenter: () => true,
+}));
 
 beforeAll(() => {
   // The examples' paths are Windows paths, and this machine's raw developers must not matter.

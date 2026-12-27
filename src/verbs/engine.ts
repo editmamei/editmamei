@@ -491,7 +491,7 @@ export class VerbEngine {
     }
     const inTheWay = `the last edit on this photo isn't one by ${verb.name} that can be taken back. Delete or re-tune the edit to replace, or send this without ${REPLACE_LAST} to add another.`;
     const stillLast = () =>
-      this.lastEdits.get(k) === last && undoableIn(adapter, doc) === last?.count;
+      this.lastEdits.get(k) === last && !last?.covered && undoableIn(adapter, doc) === last?.count;
     // Around a whole call of a host's, the history is counted from outside: an undo in it is not.
     if (!own || last.undone || !stillLast() || this.spans.has(`${doc.editor}:${doc.id}`)) {
       return refuse(inTheWay);
@@ -615,7 +615,7 @@ export class VerbEngine {
         ? parseDoc(back.document, [editor], this.router.editors)
         : undefined;
     const moved = restored !== undefined && restored.id !== doc.id;
-    const again = !moved && undoableIn(adapter, doc) === last.count;
+    const again = !moved && !last.covered && undoableIn(adapter, doc) === last.count;
     if (again) delete last.undone;
     else this.lastEdits.forget(k);
     if (moved) {
@@ -1075,6 +1075,9 @@ export class VerbEngine {
           );
         }
         if (tracker) await tracker.after(doc!, ctx, mark, idle);
+        if (!worked && doc && undoableIn(route.adapter, doc) !== couldUndo) {
+          this.lastEdits.cover(this.photoKey(doc, key));
+        }
       }
       return result;
     };

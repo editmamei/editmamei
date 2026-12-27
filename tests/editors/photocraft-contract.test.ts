@@ -6,7 +6,7 @@
  * parameter names each one documents. A renamed command or parameter in a new PhotoCraft fails
  * here once the catalogue is refreshed, not in someone's window.
  */
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it, vi } from 'vitest';
 import { CORE_VERBS } from '@editmamei/verbs/catalog.ts';
 import { checkVerbArgs } from '@editmamei/verbs/check-args.ts';
 import { isDirect, VerbError } from '@editmamei/verbs/types.ts';
@@ -19,6 +19,12 @@ import { BEFORE, LAYERS, SETUP, type Call } from '../fixtures/photocraft-example
 import { setRawMachine } from '@editmamei/verbs/raw-develop.ts';
 import { setPathPlatformForTests } from '@editmamei/utils/local-path.ts';
 import { resolvePlaces } from '@editmamei/verbs/places.ts';
+
+// Whether this machine has the outline model must not change the result.
+vi.mock('@editmamei/detection/sam-segmenter.ts', async (original) => ({
+  ...(await original<typeof import('@editmamei/detection/sam-segmenter.ts')>()),
+  hasSegmenter: () => true,
+}));
 
 // What raw developers this machine has must not change the result.
 setRawMachine(() => ({

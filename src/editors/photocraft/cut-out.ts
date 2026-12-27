@@ -27,7 +27,12 @@ export async function mergedCopy(
   }
   if (selected) {
     const same = select.sameAs(index);
-    await pc.command(same.id, same.params);
+    try {
+      await pc.command(same.id, same.params);
+    } catch (e) {
+      await closeTemporary(pc, s.active).catch(() => undefined);
+      throw e;
+    }
   }
   return s.active;
 }

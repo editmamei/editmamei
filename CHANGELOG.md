@@ -18,6 +18,11 @@ earlier versions are preserved in the archived wiki repository's
   It goes on with the window closed, and it can start by itself when you sign in to your Mac. macOS may ask whether
   Editmamei may control Photoshop: allow it. As on Windows, it is there for accounts whose plan includes it. The photo
   folder is on Windows only.
+- **Put a person or a thing from one photo into another in one call.** `place_image` `op=cut_out` takes it out of a file or
+  another open photo, which stays as it is, and places it as a layer with a mask you can still change. Editmamei works out
+  the size and place when you don't give them. A side that its own photo cuts off goes to the edge, and `shadow` puts a soft
+  shadow on the ground under it. In Photoshop and PhotoCraft. In PhotoCraft's community edition, select the thing in its
+  own photo first.
 
 ### Changed
 

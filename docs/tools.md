@@ -64,7 +64,7 @@ Change what is in the photo.
 | `layer_style` | Adds, changes and removes drop and inner shadows, outer and inner glows, strokes and color overlays. GIMP applies shadow, glow and outline as editable filters. | Community | All three |
 | `smart_object` | Wraps a layer in a smart object so filters stay editable. | Community | Photoshop and PhotoCraft |
 | `transform_layer` | Moves, scales, fits, rotates, flips, skews or free-transforms one layer. `distort` onto four corners is Photoshop and PhotoCraft only; taking them from the selection is Photoshop only. | Community | All three |
-| `place_image` | Adds an image file as a new layer. | Community | All three |
+| `place_image` | Adds an image file as a new layer. `cut_out` takes one thing out of a file or another open photo and places it with a mask, sized to fit. | Community | All three. `cut_out`: Photoshop and PhotoCraft only. |
 | `apply_image` | Apply Image and Calculations: luminosity blends and masks built from channel math. | Community | Photoshop and PhotoCraft |
 | `retouch` | Repairs from the photo's own pixels: content-aware `fill`, `patch` and `move`, plus `generative_remove`. PhotoCraft also does `heal`, `clone` and `spot_heal`. Give `object` instead of an area to remove a thing by name. | Community | Photoshop and PhotoCraft. `generative_remove`: Photoshop only. `heal`, `clone` and `spot_heal`: PhotoCraft only. |
 | `find_objects` | Finds faces and everyday objects and returns each one's box, computed on your computer. | Community | Photoshop and PhotoCraft |

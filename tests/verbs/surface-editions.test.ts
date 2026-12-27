@@ -95,9 +95,12 @@ describe('a verb with nothing offered in the edition', () => {
 
 describe('what a shipped edition says of an op it does not offer', () => {
   it('leaves the choice out when one op is left, and names the other way to the result', async () => {
+    // GIMP alone: its cut_out is held at dev.
     const spec = async (edition: 'dev' | 'community') => {
       const h = fakeHost();
-      (await moduleIn(edition)).createVerbsModule({ spec: anySpec }).register(h.h);
+      const { gimpAdapter } = await import('@editmamei/verbs/adapters/gimp.ts');
+      const adapters = [gimpAdapter];
+      (await moduleIn(edition)).createVerbsModule({ spec: anySpec, adapters }).register(h.h);
       return h.registered.get('place_image')!.tool;
     };
     const { description, inputSchema } = await spec('community');
@@ -112,6 +115,19 @@ describe('what a shipped edition says of an op it does not offer', () => {
     expect(dev.inputSchema.properties).toHaveProperty('op');
     expect(dev.description).toMatch(/- cut_out: /);
     expect(dev.description).not.toMatch(/select mode=subject/);
+  });
+
+  it('offers a cut-out in Photoshop and PhotoCraft in every edition', async () => {
+    const { photoshopAdapter } = await import('@editmamei/verbs/adapters/photoshop.ts');
+    const { photocraftAdapter } = await import('@editmamei/verbs/adapters/photocraft.ts');
+    for (const adapter of [photoshopAdapter, photocraftAdapter]) {
+      const h = fakeHost();
+      const adapters = [adapter];
+      (await moduleIn('community')).createVerbsModule({ spec: anySpec, adapters }).register(h.h);
+      const { inputSchema } = h.registered.get('place_image')!.tool;
+      expect((inputSchema.properties!.op as { enum: string[] }).enum).toEqual(['file', 'cut_out']);
+      expect(inputSchema.properties).toHaveProperty('from_document');
+    }
   });
 
   it('never names one as op=, mode= or type=', async () => {

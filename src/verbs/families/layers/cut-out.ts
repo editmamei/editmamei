@@ -44,6 +44,8 @@ export interface CutOutKit {
     from: DocRef,
     how: { keep: Box; to: Box; name: string; group?: string }
   ): Promise<{ layer: string }>;
+  /** Whether select finds a thing's own outline here. Left out: it does. */
+  findsThings?(): boolean;
   /** A file of this name where the editor may read it. Left out: a temporary folder will do. */
   fileFor?(name: string): string;
   /** Where undo counts more than a call's last change: the steps of `work` as one. */
@@ -207,6 +209,7 @@ async function placeShadow(
   const own = kit.fileFor?.(`shadow-${randomUUID()}.png`);
   const dir = own ? undefined : await TempDir.create('editmamei-shadow-');
   const file = own ?? dir!.path('shadow.png');
+  let layer: string | undefined;
   try {
     await mkdir(dirname(file), { recursive: true });
     await writeFile(file, shadowPicture());
@@ -218,9 +221,12 @@ async function placeShadow(
       name,
       ...(group === undefined ? {} : { group }),
     });
-    const layer = typeof placed.layer === 'string' ? placed.layer : name;
+    layer = typeof placed.layer === 'string' ? placed.layer : name;
     await said('layer', 'set', { layer, opacity: SHADE });
     return layer;
+  } catch (e) {
+    if (layer) await beside.run('layer', 'delete', { layer }, doc).catch(() => undefined);
+    throw e;
   } finally {
     await (dir ? dir.cleanup() : rm(file, { force: true }));
   }
@@ -232,9 +238,17 @@ const SUBJECT = /^(the )?(main )?(subject|object|thing|foreground)$/i;
 async function pickThing(
   beside: BesideCalls,
   doc: DocRef,
+  kit: CutOutKit,
   label: string,
-  region: unknown
+  region: Box | undefined
 ): Promise<string | undefined> {
+  if (kit.findsThings?.() === false) {
+    throw new VerbError(
+      `${label} can’t be cut out by itself here: this install has no model that finds a thing’s outline. Select it in its own photo (select mode=polygon or color_range), then call this again with that photo as from_document: what is selected there is what gets cut out.`,
+      'bad_input',
+      { fields: ['from_document'] }
+    );
+  }
   // A hard edge looks pasted on; a pixel of softness is what a photo has.
   const soft = { combine: 'replace', feather_px: 1 };
   const run = async (mode: string, a: Args) => {
@@ -401,19 +415,22 @@ export async function placeCutOut(a: Args, ctx: BindContext, kit: CutOutKit): Pr
   const label = String(a.label ?? 'subject');
   const canvas = await kit.measure(ctx);
   const { doc: source, selected } = await openSource(a, beside, kit, doc);
-  const there = await beside.at(source);
   let plan: Plan;
   let made: { layer: string };
   let shadow: string | undefined;
   let note: string | undefined;
   let asSelected: boolean;
   try {
+    const there = await beside.at(source);
     // A rectangle drawn around the thing says where it is, not what it is.
     asSelected = !!selected && !(await isRectangle(there, kit, selected));
     if (asSelected) {
       const r = await beside.run('modify_selection', 'feather', { px: 1 }, source);
       if (r.isError) throw new VerbError('The selection could not be used.', 'edit_failed');
-    } else note = await pickThing(beside, source, label, a.region ?? selected);
+    } else {
+      const region = (a.region as Box | undefined) ?? selected;
+      note = await pickThing(beside, source, kit, label, region);
+    }
     const { box, ...size } = await kit.measure(await beside.at(source));
     if (!box) {
       throw new VerbError(
@@ -446,7 +463,10 @@ export async function placeCutOut(a: Args, ctx: BindContext, kit: CutOutKit): Pr
     };
     made = await (kit.together ? kit.together(put) : put());
   } finally {
-    await kit.close(there).catch(() => undefined);
+    await beside
+      .at(source)
+      .then((there) => kit.close(there))
+      .catch(() => undefined);
     await beside.at(doc).catch(() => undefined);
   }
   const open = openCuts(plan, canvas);
