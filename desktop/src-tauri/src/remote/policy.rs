@@ -558,6 +558,15 @@ fn account_photo(raw: &str) -> Option<&str> {
     (id.len() == len && id.bytes().all(hex)).then_some(id)
 }
 
+/// The name of a photo written as if it were one of the account's ("upload:boat.jpg"): it is looked for in the shared
+/// folders, like any other.
+fn without_account(raw: &str) -> &str {
+    match raw.trim().split_once(':') {
+        Some(("upload" | "storage", name)) if opens(&ext_of(Path::new(name))) => name,
+        _ => raw,
+    }
+}
+
 /// Where to keep the layers of a photo that is open when remote control ends: beside the finished ones, never over
 /// anything.
 pub fn unfinished_file(name: &str, output: &Path) -> Option<PathBuf> {
@@ -862,7 +871,7 @@ pub fn decide(verb: &str, args: &Map<String, Value>, shared: &Shared) -> Result<
                 id: id.into(),
             });
         }
-        let real = shared.find_within(raw, Wanted::Photo)?;
+        let real = shared.find_within(without_account(raw), Wanted::Photo)?;
         if !real.is_file() {
             return Err("That is a folder, not a photo.".into());
         }
@@ -1516,6 +1525,19 @@ mod tests {
                 Ok(at(&p, "Photos/2026/June/Harbor/boat.jpg")),
                 "{raw}"
             );
+        }
+        // A file's name behind the word for an added photo is that file, held to the same folders.
+        assert_eq!(
+            photo("upload:boat.jpg"),
+            Ok(at(&p, "Photos/2026/June/Harbor/boat.jpg"))
+        );
+        for raw in [
+            "upload:old.jpg",
+            "upload:boat",
+            "upload:../boat.jpg",
+            "sample:boat.jpg",
+        ] {
+            assert!(photo(raw).is_err(), "{raw}");
         }
         // Several: the answer names them, and picks none.
         for why in [folder("Lake").unwrap_err(), photo("dock").unwrap_err()] {
