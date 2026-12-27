@@ -12,12 +12,6 @@ earlier versions are preserved in the archived wiki repository's
 
 ### Added
 
-- **Remote control in Editmamei Desktop works on a Mac.** Ask for an edit on your phone or another computer, and your Mac
-  makes it, on the photos in the folders you share. Choose Photoshop on the Remote control page to have it done in the
-  Photoshop you have open, also on the photos that are open there unless you switch that off; otherwise PhotoCraft does it.
-  It goes on with the window closed, and it can start by itself when you sign in to your Mac. macOS may ask whether
-  Editmamei may control Photoshop: allow it. As on Windows, it is there for accounts whose plan includes it. The photo
-  folder is on Windows only.
 - **Put a person or a thing from one photo into another in one call.** `place_image` `op=cut_out` takes it out of a file or
   another open photo, which stays as it is, and places it as a layer with a mask you can still change. Editmamei works out
   the size and place when you don't give them. A side that its own photo cuts off goes to the edge, and `shadow` puts a soft
@@ -25,6 +19,46 @@ earlier versions are preserved in the archived wiki repository's
 - **PhotoCraft selects things by name or by a box in the free edition.** `select` with `mode=named_object` or `mode=object`
   works there without Pro, on your computer, and so does everything that names a thing. The model that does it adds about
   23 MB to Editmamei.
+
+### Changed
+
+- **Selections in PhotoCraft follow hair and fur, and `mode=subject` takes the whole subject.** The subject used to be found
+  by color and contrast, which left parts out and took in what was behind it.
+
+### Fixed
+
+- **`replace_last` no longer takes back the wrong step.** After an edit that failed half way it could undo what that edit had
+  left behind instead of your assistant's last finished one. It now says that there is nothing to replace.
+
+## [Editmamei Desktop 0.12.5] — 2026-12-27
+
+### Added
+
+- **Remote control in Editmamei Desktop works on a Mac.** Ask for an edit on your phone or another computer, and your Mac
+  makes it, on the photos in the folders you share. Choose Photoshop on the Remote control page to have it done in the
+  Photoshop you have open, also on the photos that are open there unless you switch that off; otherwise PhotoCraft does it.
+  It goes on with the window closed, and it can start by itself when you sign in to your Mac. macOS may ask whether
+  Editmamei may control Photoshop: allow it. As on Windows, it is there for accounts whose plan includes it. The photo
+  folder is on Windows only.
+
+### Changed
+
+- **Editmamei Desktop runs Editmamei Engine 2.1.6.** The changes of that version, below, are in the app too.
+
+### Fixed
+
+- **The photo folder in Desktop leaves hidden folders alone.** Folders like `.thumbnails` no longer become albums in your
+  account. One that is an album already stays one.
+- **Choosing Documents, Desktop or Downloads as the photo folder makes a new folder inside it.** So does a folder that holds
+  one of them. Desktop no longer offers to add everything in there to your account. One that was your photo folder before
+  can still be it.
+- **Desktop opens its window again after an update.** When Windows had started the app, it came back out of sight after an
+  update. Remote control, if you had set it to start with Windows, turned itself on again even if you had just turned it
+  off. Now the window is there, and Remote control waits for you.
+- **A switch in Desktop goes back when your choice was not saved.** On the Remote control page and for the photo folder it
+  stayed as you had clicked it, so it could look on while it was off.
+
+## [2.1.6] — 2026-12-27
 
 ### Changed
 
@@ -38,7 +72,8 @@ earlier versions are preserved in the archived wiki repository's
   editor lacks a setting. The answer lists each change in `adjusted`, and anything you didn't get in `not_done`.
 - **The tool list is shorter and says what each action needs.** Your assistant reads the whole list with every message.
   It now says each thing once, is about a sixth smaller, and names the fields an action can't go without. It no longer
-  mentions fields, values or tools that the editor in use doesn't have. `tool_guide` still gives every range and default.
+  mentions fields, values or tools that the editor in use doesn't have, which shortens it most in
+  GIMP. `tool_guide` still gives every range and default.
 - **A selection comes back with a picture.** `select` answers with the photo, the selected part washed red, and the share of
   the photo it covers, and it says so when that is nothing or everything. Your assistant sees a wrong selection before it
   edits with it.
@@ -49,23 +84,23 @@ earlier versions are preserved in the archived wiki repository's
 - **An edit can name what it is for.** `on` takes a thing in the photo, like "the red car", "subject", "background" or
   "sky", and `not_on` everything but it. Editmamei selects it, makes the edit and puts your own selection back, in one
   call. When the thing isn't found, or several fit and the call doesn't say which, nothing changes and the answer says
-  so. It works for `add_adjustment`, `add_effect` and a new `layer_mask`, in Photoshop and PhotoCraft.
+  so. It works for `add_adjustment`, `add_effect` and a new `layer_mask`, in Photoshop and PhotoCraft. PhotoCraft always
+  knows "subject", "background" and "sky", and other things where `select` can find them by name.
 - **Trying another value takes one call.** `replace_last` takes back the last edit and makes the new one in its place. It
-  only ever takes back your assistant's own last call of the same tool, and it puts that edit back when the new one
-  fails. In Photoshop and PhotoCraft; GIMP has no undo that Editmamei can use.
+  only ever takes back your assistant's own last call of the same tool. When the new one fails, it puts that edit back, or
+  says that it couldn't. In Photoshop and PhotoCraft; GIMP has no undo that Editmamei can use.
 - **An edit answers with a picture of the result.** Your assistant used to ask for it in a call of its own. A repair shows
   the part it repaired, undo and redo list the layers, and a list of steps shows one picture at the end. With previews
   turned off there are none.
-- **Selections in PhotoCraft follow hair and fur, and `mode=subject` takes the whole subject.** The subject used to be found
-  by color and contrast, which left parts out and took in what was behind it.
-- **The tool list leaves out more that the editor in use can't do,** most of all in GIMP.
 
 ### Fixed
 
 - **A curve with many points no longer fails in Photoshop and PhotoCraft.** Photoshop takes 16 points and answered a longer
   curve with "a program error"; PhotoCraft takes 19. A longer curve is now thinned to that, and keeps its shape.
-- **"Background" still finds that layer after an edit unlocked it.** Photoshop and PhotoCraft call it "Layer 0" from then on,
-  and the next edit of it failed. Every edit now also finds a layer whose name is written in other letters.
+- **"Background" still finds that layer once it is unlocked.** PhotoCraft calls it "Layer 0" from then on, as Photoshop does
+  when you unlock it yourself, and the next edit of it failed. In PhotoCraft and GIMP, an edit now also finds a layer when
+  only the capital letters of its name differ, as Photoshop already did. In those two, deleting or merging a layer still
+  needs its exact name.
 - **The Background can be moved in PhotoCraft.** It was refused, though it could be turned and scaled.
 - **Undo in Photoshop takes back what it can.** Asked for more steps than there were, it undid nothing.
 - **Deleting a checkpoint in Photoshop never changes the photo.** Deleted right after going back to it, it took the photo
@@ -73,8 +108,9 @@ earlier versions are preserved in the archived wiki repository's
   checkpoint can now be undone.
 - **A second live effect on a layer no longer lands in the wrong place.** Photoshop and PhotoCraft give all of a layer's
   live effects one mask, so one meant for a selection went where the first had gone, or over the whole layer, and the
-  answer said it had worked. It is now refused, and the answer says how to make it: `add_effect` with `on_copy`, or
-  `bake` first. The same goes for the vignette, `develop`, relight and clarity.
+  answer said it had worked. An effect that can't land where it was meant to is now refused, and the answer says how
+  to make it: `bake` first, or `add_effect` with `on_copy`. The vignette and `develop` are refused in the same way, and in
+  PhotoCraft also relight and clarity.
 - **A new adjustment in Photoshop says rightly whether it is clipped, inverted and in a group.** The answer said no to each,
   though the layer was right.
 - **An adjustment clipped to a layer in Photoshop stays clipped when that layer is copied or repaired.** Photoshop let go of
@@ -98,16 +134,6 @@ earlier versions are preserved in the archived wiki repository's
 - **Select Sky and Select Subject in Photoshop give the real reason when they find nothing.** A hidden or empty layer is
   named, where it used to say that Photoshop lacked its sky model. Both now read the lowest visible layer with a picture in
   it, and no longer show a hidden layer while they look.
-- **The photo folder in Desktop leaves hidden folders alone.** Folders like `.thumbnails` no longer become albums in your
-  account. One that is an album already stays one.
-- **Choosing Documents, Desktop or Downloads as the photo folder makes a new folder inside it.** So does a folder that holds
-  one of them. Desktop no longer offers to add everything in there to your account. One that was your photo folder before
-  can still be it.
-- **Desktop opens its window again after an update.** When Windows had started the app, it came back out of sight after an
-  update. Remote control, if you had set it to start with Windows, turned itself on again even if you had just turned it
-  off. Now the window is there, and Remote control waits for you.
-- **A switch in Desktop goes back when your choice was not saved.** On the Remote control page and for the photo folder it
-  stayed as you had clicked it, so it could look on while it was off.
 - **On a Mac, Photoshop is started when it is closed but something with its name still runs.** Photoshop Elements, a leftover
   helper, or the Photoshop of another person signed in to the same Mac used to count as yours.
 
