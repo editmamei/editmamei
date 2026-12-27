@@ -78,8 +78,9 @@ earlier versions are preserved in the archived wiki repository's
 - **A curve with many points no longer fails in Photoshop and PhotoCraft.** Photoshop takes 16 points and answered a longer
   curve with "a program error"; PhotoCraft takes 19. A longer curve is now thinned to that, and keeps its shape.
 - **"Background" still finds that layer once it is unlocked.** PhotoCraft calls it "Layer 0" from then on, as Photoshop does
-  when you unlock it yourself, and the next edit of it failed. An edit now also finds a layer when only the capital letters
-  of its name differ. Steps that can't be guessed, such as deleting or merging a layer, still need its exact name.
+  when you unlock it yourself, and the next edit of it failed. In PhotoCraft and GIMP, an edit now also finds a layer when
+  only the capital letters of its name differ, as Photoshop already did. In those two, deleting or merging a layer still
+  needs its exact name.
 - **The Background can be moved in PhotoCraft.** It was refused, though it could be turned and scaled.
 - **Undo in Photoshop takes back what it can.** Asked for more steps than there were, it undid nothing.
 - **Deleting a checkpoint in Photoshop never changes the photo.** Deleted right after going back to it, it took the photo
@@ -88,8 +89,8 @@ earlier versions are preserved in the archived wiki repository's
 - **A second live effect on a layer no longer lands in the wrong place.** Photoshop and PhotoCraft give all of a layer's
   live effects one mask, so one meant for a selection went where the first had gone, or over the whole layer, and the
   answer said it had worked. An effect that can't land where it was meant to is now refused, and the answer says how
-  to make it: `add_effect` with `on_copy`, or `bake` first. The same goes for the vignette and `develop`, and in PhotoCraft
-  for relight and clarity.
+  to make it: `bake` first, or `add_effect` with `on_copy`. The vignette and `develop` are refused in the same way, and in
+  PhotoCraft also relight and clarity.
 - **A new adjustment in Photoshop says rightly whether it is clipped, inverted and in a group.** The answer said no to each,
   though the layer was right.
 - **An adjustment clipped to a layer in Photoshop stays clipped when that layer is copied or repaired.** Photoshop let go of
