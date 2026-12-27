@@ -29,8 +29,7 @@ import { VERSION } from '../version.js';
 import { resolveInstallChannel } from '../install-channel.js';
 import { featureDetailsEnabled, type Settings } from '../core/settings.js';
 import {
-  READ_ONLY_TOOLS,
-  KEPT_WORK_TOOLS,
+  callWork,
   RECIPE_TOOLS,
   CLIENTS,
   mapClientName,
@@ -215,7 +214,7 @@ export class TelemetryClient {
   private retryCount = 0;
   /** The most recently recorded call's success — null until a call has been recorded. */
   private lastCallSuccess: boolean | null = null;
-  /** Successful calls outside READ_ONLY_TOOLS / inside KEPT_WORK_TOOLS (core/tool-activity.ts). */
+  /** Successful calls that were an edit / kept work (callWork in core/tool-activity.ts). */
   private editsOk = 0;
   private keptWork = 0;
   /**
@@ -379,8 +378,9 @@ export class TelemetryClient {
       this.sessionResultBytes += Math.min(call.result_bytes, MAX_RESULT_BYTES);
     }
     if (call.success) {
-      if (!READ_ONLY_TOOLS.has(call.tool)) this.editsOk += 1;
-      if (KEPT_WORK_TOOLS.has(call.tool)) this.keptWork += 1;
+      const work = callWork(call.tool, call.editor);
+      if (work.edit) this.editsOk += 1;
+      if (work.kept) this.keptWork += 1;
       if (RECIPE_TOOLS.has(call.tool)) this.recipeCalls += 1;
     }
     if (this.firstCallAtMs === null) this.firstCallAtMs = nowMs;

@@ -19,17 +19,30 @@ earlier versions are preserved in the archived wiki repository's
 - **PhotoCraft selects things by name or by a box in the free edition.** `select` with `mode=named_object` or `mode=object`
   works there without Pro, on your computer, and so does everything that names a thing. The model that does it adds about
   23 MB to Editmamei.
+- **An edit that washes a photo out says so.** After a change to the light or color, Editmamei compares the photo with how it
+  started. If much more of it is near white, or its blacks have turned gray, the answer says so with the numbers, and your AI
+  can put it right.
+- **A general plan for a good edit, for everyone.** Mindsets are part of Pro. Without Pro, `plan_edit` now answers with a
+  general plan, a critique to run and the measurements to check the edit by, instead of only saying that it needs Pro.
 
 ### Changed
 
 - **`select` with `mode=subject` takes the whole subject in PhotoCraft.** It used to be found by color and contrast, which
   left parts out and took in what was behind it.
 - **A new selection of a person or a furry animal in PhotoCraft follows hair and fur,** by name, by a box or as the subject.
+- **`status` is much shorter.** It says which editors are connected and what is open. The list of every tool is now in
+  `tool_guide`, called with no fields.
+- **Your AI is told more clearly when to work in a mindset and how to start a design.** A job with a look of its own, such as a
+  menu or a headshot, now calls for a mindset. A request that spells out its edits still gets exactly those. A new poster,
+  flyer or ad starts with `make_graphic`, where it is there.
+- **Curves, levels and exposure say what each does to dark areas,** so your AI opens shadows without turning blacks gray.
 
 ### Fixed
 
 - **`replace_last` no longer takes back the wrong step.** After an edit that failed half way it could undo what that edit had
   left behind instead of your assistant's last finished one. It now changes nothing and says why.
+- **The usage statistics count edits made in PhotoCraft.** The totals a session reports (edits made, files saved) left them
+  out. Nothing new is sent; [the privacy page](docs/privacy.md) lists every field.
 
 ## [Editmamei Desktop 0.12.5] — 2026-12-27
 

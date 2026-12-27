@@ -62,9 +62,9 @@ const INK = {
 export const status = defineVerb({
   name: 'status',
   family: 'help',
-  title: 'Status and catalog',
-  what: 'Which editors are connected, with version, update notice and working notes; the open documents in each; and the catalog of verbs with the editors that run each op.',
-  when: 'Call it first in a session, and whenever you need to know what is possible. Read-only.',
+  title: 'Status',
+  what: 'Which editors are connected, with version, update notice and working notes; and the open documents in each.',
+  when: 'Call it first in a session. Read-only.',
   ops: [
     { name: 'default', consistency: 'n/a', summary: 'Takes no fields.', fields: [], example: {} },
   ],
@@ -79,13 +79,13 @@ export const toolGuide = defineVerb({
   name: 'tool_guide',
   family: 'help',
   title: 'How to call a tool',
-  what: 'How to call a tool: every field with its full meaning, range and default, which editors run each op, an example call and a sample result. Or find the tool for a job or an old tool name.',
+  what: 'How to call a tool: every field with its full meaning, range and default, which editors run each op, an example call and a sample result. Or find the tool for a job or an old tool name, or list every tool.',
   when: 'Call it before the first use of a tool whose description points here, or after a call refused for its fields. Read-only.',
   ops: [
     {
       name: 'default',
       consistency: 'n/a',
-      summary: 'tool (and op) for one tool’s guide; query to search.',
+      summary: 'tool (and op) for one tool’s guide; query to search; neither to list every tool.',
       fields: ['tool', 'op', 'query'],
       example: { tool: 'add_effect' },
     },
@@ -823,7 +823,7 @@ export const addAdjustment = defineVerb({
       name: 'curves',
       consistency: 'exact',
       summary:
-        'points, [input, output] pairs 0-255 with both ends, or a preset; channel picks one color.',
+        'points, [input, output] pairs 0-255 with both ends, or a preset; channel picks one color. A first point above [0, 0] turns black gray: a hazy look.',
       fields: ['points', 'preset', 'channel'],
       example: {
         type: 'curves',
@@ -839,7 +839,7 @@ export const addAdjustment = defineVerb({
       name: 'levels',
       consistency: 'exact',
       summary:
-        'in_low and in_high: input black and white points; gamma: midtones; out_low and out_high: output range; channel picks one color.',
+        'in_low and in_high: input black and white points; gamma: midtones (1.3 to 2 opens dark areas and keeps black black); out_low and out_high: output range; channel picks one color.',
       fields: ['channel', 'in_low', 'in_high', 'gamma', 'out_low', 'out_high'],
       example: { type: 'levels', in_low: 12, in_high: 240, gamma: 1.1 },
     },
@@ -847,7 +847,7 @@ export const addAdjustment = defineVerb({
       name: 'exposure',
       consistency: 'calibrated',
       summary:
-        'exposure in stops; offset moves the shadows; gamma bends the midtones (Photoshop, PhotoCraft).',
+        'exposure in stops: it moves the light parts most (dark areas: levels gamma). offset moves the shadows; gamma bends the midtones (Photoshop, PhotoCraft).',
       fields: ['exposure', 'offset', 'gamma'],
       example: { type: 'exposure', exposure: 0.5 },
     },
@@ -1077,7 +1077,7 @@ export const addAdjustment = defineVerb({
         minimum: -0.5,
         maximum: 0.5,
         description:
-          'Exposure offset, -0.5 to 0.5: below 0 deepens the shadows, above 0 lifts them. GIMP approximates it, within about ±0.1.',
+          'Exposure offset, -0.5 to 0.5: below 0 deepens the shadows, above 0 lifts them, black too: a hazy look. GIMP approximates it, within about ±0.1.',
       },
       brightness: { type: 'number', minimum: -100, maximum: 100, description: '-100 to 100.' },
       contrast: { type: 'number', minimum: -100, maximum: 100, description: '-100 to 100.' },

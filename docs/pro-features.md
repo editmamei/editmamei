@@ -40,7 +40,7 @@ The Community edition covers the core editing surface most photographers need da
 - **Text, including on an object:** `text` creates and edits live text layers (font, size, color, alignment, a fixed box), and in Photoshop sets text on a named object, sized to its width
 - **History:** `history` undoes and redoes in Photoshop and PhotoCraft, and keeps checkpoints in every editor
 - **Visual verification:** `preview` returns JPEGs inline; `compare` measures regions; `get_histogram` returns 256-bin per-channel histograms with mean, stdev and median
-- **Document insight:** `inspect` reads camera metadata (make, model, lens, ISO, focal length, GPS), the layer tree, history and fonts, lists the open documents, and `status` gives a capability overview
+- **Document insight:** `inspect` reads camera metadata (make, model, lens, ISO, focal length, GPS), the layer tree, history and fonts, and lists the open documents; `status` says which editors are connected, and `tool_guide` lists every tool
 - **Image placement:** `place_image` adds image files to the document, and in Photoshop and PhotoCraft `op=cut_out` takes one thing out of another photo and places it with a mask
 - **Scene awareness, on your machine:** `read_scene` measures the horizon and the tonal zones, and finds objects and faces
 - **AI selections and sky replacement:** `select` with `mode=subject` or `mode=sky` (Photoshop's Sensei selections; in PhotoCraft, a model that runs on your machine finds the subject and PhotoCraft the sky), each returning the same feedback as every other selection so the AI can verify before committing, plus `replace_sky` (Photoshop) to swap a sky from a preset or your own file
@@ -86,7 +86,7 @@ Pro adds mindsets, photo sets edited as one, folder batch, graphics, videos and 
 
 Ask for something open, like "make it better," and your AI edits the way a particular kind of photographer would: how they would crop the photo, light it and color it. Twelve mindsets are built in, from the Family Photographer and the Darkroom Printer to the Street Photographer and the Retoucher. Your AI picks the one that fits the photo, or you name one, and it tells you which it chose and what it plans to change before it starts.
 
-- `plan_edit`: find the mindset that fits the photo or your words (`op=find`), plan the edit (`op=plan`), and review the result against the plan (`op=review`).
+- `plan_edit`: find the mindset that fits the photo or your words (`op=find`), plan the edit (`op=plan`), and review the result against the plan (`op=review`). Without Pro, it gives your AI a general plan for a good edit instead, with a critique to run and the measurements to check it by.
 - `my_mindset`: make a mindset of your own by answering a few questions, in a panel when your AI app shows one. Each is kept as a `.mindset` file in `~/.editmamei/mindsets`; copy the file to share it, or copy one in to use it.
 
 Mindsets work in Photoshop, GIMP and PhotoCraft.

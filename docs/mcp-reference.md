@@ -52,7 +52,7 @@ MCP client ──stdio, JSON-RPC──▶ editmamei (Node.js MCP server)
 ## The MCP surface
 
 - **Tools only.** The server declares the `tools` capability; there are no resources or prompts.
-- **Self-describing.** The discovery chain is `status` (which editors are connected, their versions, the open documents, and every tool grouped by family), then `tool_guide` (one tool's fields, ops and an example call). `status` also reads as the liveness check, for both editors.
+- **Self-describing.** The discovery chain is `status` (which editors are connected, their versions, and the open documents), then `tool_guide` (every tool grouped by family, or one tool's fields, ops and an example call). `status` also reads as the liveness check, for both editors.
 - **Structured results.** Successful calls return `structuredContent` alongside a short text summary. Tools that change what is active report the current document and layer back, so the model keeps an accurate picture of editor state between calls.
 - **Forgiving calls.** A call with a small mistake is put right and run: the result lists what was changed in `adjusted` and what could not be done in `not_done`. A refused call carries a corrected one in `suggested_call` where there is one.
 - **Edits aimed at a thing.** `on: "the red car"` (or `not_on`) in `add_adjustment`, `add_effect` and `layer_mask` selects it for that one call, and puts the selection back after. The result's `target` says where it was found.

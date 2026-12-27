@@ -88,9 +88,10 @@ const CORE: VerbSpec[] = [
     family: 'mindsets',
     title: 'Plan an edit',
     description:
-      "⟦desktop|Needs Editmamei Pro. ⟧Plan and review a photo edit with a mindset: a whole editor's way of " +
+      "⟦desktop|Mindsets need Editmamei Pro; without it this gives a general plan and critique. ⟧Plan and review a photo edit with a mindset: a whole editor's way of " +
       'working (goals, method, ethics, voice), not a filter or a preset. Use it when the user asks ' +
-      "for a way of editing, a photographer's eye or a style, or just wants the photo to look better.\n" +
+      "for a way of editing, a photographer's eye or a style, just wants the photo to look better, " +
+      'or names a job with a look of its own (a menu, a headshot, a cover, an ad).\n' +
       "op=find: which mindset fits the user's own words.\n" +
       'op=plan: take on a mindset for the document; without one it lists the cast and what each ' +
       'suits. Later edits return its notes.\n' +
@@ -519,9 +520,20 @@ export function verbFamilies(): [string, FamilyId][] {
   ];
 }
 
-/** Verbs that only hand work to other tools (counted through their inner calls, not twice). */
+/** Verbs, which in Photoshop and GIMP hand their work to other tools (counted through those calls, not twice). */
 export function wrapperVerbs(): string[] {
   return [...ALL_VERB_NAMES];
+}
+
+/** Verbs that change photos only through calls of their own, each recorded by itself. */
+const RUNS_OTHER_CALLS: ReadonlySet<string> = new Set(['batch', 'edit_set']);
+
+/** Verbs that change the open document or save it, where the editor does the work inside the verb (PhotoCraft). */
+export function changingVerbs(): string[] {
+  return [...CORE_VERBS, ...GENERATED]
+    .filter((v) => v.activity === 'mutate' || v.activity === 'kept_work')
+    .map((v) => v.name)
+    .filter((name) => !RUNS_OTHER_CALLS.has(name));
 }
 
 export { documentField };

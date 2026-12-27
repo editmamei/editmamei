@@ -1,6 +1,7 @@
 /**
  * plan_edit, my_mindset, edit_set, warp_layer and batch: core verbs with their own schemas, every op a Pro
- * op that a module's op provider supplies. Without one, each is refused with needs_pro.
+ * op that a module's op provider supplies. Without one, each is refused with needs_pro, except that
+ * plan_edit answers with a general plan.
  */
 import { describe, expect, it } from 'vitest';
 import type { ToolDefinition, ToolResult, ToolSpec } from '@editmamei/core/tool-registry.ts';
@@ -9,6 +10,7 @@ import { KERNEL_ABI } from '@editmamei/kernel/host-api.ts';
 import { CORE_VERBS, GENERATED } from '@editmamei/verbs/catalog.ts';
 import { convertCall } from '@editmamei/verbs/convert.ts';
 import { coveringVerb, legacyToVerb } from '@editmamei/verbs/legacy.ts';
+import { generalPlan, orGeneralPlan } from '@editmamei/verbs/general-plan.ts';
 import { createVerbsModule } from '@editmamei/verbs/module.ts';
 import { OpRegistry } from '@editmamei/verbs/providers.ts';
 
@@ -131,7 +133,7 @@ describe('Pro verbs in the verbs module', () => {
     for (const v of VERBS) expect(enumOf(registered, v.name, v.field)).toEqual(v.ops);
   });
 
-  for (const v of VERBS) {
+  for (const v of VERBS.filter((x) => x.name !== 'plan_edit')) {
     it(`${v.name}: refuses with needs_pro before touching an editor`, async () => {
       const { h, registered, calls } = host(['ps_ping']);
       createVerbsModule({ spec: (n) => specs.get(n), ops: new OpRegistry() }).register(h);
@@ -142,6 +144,54 @@ describe('Pro verbs in the verbs module', () => {
       expect(calls).toEqual([]);
     });
   }
+
+  it.each([
+    { op: 'plan', document: 'ps:7' },
+    { op: 'plan', mindset: 'retoucher', document: 'ps:7' },
+    { op: 'find', request: 'make it better' },
+    { op: 'review', document: 'ps:7' },
+  ])('plan_edit without Pro says so and gives a general plan: %j', async (call) => {
+    const { h, registered, calls } = host(['ps_ping']);
+    createVerbsModule({ spec: (n) => specs.get(n), ops: new OpRegistry() }).register(h);
+    const res = (await registered.get('plan_edit')!.handler({ ...call })) as ToolResult;
+    expect(res.isError).toBeFalsy();
+    const sc = res.structuredContent as Record<string, unknown>;
+    // A client may show the model only the structured part: it says all that the text says.
+    expect(sc).toMatchObject({ mindset: null, needs_pro: true });
+    expect(sc.note).toContain('need Editmamei Pro. No mindset was taken on.');
+    const steps = [...((sc.plan as string[]) ?? []), ...(sc.review as string[])];
+    for (const s of steps) expect(textOf(res)).toContain(s);
+    expect(steps.join(' ')).toContain('get_histogram');
+    expect(steps.join(' ')).toContain('Critique it');
+    expect(sc.plan === undefined).toBe(call.op === 'review');
+    expect(textOf(res).length).toBeLessThan(3500);
+    // What it names is on the surface.
+    for (const n of ['preview', 'get_histogram', 'compare']) expect(registered.has(n)).toBe(true);
+    expect(calls).toEqual([]);
+  });
+
+  it.each([
+    [{ op: 'nope' }, 'ps_ping'],
+    [{ op: 'plan', document: 'nowhere:1' }, 'ps_ping'],
+    [{ op: 'plan', document: 'ps:7' }, 'none'],
+  ])('plan_edit still refuses a call that is wrong in itself: %j with %s', async (call, tool) => {
+    const { h, registered } = host([tool]);
+    createVerbsModule({ spec: (n) => specs.get(n), ops: new OpRegistry() }).register(h);
+    const res = (await registered.get('plan_edit')!.handler({ ...call })) as ToolResult;
+    expect(res.isError, JSON.stringify(res)).toBe(true);
+    expect(res.structuredContent!.code).not.toBe('needs_pro');
+  });
+
+  it('names nothing a GIMP session lacks', () => {
+    const said = textOf(generalPlan('plan'));
+    expect(said).not.toMatch(/replace_last|\bundo it\b/);
+    expect(said).toContain('GIMP has no undo there: keep a history checkpoint');
+  });
+
+  it('leaves another refusal of plan_edit a refusal', () => {
+    const other = { ...text('No.'), isError: true, structuredContent: { code: 'bad_input' } };
+    expect(orGeneralPlan(other, 'plan')).toBe(other);
+  });
 
   it('runs an op once a module provides it, and lists only the ops supplied', async () => {
     const ops = new OpRegistry();

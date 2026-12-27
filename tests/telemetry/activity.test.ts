@@ -6,6 +6,8 @@ import { ALL_VERB_NAMES } from '@editmamei/verbs/catalog.ts';
 import {
   READ_ONLY_TOOLS,
   KEPT_WORK_TOOLS,
+  PHOTOCRAFT_EDIT_VERBS,
+  callWork,
   MUTATING_TOOLS,
   MAX_CALL_ITEMS,
   itemsFromResult,
@@ -343,6 +345,48 @@ describe('classification mirror', () => {
     ]);
   });
 
+  it('pins PHOTOCRAFT_EDIT_VERBS membership (update the aggregation service when this fails)', () => {
+    expect([...PHOTOCRAFT_EDIT_VERBS].sort()).toEqual([
+      'actions',
+      'add_adjustment',
+      'add_effect',
+      'apply_image',
+      'bake',
+      'canvas_size',
+      'close_photo',
+      'convert_mode',
+      'crop',
+      'develop',
+      'export_photo',
+      'fill',
+      'guides',
+      'history',
+      'layer',
+      'layer_mask',
+      'layer_style',
+      'manage_filters',
+      'match_layer',
+      'modify_selection',
+      'new_canvas',
+      'open_photo',
+      'paint',
+      'path',
+      'place_image',
+      'relight',
+      'replace_sky',
+      'resize',
+      'retouch',
+      'saved_selection',
+      'select',
+      'shape',
+      'smart_object',
+      'text',
+      'transform_image',
+      'transform_layer',
+      'warp_layer',
+    ]);
+  });
+
   it('pins KEPT_WORK_TOOLS membership (update the aggregation service when this fails)', () => {
     expect([...KEPT_WORK_TOOLS].sort()).toEqual([
       'gimp_export',
@@ -620,6 +664,31 @@ describe('osMajor', () => {
     expect(osMajor('win32', 'unknown')).toBeNull();
     expect(osMajor('darwin', '')).toBeNull();
     expect(osMajor('linux', 'not-a-version')).toBeNull();
+  });
+});
+
+describe('callWork', () => {
+  const none = { edit: false, kept: false };
+
+  it('counts a changing verb for PhotoCraft alone, where no inner tool records the work', () => {
+    for (const verb of PHOTOCRAFT_EDIT_VERBS) {
+      expect(callWork(verb, 'photocraft')).toEqual({ edit: true, kept: verb === 'export_photo' });
+      for (const editor of ['photoshop', 'gimp', undefined]) {
+        expect(callWork(verb, editor)).toEqual(none);
+      }
+    }
+  });
+
+  it('counts neither a read nor a verb whose steps are calls of their own', () => {
+    for (const verb of ['inspect', 'preview', 'status', 'run_steps', 'batch', 'edit_set']) {
+      expect(callWork(verb, 'photocraft')).toEqual(none);
+    }
+  });
+
+  it("goes by the tool's name everywhere else", () => {
+    expect(callWork('ps_ping', undefined)).toEqual(none);
+    expect(callWork('gimp_filter', undefined)).toEqual({ edit: true, kept: false });
+    expect(callWork('ps_export', undefined)).toEqual({ edit: true, kept: true });
   });
 });
 
