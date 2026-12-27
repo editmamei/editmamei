@@ -29,8 +29,8 @@ earlier versions are preserved in the archived wiki repository's
 
 ### Changed
 
-- **Turning on Cloud photos or Remote control uses the sign-in the app already has.** The browser opens for a second
-  sign-in only when your account needs a fresh one.
+- **Turning on Cloud photos or Remote control right after signing in no longer asks for a second sign-in.** Later on, the
+  browser opens for a fresh one.
 - **A folder that already has photos in it can be your photo folder.** Desktop says how many there are and asks before any
   of them goes to your account. It also offers a new folder inside it.
 - **The Desktop chat asks before it spends Adobe credits or changes the settings file a raw photo already has.** Both
@@ -42,8 +42,8 @@ earlier versions are preserved in the archived wiki repository's
 
 ### Fixed
 
-- **A photo folder that another program keeps in its own cloud is refused with that program's name.** It failed with
-  "Access is denied" and no reason.
+- **A photo folder that another program keeps in its own cloud is refused with that program's name.** The error ended in
+  "Access is denied" and did not say which program had the folder.
 - **A photo deleted in your account goes to the Recycle Bin on this computer.** The Desktop photo folder deleted the
   downloaded copy for good. If there is no Recycle Bin, or no room in it, the file stays, and Cloud photos says so.
 - **The Desktop chat asks before replacing a file, however the assistant words the call.** The card for closing a photo
