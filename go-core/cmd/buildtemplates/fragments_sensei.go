@@ -46,10 +46,12 @@ func init() {
         // Early-exit contract — see selectionTypeHelpers docstring for why.
         restoreCompositeChannel(doc);
         var msg = String(eAm.message || eAm);
+        // Read the number first: the text follows Photoshop's language.
         // Recognize the ambiguous PS error pattern. The same string is
         // raised whether the AI model is unavailable OR ran fine but
         // found no subject — never claim one is the cause.
-        if (msg.indexOf('not currently valid') !== -1 ||
+        if (eAm.number === -25920 || eAm.number === -25923 || eAm.number === 8800 ||
+            msg.indexOf('not currently valid') !== -1 ||
             msg.indexOf('not currently available') !== -1 ||
             msg.indexOf('may not be available') !== -1) {
           throw new Error(
@@ -129,7 +131,8 @@ func init() {
         var msg = String(eAm.message || eAm);
         // "This functionality may not be available in this version" is what an
         // install without the sky model reports, on any image: say so in one line.
-        if (msg.indexOf('may not be available') !== -1) {
+        if (eAm.number === -25920 || eAm.number === -25923 || eAm.number === 8800 ||
+            msg.indexOf('may not be available') !== -1) {
           throw new Error(
             'Select Sky returned no result: this Photoshop install has no sky model. Run Select > Sky once from the Photoshop menu (or set Preferences > Image Processing to Cloud), then retry.'
           );
@@ -319,7 +322,8 @@ func init() {
       // predates Sensei (PS CC 2014) with no downloadable model, so that
       // preference does not govern it. Sending a user there would be invented
       // guidance.
-      if (msg.indexOf('not currently valid') !== -1 ||
+      if (eAm.number === -25920 || eAm.number === -25923 || eAm.number === 8800 ||
+          msg.indexOf('not currently valid') !== -1 ||
           msg.indexOf('not currently available') !== -1 ||
           msg.indexOf('may not be available') !== -1) {
         throw new Error(
@@ -524,7 +528,8 @@ func init() {
       executeAction(stringIDToTypeID('skyReplacement'), skyDesc, DialogModes.NO);
     } catch (eAm) {
       var msg = String(eAm.message || eAm);
-      if (msg.indexOf('not currently valid') !== -1 ||
+      if (eAm.number === -25920 || eAm.number === -25923 || eAm.number === 8800 ||
+          msg.indexOf('not currently valid') !== -1 ||
           msg.indexOf('not currently available') !== -1 ||
           msg.indexOf('may not be available') !== -1) {
         throw new Error(

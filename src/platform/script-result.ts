@@ -64,6 +64,31 @@ export class PhotoshopScriptError extends Error {
   }
 }
 
+/**
+ * Photoshop's own errors whose English text the engine reads: the retry on a hidden layer and the
+ * classes in `session-log.ts`. Photoshop words them in its own language, but the number stays the
+ * same. `english` is what the English message always holds.
+ */
+const NUMBERED_ERRORS: Record<number, { english: RegExp; meaning: string }> = {
+  [-25920]: {
+    english: /not currently available/i,
+    meaning: 'the command is not currently available',
+  },
+  [-25923]: {
+    english: /not currently valid/i,
+    meaning: 'General Photoshop error, the parameters are not currently valid',
+  },
+  8800: { english: /general photoshop error/i, meaning: 'General Photoshop error' },
+  1302: { english: /no such element/i, meaning: 'No such element' },
+};
+
+/** Photoshop's message, with the English meaning added when Photoshop said it in another language. */
+function inEnglishToo(message: string, number: number | null): string {
+  const known = number === null ? undefined : NUMBERED_ERRORS[number];
+  if (!known || message.trim() === '' || known.english.test(message)) return message;
+  return `${message} (Photoshop error ${number}: ${known.meaning})`;
+}
+
 /** Narrow an envelope field to a number, tolerating whatever the wrapper sent. */
 function asNumberOrNull(value: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value) ? value : null;
@@ -103,9 +128,10 @@ export function decodeScriptResult(raw: string): unknown {
 
   if (parsed.ok) return parsed.value;
 
+  const number = asNumberOrNull(detail.number);
   throw new PhotoshopScriptError(
-    typeof detail.message === 'string' ? detail.message : '',
-    asNumberOrNull(detail.number),
+    inEnglishToo(typeof detail.message === 'string' ? detail.message : '', number),
+    number,
     asNumberOrNull(detail.line)
   );
 }
