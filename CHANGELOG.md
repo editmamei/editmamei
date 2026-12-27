@@ -17,6 +17,22 @@ earlier versions are preserved in the archived wiki repository's
   editor lacks a setting. The answer lists each change in `adjusted`, and anything you didn't get in `not_done`.
 - **A call that can't run says what to send.** Where the engine can work it out, the refusal ends with a whole call that
   works. File names, deletes and other steps that need your say are never decided for you.
+
+### Fixed
+
+- **The photo folder in Desktop asks before many photos go, also when they go a few at a time.** It counts the photos that
+  were deleted in your account over the last 24 hours, and a question it asked stays until you answer it.
+- **Photos in the Desktop photo folder stay when your account gets a new photo storage.** The folder turns itself off, keeps
+  what was downloaded, and asks before those photos go to your account.
+
+## [Editmamei Desktop 0.12.3] — 2026-12-26
+
+### Changed
+
+- **Turning on Cloud photos or Remote control uses the sign-in the app already has.** The browser opens for a second
+  sign-in only when your account needs a fresh one.
+- **A folder that already has photos in it can be your photo folder.** Desktop says how many there are and asks before any
+  of them goes to your account. It also offers a new folder inside it.
 - **The Desktop chat asks before it spends Adobe credits or changes the settings file a raw photo already has.** Both
   now ask in every approval mode. For a settings file, that is once per photo and chat.
 - **Signing in to Editmamei Desktop ends on a proper page.** The browser tab says whether the sign-in worked once Desktop
@@ -26,12 +42,10 @@ earlier versions are preserved in the archived wiki repository's
 
 ### Fixed
 
+- **A photo folder that another program keeps in its own cloud is refused with that program's name.** It failed with
+  "Access is denied" and no reason.
 - **A photo deleted in your account goes to the Recycle Bin on this computer.** The Desktop photo folder deleted the
   downloaded copy for good. If there is no Recycle Bin, or no room in it, the file stays, and Cloud photos says so.
-- **The photo folder in Desktop asks before many photos go, also when they go a few at a time.** It counts the photos that
-  were deleted in your account over the last 24 hours, and a question it asked stays until you answer it.
-- **Photos in the Desktop photo folder stay when your account gets a new photo storage.** The folder turns itself off, keeps
-  what was downloaded, and asks before those photos go to your account.
 - **The Desktop chat asks before replacing a file, however the assistant words the call.** The card for closing a photo
   also says when it is saved first, and the card for a mindset says when one is saved or deleted.
 - **Chats with a model on your own computer connect straight to it,** also when the system uses a proxy.
