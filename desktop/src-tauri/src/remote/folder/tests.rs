@@ -1756,7 +1756,7 @@ fn a_photo_that_is_gone_in_the_account_does_not_come_back_from_a_hidden_folder()
             }
         }
         r.settle();
-        assert_eq!(r.w().at(&id), [place.clone()]);
+        assert_eq!(r.w().at(&id), std::slice::from_ref(&place));
         r.calls();
         r.w().photos.clear();
         let asked = r.settle().ask.is_some();
