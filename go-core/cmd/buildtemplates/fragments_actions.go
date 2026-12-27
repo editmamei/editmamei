@@ -64,6 +64,7 @@ func init() {
 
     // Playing can outlast the call that asked for it, so how it ended is also
     // recorded in Photoshop, for a later script to read.
+    var __started = false;
     try {
       var __foundSetIdx = -1;
       var __setNames = [];
@@ -108,12 +109,13 @@ func init() {
         );
       }
 
+      __started = true;
       app.doAction(%s, %s);
     } catch (__playError) {
-      __recordOutcome(false, String(__playError.message || ''));
+      __recordOutcome(__started, false, __playError);
       throw __playError;
     }
-    __recordOutcome(true, '');
+    __recordOutcome(true, true, null);
 
     return {
       action: %s,
@@ -125,12 +127,15 @@ func init() {
 		// options, which later scripts can read ($.global does not outlive a
 		// script). Not persistent, so nothing is left after Photoshop quits. A
 		// failure to record must not fail the action.
-		vault.ActRecord: `function __recordOutcome(finished, reason) {
+		vault.ActRecord: `function __recordOutcome(started, finished, error) {
       try {
+        var __reason = '';
+        try { __reason = String((error && error.message) || ''); } catch (e) {}
         var __outcome = new ActionDescriptor();
         __outcome.putString(stringIDToTypeID('editmameiCall'), %s);
+        __outcome.putBoolean(stringIDToTypeID('editmameiStarted'), started);
         __outcome.putBoolean(stringIDToTypeID('editmameiFinished'), finished);
-        __outcome.putString(stringIDToTypeID('editmameiReason'), reason);
+        __outcome.putString(stringIDToTypeID('editmameiReason'), __reason);
         app.putCustomOptions('com.editmamei.action', __outcome, false);
       } catch (e) {}
     }`,
@@ -138,13 +143,15 @@ func init() {
 		// vault.ActOutcome: how the action of one call ended. Known only when the
 		// record is that call's own, not one an earlier action left.
 		vault.ActOutcome: `
+    var __call = %s;
     var __outcome = null;
     try { __outcome = app.getCustomOptions('com.editmamei.action'); } catch (e) {}
-    if (!__outcome || __outcome.getString(stringIDToTypeID('editmameiCall')) !== %s) {
+    if (!__call || !__outcome || __outcome.getString(stringIDToTypeID('editmameiCall')) !== __call) {
       return { known: false };
     }
     return {
       known: true,
+      started: __outcome.getBoolean(stringIDToTypeID('editmameiStarted')),
       finished: __outcome.getBoolean(stringIDToTypeID('editmameiFinished')),
       reason: __outcome.getString(stringIDToTypeID('editmameiReason'))
     };

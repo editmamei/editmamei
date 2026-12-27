@@ -30,8 +30,8 @@
  * `ps_save_psd` and `ps_play_action` pair their budgets with a post-timeout
  * re-probe (`document-tools.ts`'s `reprobeOpenDocument` / `reprobeSavedPsd`,
  * `action-tools.ts`'s `afterTimeout`) for exactly this reason: the probe only
- * benefits the legitimately-slow case; a genuine hang still surfaces via the
- * original timeout path once the probe also finds nothing.
+ * benefits the legitimately-slow case; a genuine hang still surfaces as a
+ * timeout once the probe also finds nothing.
  */
 
 import { Logger } from './logger.js';

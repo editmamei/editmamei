@@ -234,8 +234,6 @@ async function afterTimeout(
   limitMs: number,
   timeout: Error
 ): Promise<ToolResult> {
-  const { actionName, actionSetName, callId } = played;
-  const name = `"${actionName}" from set "${actionSetName}"`;
   const seconds = (ms: number): string => `${Math.round(ms / 1000)} seconds`;
   const fail = (text: string): never => {
     const full = timeout.message.includes(FULL_NOTE) ? ` ${FULL_NOTE}` : '';
@@ -244,31 +242,34 @@ async function afterTimeout(
 
   if (!(await connection.waitUntilFree(PHOTOSHOP_SETTLE_TIMEOUT_MS))) {
     return fail(
-      `${name} timed out after ${seconds(limitMs)}, and Photoshop did not answer in the ` +
-        `${seconds(PHOTOSHOP_SETTLE_TIMEOUT_MS)} after that. The action may still be playing, or waiting ` +
-        'for someone to answer a dialog in Photoshop. Do not play it again: look at Photoshop first, and ' +
-        'check the document once it is free.'
+      `the call timed out after ${seconds(limitMs)}, and Photoshop has not answered since. The action may ` +
+        'still be playing, or waiting for someone to answer a dialog in Photoshop. Do not play it again: ' +
+        'look at Photoshop first, and check the document once it is free.'
     );
   }
 
-  let outcome: { known?: boolean; finished?: boolean; reason?: string } = {};
+  let outcome: { known?: boolean; started?: boolean; finished?: boolean; reason?: string } = {};
   try {
-    const script = await snippetClient.build('actionOutcome', { callId });
+    const script = await snippetClient.build('actionOutcome', { callId: played.callId });
     outcome = (await runScript(connection, script, ACTION_OUTCOME_TIMEOUT_MS)) as typeof outcome;
   } catch {
     // Not known, then: said below.
   }
   if (outcome.known !== true) {
     return fail(
-      `${name} timed out after ${seconds(limitMs)}, and how it ended is not known. Check the document ` +
-        'before playing it again: some or all of its steps may have run.'
+      `the call timed out after ${seconds(limitMs)}, and how the action ended is not known. Check the ` +
+        'document before playing it again: some or all of its steps may have run.'
     );
   }
   if (outcome.finished !== true) {
-    const reason = outcome.reason?.trim() || 'Photoshop gave no reason';
+    const reason = (outcome.reason?.trim() || 'Photoshop gave no reason').replace(
+      /([^.!?])$/,
+      '$1.'
+    );
+    if (outcome.started !== true) return fail(`the action was not played: ${reason}`);
     return fail(
-      `${name} stopped before its end: ${reason.replace(/([^.!?])$/, '$1.')} The steps before that may have ` +
-        'run, so check the document before playing it again.'
+      `the action stopped before its end: ${reason} The steps before that may have run, so check the ` +
+        'document before playing it again.'
     );
   }
   return playedResult(

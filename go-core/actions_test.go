@@ -69,13 +69,13 @@ func TestPlayActionRecordsHowItEnded(t *testing.T) {
 		t.Error("the record must hold the call's id, escaped")
 	}
 	order := []string{
-		"try {\n      var __foundSetIdx",
+		"var __started = false;\n    try {\n      var __foundSetIdx",
 		"Unknown action set:",
-		"app.doAction(",
+		"__started = true;\n      app.doAction(",
 		"catch (__playError)",
-		"__recordOutcome(false, String(__playError.message || ''));",
+		"__recordOutcome(__started, false, __playError);",
 		"throw __playError;",
-		"__recordOutcome(true, '');",
+		"__recordOutcome(true, true, null);",
 		"return {",
 	}
 	at := 0
@@ -94,14 +94,25 @@ func TestActionOutcomeReadsWhatPlayActionWrote(t *testing.T) {
 	if strings.Contains(got, "%!") {
 		t.Fatalf("actionOutcome output carries a Go format-verb error:\n%s", got)
 	}
-	if !strings.Contains(got, `!== "call\"1"`) {
+	if !strings.Contains(got, `var __call = "call\"1";`) {
 		t.Error("actionOutcome must compare the record's id with the call's own, escaped")
 	}
 	written := playAction("A", "S", "c")
-	for _, key := range []string{"'com.editmamei.action'", "'editmameiCall'", "'editmameiFinished'", "'editmameiReason'"} {
+	for _, key := range []string{"'com.editmamei.action'", "'editmameiCall'", "'editmameiStarted'", "'editmameiFinished'", "'editmameiReason'"} {
 		if !strings.Contains(got, key) || !strings.Contains(written, key) {
 			t.Errorf("%s must be in both the writer and the reader", key)
 		}
+	}
+}
+
+// A caller that sends no call id still plays its action.
+func TestPlayActionBuildsWithoutACallID(t *testing.T) {
+	got, err := build("playAction", map[string]any{"actionName": "A", "actionSetName": "S"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != playAction("A", "S", "") {
+		t.Error("playAction via build() without callId must equal playAction with an empty id")
 	}
 }
 
