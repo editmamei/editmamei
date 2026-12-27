@@ -1,6 +1,7 @@
 // The person's Editmamei account and cloud photos (Editmamei Connect) from the window. Everything with a token or a network address is a Rust command:
 // the window only calls them, and gives the MCP client a `fetch` that routes through `connect_http`.
 import { errorText } from './errors';
+import type { ProLeft } from './pro-words';
 import { invoke } from '@tauri-apps/api/core';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import type { FetchLike } from '@modelcontextprotocol/client';
@@ -15,6 +16,8 @@ export interface ConnectStatus {
   message: string | null;
   /** A sign-in from before the app had its own is stored: it can only be replaced or removed. */
   old?: boolean;
+  /** After a sign-out: what it did to Pro that came with the sign-in; null when none did. */
+  pro?: ProLeft | null;
 }
 
 interface HttpOut {

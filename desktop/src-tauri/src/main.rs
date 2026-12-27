@@ -19,6 +19,7 @@ compile_error!("ipc-probe is debug-only: it must never be built into a release")
 mod keystore;
 mod mindsets;
 mod nix;
+mod pro;
 mod providers;
 mod remote;
 mod report;
@@ -109,6 +110,7 @@ fn main() {
         .manage(ai::AiState::default())
         .manage(connect::ConnectState::default())
         .manage(account_ai::AccountAi::default())
+        .manage(pro::ProState::default())
         .manage(telemetry::Telemetry::of_app(&context.config().identifier))
         .manage(remote::RemoteState::default())
         .setup(|app| {
@@ -148,8 +150,10 @@ fn main() {
             cli::settings_unreadable,
             cli::reset_settings,
             cli::repair,
-            cli::activate,
-            cli::deactivate,
+            pro::activate,
+            pro::deactivate,
+            pro::pro_turn_on,
+            pro::pro_from_account,
             cli::use_desktop,
             cli::stop_using_desktop,
             cli::launcher_path,
@@ -185,7 +189,7 @@ fn main() {
             connect::connect_status,
             connect::connect_link,
             connect::connect_link_cancel,
-            connect::connect_unlink,
+            pro::connect_unlink,
             connect::connect_http,
             connect::connect_download,
             account_ai::account_credits,

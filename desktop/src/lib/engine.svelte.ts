@@ -30,6 +30,9 @@ export interface PingResult {
   data: unknown;
 }
 
+/** Tools that leave every photo alone, so a restart after them loses nothing. */
+const TOUCHES_NO_PHOTO: ReadonlySet<string> = new Set(['status', 'tool_guide', 'guides', 'my_mindset', 'ps_my_mindset', 'gimp_my_mindset']);
+
 /** Shared engine session state (Svelte 5 runes). One engine child per app. */
 class EngineSession {
   status = $state<EngineStatus>('idle');
@@ -68,6 +71,11 @@ class EngineSession {
   /** The Pro module version this engine downloaded for its next start, or null. A new start loads it and clears this. */
   moduleReady = $state<string | null>(null);
 
+  /** Counts the engine's starts. */
+  starts = $state(0);
+  /** A tool that may have opened or changed a photo ran since the engine started. */
+  used = $state(false);
+
   private client: Client | null = null;
   private logUnsub: (() => void) | null = null;
 
@@ -78,6 +86,8 @@ class EngineSession {
   async connect(): Promise<void> {
     if (this.started()) return;
     this.status = 'starting';
+    this.starts++;
+    this.used = false;
     this.error = '';
     this.moduleReady = null;
     this.loadedEditors = [];
@@ -246,6 +256,7 @@ class EngineSession {
   /** Calls a tool and flattens the result (structured data when there is some). */
   async callTool(name: string, args: Record<string, unknown> = {}): Promise<ToolOutcome> {
     if (!this.client) throw new Error('The engine is not running.');
+    this.used ||= !TOUCHES_NO_PHOTO.has(name);
     const res = await this.client.callTool({ name, arguments: args });
     const content = Array.isArray(res.content) ? res.content : [];
     const text = content
@@ -259,6 +270,7 @@ class EngineSession {
   /** A raw tools/call (a panel's proxied request, or the chat's), with a long timeout and optional cancel. */
   async proxyCall(params: { name: string; arguments?: Record<string, unknown> }, signal?: AbortSignal) {
     if (!this.client) throw new Error('The engine is not running.');
+    this.used ||= !TOUCHES_NO_PHOTO.has(params.name);
     return this.client.callTool(params, { timeout: 180_000, ...(signal ? { signal } : {}) });
   }
 
@@ -310,10 +322,22 @@ class EngineSession {
     this.pingMs = Math.round(performance.now() - t0);
   }
 
-  async restart(): Promise<void> {
-    await this.stop();
-    await this.connect();
-    await this.runPing();
+  private restarts: Promise<void> = Promise.resolve();
+
+  /** One restart at a time: a second one waits for the first. */
+  restart(): Promise<void> {
+    const next = async () => {
+      await this.stop();
+      await this.connect();
+    };
+    this.restarts = this.restarts.then(next, next);
+    // An editor that does not answer holds up its own answer, not the next restart.
+    return this.restarts.then(() => this.runPing());
+  }
+
+  /** When no restart is under way any more. */
+  settled(): Promise<void> {
+    return this.restarts.catch(() => {});
   }
 
   async stop(): Promise<void> {

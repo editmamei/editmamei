@@ -79,6 +79,17 @@ export const PRO_MARKERS = [
  */
 export const proToolsListed = (has: Has): boolean => PRO_MARKERS.some((t) => has(t));
 
+/** The description of a Pro tool that only says why it is locked (`PRO_STUB_DESCRIPTION` in src/kernel/module-lifecycle.ts). */
+export const PRO_STUB_DESCRIPTION =
+  'Unavailable right now: this Editmamei Pro tool needs an active license on this machine. Call it to get the reason and how to restore it, then relay that to the user.';
+
+/**
+ * Whether the engine started without a license that works, so that its Pro tools only say why they are locked. They stay
+ * locked until it starts again, also when the license works by then.
+ */
+export const proToolsLocked = (tools: readonly { name: string; description: string }[]): boolean =>
+  tools.some((t) => (PRO_MARKERS as readonly string[]).includes(t.name) && t.description === PRO_STUB_DESCRIPTION);
+
 /** The tool that reads and saves the person's mindsets, or null when the engine lists no Pro tools. */
 export function mindsetTool(has: Has): string | null {
   if (!proToolsListed(has)) return null;
