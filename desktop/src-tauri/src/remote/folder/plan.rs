@@ -235,6 +235,8 @@ pub enum Act {
         from: Place,
         to: Place,
         dir: Option<Id>,
+        /// It was saved again, which is still to be sent: a name that either side gave it meanwhile stays to be seen.
+        edit: bool,
     },
     Remove {
         id: Id,
@@ -579,9 +581,14 @@ pub fn plan(base: &Base, disk: &Disk, cloud: &Cloud, notes: &Notes) -> Plan {
     // Photos whose file was put in a hidden folder. That file is the person's own from then on, and the photo comes back to its
     // place: a file in there that says no more what it is must not look like a photo that was deleted.
     let mut taken_out: HashSet<&str> = HashSet::new();
-    // Of two that say they are the same photo, the one that is not too deep is it.
+    // Of two that say they are the same photo, the one that is not too deep is it. For a photo that the account has, one in the
+    // folder of a hidden album that is gone there comes after those: it goes back only when it is the only one.
     let (deep, flat): (Vec<&File>, Vec<&File>) = disk.files.iter().partition(|f| f.deep);
-    for f in flat.into_iter().chain(deep) {
+    let (away, flat): (Vec<&File>, Vec<&File>) = flat.into_iter().partition(|f| {
+        let has = |id: &Id| cloud.photos.contains_key(id);
+        f.id.as_ref().is_some_and(has) && will_be_hidden(f)
+    });
+    for f in flat.into_iter().chain(away).chain(deep) {
         match f.id.as_deref() {
             // Never the photo itself, also when the account has it no more: then the file in its place is the one that goes.
             Some(id) if in_hidden(f) => {
@@ -682,8 +689,31 @@ pub fn plan(base: &Base, disk: &Disk, cloud: &Cloud, notes: &Notes) -> Plan {
             }
             continue;
         }
+        // Where the photo belongs. None: its folder is gone here, or lies too deep, so it stays until that is settled.
+        let want = home(p, known.dir.as_deref());
+        let place = match want.map(|w| folder.get(w)) {
+            None => Some(None),
+            Some(Some(d)) if !d.deep => Some(Some(d.file.clone())),
+            Some(_) => None,
+        };
+        // The account has this album no more, and its folder is one only until a question has its answer. Nothing can be put in
+        // that album, and once it is none the file would be out of sight: it goes back first, and an edit goes on from there.
+        let away = will_be_hidden(f);
         if changed {
-            if let Some(why) = held(f, notes) {
+            if away && let Some(dir) = &place {
+                if f.steady {
+                    let file = names.free(dir.as_deref(), &f.at.file, None);
+                    out.acts.push(Act::Move {
+                        id: id.clone(),
+                        from: f.at.clone(),
+                        to: Place::new(dir.as_deref(), &file),
+                        dir: want.map(str::to_string),
+                        edit: true,
+                    });
+                } else {
+                    out.soon = true;
+                }
+            } else if let Some(why) = held(f, notes) {
                 out.left.push((f.at.clone(), why));
             } else if f.steady {
                 out.acts.push(Act::Send {
@@ -732,28 +762,26 @@ pub fn plan(base: &Base, disk: &Disk, cloud: &Cloud, notes: &Notes) -> Plan {
         }
         let mut to = f.at.clone();
         let mut to_dir = album;
-        if album != known.dir.as_deref() {
-            // Beside the folders is in no album at all, so there it leaves every one.
-            let from = known
-                .dir
-                .clone()
-                .filter(|d| album.is_some() && p.albums.contains(d));
-            out.acts.push(Act::Rearrange {
-                id: id.clone(),
-                from,
-                to: album.map(str::to_string),
-            });
-        } else {
-            let want = home(p, known.dir.as_deref());
-            if want != album {
-                match want.map(|w| folder.get(w)) {
-                    // Its folder is gone here, or lies too deep: it stays until that is settled.
-                    Some(None) => {}
-                    Some(Some(d)) if d.deep => {}
-                    Some(Some(d)) => (to.dir, to_dir) = (Some(d.file.clone()), want),
-                    None => (to.dir, to_dir) = (None, None),
-                }
+        if album != known.dir.as_deref() && !away {
+            // One that the account has no more is a new album at the next look, or once what waits in it is settled.
+            if album.is_none_or(|a| cloud.albums.contains_key(a)) {
+                // Beside the folders is in no album at all, so there it leaves every one.
+                let from = known
+                    .dir
+                    .clone()
+                    .filter(|d| album.is_some() && p.albums.contains(d));
+                out.acts.push(Act::Rearrange {
+                    id: id.clone(),
+                    from,
+                    to: album.map(str::to_string),
+                });
+            } else {
+                to_dir = known.dir.as_deref();
             }
+        } else if want != album
+            && let Some(dir) = place
+        {
+            (to.dir, to_dir) = (dir, want);
         }
         if f.at.file != known.file {
             out.acts.push(Act::Rename {
@@ -773,6 +801,7 @@ pub fn plan(base: &Base, disk: &Disk, cloud: &Cloud, notes: &Notes) -> Plan {
                 from: f.at.clone(),
                 to,
                 dir: to_dir.map(str::to_string),
+                edit: false,
             });
         } else if p.name != known.name && f.at.file == known.file {
             // The new name makes the same one on the disk.
