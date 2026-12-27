@@ -24,7 +24,7 @@
  * the three.
  */
 
-import { wrapperVerbs } from '../verbs/catalog.js';
+import { changingVerbs, wrapperVerbs } from '../verbs/catalog.js';
 
 /** The tool that runs a whole script, whose code Feature details reads names from. */
 export const SCRIPT_TOOL = 'execute_script';
@@ -106,6 +106,7 @@ export const READ_ONLY_TOOLS: ReadonlySet<string> = new Set([
   'ps_batch',
   // Engine 2 verbs: wrappers in the same sense. A verb runs the editor's own tools through
   // invokeTool, and those inner calls are what count. Generated from the verb catalog.
+  // PhotoCraft's are the exception: see PHOTOCRAFT_EDIT_VERBS.
   ...wrapperVerbs(),
   'ps_ping',
   'ps_overview',
@@ -356,3 +357,25 @@ export const RAW_DEVELOP_TOOL = 'ps_develop_raw';
 
 /** The Camera Raw filter tool (a develop pass on the open document). */
 export const CAMERA_RAW_TOOL = 'ps_apply_camera_raw';
+
+/**
+ * The verbs that count as an edit when PhotoCraft ran them. Its bindings call PhotoCraft directly,
+ * with no tool in between, so the verb's own call is the only record of the work. In Photoshop and
+ * GIMP the tool a verb runs is counted instead. Counted by name, with the same bias as the lists
+ * above: an op that only lists still counts. The telemetry service mirrors this list.
+ */
+export const PHOTOCRAFT_EDIT_VERBS: ReadonlySet<string> = new Set(changingVerbs());
+
+/** The PhotoCraft verb that writes the result to a file, as ps_export and gimp_export do. */
+const PHOTOCRAFT_KEPT_WORK_VERB = 'export_photo';
+
+/** What a successful call counts as: an edit (`edits_ok`), kept work (`kept_work`), both or neither. */
+export function callWork(
+  tool: string,
+  editor: string | undefined
+): { edit: boolean; kept: boolean } {
+  if (editor === 'photocraft' && PHOTOCRAFT_EDIT_VERBS.has(tool)) {
+    return { edit: true, kept: tool === PHOTOCRAFT_KEPT_WORK_VERB };
+  }
+  return { edit: !READ_ONLY_TOOLS.has(tool), kept: KEPT_WORK_TOOLS.has(tool) };
+}

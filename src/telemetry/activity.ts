@@ -19,6 +19,8 @@ export {
   KEPT_WORK_TOOLS,
   MUTATING_TOOLS,
   RECIPE_TOOLS,
+  PHOTOCRAFT_EDIT_VERBS,
+  callWork,
   MAX_CALL_ITEMS,
   itemsFromResult,
 } from '../core/tool-activity.js';

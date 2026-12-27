@@ -10,6 +10,11 @@ earlier versions are preserved in the archived wiki repository's
 
 ## [Unreleased]
 
+### Fixed
+
+- **The usage statistics count edits made in PhotoCraft.** The totals a session reports (edits made, files saved) left them
+  out. Nothing new is sent; [the privacy page](docs/privacy.md) lists every field.
+
 ## [Editmamei Desktop 0.12.5] — 2026-12-27
 
 ### Added

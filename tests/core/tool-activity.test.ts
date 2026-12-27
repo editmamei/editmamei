@@ -14,11 +14,13 @@ describe('core/tool-activity exports', () => {
       'KEPT_WORK_TOOLS',
       'MAX_CALL_ITEMS',
       'MUTATING_TOOLS',
+      'PHOTOCRAFT_EDIT_VERBS',
       'RAW_DEVELOP_TOOL',
       'READ_ONLY_TOOLS',
       'RECIPE_TOOLS',
       'SCRIPT_TOOL',
       'VERB_SCRIPT_TOOL',
+      'callWork',
       'itemsFromResult',
     ]);
   });
@@ -29,6 +31,7 @@ describe('core/tool-activity exports', () => {
       ...activity.KEPT_WORK_TOOLS,
       ...activity.MUTATING_TOOLS,
       ...activity.RECIPE_TOOLS,
+      ...activity.PHOTOCRAFT_EDIT_VERBS,
       activity.RAW_DEVELOP_TOOL,
       activity.CAMERA_RAW_TOOL,
     ];
