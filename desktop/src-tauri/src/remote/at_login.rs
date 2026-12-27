@@ -1,7 +1,8 @@
-//! "Start with Windows": the person's own list of programs to start when they sign in to the computer. Off until they
-//! switch it on. The entry has the product's name, which is the one the uninstaller removes.
+//! "Start with Windows", and the same on a Mac: the person's own list of programs to start when they sign in to the
+//! computer. Off until they switch it on. On Windows the entry has the product's name, which is the one the uninstaller
+//! removes. On a Mac it is a file in their LaunchAgents folder, named after the app's identifier.
 
-/// The start is Windows' own: no window opens, and remote control turns itself on.
+/// The start is the system's own: no window opens, and remote control turns itself on.
 pub const FLAG: &str = "--background";
 /// The same for the photo folder alone, which has an entry of its own.
 pub const PHOTOS_FLAG: &str = "--cloud-photos";
@@ -126,9 +127,347 @@ mod imp {
     }
 }
 
-#[cfg(not(all(windows, feature = "remote")))]
+#[cfg(all(target_os = "macos", feature = "remote"))]
 mod imp {
-    /// Only Windows opens whatever lies in a folder.
+    use objc2::rc::autoreleasepool;
+    use objc2::runtime::{AnyClass, AnyObject};
+    use objc2::{class, msg_send};
+    use objc2_foundation::{NSString, NSURL};
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    use std::path::{Path, PathBuf};
+    use std::sync::OnceLock;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use tauri::AppHandle;
+
+    #[link(name = "ServiceManagement", kind = "framework")]
+    unsafe extern "C" {}
+
+    fn agents() -> Option<PathBuf> {
+        std::env::home_dir().map(|h| h.join("Library").join("LaunchAgents"))
+    }
+
+    /// `name`: the app's identifier.
+    fn label(name: &str, flag: &str) -> String {
+        format!("{name}.{}", flag.trim_start_matches('-'))
+    }
+
+    /// The entry's file and what is in it, for the app that is at `exe`.
+    pub(super) fn entry(
+        dir: &Path,
+        exe: &Path,
+        name: &str,
+        flag: &str,
+    ) -> Option<(PathBuf, String)> {
+        let label = label(name, flag);
+        let text = text(&label, name, exe.to_str()?, flag);
+        Some((dir.join(format!("{label}.plist")), text))
+    }
+
+    /// None where the app's own path or the person's home folder is unknown.
+    fn own_entry(name: &str, flag: &str) -> Option<(PathBuf, String)> {
+        entry(&agents()?, &std::env::current_exe().ok()?, name, flag)
+    }
+
+    fn escaped(s: &str) -> String {
+        s.replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;")
+    }
+
+    /// Interactive: macOS slows down other programs that it starts this way. AbandonProcessGroup: macOS leaves alone what the
+    /// app has started when the app ends, which can be a new copy of itself. `is_written` wants exactly this text, so
+    /// a change to it has to rewrite the entries that people have.
+    pub(super) fn text(label: &str, app: &str, exe: &str, flag: &str) -> String {
+        let [label, app, exe, flag] = [label, app, exe, flag].map(escaped);
+        format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>{label}</string>
+	<key>AssociatedBundleIdentifiers</key>
+	<string>{app}</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>{exe}</string>
+		<string>{flag}</string>
+	</array>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>LimitLoadToSessionType</key>
+	<string>Aqua</string>
+	<key>ProcessType</key>
+	<string>Interactive</string>
+	<key>AbandonProcessGroup</key>
+	<true/>
+</dict>
+</plist>
+"#
+        )
+    }
+
+    /// Whether the file is there with exactly this in it: not another copy's, and no link to elsewhere.
+    pub(super) fn is_written(file: &Path, text: &str) -> bool {
+        std::fs::symlink_metadata(file).is_ok_and(|m| m.is_file())
+            && std::fs::read_to_string(file).is_ok_and(|t| t == text)
+    }
+
+    pub(super) fn write(file: &Path, text: Option<&str>) -> std::io::Result<()> {
+        match std::fs::remove_file(file) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+            _ => {}
+        }
+        let Some(text) = text else { return Ok(()) };
+        if let Some(dir) = file.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            // macOS does not start what others may write to.
+            .mode(0o644)
+            .open(file)?
+            .write_all(text.as_bytes())
+    }
+
+    /// What macOS says of an entry (`SMAppService.Status`). None where it cannot be asked.
+    pub(super) fn standing(file: &Path) -> Option<isize> {
+        let service = AnyClass::get(c"SMAppService")?;
+        let file = file.to_str()?;
+        Some(autoreleasepool(|_| {
+            let url = NSURL::fileURLWithPath(&NSString::from_str(file));
+            // SAFETY: a class method that takes an NSURL and gives an NSInteger, since macOS 13.
+            unsafe { msg_send![service, statusForLegacyURL: &*url] }
+        }))
+    }
+
+    /// `SMAppServiceStatusRequiresApproval`: the person switched it off in System Settings. Only they can switch it on again
+    /// there. Any other answer, or none, says nothing against an entry that is there.
+    pub(super) fn switched_off(standing: Option<isize>) -> bool {
+        standing == Some(2)
+    }
+
+    /// The person's folder of programs that macOS starts, as its real path.
+    pub fn startup_folders() -> Vec<PathBuf> {
+        agents()
+            .and_then(|d| crate::files::local_path(d.to_str()?).ok())
+            .into_iter()
+            .collect()
+    }
+
+    /// None where the app cannot do it.
+    pub fn is_on(name: &str, flag: &str) -> Option<bool> {
+        let (file, text) = own_entry(name, flag)?;
+        Some(is_written(&file, &text) && !switched_off(standing(&file)))
+    }
+
+    pub fn set(name: &str, flag: &str, on: bool) -> Result<(), String> {
+        let exe = std::env::current_exe().unwrap_or_default();
+        set_at(own_entry(name, flag), &exe, on)
+    }
+
+    pub(super) fn set_at(
+        entry: Option<(PathBuf, String)>,
+        exe: &Path,
+        on: bool,
+    ) -> Result<(), String> {
+        const NO: &str = "macOS did not save that choice.";
+        let (file, text) = entry.ok_or("The app's own path is unknown.")?;
+        if on && crate::util::transient_mac_launcher(&exe.to_string_lossy()) {
+            return Err(
+                "Move Editmamei Desktop to Applications first, so your Mac can start it.".into(),
+            );
+        }
+        write(&file, on.then_some(&text)).map_err(|_| NO)?;
+        if on && !is_written(&file, &text) {
+            return Err(NO.into());
+        }
+        if on && switched_off(standing(&file)) {
+            return Err("This is switched off in System Settings. Open General, then Login Items, and allow Editmamei Desktop there.".into());
+        }
+        Ok(())
+    }
+
+    /// Where macOS names the entry to the program it starts from it.
+    const JOB: &str = "XPC_SERVICE_NAME";
+    static STARTED_BY: OnceLock<Option<String>> = OnceLock::new();
+
+    /// First of all, while nothing else runs: keeps what macOS said of this start, for this process alone. A copy that the
+    /// app starts itself, after an update, is given the same words, and the person is there then.
+    pub fn remember_the_start() {
+        let _ = STARTED_BY.set(std::env::var(JOB).ok());
+        // SAFETY: the caller is the first line of `main`, so no other thread can read the environment.
+        unsafe { std::env::remove_var(JOB) };
+    }
+
+    /// Whether macOS started this process from the entry.
+    pub fn is_by_the_system(name: &str, flag: &str) -> bool {
+        let job = STARTED_BY.get().and_then(Option::as_deref);
+        is_job(job, name, flag)
+    }
+
+    pub(super) fn is_job(job: Option<&str>, name: &str, flag: &str) -> bool {
+        job == Some(&label(name, flag))
+    }
+
+    /// macOS opens an app again that was running when the person signed out. Not this one while its entry is on: the two
+    /// would start together, and the one with a window leaves remote control off.
+    pub fn is_the_only_start(app: &AppHandle, on: bool) {
+        static NOW: AtomicBool = AtomicBool::new(false);
+        let _ = app.run_on_main_thread(move || {
+            if NOW.swap(on, Ordering::SeqCst) == on {
+                return;
+            }
+            // SAFETY: this is the main thread, and the app exists. The two calls count, and are made in pairs.
+            unsafe {
+                let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+                if on {
+                    let () = msg_send![app, disableRelaunchOnLogin];
+                } else {
+                    let () = msg_send![app, enableRelaunchOnLogin];
+                }
+            }
+        });
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use std::process::Command;
+
+        const APP: &str = "com.example.sample";
+
+        fn folder(name: &str) -> PathBuf {
+            let dir =
+                std::env::temp_dir().join(format!("editmamei-login-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            dir
+        }
+
+        #[test]
+        fn it_is_on_only_for_this_app() {
+            let file = folder("mine").join("LaunchAgents").join("a.plist");
+            let mine = text("a", APP, "/Applications/Sample.app/Contents/MacOS/s", "--x");
+            let other = text("a", APP, "/Users/sample/Sample.app/Contents/MacOS/s", "--x");
+            assert!(!is_written(&file, &mine));
+            write(&file, None).unwrap();
+            // The folder is not there on a new Mac.
+            write(&file, Some(&mine)).unwrap();
+            assert!(is_written(&file, &mine) && !is_written(&file, &other));
+            write(&file, Some(&other)).unwrap();
+            assert!(!is_written(&file, &mine) && is_written(&file, &other));
+            write(&file, None).unwrap();
+            assert!(!is_written(&file, &other));
+
+            // A link is taken away. What it leads to is not touched.
+            let target = file.with_file_name("target");
+            std::fs::write(&target, &mine).unwrap();
+            std::os::unix::fs::symlink(&target, &file).unwrap();
+            assert!(!is_written(&file, &mine));
+            write(&file, Some(&other)).unwrap();
+            assert!(is_written(&file, &other));
+            assert_eq!(std::fs::read_to_string(&target).unwrap(), mine);
+            let _ = std::fs::remove_dir_all(folder("mine"));
+        }
+
+        #[test]
+        fn an_app_on_a_disk_image_is_not_started_from_there() {
+            let dir = folder("image");
+            let exe = |at: &str| PathBuf::from(at).join("Sample.app/Contents/MacOS/s");
+            let set = |at: &str, on| {
+                let entry = entry(&dir, &exe(at), APP, "--background");
+                set_at(entry, &exe(at), on)
+            };
+            let why = set("/Volumes/Sample", true).unwrap_err();
+            assert!(why.contains("Applications") && !dir.exists(), "{why}");
+            set("/Applications", true).unwrap();
+            let file = dir.join("com.example.sample.background.plist");
+            assert!(file.exists());
+            // Off again works from anywhere.
+            set("/Volumes/Sample", false).unwrap();
+            assert!(!file.exists());
+            assert!(set_at(None, &exe("/Applications"), true).is_err());
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+
+        #[test]
+        fn only_a_start_by_the_system_is_one() {
+            let is = |job| is_job(job, APP, "--background");
+            assert!(is(Some("com.example.sample.background")));
+            // As macOS names an app that was opened, by the person or after an update.
+            assert!(!is(Some("application.com.example.sample.1.2")));
+            assert!(!is(Some("com.example.sample.remote.background")));
+            assert!(!is(Some("0")) && !is(None));
+        }
+
+        /// macOS itself reads the file and runs what it names. The entry is a sample's, from a folder of the test's own, and
+        /// is gone afterwards.
+        #[test]
+        fn macos_starts_what_the_entry_names() {
+            let dir = folder("real & <own>");
+            let label = format!("com.example.editmamei-test-{}", std::process::id());
+            let file = dir.join(format!("{label}.plist"));
+            let program = dir.join("a program.sh");
+            let done = dir.join("done");
+            std::fs::create_dir_all(&dir).unwrap();
+            let script = format!("#!/bin/sh\necho \"$1 ${JOB}\" > '{}'\n", done.display());
+            std::fs::write(&program, script).unwrap();
+            Command::new("/bin/chmod")
+                .arg("755")
+                .arg(&program)
+                .status()
+                .unwrap();
+            let text = text(&label, APP, program.to_str().unwrap(), "--background");
+            write(&file, Some(&text)).unwrap();
+
+            let run = |program: &str, args: &[&str]| {
+                let out = Command::new(program)
+                    .args(args)
+                    .arg(&file)
+                    .output()
+                    .unwrap();
+                let said = [out.stdout, out.stderr].concat();
+                (
+                    out.status.success(),
+                    String::from_utf8_lossy(&said).into_owned(),
+                )
+            };
+            let (ok, said) = run("/usr/bin/plutil", &["-lint"]);
+            assert!(ok, "{said}");
+            // SAFETY: it only gives a number.
+            let session = format!("gui/{}", unsafe { libc::getuid() });
+            let (ok, said) = run("/bin/launchctl", &["bootstrap", &session]);
+            assert!(ok, "{said}");
+            let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+            while !done.exists() && std::time::Instant::now() < until {
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            let got = std::fs::read_to_string(&done);
+            let _ = run("/bin/launchctl", &["bootout", &session]);
+            let _ = std::fs::remove_dir_all(&dir);
+            assert_eq!(got.unwrap(), format!("--background {label}\n"));
+        }
+
+        #[test]
+        fn it_is_off_only_when_macos_says_the_person_switched_it_off() {
+            assert!(switched_off(Some(2)));
+            // Not known, on, not there, and no answer.
+            for other in [Some(0), Some(1), Some(3), None] {
+                assert!(!switched_off(other), "{other:?}");
+            }
+            let none = folder("none").join("none.plist");
+            let said = standing(&none).expect("this Mac has SMAppService");
+            assert!((0..=3).contains(&said) && said != 2, "{said}");
+        }
+    }
+}
+
+#[cfg(not(all(any(windows, target_os = "macos"), feature = "remote")))]
+mod imp {
+    /// Only Windows and macOS open whatever lies in a folder.
     pub fn startup_folders() -> Vec<std::path::PathBuf> {
         Vec::new()
     }
@@ -142,6 +481,14 @@ mod imp {
     }
 }
 
+/// Elsewhere the word alone says it.
+#[cfg(not(all(target_os = "macos", feature = "remote")))]
+pub fn is_by_the_system(_: &str, _: &str) -> bool {
+    true
+}
+
 #[cfg(all(windows, feature = "remote"))]
 pub use imp::switched_off;
+#[cfg(all(target_os = "macos", feature = "remote"))]
+pub use imp::{is_by_the_system, is_the_only_start, remember_the_start};
 pub use imp::{is_on, set, startup_folders};

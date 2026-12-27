@@ -1,11 +1,12 @@
 <script lang="ts">
   import { tick } from 'svelte';
   import { remote } from '../lib/remote-state.svelte';
-  import { EDITORS, entryText, homeText, missing, OPEN_TOO, OUTCOMES, phaseText, sleepText, staysText, SWITCHES, when } from '../lib/remote';
+  import { EDITORS, entryText, homeText, missing, OPEN_TOO, OUTCOMES, phaseText, placeNames, sleepText, staysText, SWITCHES, when } from '../lib/remote';
 
   const s = $derived(remote.status);
   const off = $derived(s?.phase === 'off');
   const need = $derived(s ? missing(s) : '');
+  const here = placeNames();
 
   let forgetting = $state(false);
   let keepButton = $state<HTMLButtonElement>();
@@ -19,6 +20,8 @@
   const card = 'mt-6 max-w-2xl rounded-xl border border-prompt-border bg-prompt p-5';
   const head = 'text-xs font-semibold tracking-wide text-brand/70 uppercase';
 </script>
+
+<svelte:window onfocus={() => void remote.refresh()} />
 
 <h1 class="text-2xl font-bold tracking-tight">Remote control</h1>
 <p class="mt-2 max-w-2xl text-sm text-brand-light">
@@ -140,7 +143,7 @@
 
   {#if s.at_login !== null}
     <section class={card} data-testid="remote-at-login-card">
-      <div class={head}>When you sign in to Windows</div>
+      <div class={head}>When you sign in to {here.system}</div>
       <label class="mt-3 flex items-start gap-3 text-sm">
         <input
           type="checkbox"
@@ -148,11 +151,16 @@
           data-testid="remote-at-login"
           checked={s.at_login}
           disabled={(!s.linked && !s.at_login) || !!remote.busy}
-          onchange={(e) => void remote.setAtLogin(e.currentTarget.checked)}
+          onchange={async (e) => {
+            const box = e.currentTarget;
+            await remote.setAtLogin(box.checked);
+            // It may have been refused: the box shows what is so.
+            box.checked = remote.status?.at_login ?? false;
+          }}
         />
         <span
           >Start Editmamei Desktop with Remote control on<span class="block text-xs text-brand-light"
-            >No window opens. An icon by the clock shows that it is on, and turns it off.{s.linked ? '' : ' Turn on Remote control once first, so you can sign in.'}</span
+            >No window opens. An icon {here.icon} shows that it is on, and turns it off.{s.linked ? '' : ' Turn on Remote control once first, so you can sign in.'}</span
           ></span
         >
       </label>

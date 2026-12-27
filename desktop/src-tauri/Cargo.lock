@@ -1103,6 +1103,8 @@ dependencies = [
  "gtk",
  "keyring",
  "libc",
+ "objc2",
+ "objc2-foundation",
  "pdf-extract",
  "quick-xml",
  "reqwest",

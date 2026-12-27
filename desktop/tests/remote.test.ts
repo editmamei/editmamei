@@ -40,10 +40,44 @@ describe('the Remote control page', () => {
     expect(when(at(new Date(2026, 4, 9, 9, 5)), now).length).toBeGreaterThan(when(at(new Date(2026, 4, 10, 9, 5)), now).length);
   });
 
-  it('promises to keep only a Windows computer awake', () => {
-    expect(sleepText('Mozilla/5.0 (Windows NT 10.0; Win64; x64)')).toContain('stays awake');
-    for (const other of ['Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)', 'Mozilla/5.0 (X11; Linux x86_64)', '']) {
-      expect(sleepText(other)).not.toContain('stays awake');
+  const WINDOWS = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)';
+  const MAC = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)';
+
+  it('promises to keep only a Windows computer or a Mac awake', () => {
+    for (const kept of [WINDOWS, MAC]) expect(sleepText(kept)).toContain('stays awake');
+    for (const other of ['Mozilla/5.0 (X11; Linux x86_64)', '']) expect(sleepText(other)).not.toContain('stays awake');
+  });
+
+  it('names the system and the place of the icon as the person knows them', () => {
+    expect(staysText(true, MAC)).toContain('its icon in the menu bar');
+    expect(staysText(true, MAC)).toContain('turns on again when you sign in to your Mac');
+    expect(staysText(true, MAC)).not.toMatch(/Windows|clock/);
+    expect(staysText(true, WINDOWS)).toContain('its icon by the clock');
+    expect(staysText(true, WINDOWS)).not.toMatch(/Mac|menu bar/);
+  });
+
+  it('shows a Mac nothing about Windows on the page', () => {
+    vi.stubGlobal('navigator', { userAgent: MAC });
+    try {
+      remote.status = {
+        available: true,
+        phase: 'off',
+        folders: ['/Users/sample/Pictures'],
+        output: '/Users/sample/Done',
+        activity: [],
+        allow: { preview: true, edit: true, save: true, receive: false, send: false },
+        editor: 'photoshop',
+        has_photoshop: true,
+        linked: true,
+        at_login: true
+      } as unknown as RemoteStatus;
+      const page = render(Remote).body;
+      expect(page).toContain('When you sign in to your Mac');
+      expect(page).toContain('An icon in the menu bar shows');
+      expect(page).not.toMatch(/Windows|by the clock|File Explorer|Recycle Bin/);
+    } finally {
+      remote.status = null;
+      vi.unstubAllGlobals();
     }
   });
 

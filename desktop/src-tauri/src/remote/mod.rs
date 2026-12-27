@@ -1,8 +1,8 @@
 //! Remote control: the person's AI app edits photos on this computer through Editmamei Connect.
 //!
-//! - It is off until the person turns it on, and off again at the next launch, unless they chose "Start with Windows"
-//!   (`at_login`). While it is on the app goes on with its window closed (`background`). Nothing listens: this side
-//!   opens one connection out, to the relay (`link`).
+//! - It is off until the person turns it on, and off again at the next launch, unless they chose to have it start
+//!   with the computer (`at_login`). While it is on the app goes on with its window closed (`background`, `awake`).
+//!   Nothing listens: this side opens one connection out, to the relay (`link`).
 //! - Every call carries a grant Connect signed for this computer, once (`jws::check_grant`); the relay cannot make one.
 //!   Then this computer's own list decides (`policy::decide`): which verbs, and only the folders the person shared.
 //! - Calls run one at a time in an engine of their own, held to PhotoCraft (`engine`).
@@ -10,6 +10,7 @@
 
 mod activity;
 mod at_login;
+mod awake;
 #[cfg(feature = "remote")]
 mod background;
 mod documents;
@@ -37,13 +38,14 @@ use crate::error::AppError;
 use crate::files::{check_folder_at, local_path, windows_system_roots};
 use crate::util::now_secs;
 use activity::{Activity, Entry, Outcome};
+use awake::stay_awake;
 use documents::Ours;
 use engine::{Engine, ROOTS_SEPARATOR};
 use jws::{DeviceKey, Grant, Jwk, Used};
 use link::{End, Event};
 use photos::{Me, Origins};
 use policy::{Allow, EditorApp, Shared};
-use session::{Call, ENDING, Editor, Host, KEEPING, Photos, Session, stay_awake};
+use session::{Call, ENDING, Editor, Host, KEEPING, Photos, Session};
 
 /// The Connect this build signs in to. Only a build with the feature has one.
 #[cfg(feature = "remote")]
@@ -65,7 +67,7 @@ const MAX_FOLDERS: usize = 20;
 const HAS_PHOTOSHOP: bool = cfg!(any(windows, target_os = "macos"));
 /// How long the app may take to close while photos are being kept.
 const EXIT: Duration = Duration::from_secs(20);
-/// How often it tries to turn itself on after Windows started the app, and how long it waits in between: a folder on
+/// How often it tries to turn itself on after the system started the app, and how long it waits in between: a folder on
 /// another drive may not be there yet.
 const START_TRIES: u32 = 5;
 const START_AGAIN: Duration = Duration::from_secs(30);
@@ -338,6 +340,13 @@ fn status(app: &AppHandle) -> Status {
     } else {
         Choices::default()
     };
+    // Before the state is read: a Mac asks another program for it, and the main thread waits for that lock.
+    let at_login = state
+        .connect
+        .as_ref()
+        .and_then(|_| at_login::is_on(&login_name(app), BACKGROUND));
+    #[cfg(all(target_os = "macos", feature = "remote"))]
+    at_login::is_the_only_start(app, at_login == Some(true));
     let known = state.now.lock().unwrap().linked;
     let linked = known.unwrap_or_else(|| matches!(state.identity(), Ok(Some(_))));
     let photo_folder = state.connect.as_ref().and_then(|_| folder::shown(app));
@@ -366,10 +375,7 @@ fn status(app: &AppHandle) -> Status {
         editor: choices.editor,
         open_too: !choices.only_own,
         has_photoshop: HAS_PHOTOSHOP,
-        at_login: state
-            .connect
-            .as_ref()
-            .and_then(|_| at_login::is_on(&login_name(app), BACKGROUND)),
+        at_login,
         current: now.current.clone(),
         activity: now.activity.list(),
         photo_folder,
@@ -458,15 +464,17 @@ fn sharable(raw: &Path) -> Result<PathBuf, String> {
     let real = local_path(&raw)?;
     if at_login::startup_folders().iter().any(|s| is_in(&real, s)) {
         return Err(
-            "Windows opens everything in that folder when you sign in. Pick another folder.".into(),
+            "This computer opens everything in that folder when you sign in. Pick another folder."
+                .into(),
         );
     }
     Ok(real)
 }
 
-/// Whether `p` is `folder` or inside it. Both are real paths; Windows does not tell capitals apart.
+/// Whether `p` is `folder` or inside it. Both are real paths; Windows does not tell capitals apart, and nor do most Macs.
+/// Only for what is refused or warned of: a disk that does tell them apart is held to more than it has to be.
 fn is_in(p: &Path, folder: &Path) -> bool {
-    if cfg!(windows) {
+    if cfg!(any(windows, target_os = "macos")) {
         let low = |p: &Path| PathBuf::from(p.to_string_lossy().to_lowercase());
         low(p).starts_with(low(folder))
     } else {
@@ -913,6 +921,8 @@ async fn hold(
     mut quit: watch::Receiver<bool>,
 ) -> Option<&'static str> {
     let app = session.host.app.clone();
+    #[cfg(all(target_os = "macos", feature = "remote"))]
+    let _answering = awake::keep_answering();
     let Ok(relay) = session.host.id.relay.parse::<Url>() else {
         return Some(
             "The relay's address is not valid. Forget this computer, then turn it on again.",
@@ -1113,9 +1123,12 @@ pub async fn remote_set_editor(
     .await?
 }
 
-/// The name of the entry in Windows' list of programs to start.
+/// The name of the entry in the system's list of programs to start.
 fn login_name(app: &AppHandle) -> String {
     let c = app.config();
+    if cfg!(target_os = "macos") {
+        return c.identifier.clone();
+    }
     c.product_name.clone().unwrap_or(c.identifier.clone())
 }
 
@@ -1254,12 +1267,15 @@ async fn turn_on(app: &AppHandle, there: bool) -> Result<(), AppError> {
 // ---------------------------------------------------------------------------------------------
 
 pub use at_login::FLAG as BACKGROUND;
+#[cfg(all(target_os = "macos", feature = "remote"))]
+pub use at_login::remember_the_start;
 pub use folder::bring;
 
-/// Windows started the app because the person chose that here. The word alone is not enough.
+/// The system started the app because the person chose that here. The word alone is not enough.
 pub fn starts_in_background(app: &AppHandle) -> bool {
     let told = |flag: &str| std::env::args().any(|a| a == flag);
-    told(BACKGROUND) && turns_on_at_login(app)
+    let by_system = at_login::is_by_the_system(&login_name(app), BACKGROUND);
+    told(BACKGROUND) && by_system && turns_on_at_login(app)
         || told(folder::BACKGROUND) && folder::starts_at_login(app)
 }
 
@@ -1268,7 +1284,7 @@ fn turns_on_at_login(app: &AppHandle) -> bool {
         && at_login::is_on(&login_name(app), BACKGROUND) == Some(true)
 }
 
-/// Windows starts an app that already runs. Whether that is what this start was: then there is nothing to show.
+/// The system starts an app that already runs. Whether that is what this start was: then there is nothing to show.
 pub fn started_again(app: &AppHandle, args: &[String]) -> bool {
     let told = |flag: &str| args.iter().any(|a| a == flag);
     // The photo folder's own entry may have been first.
@@ -1281,6 +1297,8 @@ pub fn started_again(app: &AppHandle, args: &[String]) -> bool {
 /// What goes on from the last time the app ran, with a window or without.
 pub fn resume(app: &AppHandle) {
     if app.state::<RemoteState>().connect.is_some() {
+        #[cfg(all(target_os = "macos", feature = "remote"))]
+        at_login::is_the_only_start(app, turns_on_at_login(app));
         folder::resume(app);
     }
 }
@@ -1484,7 +1502,8 @@ pub async fn remote_forget(app: AppHandle) -> Result<Status, AppError> {
     if let Some(file) = own_file(&app, ORIGINS_FILE) {
         let _ = std::fs::remove_file(file);
     }
-    if at_login::is_on(&login_name(&app), BACKGROUND) == Some(true) {
+    // Also an entry that the person switched off in the system's own settings.
+    if at_login::is_on(&login_name(&app), BACKGROUND).is_some() {
         let _ = at_login::set(&login_name(&app), BACKGROUND, false);
     }
     let message = (!told).then_some("This computer's key is deleted. Editmamei Connect could not be told, so your account may still list it.");
@@ -1810,11 +1829,13 @@ mod tests {
     }
 
     #[test]
-    #[cfg(all(windows, feature = "remote"))]
-    fn a_folder_windows_runs_at_sign_in_is_never_shared() {
-        // The real one, only looked at.
+    #[cfg(all(any(windows, target_os = "macos"), feature = "remote"))]
+    fn a_folder_the_system_runs_at_sign_in_is_never_shared() {
+        // The real one, only looked at. A new Mac account has none yet.
         let all = at_login::startup_folders();
-        let startup = all.first().expect("this account has a Startup folder");
+        #[cfg(windows)]
+        assert!(!all.is_empty(), "this account has a Startup folder");
+        let Some(startup) = all.first() else { return };
         for raw in [
             startup.clone(),
             PathBuf::from(startup.to_string_lossy().to_uppercase()),

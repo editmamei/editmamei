@@ -1,6 +1,6 @@
 # Editmamei Desktop (prototype, phases D0 to D3)
 
-A Tauri 2 + Svelte 5 desktop shell around the bundled Editmamei MCP engine. The app starts its own engine child over stdio. Nothing listens on a port and no background service is installed. With [remote control](#remote-control) on, the app itself goes on running while its window is closed.
+A Tauri 2 + Svelte 5 desktop shell around the bundled Editmamei MCP engine. The app starts its own engine child over stdio. Nothing listens on a port and no background service is installed; the app starts at sign-in only if the person switches that on. With [remote control](#remote-control) on, the app itself goes on running while its window is closed.
 
 ## Layout
 
@@ -289,11 +289,13 @@ identifier `com.editmamei.desktop`. A trial needs an identifier of its own (as i
 
 - **The line** (`link.rs`): one outgoing WebSocket over TLS 1.3. Nothing listens on a port. It is off until
   the person turns it on.
-- **With the window closed** (`background.rs`, `at_login.rs`): while it is on, closing the window hides it and the app goes on, with an
+- **With the window closed** (`background.rs`, `at_login.rs`, `awake.rs`): while it is on, closing the window hides it and the app goes on, with an
   icon beside the clock that opens the app, stops the edit, turns remote control off or quits. The icon is there whenever the app
   runs without a window; where it may not be drawn (Linux, or the system refused it), the window is minimized instead. "Start with Windows" is a switch that is off until the person sets it: an entry in their own list of
-  startup programs, gone after an uninstall. A start by Windows opens no window and no browser. Windows only; elsewhere the page
-  has no such switch.
+  startup programs, gone after an uninstall. On a Mac the entry is `<identifier>.background.plist` in their LaunchAgents folder, which
+  macOS shows under Login Items; it stays when the app is dragged to the Trash, and then starts nothing. A start by the system opens no
+  window and no browser. A restart after an update is not one, so on a Mac the window is back then and remote control is off. On Linux the page has no such switch. While an edit runs, Windows and macOS do not go to sleep by
+  themselves, and while remote control is on, macOS does not slow the app down for having no window (App Nap).
 - **Who may ask** (`jws.rs`, `policy.rs`): each call carries a short-lived grant signed for this computer, this verb and these
   arguments, and is used once, also after the app was started again. The computer proves itself with a key that stays in the OS keychain,
   until the person presses Forget this computer.
@@ -319,7 +321,7 @@ identifier `com.editmamei.desktop`. A trial needs an identifier of its own (as i
   file in memory, and has no way to the disk, a program or the network. No other raw developer on the computer is used, and no
   settings file beside the photo. A format it cannot read is refused (Sigma X3F, Nikon's high efficiency NEF).
 - **Which folders can be chosen** (`sharable` in `mod.rs`): no drive, no system folder, no network folder, and not the person's
-  Startup folder, whose files Windows opens at every sign-in. Their whole home folder can be, and the page then says what that shows.
+  Startup folder (LaunchAgents on a Mac), whose files the system opens at every sign-in. Their whole home folder can be, and the page then says what that shows.
 - **What does the work** (`engine.rs`): an engine of its own, separate from the chat's engine and held to the one editor the person
   chose. PhotoCraft is one of its own without a window, and is stopped when remote control is turned off. Photoshop is the one the
   person has open; it is never closed from here, and starts by itself when a photo is opened.
