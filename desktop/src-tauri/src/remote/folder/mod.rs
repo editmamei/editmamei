@@ -6,7 +6,6 @@
 //! - `plan` says what is to be done, `sync` does it, `shell` is Windows and `line` is the account.
 
 mod bin;
-mod hash;
 mod line;
 mod plan;
 mod shell;
@@ -24,6 +23,7 @@ use tauri::{AppHandle, Manager};
 use tokio::sync::watch;
 
 use super::activity::write_own;
+use super::hash;
 use super::{
     CONNECT, Identity, RemoteState, at_login, is_in, login_name, own_file, sharable, update,
 };

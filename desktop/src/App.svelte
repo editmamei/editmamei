@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import Sidebar from './lib/Sidebar.svelte';
   import Health from './screens/Health.svelte';
   import Settings from './screens/Settings.svelte';
@@ -9,6 +9,7 @@
   import Remote from './screens/Remote.svelte';
   import { connectLinkState as link } from './lib/connect-state.svelte';
   import { remote } from './lib/remote-state.svelte';
+  import { forgetStored } from './lib/adding.svelte';
   import Account from './screens/Account.svelte';
   import { listenHere } from './lib/window-events';
   import { nav, openSettings, wantsSetup } from './lib/nav.svelte';
@@ -44,6 +45,11 @@
   $effect(() => {
     void link.linked;
     void remote.ask();
+  });
+
+  // Here and not on their page, which may not be the one that is shown when a sign-in ends or this computer leaves the account.
+  $effect(() => {
+    if ((remote.status && !remote.status.linked) || (link.status && !link.linked)) untrack(forgetStored);
   });
 
   onMount(() => {

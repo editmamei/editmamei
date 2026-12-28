@@ -2,7 +2,7 @@
   import { errorText } from '../lib/errors';
   import { onMount, untrack } from 'svelte';
   import { engine } from '../lib/engine.svelte';
-  import { openTool } from '../lib/tool-names';
+  import type { EditorName, OpenChoice } from '../lib/tool-names';
   import {
     connectDownload,
     expiryLabel,
@@ -17,14 +17,25 @@
   import Preview from '../lib/Preview.svelte';
   import PhotoFolder from '../lib/PhotoFolder.svelte';
   import { remote } from '../lib/remote-state.svelte';
-  import { stored } from '../lib/stored.svelte';
+  import { stored, storedFile, type StoredPhoto } from '../lib/stored.svelte';
+  import OpenIn from '../lib/OpenIn.svelte';
   import StoredPhotos from '../lib/StoredPhotos.svelte';
 
   let loading = $state(false);
   let error = $state('');
   let photos = $state<PhotoLists | null>(null);
-  /** The url of the download being fetched and opened. */
+  /** What is being fetched and opened: the url of a download, or the id of a stored photo. */
   let opening = $state<string | null>(null);
+
+  /** A photo to open: its file on this computer is fetched once the editor is known. */
+  interface Wanted {
+    key: string;
+    name: string;
+    file: () => Promise<string>;
+    /** What to say after it, about an edit of it. */
+    after?: string;
+  }
+  let asking = $state.raw<{ photo: Wanted; choices: OpenChoice[] } | null>(null);
   let notice = $state('');
 
   /** The photos of the account can be a folder on this computer. */
@@ -72,35 +83,49 @@
       loadedFor = false;
       photos = null;
       notice = '';
+      if (asking) opening = asking = null;
     }
   });
 
-  // This computer may be in another account the next time, and nobody who is signed out sees the photos.
-  $effect(() => {
-    if ((remote.status && !remote.status.linked) || (link.status && !link.linked)) stored.clear();
-  });
-
-  async function openFile(path: string, name: string) {
-    notice = '';
-    await engine.ready();
-    const editor = engine.editor;
-    const out = await engine.callTool(openTool((n) => engine.hasTool(n), editor), { file_path: path });
-    if (out.isError) throw new Error(out.text || `${editor} could not open the photo. Make sure it is open, then try again.`);
-    notice = `Opened ${name} in ${editor}. It is saved at ${path}.`;
-  }
-
-  async function openInEditor(d: DownloadItem) {
-    opening = d.url;
+  /** Asks which editor, unless there is only one. */
+  async function open(photo: Wanted) {
+    if (opening !== null) return;
+    opening = photo.key;
     error = '';
     notice = '';
     try {
-      await openFile(await connectDownload(d.url), d.name);
+      const choices = await engine.openChoices();
+      if (choices.length > 1) asking = { photo, choices };
+      else await openWith(photo, choices[0]!.editor);
+    } catch (e) {
+      error = sentence(e);
+    } finally {
+      if (!asking) opening = null;
+    }
+  }
+
+  async function openWith(photo: Wanted, editor: EditorName) {
+    asking = null;
+    opening = photo.key;
+    try {
+      const path = await photo.file();
+      await engine.openFile(path, editor);
+      notice = `Opened ${photo.name} in ${editor}. It is saved at ${path}.${photo.after ? ` ${photo.after}` : ''}`;
     } catch (e) {
       error = sentence(e);
     } finally {
       opening = null;
     }
   }
+
+  const openDownload = (d: DownloadItem) => open({ key: d.url, name: d.name, file: () => connectDownload(d.url) });
+  const openStored = (p: StoredPhoto) =>
+    open({
+      key: p.id,
+      name: p.name,
+      file: () => storedFile(p.id),
+      ...(p.here ? {} : { after: 'This is a copy. To keep your edit in your account, save it, then add it here.' })
+    });
 </script>
 
 <div class="flex items-center justify-between">
@@ -119,9 +144,9 @@
 </div>
 <p class="mt-1 text-sm text-brand-light">
   {#if link.linked && remote.shown && hasFolder}
-    The photos in your Editmamei account, on this computer and ready to open in {engine.editor}. Opening them here uses no credits.
+    The photos in your Editmamei account, on this computer and ready to open in your editor. Opening them here uses no credits.
   {:else}
-    The photos you edited with Editmamei in the cloud, in the web chat or an AI app, ready to open in {engine.editor}.
+    The photos you edited with Editmamei in the cloud, in the web chat or an AI app, ready to open in your editor.
     Opening them here uses no credits.
   {/if}
 </p>
@@ -130,13 +155,28 @@
   <p class="mt-4 text-sm font-medium" role="status" data-testid="connect-notice">{notice}</p>
 {/if}
 
+{#if link.status?.linked && error}
+  <p class="mt-4 text-sm text-terracotta-ink" role="alert" data-testid="connect-error">{error}</p>
+{/if}
+{#if asking}
+  {@const { photo, choices } = asking}
+  <OpenIn
+    name={photo.name}
+    {choices}
+    onpick={(editor) => void openWith(photo, editor)}
+    onclose={() => {
+      if (asking) opening = asking = null;
+    }}
+  />
+{/if}
+
 {#if folderOn || (link.linked && remote.shown && !remote.storagePreview)}
   <PhotoFolder />
 {:else}
   {@const why = remote.folderError || remote.status?.photo_folder?.message}
   {#if why}<p class="mt-4 max-w-2xl text-sm text-terracotta-ink" role="status" data-testid="photo-folder-message">{why}</p>{/if}
 {/if}
-{#if link.linked && remote.status?.linked}<StoredPhotos open={openFile} />{/if}
+{#if link.linked && remote.status?.linked}<StoredPhotos open={(p) => void openStored(p)} {opening} tell={(said) => (notice = said)} />{/if}
 
 {#if !link.status}
   <div class="mt-6"><SignIn /></div>
@@ -148,9 +188,6 @@
 {/if}
 
 {#if link.status?.linked}
-  {#if error}
-    <p class="mt-4 text-sm text-terracotta-ink" data-testid="connect-error">{error}</p>
-  {/if}
   {#if photos}
     <section class="mt-8">
       <div class="text-xs font-semibold tracking-wide text-brand/70 uppercase">Exported in the last 24 hours</div>
@@ -169,11 +206,12 @@
             <button
               type="button"
               disabled={opening !== null}
-              data-testid="open-in-photoshop"
-              onclick={() => openInEditor(d)}
+              data-testid="open-download"
+              aria-label="Open {d.name} in an editor"
+              onclick={() => void openDownload(d)}
               class="shrink-0 rounded-lg bg-brand px-3 py-1.5 text-xs font-semibold text-accent hover:bg-brand-light disabled:opacity-50"
             >
-              {opening === d.url ? 'Opening...' : `Open in ${engine.editor}`}
+              {opening === d.url ? 'Opening...' : 'Open in...'}
             </button>
           </li>
         {/each}

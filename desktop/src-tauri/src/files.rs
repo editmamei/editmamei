@@ -442,7 +442,7 @@ pub async fn read_attachment(path: String) -> Result<Attachment, AppError> {
 
 /// Makes `dir` (and its parents) and leaves it readable by this user alone. A link in its place is refused, so the
 /// folder can't be pointed somewhere else.
-fn private_dir(dir: &Path) -> Result<PathBuf, String> {
+pub(crate) fn private_dir(dir: &Path) -> Result<PathBuf, String> {
     std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let meta = std::fs::symlink_metadata(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     if !meta.is_dir() {

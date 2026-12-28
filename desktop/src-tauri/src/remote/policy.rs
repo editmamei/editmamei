@@ -538,6 +538,28 @@ pub fn free_file(name: &str, ext: &str, dir: &Path) -> Option<PathBuf> {
     })
 }
 
+/// What a photo of the account may be called as a file here: its own name made plain, with the extension of a photo. None for a
+/// name that has no such extension.
+pub fn photo_file_name(name: &str) -> Option<String> {
+    let ext = ext_of(Path::new(name));
+    is_photo(&ext).then(|| {
+        let stem = plain_stem(name);
+        // Windows goes by what stands before the first dot.
+        let kept = if is_device(&stem) { "_" } else { "" };
+        format!("{kept}{stem}.{ext}")
+    })
+}
+
+/// Every extension that a photo of the account may have: the ones that open here, and two more that are only kept.
+pub fn is_photo(ext: &str) -> bool {
+    opens(ext) || matches!(ext, "psb" | "jpe")
+}
+
+/// The extensions a person can add to their account from here.
+pub fn addable() -> Vec<&'static str> {
+    [OPEN_EXTS, RAW_EXTS].concat()
+}
+
 /// Whether this is the extension of a raw camera file that can be opened here.
 pub fn is_raw(ext: &str) -> bool {
     RAW_EXTS.contains(&ext)

@@ -19,7 +19,7 @@ desktop/
     screens/Chat.svelte    The chat: Editmamei AI on the account or the user's own model, engine tools, inline panels
     screens/Account.svelte The Editmamei account: plan, credits, saved chats, sign out
     lib/pro.svelte.ts      Pro from the account: when it is asked, when the engine restarts, what is said (words in pro-words.ts)
-    screens/FromConnect.svelte Cloud photos: the photos edited in the cloud, ready to open here
+    screens/FromConnect.svelte Cloud photos: the photos kept in the account and the ones edited in the cloud: open, download, add
     lib/chat/              Chat loop, providers, tool selection, safe markdown, settings (unit tested)
   src-tauri/
     src/main.rs            App entry, plugins (updater, single-instance), timing log
@@ -392,9 +392,16 @@ identifier `com.editmamei.desktop`. A trial needs an identifier of its own (as i
     can empty it, so they run only on a computer that is thrown away afterwards, as in `desktop.yml`.
     `FOLDER_SEEDS=1-100000` runs more of the random histories in `tests.rs`.
 - **The photos of the account in the window** (`stored.rs`, `src/lib/StoredPhotos.svelte`): the list and the small pictures, asked for by
-  this computer with its key. The window names a photo by its id and gets text and pictures, never an address or a token. "Open in"
-  opens the file in the photo folder, so what is saved over it goes to the account. Where there is no photo folder there is no "Open in":
-  a photo is exported first.
+  this computer with its key, on Windows and a Mac, with a photo folder or without. The window names a photo by its id and gets text
+  and pictures, never an address or a token.
+  - "Open in" asks which editor when there is more than one (`OpenIn.svelte`). It opens the file in the photo folder, so what is saved over it goes to the
+    account. Without a photo folder it opens a copy in `~/.editmamei/connect`, and the page says that an edit of it is not in the account.
+  - "Download" saves the photo where the person says. The app shows the system's dialog itself, so the window never names a place to
+    write to. The bytes go to a file beside it first, which takes the name only once it is whole.
+  - "Add photos", or a drop on the page, adds files one at a time (`adding.svelte.ts`), up to 100 MB each. Only a file that is a photo
+    by its name and its first bytes goes. The account has no small picture of a photo that a computer added, so the page draws one
+    of a JPEG, PNG or WebP itself and has it until the app closes.
+  - Signing out, or taking this computer out of the account, ends a photo that is on its way, from any page (`end_stored`).
 - **What was done** (`activity.rs`): a list on this computer only, which the person can clear. Open photos that could not be kept
   are on it too, so that it is still said after the app was closed.
 

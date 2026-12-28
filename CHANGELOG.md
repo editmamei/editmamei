@@ -12,6 +12,11 @@ earlier versions are preserved in the archived wiki repository's
 
 ### Added
 
+- **Cloud photos in Editmamei Desktop opens, downloads and adds photos, on Windows and on a Mac.** You no longer need the photo
+  folder for it. Add photos with the button or drop them on the page, up to 100 MB each, and download any photo to a place you
+  choose.
+- **Desktop asks which editor opens a cloud photo.** "Open in..." lists the ones on your computer, out of Photoshop, PhotoCraft
+  and GIMP, when there is more than one. It used to open every photo in your default editor.
 - **Put a person or a thing from one photo into another in one call.** `place_image` `op=cut_out` takes it out of a file or
   another open photo, which stays as it is, and places it as a layer with a mask you can still change. Editmamei works out
   the size and place when you don't give them. A side that its own photo cuts off goes to the edge, and `shadow` puts a soft

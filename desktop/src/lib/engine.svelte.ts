@@ -9,7 +9,7 @@ import { getSettings, getStatus, setConfig, type DefaultEditorSetting, type Sett
 import { prefersGimp } from './chat/tools';
 import { isVerbSurface } from './chat/verbs';
 import type { ToolInfo } from './chat/types';
-import { drivenEditor, editorAwaitingRestart, pingFromStatus, pingTool, type EditorName } from './tool-names';
+import { EDITOR_ID, drivenEditor, editorAwaitingRestart, openChoices, openTool, pingFromStatus, pingTool, type EditorName, type OpenChoice } from './tool-names';
 import { moduleUpdateIn } from './module-update';
 
 /** What the chat needs to know about one engine tool; defined with the chat's shared core, which runs outside the app too. */
@@ -176,6 +176,30 @@ class EngineSession {
       });
     }
     return prefersGimp(this.toolNames, this.photoshopFound) ? 'GIMP' : 'Photoshop';
+  }
+
+  /** The editors a photo can be opened in now, the driven one first. Asks the engine what it has loaded when that is not known. */
+  async openChoices(): Promise<OpenChoice[]> {
+    await this.ready();
+    if (this.verbSurface && !this.loadedEditors.length) await this.runPing();
+    if (!this.verbSurface) return [{ editor: this.editor, why: null }];
+    return openChoices({
+      saved: this.defaultEditor,
+      loaded: this.loadedEditors,
+      absent: this.absentEditors,
+      photoshopFound: this.photoshopFound,
+      gimpFound: this.gimpFound,
+      photocraftFound: this.photocraftFound,
+      pinned: this.pinnedEditor
+    });
+  }
+
+  /** Opens a file of this computer in that editor. Throws a sentence when it did not open. */
+  async openFile(path: string, editor: EditorName): Promise<void> {
+    await this.ready();
+    const tool = openTool((n) => this.hasTool(n), editor);
+    const out = await this.callTool(tool, { file_path: path, ...(tool === 'open_photo' ? { editor: EDITOR_ID[editor] } : {}) });
+    if (out.isError) throw new Error(out.text || `${editor} could not open the photo. Make sure it is open, then try again.`);
   }
 
   /** Saves the default editor to the engine's settings file (`config set default_editor`) and takes it as the driven one. */

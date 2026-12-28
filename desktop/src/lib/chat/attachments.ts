@@ -145,6 +145,35 @@ export async function fromPath(path: string): Promise<Attachment> {
   return { id: newId(), name, kind: 'file', path: a.path };
 }
 
+/** The longer side of a small picture, as the account's own are. */
+const SMALL_SIDE = 512;
+
+/** A small picture of a photo on this computer, as an address an `img` can show; null when it can't be drawn here. */
+export async function smallPicture(path: string): Promise<string | null> {
+  try {
+    const a = await invoke<ReadAttachment>('read_attachment', { path });
+    if (a.kind !== 'image' || !a.data) return null;
+    const bitmap = await createImageBitmap(new Blob([bytesOf(a.data)], { type: a.mime }));
+    try {
+      if (bitmap.width * bitmap.height > MAX_PIXELS) return null;
+      const scale = Math.min(1, SMALL_SIDE / Math.max(bitmap.width, bitmap.height));
+      const canvas = new OffscreenCanvas(Math.max(1, Math.round(bitmap.width * scale)), Math.max(1, Math.round(bitmap.height * scale)));
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return null;
+      // A JPEG has no transparency.
+      ctx.fillStyle = 'white';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+      const jpeg = await canvas.convertToBlob({ type: 'image/jpeg', quality: 0.8 });
+      return `data:image/jpeg;base64,${base64Of(new Uint8Array(await jpeg.arrayBuffer()))}`;
+    } finally {
+      bitmap.close();
+    }
+  } catch {
+    return null;
+  }
+}
+
 /** A tag no file can know in advance, so a file can't write its own end marker and continue as the user. */
 const newTag = () => crypto.randomUUID().slice(0, 8);
 

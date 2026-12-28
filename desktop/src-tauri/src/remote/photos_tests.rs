@@ -11,9 +11,11 @@ const JPEG: &[u8] = b"\xff\xd8\xff\xe0 the bytes of a photo";
 pub(in crate::remote) struct Seen {
     pub(in crate::remote) first: String,
     pub(in crate::remote) proof: String,
-    name: String,
+    pub(in crate::remote) name: String,
     from: String,
-    body: Vec<u8>,
+    pub(in crate::remote) kind: String,
+    pub(in crate::remote) hash: String,
+    pub(in crate::remote) body: Vec<u8>,
 }
 
 pub(in crate::remote) struct Account {
@@ -75,6 +77,8 @@ pub(in crate::remote) async fn account(tag: &str, answers: Vec<Vec<u8>>) -> Acco
                     proof: field("x-computer-auth"),
                     name: field("x-auth-filename"),
                     from: field("x-made-from"),
+                    kind: field("x-photo-kind"),
+                    hash: field("x-photo-hash"),
                     body: buf[end..].to_vec(),
                 });
                 all.len() - 1
@@ -94,6 +98,27 @@ pub(in crate::remote) async fn account(tag: &str, answers: Vec<Vec<u8>>) -> Acco
         seen,
         out: local_path(&out.to_string_lossy()).unwrap(),
     }
+}
+
+/// An account that sends these bytes at the first request, then each piece after its wait, and leaves the line open.
+pub(in crate::remote) async fn trickle(
+    first: Vec<u8>,
+    then: Vec<(Duration, &'static [u8])>,
+) -> ConnectState {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let base = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+    tokio::spawn(async move {
+        let (mut sock, _) = listener.accept().await.unwrap();
+        let _ = sock.write_all(&first).await;
+        for (wait, piece) in then {
+            tokio::time::sleep(wait).await;
+            let _ = sock.write_all(piece).await;
+        }
+        std::future::pending::<()>().await
+    });
+    let endpoints = Endpoints::new(&base).unwrap();
+    let store = Arc::new(KeyringStore::for_endpoints(&endpoints));
+    ConnectState::new(endpoints, store)
 }
 
 impl Account {
@@ -262,7 +287,7 @@ fn a_photo_may_weigh_what_the_limit_says_and_not_a_byte_more() {
     let dir = std::env::temp_dir().join(format!("editmamei-photos-size-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let dir = local_path(&dir.to_string_lossy()).unwrap();
-    let mut f = New::create(&dir, "a.jpg", JPEG).unwrap();
+    let mut f = New::create(&dir, "a.jpg", JPEG, MAX_BYTES).unwrap();
     f.size = MAX_BYTES - 1;
     assert!(f.write(b"x").is_ok());
     assert!(f.write(b"x").is_err());
@@ -275,20 +300,9 @@ fn a_photo_may_weigh_what_the_limit_says_and_not_a_byte_more() {
 
 #[tokio::test]
 async fn stopping_while_it_arrives_leaves_nothing_behind() {
-    // It says there is more, and the line stays open.
-    let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
     let a = account("stop", vec![answer(200, "a.jpg", JPEG.len(), JPEG)]).await;
-    let base = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
-    let endpoints = Endpoints::new(&base).unwrap();
-    let store = Arc::new(KeyringStore::for_endpoints(&endpoints));
-    let slow = ConnectState::new(endpoints, store);
-    tokio::spawn(async move {
-        let (mut sock, _) = listener.accept().await.unwrap();
-        let _ = sock
-            .write_all(&answer(200, "a.jpg", JPEG.len() + 10, JPEG))
-            .await;
-        std::future::pending::<()>().await
-    });
+    // It says there is more, and the line stays open.
+    let slow = trickle(answer(200, "a.jpg", JPEG.len() + 10, JPEG), vec![]).await;
     let me = Me {
         connect: &slow,
         ..a.me()

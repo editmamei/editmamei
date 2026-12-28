@@ -63,6 +63,23 @@ describe('the photos kept in the account', () => {
     expect(stored.photos).toEqual([]);
   });
 
+  it('are read again when they are cleared while the page shows them, as a sign-in there does', async () => {
+    const slow = later<ReturnType<typeof page>>();
+    vi.mocked(invoke).mockReturnValueOnce(slow.promise).mockResolvedValueOnce(page(5, 7, null));
+    stored.shown = true;
+    const reading = stored.load();
+    stored.clear();
+    slow.done(page(0, 3, null));
+    await reading;
+    await vi.waitFor(() => expect(stored.photos.map((p) => p.id)).toEqual(['5', '6']));
+    expect(stored.storage).toBe(true);
+  });
+
+  it('are not asked for by clearing them while no page shows them', () => {
+    stored.clear();
+    expect(invoke).not.toHaveBeenCalled();
+  });
+
   it('show their small pictures, a few asked for at a time and each once', async () => {
     const asked: { id: string; done: (v: string) => void }[] = [];
     vi.mocked(invoke).mockImplementation((_, args) => {
