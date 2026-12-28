@@ -159,6 +159,57 @@ export const LAYOUT_TOOL = 'make_graphic';
 export const NO_LAYOUTS =
   'This computer cannot lay out a whole design at once. Make it in steps: new_canvas, then text, shape and fill.';
 
+/**
+ * What a plan of a new design may say. Any other field, which could be another name for `document`, makes it a call that
+ * has to name its photo.
+ */
+export const NEW_DESIGN_FIELDS: ReadonlySet<string> = new Set([
+  'op',
+  'job',
+  'mindset',
+  'my_mindset',
+  'style',
+  'deliverable',
+  'subject',
+  'story',
+  'restart',
+  'go_ahead',
+  'request',
+  'sees',
+  'count',
+]);
+
+/** Whether a call plans a design and gives no `document`, whatever else it says. */
+export const namesNoDesign = (verb: string, args: Record<string, unknown>): boolean =>
+  verb === 'plan_edit' &&
+  args.op === 'plan' &&
+  args.job === 'design' &&
+  args.document === undefined;
+
+/** Whether a call plans a design that does not exist yet, so it is about no document. */
+const plansNewDesign = (verb: string, args: Record<string, unknown>): boolean =>
+  namesNoDesign(verb, args) && Object.keys(args).every((field) => NEW_DESIGN_FIELDS.has(field));
+
+/**
+ * Whether the tool behind plan_edit reads no document for a new design. One from before there were designs plans the
+ * active document instead, which may be the person's own. With no such tool nothing is read at all.
+ */
+export function knowsNewDesigns(
+  tool: { inputSchema: { properties?: unknown } } | undefined
+): boolean {
+  if (!tool) return true;
+  const properties = tool.inputSchema.properties as Record<string, { enum?: unknown }> | undefined;
+  const jobs = properties?.job?.enum;
+  return Array.isArray(jobs) && jobs.includes('design');
+}
+
+/** The tool that plans in the person's own Photoshop. */
+export const PLAN_TOOL = 'ps_plan_edit';
+
+/** Said when that tool is from before there were designs. */
+export const NO_NEW_DESIGNS =
+  'Editmamei Pro on this computer is too old to plan a new design. Go on without a plan, or update it there and start Editmamei again.';
+
 const SAVED = new Set(['.jpg', '.jpeg', '.png', '.webp', '.tif', '.tiff', '.psd']);
 const OPENED = new Set([...SAVED, '.heic', '.heif', '.hif']);
 
@@ -303,9 +354,11 @@ export class RemoteGuard {
     if (verb === 'inspect' && (args.what === 'documents' || args.what === 'fonts')) {
       if (args.document === undefined) return undefined;
     }
-    // These name no photo, or several in a list of their own.
+    // These name no photo, or several in a list of their own. A new design has none yet.
     if (verb === 'plan_edit' && args.document === undefined) {
-      if (args.op === 'find' || args.documents !== undefined) return undefined;
+      const several = Array.isArray(args.documents) && args.documents.length > 0;
+      if (args.op === 'find' || several) return undefined;
+      if (plansNewDesign(verb, args)) return undefined;
     }
     if (verb === 'replace_sky' && args.op === 'list_skies' && args.document === undefined)
       return undefined;
