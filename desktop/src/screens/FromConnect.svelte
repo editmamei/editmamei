@@ -13,6 +13,8 @@
   } from '../lib/connect';
   import { connectLinkState as link } from '../lib/connect-state.svelte';
   import SignIn from '../lib/SignIn.svelte';
+  import PlanLink from '../lib/PlanLink.svelte';
+  import Preview from '../lib/Preview.svelte';
   import PhotoFolder from '../lib/PhotoFolder.svelte';
   import { remote } from '../lib/remote-state.svelte';
   import { stored } from '../lib/stored.svelte';
@@ -27,6 +29,8 @@
 
   /** The photos of the account can be a folder on this computer. */
   const hasFolder = $derived(!!remote.status?.photo_folder);
+  /** The folder goes on without a sign-in, so it can always be turned off. */
+  const folderOn = $derived(hasFolder && remote.status?.photo_folder?.stage !== 'off');
 
   const sentence = errorText;
 
@@ -71,9 +75,9 @@
     }
   });
 
-  // This computer may be in another account the next time.
+  // This computer may be in another account the next time, and nobody who is signed out sees the photos.
   $effect(() => {
-    if (remote.status && !remote.status.linked) stored.clear();
+    if ((remote.status && !remote.status.linked) || (link.status && !link.linked)) stored.clear();
   });
 
   async function openFile(path: string, name: string) {
@@ -114,7 +118,7 @@
   {/if}
 </div>
 <p class="mt-1 text-sm text-brand-light">
-  {#if remote.shown && hasFolder}
+  {#if link.linked && remote.shown && hasFolder}
     The photos in your Editmamei account, on this computer and ready to open in {engine.editor}. Opening them here uses no credits.
   {:else}
     The photos you edited with Editmamei in the cloud, in the web chat or an AI app, ready to open in {engine.editor}.
@@ -126,18 +130,21 @@
   <p class="mt-4 text-sm font-medium" role="status" data-testid="connect-notice">{notice}</p>
 {/if}
 
-{#if remote.shown}
+{#if folderOn || (link.linked && remote.shown && !remote.storagePreview)}
   <PhotoFolder />
-  {#if remote.status?.linked}<StoredPhotos open={openFile} />{/if}
+{:else}
+  {@const why = remote.folderError || remote.status?.photo_folder?.message}
+  {#if why}<p class="mt-4 max-w-2xl text-sm text-terracotta-ink" role="status" data-testid="photo-folder-message">{why}</p>{/if}
 {/if}
+{#if link.linked && remote.status?.linked}<StoredPhotos open={openFile} />{/if}
 
-{#if !link.linked}
-  <section class="mt-6 max-w-xl rounded-xl border border-prompt-border bg-prompt p-5">
-    <p class="mb-4 text-sm">
-      {remote.shown ? 'Sign in to your Editmamei account to see what you exported in the last 24 hours.' : 'Sign in to your Editmamei account to see them.'}
-    </p>
+{#if !link.status}
+  <div class="mt-6"><SignIn /></div>
+{:else if !link.linked}
+  <Preview kind="photos">
+    <p class="mb-4 text-sm">Sign in to your Editmamei account to see your cloud photos here.</p>
     <SignIn />
-  </section>
+  </Preview>
 {/if}
 
 {#if link.status?.linked}
@@ -196,4 +203,10 @@
   {:else if loading}
     <p class="mt-6 text-sm text-brand-light">Loading...</p>
   {/if}
+{/if}
+
+{#if remote.storagePreview && (stored.storage === false || !remote.status?.linked)}
+  <Preview kind="photos">
+    <PlanLink text="Your plan does not include photo storage. With it, photos stay in your account and show up here." />
+  </Preview>
 {/if}

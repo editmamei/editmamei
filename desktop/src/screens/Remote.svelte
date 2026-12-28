@@ -1,6 +1,9 @@
 <script lang="ts">
   import { tick } from 'svelte';
   import { remote, settle, settleOne } from '../lib/remote-state.svelte';
+  import PlanLink from '../lib/PlanLink.svelte';
+  import Preview from '../lib/Preview.svelte';
+  import SignIn from '../lib/SignIn.svelte';
   import { EDITORS, entryText, homeText, missing, OPEN_TOO, OUTCOMES, phaseText, placeNames, sleepText, staysText, SWITCHES, when } from '../lib/remote';
 
   const s = $derived(remote.status);
@@ -31,7 +34,22 @@
   sending them.
 </p>
 
-{#if s}
+{#if s && (remote.preview || remote.notInPlan)}
+  {#if s.message}<p class="mt-4 max-w-2xl text-sm text-terracotta-ink" role="status" data-testid="remote-message">{s.message}</p>{/if}
+  {#if s.kept}<p class="mt-2 max-w-2xl text-sm" role="status" data-testid="remote-kept">{s.kept}</p>{/if}
+{/if}
+{#if remote.preview}
+  <Preview kind="remote">
+    {#if remote.preview === 'sign_in'}
+      <p class="mb-4 text-sm">Sign in to your Editmamei account to use Remote control. Your plan has to include it.</p>
+      <SignIn />
+    {:else}
+      <PlanLink text="Your plan does not include Remote control." />
+    {/if}
+  </Preview>
+{:else if remote.notInPlan}
+  <p class="mt-6 text-sm" data-testid="remote-not-in-plan">Your plan does not include Remote control.</p>
+{:else if s}
   <section class={card} data-testid="remote-switch" data-phase={s.phase}>
     <div class="flex items-center justify-between gap-4">
       <div>
