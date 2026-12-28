@@ -159,7 +159,14 @@ export class Router {
   route(
     verb: VerbSpec,
     op: string,
-    opts: { doc?: DocRef; editor?: EditorId; recent?: DocRef; recentEditor?: EditorId }
+    opts: {
+      doc?: DocRef;
+      editor?: EditorId;
+      recent?: DocRef;
+      recentEditor?: EditorId;
+      /** The call can run with no document, so several editors are no question of which one. */
+      blank?: boolean;
+    }
   ): Route {
     const loaded = this.loaded();
     if (loaded.length === 0) {
@@ -198,10 +205,11 @@ export class Router {
       if (opts.recent && this.available(opts.recent.editor, verb.name, op)) {
         return pick(opts.recent.editor, 'the document you were working on is there');
       }
-      throw new VerbError(
-        `Several editors are loaded (${here.map((e) => this.label(e)).join(', ')}). Say which document: inspect with what=documents lists them.`,
-        'ambiguous_document'
-      );
+      if (!opts.blank)
+        throw new VerbError(
+          `Several editors are loaded (${here.map((e) => this.label(e)).join(', ')}). Say which document: inspect with what=documents lists them.`,
+          'ambiguous_document'
+        );
     }
 
     const preferred = this.defaultEditor();

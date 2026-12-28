@@ -197,6 +197,34 @@ describe('Pro verbs in the verbs module', () => {
     expect(textOf(res)).not.toMatch(/get_histogram|crop and straighten/);
   });
 
+  it('plans a new design with nothing open, whatever the host, and nothing else', async () => {
+    for (const sessionKey of [undefined, () => 'chat-1']) {
+      const ops = new OpRegistry();
+      const { h, registered } = host(['ps_ping', 'gimp_ping', 'ps_list_documents']);
+      createVerbsModule({
+        spec: (n) => specs.get(n),
+        ops,
+        ...(sessionKey ? { sessionKey } : {}),
+      }).register(h);
+      const plan = {
+        run: async (a: Record<string, unknown>, ctx: { doc?: unknown }) =>
+          text(`plan ${JSON.stringify(a)} on ${JSON.stringify(ctx.doc ?? null)}`),
+      };
+      ops.register('pro', [
+        { verb: 'plan_edit', editor: 'photoshop', ops: { plan } },
+        { verb: 'plan_edit', editor: 'gimp', ops: { plan } },
+      ]);
+      const call = (args: Record<string, unknown>) =>
+        registered.get('plan_edit')!.handler({ op: 'plan', ...args }) as Promise<ToolResult>;
+      const fresh = await call({ job: 'design' });
+      expect(fresh.isError, textOf(fresh)).toBeFalsy();
+      expect(textOf(fresh)).toContain('"job":"design"} on null');
+      // A photo's plan still needs its photo.
+      expect((await call({ job: 'food' })).isError).toBe(true);
+      expect(textOf(await call({ job: 'design', document: 'ps:7' }))).toMatch(/"id":"?7/);
+    }
+  });
+
   it('names nothing a GIMP session lacks', () => {
     const said = textOf(generalPlan('plan'));
     expect(said).not.toMatch(/replace_last|\bundo it\b/);

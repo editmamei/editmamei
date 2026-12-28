@@ -103,7 +103,13 @@ const CORE: VerbSpec[] = [
     opField: 'op',
     ops: [
       { name: 'find', consistency: 'n/a', tier: 'pro', scope: 'none' },
-      ...proOps('plan', 'review'),
+      {
+        name: 'plan',
+        consistency: 'n/a',
+        tier: 'pro',
+        startsBlank: (args) => args.job === 'design',
+      },
+      ...proOps('review'),
     ],
     input: PLAN_EDIT_INPUT,
     scope: 'document',

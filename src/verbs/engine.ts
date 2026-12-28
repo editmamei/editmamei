@@ -81,6 +81,7 @@ import {
   type VerbSpec,
   isDirect,
   scopeOf,
+  startsBlank,
 } from './types.js';
 
 export interface VerbEngineDeps {
@@ -283,10 +284,12 @@ export class VerbEngine {
         editor,
         recent: recent.doc,
         recentEditor: recent.editor,
+        blank: startsBlank(verb, op, args),
       });
       if (scopeOf(verb, op) === 'document' && !doc) {
         if (recent.doc && recent.doc.editor === route.editor) doc = recent.doc;
-        else if (!this.deps.sessionKey) doc = await this.activeDocument(route.adapter);
+        else if (!this.deps.sessionKey && !startsBlank(verb, op, args))
+          doc = await this.activeDocument(route.adapter);
       }
       return {
         editor: route.editor,
@@ -766,6 +769,7 @@ export class VerbEngine {
           editor,
           recent: recent.doc,
           recentEditor: recent.editor,
+          blank: startsBlank(verb, op, w.args),
         });
         at.editor = rulesEditor(route.adapter, verb.name, op);
         problem = undefined;
@@ -930,12 +934,15 @@ export class VerbEngine {
         editor,
         recent: recent.doc,
         recentEditor: recent.editor,
+        blank: startsBlank(verb, op, args),
       });
     let route = routed();
 
     if (scopeOf(verb, op) === 'document' && !doc) {
       if (recent.doc && recent.doc.editor === route.editor) doc = recent.doc;
-      else if (this.deps.sessionKey) {
+      else if (startsBlank(verb, op, args)) {
+        // Nothing of this conversation is open, and the editor's active document may be anyone's.
+      } else if (this.deps.sessionKey) {
         // The editor's active document may be another conversation's: name one instead.
         throw new VerbError(
           `This conversation has no document open in ${this.router.editors.label(route.editor)}. Open one with open_photo, or say which with document.`,
