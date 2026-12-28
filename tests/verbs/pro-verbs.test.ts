@@ -229,6 +229,14 @@ describe('Pro verbs in the verbs module', () => {
       expect(textOf(await call({ job: 'design' }))).toContain('on null');
       expect(textOf(await call({ job: 'food' }))).toMatch(/"id":"?7/);
       expect(textOf(await call({ job: 'design', document: 'ps:7' }))).toMatch(/"id":"?7/);
+      // The field says so itself, after its default: a caller may read no more than the schema.
+      const field = (name: string) =>
+        (registered.get(name)!.tool.inputSchema.properties!.document as { description: string })
+          .description;
+      expect(field('plan_edit')).toMatch(
+        /(last used|active one)\. Leave it out for a new design \(job=design\), which has none yet\.$/
+      );
+      expect(field('crop')).not.toContain('design');
     }
   });
 

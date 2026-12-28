@@ -609,8 +609,14 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
     }
     const scopes = new Set(verb.ops.map((o) => o.scope ?? verb.scope));
     const here = editorsHere().map((a) => a.editor);
-    if (scopes.has('document'))
-      properties.document = documentFieldFor(editorSet, !!opts.sessionKey, here);
+    if (scopes.has('document')) {
+      const field = documentFieldFor(editorSet, !!opts.sessionKey, here);
+      const blank = verb.ops.flatMap((o) => o.startsBlank?.said ?? []);
+      properties.document = {
+        ...field,
+        description: [field.description, ...blank].join(' '),
+      };
+    }
     // With one editor here there is none to pick. A call that names it is still taken.
     if (here.length !== 1 && [...scopes].some((sc) => sc !== 'document'))
       properties.editor = editorFieldFor(editorSet);
