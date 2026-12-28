@@ -29,8 +29,8 @@ export const DESCRIBED_ARGS: Record<string, string[]> = {
   add_adjustment: ['type'],
   set_layer: ['property', 'opacity', 'visible', 'name'],
   layer_mask: ['op'],
-  // subject and story are read for plan_with_mindset, which passes them on to plan_edit.
-  plan_edit: ['op', 'mindset', 'my_mindset', 'ids', 'subject', 'story'],
+  plan_with_mindset: ['op', 'design', 'document', 'subject', 'story'],
+  plan_edit: ['op', 'mindset', 'my_mindset', 'job', 'ids', 'document'],
   my_mindset: ['op', 'name', 'default'],
   transform_canvas: ['op', 'degrees', 'orientation'],
   list_folder: ['path', 'find', 'sheet'],
@@ -159,6 +159,7 @@ export function describeCall(
             : 'Add a layer mask';
     case 'plan_with_mindset':
       if (op === 'review') return `Review the edit on ${doc}`;
+      if ((args.design === true || args.design === 'true') && !args.document) return 'Plan a design with a mindset';
       return args.subject || args.story ? `Mark the subject of ${doc}` : `Plan an edit for ${doc} with a mindset`;
     case 'plan_edit': {
       if (op === 'find') return 'Look for a mindset that fits your request';
@@ -169,6 +170,10 @@ export function describeCall(
       }
       const mine = str(args.my_mindset);
       const built = str(args.mindset);
+      // A new design is no edit of the photo that is open.
+      if (args.job === 'design' && !args.document) {
+        return mine ? `Plan a design with your mindset ${mine}` : `Plan a design with ${built ? `the ${words(built).toLowerCase()}` : 'a'} mindset`;
+      }
       if (mine) return `Plan an edit for ${doc} with your mindset ${mine}`;
       if (built) return `Plan an edit for ${doc} with the ${words(built).toLowerCase()} mindset`;
       return `Look at the mindsets that could edit ${doc}`;

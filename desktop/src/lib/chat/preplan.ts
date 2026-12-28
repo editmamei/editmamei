@@ -17,6 +17,10 @@ export const PLAN_VERB = 'plan_edit';
 
 const DEFAULT_MINDSET = { mindset: 'family_photographer', name: 'The Family Photographer' };
 
+/** The engine's job for a page of words and shapes, and whose work one is when the words name no mindset. */
+const DESIGN_JOB = 'design';
+const DEFAULT_DESIGNER = { mindset: 'art_director', name: 'The Art Director', job: DESIGN_JOB };
+
 /**
  * The planning tool: the plan_edit verb when the engine has verbs, else that of the editor the engine drives, or null
  * when it has none (no Pro module). Photoshop only when ps_ping is there, the rule the tool lists use: a GIMP-only
@@ -31,6 +35,10 @@ export function plannerOf(has: (name: string) => boolean): string | null {
 /** The fields both surfaces have besides the one that names the photo. */
 const BOX = { type: 'array', items: { type: 'number' }, minItems: 4, maxItems: 4 } as const;
 const SHARED_PROPS = {
+  design: {
+    type: 'boolean',
+    description: 'true for a design: a poster, a flyer, a schedule or another page of words and shapes. A new one needs no open photo.'
+  },
   subject: {
     ...BOX,
     description: "Optional: marks the photo's subject, [x1, y1, x2, y2] in pixels. A crop needs it marked. Pass the same request as before."
@@ -55,10 +63,10 @@ const SHARED_PROPS = {
 export const MINDSET_TOOL_SPEC: ToolSpec = {
   name: MINDSET_TOOL,
   description:
-    "Plan an open-ended photo edit with a mindset: a professional editor's way of working. Call it once, before " +
-    'editing, when the user asks to improve or edit a photo without saying how. Pass their own words. It picks the ' +
-    'mindset that fits and returns its plan for the open photo: follow that plan. Call it again only to mark the ' +
-    'subject or for op=review. Not for a change the user spelled out, and not for posters or layouts.',
+    "Plan an open-ended photo edit, or a design, with a mindset: a professional's way of working. Call it once, before " +
+    'editing, when the user asks to improve or edit a photo without saying how, and before you make a new poster, flyer ' +
+    'or other layout (design true). Pass their own words. It picks the mindset that fits and returns its plan: follow ' +
+    'that plan. Call it again only to mark the subject or for op=review. Not for a change the user spelled out.',
   inputSchema: {
     type: 'object',
     properties: {
@@ -71,7 +79,7 @@ export const MINDSET_TOOL_SPEC: ToolSpec = {
       image: {
         type: 'integer',
         description:
-          'GIMP only, and needed there: the image id, as gimp_overview or the open result shows it. Photoshop plans the active document.'
+          'GIMP only, and needed there except for a new design: the image id, as gimp_overview or the open result shows it. Photoshop plans the active document.'
       },
       ...SHARED_PROPS
     },
@@ -90,7 +98,7 @@ export const MINDSET_TOOL_SPEC_VERBS: ToolSpec = {
       sees: SPEC_PROPS.sees,
       document: {
         type: 'string',
-        description: 'Optional: the id of the photo to plan, as inspect with what=documents lists it (like "ps:1234"). Leave out when only one is open.'
+        description: 'Optional: the id of the photo to plan, as inspect with what=documents lists it (like "ps:1234"). Leave out when only one is open, and for a new design.'
       },
       ...SHARED_PROPS
     },
@@ -101,9 +109,10 @@ export const MINDSET_TOOL_SPEC_VERBS: ToolSpec = {
 /** The line the system prompt gets when the tool is offered. */
 export const MINDSET_PROMPT =
   `For an open-ended photo edit that doesn't say how ("make it better", "edit this photo"), call ${MINDSET_TOOL} ` +
-  'first with the user\'s words, follow the plan it returns, and say in one line which mindset you used. Where a plan or ' +
+  'first with the user\'s words, follow the plan it returns, and say in one line which mindset you used. Do the same, ' +
+  'with design true, before you make a new poster, flyer or other layout. Where a plan or ' +
   `a tool result says plan_edit, call ${MINDSET_TOOL}: its subject, story and op=review work the same way. For a ` +
-  "specific change, or anything that isn't a photo edit, do exactly what was asked.";
+  'specific change, or anything else, do exactly what was asked.';
 
 type Raw = { content?: unknown; structuredContent?: unknown; isError?: boolean };
 type Call = (name: string, args: Record<string, unknown>) => Promise<Raw>;
@@ -179,6 +188,7 @@ export function callPlanner(planner: string, given: Record<string, unknown>, cal
 /**
  * Runs the app-side tool: find the mindset for the user's words, then plan the open photo with it. With `subject` or
  * `story` on a photo `lastPlan` already planned for the same request, it only marks them. op=review reviews the edit.
+ * A design is planned without a photo unless one is named: then that document is the design, already open.
  * With `goAhead` (Edit mode: the person asked for the edit) the plan carries on where it would first wait for a yes.
  */
 export async function planWithMindset(
@@ -211,8 +221,10 @@ export async function planWithMindset(
   }
   const document = str(named)?.slice(0, 80);
   const image = gimp && Number.isInteger(args.image) && (args.image as number) > 0 ? (args.image as number) : undefined;
-  if (gimp && image === undefined) {
-    return refuse('"image" is needed in GIMP: the id of the image to plan, as gimp_overview or the open result shows it.');
+  // Some models send a boolean as text.
+  const design = args.design === true || args.design === 'true';
+  if (gimp && image === undefined && !design) {
+    return refuse('"image" is needed in GIMP: the id of the image to plan, as gimp_overview or the open result shows it. For a new design leave it out and set "design" to true.');
   }
   const photoArgs: Record<string, unknown> = { ...(image !== undefined ? { image } : {}), ...(document ? { document } : {}) };
   const marks: Record<string, unknown> = {
@@ -231,7 +243,9 @@ export async function planWithMindset(
   const request = str(args.request)?.slice(0, 300);
   if (!request) return refuse('"request" is needed: the user\'s own words about the edit.');
 
-  const before = marking ? lastPlan.matching(request, document, image) : undefined;
+  const planned = marking ? lastPlan.matching(request, document, image) : undefined;
+  // Planned as a photo and now said to be a design: that plan is not the one to mark.
+  const before = design && planned?.pick.job !== DESIGN_JOB ? undefined : planned;
   let pick: Pick;
   if (before) {
     pick = before.pick;
@@ -244,6 +258,8 @@ export async function planWithMindset(
     const found = await call(planner, findArgs);
     if (found.isError) return outcomeFromResult(found);
     pick = firstSuggestion(found.structuredContent) ?? DEFAULT_MINDSET;
+    // Words that ask for a design name it as the job. Where only the model says it is one, a mindset found for a photo is not used.
+    if (design && pick.job !== DESIGN_JOB) pick = DEFAULT_DESIGNER;
   }
 
   const planArgs: Record<string, unknown> = { op: 'plan', mindset: pick.mindset, ...photoArgs, ...marks };

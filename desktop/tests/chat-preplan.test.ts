@@ -157,6 +157,63 @@ describe('app-side mindset planning', () => {
   });
 });
 
+describe('planning a design', () => {
+  const designs = (mindset: string, name: string): Raw => ({ structuredContent: { suggestions: [{ mindset, name, job: 'design' }], basis: 'words' } });
+  const sent = async (given: Record<string, unknown>, find: Raw, planner = 'plan_edit') => {
+    const e = engine({ find, plan: { content: text('PLAN: the words first') } });
+    const out = await planWithMindset(given, planner, e.call, new LastPlan());
+    return { out, plan: e.calls[1]?.args };
+  };
+
+  it('plans a new one with no photo, from the words alone', async () => {
+    const { out, plan } = await sent({ request: 'make a poster for the fair' }, designs('art_director', 'The Art Director'));
+    expect(plan).toEqual({ op: 'plan', mindset: 'art_director', job: 'design' });
+    expect(out.text).toContain('PLAN: the words first');
+  });
+
+  it.each([true, 'true'])('takes the word of the model for it (%s), and then no mindset found for a photo', async (design) => {
+    const { out, plan } = await sent({ request: 'something for the bake sale', design }, FOUND);
+    expect(plan).toEqual({ op: 'plan', mindset: 'art_director', job: 'design' });
+    expect(out.text).toMatch(/^Mindset: The Art Director/);
+  });
+
+  it('keeps the mindset the words asked for', async () => {
+    const { plan } = await sent({ request: 'a flyer by the Feed Creator', design: true }, designs('feed_creator', 'The Feed Creator'));
+    expect(plan).toEqual({ op: 'plan', mindset: 'feed_creator', job: 'design' });
+  });
+
+  it('names the document only for a design that is open', async () => {
+    const { plan } = await sent({ request: 'tidy up this flyer', design: true, document: 'ps:5' }, FOUND);
+    expect(plan).toEqual({ op: 'plan', mindset: 'art_director', job: 'design', document: 'ps:5' });
+  });
+
+  it('needs no image in GIMP, and leaves a photo edit as it was when design is false', async () => {
+    expect((await sent({ request: 'a poster', design: true }, FOUND, 'gimp_plan_edit')).plan).toEqual({
+      op: 'plan',
+      mindset: 'art_director',
+      job: 'design'
+    });
+    const refused = await planWithMindset({ request: 'a poster' }, 'gimp_plan_edit', engine({}).call, new LastPlan());
+    expect(refused).toMatchObject({ isError: true, text: expect.stringContaining('set "design" to true') });
+    expect((await sent({ request: 'make it better', design: false }, FOUND)).plan).toMatchObject({ mindset: 'landscape_purist', job: 'travel' });
+  });
+
+  it('marks nothing on an earlier photo plan of the same request once it is said to be a design', async () => {
+    const last = new LastPlan();
+    const e = engine({ find: FOUND, plan: { content: text('PLAN'), structuredContent: { document: 'ps:5' } } });
+    await planWithMindset({ request: 'for the bake sale' }, 'plan_edit', e.call, last);
+    await planWithMindset({ request: 'for the bake sale', design: true, document: 'ps:5', subject: [1, 2, 3, 4] }, 'plan_edit', e.call, last);
+    expect(e.calls.at(-1)!.args).toEqual({ op: 'plan', mindset: 'art_director', job: 'design', document: 'ps:5', subject: [1, 2, 3, 4] });
+  });
+
+  it('is offered: no text sends a poster elsewhere', () => {
+    for (const said of [MINDSET_TOOL_SPEC.description, MINDSET_TOOL_SPEC_VERBS.description, MINDSET_PROMPT]) {
+      expect(said).toContain('poster');
+      expect(said).not.toMatch(/not for posters|isn't a photo edit/);
+    }
+  });
+});
+
 describe('marking the subject and reviewing', () => {
   const request = 'make it great for a print';
   const subject = [900, 470, 1880, 1180];
