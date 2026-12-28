@@ -227,6 +227,20 @@ describe('plan mode', () => {
   });
 });
 
+describe('how strong an edit is', () => {
+  it('asks for a natural photo, with small amounts, and for more only when the person does', async () => {
+    const { systemPrompt } = await import('../src/lib/chat/prompt');
+    for (const editor of ['Photoshop', 'GIMP', null] as const) {
+      const p = systemPrompt({ canSeeImages: true, editor });
+      expect(p).toContain('nobody sees that it was edited');
+      expect(p).toContain('is a small step');
+      expect(p).toContain('Go strong only when they ask for it');
+      expect(p).toContain('the most to use');
+      expect(p).toContain('compare it with the original');
+    }
+  });
+});
+
 describe('plan mode tool list', () => {
   it('includes listing documents and the mindset planner, never a tool that can save or delete', async () => {
     const { isLookOnly } = await import('../src/lib/chat/tools');
