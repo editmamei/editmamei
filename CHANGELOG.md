@@ -39,8 +39,8 @@ earlier versions are preserved in the archived wiki repository's
 
 ### Changed
 
-- **Edits in the Desktop chat look natural.** "Make it better" or "warmer" is now a small step, with no hard contrast, halos or
-  neon color. Ask for a strong look and you still get one.
+- **Edits in the Desktop chat look natural.** "Make it better" or "warmer" is now a small step, without the hard contrast,
+  halos and neon color it could bring. Ask for a strong look and you still get one.
 - **`select` with `mode=subject` takes the whole subject in PhotoCraft.** It used to be found by color and contrast, which
   left parts out and took in what was behind it.
 - **A new selection of a person or a furry animal in PhotoCraft and GIMP follows hair and fur,** by name, by a box or as the

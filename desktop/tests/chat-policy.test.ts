@@ -230,14 +230,24 @@ describe('plan mode', () => {
 describe('how strong an edit is', () => {
   it('asks for a natural photo, with small amounts, and for more only when the person does', async () => {
     const { systemPrompt } = await import('../src/lib/chat/prompt');
-    for (const editor of ['Photoshop', 'GIMP', null] as const) {
-      const p = systemPrompt({ canSeeImages: true, editor });
-      expect(p).toContain('nobody sees that it was edited');
-      expect(p).toContain('is a small step');
-      expect(p).toContain('Go strong only when they ask for it');
-      expect(p).toContain('the most to use');
-      expect(p).toContain('compare it with the original');
-    }
+    for (const editor of ['Photoshop', 'GIMP', null] as const)
+      for (const canSeeImages of [true, false]) {
+        const p = systemPrompt({ canSeeImages, editor });
+        for (const words of [
+          'nobody sees that it was edited',
+          'is a small step: warmth 800 to 1000 kelvin above where the photo is now',
+          'counts from 6500, so 7300 to 7500',
+          'light by 0.2 to 0.3 stops, vibrance 10.',
+          'clearly too dark, too bright or has a color cast gets what it needs',
+          'Go strong only when they ask for it',
+          'Moves on a photo add up: clarity 15 and sharpening of 40 percent are plenty, and each is made once',
+          'The amounts in a plan are the most to use',
+          'only where the photo still looks flat, and once',
+          'compare it with the original, by the histogram if you cannot see it',
+          'turned plain white, edges have halos, a sky or grass looks neon, skin or fur looks orange'
+        ])
+          expect(p).toContain(words);
+      }
   });
 });
 
