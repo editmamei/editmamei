@@ -231,7 +231,7 @@ export const FOLDER_CALLS: Record<string, { reads: readonly string[]; other: rea
     // The page itself can load only its slots, data: images and pinned fonts (the engine refuses anything else).
     make_graphic: {
       reads: ['slots'],
-      other: ['op', 'html', 'width', 'height', 'scale', 'ppi', 'photos', 'live', 'fonts', 'editor'],
+      other: ['op', 'html', 'width', 'height', 'scale', 'ppi', 'photos', 'live', 'fonts', 'words', 'editor'],
     },
     // `audio` is a list of tracks, each {file, start, volume, ...}: its `file` is read.
     make_video: {

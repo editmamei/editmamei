@@ -1195,6 +1195,7 @@ mod tests {
         };
         assert!(make(json!({})).is_ok() && make(json!({ "photos": {} })).is_ok());
         assert!(make(json!({ "photos": places(12) })).is_ok());
+        assert!(make(json!({ "words": ["Yard Sale"] })).is_ok());
         for bad in [
             places(13),
             json!({ "p1": "ps:7" }),
