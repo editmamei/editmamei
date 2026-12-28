@@ -80,6 +80,11 @@ class Remote {
     return this.planPreviews && this.has?.computer === false ? 'plan' : null;
   }
 
+  /** What the account calls its plan, to be shown. It opens nothing. */
+  get plan(): string | null {
+    return (link.linked && this.has?.plan) || null;
+  }
+
   /** The account said that the plan lacks it. */
   get notInPlan(): boolean {
     return link.linked && !this.shown && this.has?.computer === false;

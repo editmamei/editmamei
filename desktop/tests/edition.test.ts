@@ -67,8 +67,11 @@ describe('gating helpers', () => {
   });
 
   it('words the plan badge', () => {
-    expect(planBadge('free', false)).toEqual({ text: 'Free', upgrade: true });
-    expect(planBadge('pro', false)).toEqual({ text: 'Pro', upgrade: false });
-    expect(planBadge('free', true)).toEqual({ text: 'Checking plan', upgrade: false });
+    expect(planBadge('free', false, null)).toEqual({ text: 'Free', upgrade: true });
+    expect(planBadge('pro', false, null)).toEqual({ text: 'Pro', upgrade: false });
+    expect(planBadge('pro', false, 'Sample Plan')).toEqual({ text: 'Sample Plan', upgrade: false });
+    expect(planBadge('free', true, 'Sample Plan')).toEqual({ text: 'Checking plan', upgrade: false });
+    // Its Pro is not on here yet.
+    expect(planBadge('free', false, 'Sample Plan')).toEqual({ text: 'Free', upgrade: true });
   });
 });

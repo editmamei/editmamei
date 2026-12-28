@@ -41,9 +41,10 @@
 
   onMount(() => remote.start());
   onMount(() => void link.refresh().then(() => pro.start()));
-  // Another person may have signed in, with another plan.
+  // Another person may have signed in, with another plan, or this one has just got Pro.
   $effect(() => {
     void link.linked;
+    void edition.isPro;
     void remote.ask();
   });
 

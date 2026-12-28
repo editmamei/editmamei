@@ -18,7 +18,7 @@
 
   let { current, onselect }: { current: ScreenId; onselect: (id: ScreenId) => void } = $props();
 
-  const badge = $derived(planBadge(edition.value, edition.checking));
+  const badge = $derived(planBadge(edition.value, edition.checking, remote.plan));
   const item = (active: boolean) =>
     'flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-sm font-medium transition-colors hover:bg-brand-light ' +
     (active ? 'bg-brand-deep text-accent' : 'text-paper/85');
@@ -100,7 +100,7 @@
       </button>
     {:else}
       <div
-        class="mt-2 rounded-lg bg-brand-deep px-3 py-2 text-sm font-semibold {badge.text === 'Pro' ? 'text-accent' : 'text-paper/70'}"
+        class="mt-2 rounded-lg bg-brand-deep px-3 py-2 text-sm font-semibold {edition.checking ? 'text-paper/70' : 'text-accent'}"
         data-testid="plan-badge"
         data-plan={edition.checking ? 'checking' : edition.value}
       >
