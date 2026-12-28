@@ -135,6 +135,15 @@ describe('cutObject', () => {
     const before = off.slice();
     reachEdges(off, w, h);
     expect(off).toEqual(before);
+    // A thin thing across the photo grows at its two ends only.
+    const wire = filled(3, 20, w - 3, 21);
+    reachEdges(wire, w, h);
+    expect(wire).toEqual(filled(0, 20, w, 21));
+    // Under half a cell there is nothing to close.
+    const small = new Uint8Array(100 * 100);
+    small[1 * 100 + 50] = 1;
+    reachEdges(small, 100, 100);
+    expect(small.reduce((a, b) => a + b, 0)).toBe(1);
     const tiny = filled(0, 0, 1, 1);
     reachEdges(tiny, w, 1);
     expect(tiny.reduce((a, b) => a + b, 0)).toBe(1);

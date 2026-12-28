@@ -1025,7 +1025,7 @@ def _hair_curve(low=0.12, high=0.95):
                  for v in range(256))
 
 
-# What op_hair_edge does to a matted edge: the matting leaves a trace of the background near strands.
+# What _hair_edge does to a matted edge: the matting leaves a trace of the background near strands.
 HAIR_CURVE = _hair_curve()
 
 

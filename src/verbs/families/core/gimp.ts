@@ -122,7 +122,7 @@ const select = (mode: string): Binding =>
       }
       if ((mode === 'sky' || mode === 'subject') && a.sample_all_layers === false) {
         throw new VerbError(
-          `${editorLabelFor(ctx, 'GIMP')} finds the ${mode} in the photo as it looks: leave sample_all_layers out.`,
+          `${editorLabelFor(ctx, 'GIMP')} finds the ${mode} in the whole photo: leave sample_all_layers out.`,
           'unsupported_field',
           { editor: E, fields: ['sample_all_layers'] }
         );
@@ -158,33 +158,36 @@ const select = (mode: string): Binding =>
         found = pick(sc(o), 'found', 'mask_quality', 'hair_edge_px');
       }
       let r;
-      if (mode === 'invert') {
-        r = await ctx.invoke('gimp_modify_selection', {
-          image: img,
-          channel: prev,
-          op: 'invert',
-          output: fresh,
-        });
-      } else {
-        const combine = String(a.combine ?? 'replace');
-        // The new shape meets a copy of the current selection, never the channel a filter may use.
-        if (combine !== 'replace' && prev) {
-          await must(ctx, 'gimp_select', {
+      try {
+        if (mode === 'invert') {
+          r = await ctx.invoke('gimp_modify_selection', {
             image: img,
-            mode: 'channel',
-            source: prev,
+            channel: prev,
+            op: 'invert',
+            output: fresh,
+          });
+        } else {
+          const combine = String(a.combine ?? 'replace');
+          // The new shape meets a copy of the current selection, never the channel a filter may use.
+          if (combine !== 'replace' && prev) {
+            await must(ctx, 'gimp_select', {
+              image: img,
+              mode: 'channel',
+              source: prev,
+              name: fresh,
+            });
+          }
+          r = await ctx.invoke('gimp_select', {
+            image: img,
             name: fresh,
+            ...(cut ? { mode: 'channel', source: cut } : shapeArgs(a, ctx)),
+            ...(combine !== 'replace' ? { combine } : {}),
+            ...pick(a, 'feather_px', 'invert'),
           });
         }
-        r = await ctx.invoke('gimp_select', {
-          image: img,
-          name: fresh,
-          ...(cut ? { mode: 'channel', source: cut } : shapeArgs(a, ctx)),
-          ...(combine !== 'replace' ? { combine } : {}),
-          ...pick(a, 'feather_px', 'invert'),
-        });
+      } finally {
+        await dropChannel(ctx, img, cut);
       }
-      await dropChannel(ctx, img, cut);
       if (r.isError) {
         await dropChannel(ctx, img, fresh);
         return r;

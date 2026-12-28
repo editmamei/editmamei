@@ -210,6 +210,19 @@ describe('select mode=object and named_object in GIMP', () => {
     expect(calls).toEqual([]);
   });
 
+  it('a selection it cannot be added to is said, and the cut does not stay in the image', async () => {
+    setGimpSelection('3', 'before');
+    const { calls, ctx } = bound('gimp_select');
+    const went = run('named_object', { label: 'dog', combine: 'add' }, ctx);
+    await expect(went).rejects.toBeInstanceOf(Error);
+    const cut = calls[0]!.args.name;
+    expect(calls.at(-1)).toMatchObject({
+      tool: 'gimp_modify_selection',
+      args: { channel: cut, op: 'delete' },
+    });
+    expect(gimpSelection('3')).toBe('before');
+  });
+
   it('a cut that fails leaves the current selection as it was', async () => {
     setGimpSelection('3', 'before');
     const { calls, ctx } = bound('gimp_select_object');

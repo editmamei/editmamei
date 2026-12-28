@@ -124,10 +124,12 @@ describe('what a shipped edition says of an op it does not offer', () => {
     const { photoshopAdapter } = await import('@editmamei/verbs/adapters/photoshop.ts');
     const { photocraftAdapter } = await import('@editmamei/verbs/adapters/photocraft.ts');
     const { gimpAdapter } = await import('@editmamei/verbs/adapters/gimp.ts');
-    for (const adapter of [photoshopAdapter, photocraftAdapter, gimpAdapter]) {
+    for (const [edition, adapter] of (['community', 'pro'] as const).flatMap((e) =>
+      [photoshopAdapter, photocraftAdapter, gimpAdapter].map((a) => [e, a] as const)
+    )) {
       const h = fakeHost();
       const adapters = [adapter];
-      (await moduleIn('community')).createVerbsModule({ spec: anySpec, adapters }).register(h.h);
+      (await moduleIn(edition)).createVerbsModule({ spec: anySpec, adapters }).register(h.h);
       const { inputSchema } = h.registered.get('place_image')!.tool;
       expect((inputSchema.properties!.op as { enum: string[] }).enum).toEqual(['file', 'cut_out']);
       expect(inputSchema.properties).toHaveProperty('from_document');

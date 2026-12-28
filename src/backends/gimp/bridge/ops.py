@@ -6326,6 +6326,8 @@ def _fill_selected(ch, level):
         color = Gegl.Color.new('black')
         color.set_rgba_with_space(level, level, level, 1.0, None)
         Gimp.context_set_foreground(color)
+        Gimp.context_set_opacity(100.0)
+        Gimp.context_set_paint_mode(Gimp.LayerMode.NORMAL)
         ch.edit_fill(Gimp.FillType.FOREGROUND)
     finally:
         Gimp.context_pop()
@@ -6354,13 +6356,15 @@ def _scaled_mask(work, ch, data, size, w, h):
 
 def _hair_edge(img, ch, px):
     """Redraw the edge of what channel `ch` selects along the hair or fur there, in the channel
-    itself, and say whether that was done. The caller refreshes the proxies.
+    itself. Returns whether that was done, and what kind of failure stopped it if one did. The
+    caller refreshes the proxies.
 
     `px` is how far strands reach on either side of the edge it has. That band is what GIMP's own
     foreground extraction (the matting behind Foreground Select) decides, from the colors of what is
     surely in and surely out. It reads the photo without its live filters, and only around the
     selection. A band that comes out empty, or a matting GIMP cannot do on this image, leaves the
-    channel as it was: a smooth outline is still a good selection."""
+    channel as it was: a smooth outline is still a good selection. Only a copy that leaves a filter
+    of the document hidden raises, as that has to be said."""
     name = ch.get_name()
     w, h = img.get_width(), img.get_height()
     try:
@@ -6369,10 +6373,15 @@ def _hair_edge(img, ch, px):
     finally:
         Gimp.Selection.none(img)
     if not some:
-        return False
+        return False, None
     # Room for what is surely out, beyond the band.
     x, y, rw, rh = lib.padded_box(x1, y1, x2 - x1, y2 - y1, 3 * px, w, h)
-    work = _filter_free_copy(img)
+    try:
+        work = _filter_free_copy(img)
+    except lib.OpError:
+        raise
+    except Exception as e:
+        return False, type(e).__name__
     try:
         work.undo_disable()
         work.crop(rw, rh, x, y)
@@ -6418,17 +6427,17 @@ def _hair_edge(img, ch, px):
         data = _with_scratch_channel(work, *size, _extract)
         if data is not None and size != (rw, rh):
             data = _scaled_mask(work, cut, data, size, rw, rh)
-    except Exception:
-        return False
+    except Exception as e:
+        return False, type(e).__name__
     finally:
         work.delete()
     if data is None:
-        return False
+        return False, None
     buf = ch.get_buffer()
     buf.set(Gegl.Rectangle.new(x, y, rw, rh), "Y' u8", data)
     buf.flush()
     ch.update(0, 0, w, h)
-    return True
+    return True, None
 
 
 def _copy_channel_to_mask(ch, mask, layer):
@@ -6745,7 +6754,8 @@ def op_load_mask(args):
     value this bridge produces.
 
     `hair_px` says the mask holds hair or fur with strands that reach about that far: its edge is
-    then redrawn along them, and `hair_edge` in the result says whether it was."""
+    then redrawn along them. `hair_edge` in the result says whether it was, and `hair_error` what
+    kind of failure left it smooth."""
     img = _image(args)
     name = args.get('name', 'Mask')
     _refuse_mask_in_use(img, name)
@@ -6812,7 +6822,14 @@ def op_load_mask(args):
         buf.flush()
         ch.update(0, 0, w, h)
     Gimp.Selection.none(img)
-    hair = {} if hair_px is None else {'hair_edge': _hair_edge(img, ch, hair_px)}
+    hair = {}
+    if hair_px is not None:
+        try:
+            drawn, failed = _hair_edge(img, ch, hair_px)
+        except Exception:
+            img.remove_channel(ch)
+            raise
+        hair = {'hair_edge': drawn, **({'hair_error': failed} if failed else {})}
     _proxies_take_channel(img, ch)
     selected, fraction = _channel_coverage(ch, w, h)
     return {'channel': name, 'selected_pixels': selected, 'fraction': fraction, **hair}

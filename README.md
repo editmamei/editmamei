@@ -153,7 +153,7 @@ Your AI app decides each step and calls Editmamei's tools. Editmamei carries the
 - **Real edits.** Photoshop, GIMP or PhotoCraft does the pixel work itself. Editmamei generates nothing; when an edit uses an AI feature built into the editor, like Sky Replacement, that's the editor's own tool at work.
 - **Reversible.** In Photoshop, adjustments land as adjustment layers and destructive pixel operations run on an automatic duplicate. In GIMP, adjustments stay live filters, and checkpoints (`history`) stand in for undo. In PhotoCraft, adjustments stay adjustment layers and effects stay Smart Filters.
 - **Checked, not assumed.** Histograms, region comparisons, and selection previews let your AI measure its own work.
-- **On-device vision.** In Photoshop and PhotoCraft, face, object, and scene detection run locally on bundled ONNX models, so your AI can target "the person on the left" without a cloud vision call.
+- **On-device vision.** In Photoshop and PhotoCraft, face, object, and scene detection run locally on bundled ONNX models, so your AI can target "the person on the left" without a cloud vision call. In GIMP, the same models find what a selection names.
 - **Only finished tools ship.** A new tool stays out of the tool list until it works in every editor it names.
 
 **58 tools, the same set for every editor:** 48 in Community and 10 in Pro. The full list is in [docs/tools.md](docs/tools.md). If you used the `ps_*` or `gimp_*` names from earlier versions, [docs/old-tool-names.md](docs/old-tool-names.md) maps each one to its tool.

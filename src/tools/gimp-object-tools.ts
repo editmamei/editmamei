@@ -6,6 +6,7 @@ import { cutObject, type ObjectPrompt } from '../detection/cut-object.js';
 import { decodeJpegBuffer } from '../detection/runtime.js';
 import { OnnxSamSegmenter } from '../detection/sam-segmenter.js';
 import { encodeGrayPng } from '../editors/photocraft/image.js';
+import { Logger } from '../utils/logger.js';
 import { validateArgs, type JsonSchemaObject } from '../utils/validate.js';
 import { toolGimpErrorResult } from '../utils/tool-helpers.js';
 import { GIMP_IMAGE_PROP, GIMP_REGION_PROP, readRender, runGimpTool } from './gimp-shared.js';
@@ -18,6 +19,7 @@ import { GIMP_IMAGE_PROP, GIMP_REGION_PROP, readRender, runGimpTool } from './gi
 
 /** The picture the models look at: the segmenter works at 1024 px, the finder at less. */
 const LOOK_PX = 2048;
+const logger = new Logger('GimpObjectTools');
 
 const schema: JsonSchemaObject = {
   type: 'object',
@@ -87,16 +89,18 @@ async function selectObject(
       );
       await writeFile(maskAt, encodeGrayPng(o.gray, o.width, o.height));
       // The model gives hair and fur a smooth outline, so GIMP redraws that edge.
-      const { hair_edge, ...saved } = await gimp.call<{
+      const { hair_edge, hair_error, ...saved } = await gimp.call<{
         channel: string;
         fraction: number;
         hair_edge?: boolean;
+        hair_error?: string;
       }>('load_mask', {
         image: args.image,
         path: maskAt,
         name: args.name,
         ...(o.hair === undefined ? {} : { hair_px: o.hair }),
       });
+      if (hair_error) logger.warn(`GIMP could not redraw an edge along hair: ${hair_error}`);
       return {
         content: [
           {

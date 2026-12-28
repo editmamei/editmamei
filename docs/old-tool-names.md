@@ -309,6 +309,8 @@ A field keeps its name in the 2.0 tool unless it is listed here or below.
 | `gimp_place_image parent_group` | `place_image group` | The group is named, not given by layer id; the layer lands at its top. |
 | `gimp_place_image position` | `layer position` | place_image puts the layer at the top (index 0). For another index, place it, then layer op=reorder. |
 | `gimp_select_object name` | `saved_selection name` | select mode=object or named_object makes the selection; saved_selection op=save keeps it under a name. |
+| `gimp_select_object sky` | `select mode` | select mode=sky. |
+| `gimp_select_object subject` | `select mode` | select mode=subject. |
 | `gimp_select cx` | `layer_mask center` | radial gradient: fully shown here. |
 | `gimp_select cy` | `layer_mask center` | radial gradient: fully shown here. |
 | `gimp_select name` | `saved_selection name` | select makes the selection; saved_selection op=save keeps it under a name. |

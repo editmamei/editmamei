@@ -292,7 +292,7 @@ async function pickThing(
   if (why === undefined) return { is };
   return {
     is,
-    note: `${label} wasn’t found by name, so the photo’s main subject${is ? ` (${is})` : ''} was cut out. If the picture shows the wrong thing, delete that layer and call this again with region: a box around it in its own photo.`,
+    note: `${label} wasn’t found by name, so the photo’s main subject${is ? ` (${is})` : ''} was cut out. If the picture shows the wrong thing, delete what was placed and call this again with region: a box around it in its own photo.`,
   };
 }
 

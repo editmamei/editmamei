@@ -236,7 +236,10 @@ describe('cutting something out', () => {
       return r.content[0]!.type === 'text' ? r.content[0]!.text : '';
     };
     expect(await text('subject')).toMatch(/^Cut out subject \(boat\) and/);
-    expect(await text('gnome')).toMatch(/main subject \(boat\) was cut out/);
+    const guess = await text('gnome');
+    expect(guess).toMatch(/main subject \(boat\) was cut out.*delete what was placed/);
+    // Not every editor has an undo.
+    expect(guess).not.toMatch(/undo/i);
   });
 
   it('takes what is selected in that photo, and looks for nothing', async () => {

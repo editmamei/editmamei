@@ -242,10 +242,11 @@ async function cutSky(
 /**
  * Take a mask that stops just short of the photo's own edge out to it, in place. The segmenter draws
  * on a grid of 256 cells along the longer side, and what the photo cuts off comes out up to one cell
- * short of the edge. A thing that really ends before the edge ends further from it than that.
+ * short of the edge (at most 10 px of 3840 on the photos measured). A thing that really ends within
+ * a cell of the edge is taken to it as well: a strip of 0.4% of the photo at most.
  */
 export function reachEdges(mask: Uint8Array, w: number, h: number): void {
-  const cell = Math.floor(Math.max(w, h) / 256);
+  const cell = Math.round(Math.max(w, h) / 256);
   const close = (from: number, step: number) => {
     for (let k = 0; k <= cell; k++) {
       if (!mask[from + k * step]) continue;
@@ -354,7 +355,8 @@ export async function cutObject(
     };
   }
   dropSpecks(mask.mask, mask.width, mask.height);
-  reachEdges(mask.mask, mask.width, mask.height);
+  // A point to leave out may lie in that strip.
+  if (!('exclude' in prompt && prompt.exclude)) reachEdges(mask.mask, mask.width, mask.height);
   let on = 0;
   const gray = new Uint8Array(mask.width * mask.height);
   for (let i = 0; i < gray.length; i++) {

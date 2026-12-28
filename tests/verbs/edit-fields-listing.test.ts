@@ -56,7 +56,7 @@ describe.each([
 
   it('on and not_on are listed', () => {
     const s = sessionFor(editor);
-    for (const verb of ['add_adjustment', 'add_effect']) {
+    for (const verb of ['add_adjustment', 'add_effect', 'layer_mask']) {
       const listed = fields(s, verb);
       expect(listed.includes('on'), verb).toBe(true);
       expect(listed.includes('not_on'), verb).toBe(true);
