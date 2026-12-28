@@ -49,7 +49,7 @@ export const PLAN_EDIT_INPUT: ObjectSchema = {
       type: 'string',
       maxLength: 300,
       description:
-        "op=find (needed): the user's own words about what they want from the edit, in English.",
+        "op=find (needed): the user's own words about what they want from the edit, in English. op=plan of a design: the same, with any layout they described.",
     },
     sees: {
       type: 'array',
