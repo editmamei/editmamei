@@ -654,7 +654,7 @@ describe('text for where the editors run', () => {
       );
       expect(t).toContain('A request that spells out the edits gets exactly those.');
       expect(t).toContain(
-        'A new design (poster, flyer, ad, schedule): plan_edit op=plan job=design, then make_graphic, if listed.'
+        'A new design (poster, ad, cover, schedule), also spelled out or around a photo: plan_edit op=plan job=design, then make_graphic, if listed, with the photo in it.'
       );
     }
   });
