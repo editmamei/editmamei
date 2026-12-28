@@ -182,6 +182,21 @@ describe('Pro verbs in the verbs module', () => {
     expect(res.structuredContent!.code).not.toBe('needs_pro');
   });
 
+  it('gives a design its own general plan, with nothing open and no word on a photo’s light', async () => {
+    const { h, registered } = host(['ps_ping']);
+    createVerbsModule({ spec: (n) => specs.get(n), ops: new OpRegistry() }).register(h);
+    const res = (await registered.get('plan_edit')!.handler({
+      op: 'plan',
+      job: 'design',
+    })) as ToolResult;
+    expect(res.isError).toBeFalsy();
+    const sc = res.structuredContent as { plan: string[]; review: string[]; needs_pro: boolean };
+    expect(sc.needs_pro).toBe(true);
+    for (const s of [...sc.plan, ...sc.review]) expect(textOf(res)).toContain(s);
+    expect(sc.plan.join(' ')).toContain('one or two type families');
+    expect(textOf(res)).not.toMatch(/get_histogram|crop and straighten/);
+  });
+
   it('names nothing a GIMP session lacks', () => {
     const said = textOf(generalPlan('plan'));
     expect(said).not.toMatch(/replace_last|\bundo it\b/);

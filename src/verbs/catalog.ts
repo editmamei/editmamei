@@ -89,14 +89,14 @@ const CORE: VerbSpec[] = [
     title: 'Plan an edit',
     description:
       "⟦desktop|Mindsets need Editmamei Pro; without it this gives a general plan and critique. ⟧Plan and review a photo edit with a mindset: a whole editor's way of " +
-      'working (goals, method, ethics, voice), not a filter or a preset. Use it when the user asks ' +
-      "for a way of editing, a photographer's eye or a style, just wants the photo to look better, " +
-      'or names a job with a look of its own (a menu, a headshot, a cover, an ad).\n' +
+      'working (goals, method, ethics, voice), not a filter. Use it when the user asks ' +
+      "for a way of editing, a photographer's eye or a style, just wants a better photo, " +
+      'or names a job with its own look (a menu, a headshot, a cover, an ad).\n' +
       "op=find: which mindset fits the user's own words.\n" +
-      'op=plan: take on a mindset for the document; without one it lists the cast and what each ' +
-      'suits. Later edits return its notes.\n' +
+      'op=plan: take on a mindset for the document; without one, the cast and what each ' +
+      'suits. Later edits return its notes. A new design (poster, flyer): job design, no document.\n' +
       'op=review: critique the document through its mindset, or compare 2 to 4 versions. Call it ' +
-      'before calling an edit done.\n' +
+      'before you finish.\n' +
       'Changes nothing in the photo.' +
       guidePointer('plan_edit'),
     guide: { notes: [PLAN_EDIT_DESCRIPTION] },

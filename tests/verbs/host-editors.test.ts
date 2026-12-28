@@ -653,7 +653,9 @@ describe('text for where the editors run', () => {
         'leaves taste open ("make it better") or names a job with a look of its own'
       );
       expect(t).toContain('A request that spells out the edits gets exactly those.');
-      expect(t).toContain('A new design (poster, flyer, ad, schedule): make_graphic, if listed.');
+      expect(t).toContain(
+        'A new design (poster, flyer, ad, schedule): plan_edit op=plan job=design, then make_graphic, if listed.'
+      );
     }
   });
 

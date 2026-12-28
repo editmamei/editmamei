@@ -1190,7 +1190,7 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
             async (args) => {
               const result = await engine!.call(verb, args);
               const supplied = adapters.some((a) => a.bindings[verb.name]);
-              return supplied ? result : orGeneralPlan(result, args.op);
+              return supplied ? result : orGeneralPlan(result, args.op, args.job);
             },
             true
           );
