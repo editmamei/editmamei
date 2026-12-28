@@ -91,10 +91,10 @@ const CORE: VerbSpec[] = [
       "⟦desktop|Mindsets need Editmamei Pro; without it this gives a general plan and critique. ⟧Plan and review a photo edit with a mindset: a whole editor's way of " +
       'working (goals, method, ethics, voice), not a filter. Use it when the user asks ' +
       "for a way of editing, a photographer's eye or a style, just wants a better photo, " +
-      'or names a job with its own look (a menu, a headshot, a cover, an ad).\n' +
+      'or names a job with its own look (a headshot, a photo for an ad).\n' +
       "op=find: which mindset fits the user's own words.\n" +
       'op=plan: take on a mindset for the document; without one, the cast and what each ' +
-      'suits. Later edits return its notes. A new design (poster, flyer): job design, no document.\n' +
+      'suits. Later edits return its notes. A new design (poster, ad), also around a photo: job design.\n' +
       'op=review: critique the document through its mindset, or compare 2 to 4 versions. Call it ' +
       'before you finish.\n' +
       'Changes nothing in the photo.' +

@@ -36,8 +36,9 @@ earlier versions are preserved in the archived wiki repository's
 - **`status` is much shorter.** It says which editors are connected and what is open. The list of every tool is now in
   `tool_guide`, called with no fields.
 - **Your AI is told more clearly when to work in a mindset and how to start a design.** A job with a look of its own, such as a
-  menu or a headshot, now calls for a mindset. A request that spells out its edits still gets exactly those. A new poster,
+  headshot or a photo for an ad, now calls for a mindset. A request that spells out its edits still gets exactly those. A new poster,
   flyer or ad starts with a plan made for designs (`plan_edit` with `job=design`), then `make_graphic`, where they are there.
+  So does one made around a photo, such as a book cover, or one you describe in full.
 - **Curves, levels and exposure say what each does to dark areas,** so your AI opens shadows without turning blacks gray.
 
 ### Fixed
