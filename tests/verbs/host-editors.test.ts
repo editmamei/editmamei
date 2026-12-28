@@ -654,7 +654,10 @@ describe('text for where the editors run', () => {
       );
       expect(t).toContain('A request that spells out the edits gets exactly those.');
       expect(t).toContain(
-        'A new page of words (poster, flyer, menu, ad, schedule, book cover), also spelled out or around a photo: plan_edit op=plan job=design, then make_graphic, if listed, with the photo in it.'
+        'pick one (the user’s words first, then the photo, else the Family Photographer)'
+      );
+      expect(t).toContain(
+        'A new design (poster, flyer, menu, ad, schedule, book cover), also spelled out or around a photo: plan_edit op=plan job=design, then make_graphic, if listed, with the photo in it.'
       );
       expect(t).toContain('A design already in layers: change its own text and shapes.');
       // A cover alone can be the picture for one, which is a photo edit.

@@ -94,7 +94,7 @@ const CORE: VerbSpec[] = [
       'or names a job with its own look (a headshot, a photo for an ad).\n' +
       "op=find: which mindset fits the user's own words.\n" +
       'op=plan: take on a mindset for the document; without one, the cast and what each ' +
-      'suits. Later edits return its notes. A new page of words (poster, menu, book cover), also around a photo: job=design.\n' +
+      'suits. Later edits return its notes. A new design (poster, menu, book cover), also around a photo: job=design.\n' +
       'op=review: critique the document through its mindset, or compare 2 to 4 versions. Call it ' +
       'before you finish.\n' +
       'Changes nothing in the photo.' +

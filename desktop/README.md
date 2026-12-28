@@ -329,13 +329,13 @@ identifier `com.editmamei.desktop`. A trial needs an identifier of its own (as i
   person has open; it is never closed from here, and starts by itself when a photo is opened.
 - **In the person's Photoshop** (the engine's `src/core/remote-documents.ts`, `steady-document.ts`): every call names its document
   (a plan of a new design has none, and reads none), and each step goes to that one, or to none, when another becomes the active
-  one meanwhile. Photos that were open before can be seen and edited unless the person switches that off. They are never closed
-  or saved over, and a checkpoint is set before the first edit of each. What is known of an open photo ends with the Photoshop
-  process it is open in, because Photoshop uses its ids again. Photoshop is offered on Windows and macOS, the systems it runs on. A photo with unsaved changes, by hand or not, is kept as a
-  layered copy before an AI app closes it, or it stays open. Answers carry no path outside the shared folders. When Photoshop does
-  not answer, a dialog for example, nothing is edited. A raw camera file goes through Camera Raw
-  as a copy, so no settings file appears beside the original. Photoshop reads the photo files itself, without the sandbox that
-  raw files have with PhotoCraft.
+  one meanwhile. Photos that were open before can be seen and edited unless the person switches that off. They are never closed or
+  saved over, and a checkpoint is set before the first edit of each. What is known of an open photo ends with the Photoshop
+  process it is open in, because Photoshop uses its ids again. Photoshop is offered on Windows and macOS, the systems it runs on.
+  A photo with unsaved changes, by hand or not, is kept as a layered copy before an AI app closes it, or it stays open. Answers
+  carry no path outside the shared folders. When Photoshop does not answer, a dialog for example, nothing is edited. A raw camera
+  file goes through Camera Raw as a copy, so no settings file appears beside the original. Photoshop reads the photo files itself,
+  without the sandbox that raw files have with PhotoCraft.
 - **Open photos** (`documents.rs`, `session.rs`): each photo has an id that is never used again, so one app closing a photo does not
   move the edits of another. A photo that an app closes with edits that were never saved is kept first, and stays open if that
   fails. In Photoshop, photos stay open when remote control ends. With PhotoCraft, photos with work that is in no file are kept as new layered files in the

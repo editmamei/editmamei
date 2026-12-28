@@ -213,9 +213,9 @@ describe('planning a design', () => {
       expect(said).toContain('book cover');
       expect(said).toMatch(/spell(s it|ed) out or wants? (it )?around a photo/);
     }
-    // Only a photo edit that is spelled out goes without a plan.
-    expect(MINDSET_TOOL_SPEC.description).toContain('Not for a photo edit the user spelled out.');
-    expect(MINDSET_PROMPT).toContain('For a specific change to a photo');
+    // Only a change to what is there goes without a plan when it is spelled out.
+    expect(MINDSET_TOOL_SPEC.description).toContain('Not for a change the user spelled out to a photo, or to a design that is there already.');
+    expect(MINDSET_PROMPT).toContain('For a specific change to a photo or a design');
   });
 });
 
