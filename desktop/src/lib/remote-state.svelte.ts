@@ -59,7 +59,11 @@ class Remote {
   /** This computer is in an account, or on its way into one. */
   get inAccount(): boolean {
     const s = this.status;
-    return !!s?.available && (s.linked || s.phase !== 'off' || (!!s.photo_folder && s.photo_folder.stage !== 'off'));
+    return !!s?.available && (s.linked || s.phase !== 'off' || this.folderGoing);
+  }
+
+  private get folderGoing(): boolean {
+    return !!this.status?.photo_folder && this.status.photo_folder.stage !== 'off';
   }
 
   /** Whether the person sees the real page: their plan has it, or this computer is in an account already, so that it can always
@@ -117,7 +121,11 @@ class Remote {
     this.error = '';
     this.busy = 'remote_forget';
     try {
+      // Only this ends a sign-in for the folder that waits for the browser, and the computer cannot leave before that ends.
+      if (this.folderGoing) this.status = await remoteCall('remote_folder_off');
       this.status = await remoteCall('remote_forget');
+      // The browser may have been faster.
+      if (this.folderGoing) this.status = await remoteCall('remote_folder_off');
       return this.status?.linked ? 'Try again in a moment.' : '';
     } catch (e) {
       return errorText(e);

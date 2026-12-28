@@ -72,6 +72,8 @@
           ></span
         >
       </label>
+    {:else if !remote.status}
+      <p class:mt-3={pro.fromAccount}>The app could not read whether this computer is in your account. If Remote control is on, it goes on after you sign out.</p>
     {:else if !pro.fromAccount}
       <p>Sign out of Editmamei here?</p>
     {/if}

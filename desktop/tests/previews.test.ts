@@ -354,6 +354,26 @@ describe('signing out of an account that has this computer', () => {
       expect(signingOut.problem).toContain(part);
   });
 
+  it('first ends a folder that still waits for the browser, and turns it off when the browser was faster', async () => {
+    remote.status = status({ photo_folder: folder('sign_in') });
+    const seen: string[] = [];
+    let after: PhotoFolder['stage'] = 'off';
+    answers({
+      remote_folder_off: () => (seen.push('folder_off'), status({ photo_folder: folder('off') })),
+      remote_forget: () => (seen.push('forget'), status({ photo_folder: folder(after) }))
+    });
+    await signOut(false, true);
+    expect(seen).toEqual(['folder_off', 'forget']);
+
+    seen.length = 0;
+    after = 'on';
+    signed(true);
+    remote.status = status({ linked: true, photo_folder: folder('off') });
+    await signOut(false, true);
+    expect(seen).toEqual(['forget', 'folder_off']);
+    expect(remote.status?.photo_folder?.stage).toBe('off');
+  });
+
   it('lets nobody sign in while it runs', async () => {
     let done: (v: unknown) => void = () => {};
     answers({ remote_forget: () => new Promise((r) => (done = r)) });
@@ -425,6 +445,23 @@ describe('the question before signing out', () => {
   it('reads first whether the computer is in an account when that is not known yet', async () => {
     remote.status = null;
     await signingOut.start();
+    expect(signingOut.asking).toBe(true);
+    expect(ran()).toEqual([]);
+  });
+
+  it('comes up, and says so, when that cannot be read', async () => {
+    remote.status = null;
+    invoke.mockRejectedValueOnce(new Error('no answer'));
+    await signingOut.start();
+    expect(ran()).toEqual([]);
+    expect(page(Account)).toContain('could not read whether this computer is in your account');
+    await signingOut.confirm();
+    expect(ran()).toEqual(['connect_unlink']);
+  });
+
+  it('asks once for two quick clicks', async () => {
+    remote.status = null;
+    await Promise.all([signingOut.start(), signingOut.start()]);
     expect(signingOut.asking).toBe(true);
     expect(ran()).toEqual([]);
   });

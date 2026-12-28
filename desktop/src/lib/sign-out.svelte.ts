@@ -32,7 +32,8 @@ export class SigningOut {
     if (this.busy) return;
     this.problem = '';
     if (!remote.status) await remote.refresh();
-    if (!pro.fromAccount && !remote.inAccount) return this.leave(false, false);
+    if (this.busy || this.asking) return;
+    if (remote.status && !pro.fromAccount && !remote.inAccount) return this.leave(false, false);
     this.computerToo = true;
     this.asked = link.linked;
   }
