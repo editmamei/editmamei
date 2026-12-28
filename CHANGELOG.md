@@ -39,7 +39,7 @@ earlier versions are preserved in the archived wiki repository's
   headshot or a photo for an ad, now calls for a mindset. A request that spells out its edits still gets exactly those. A new poster,
   flyer or ad starts with a plan made for designs (`plan_edit` with `job=design`), then `make_graphic`, where they are there.
   So does one made around a photo, such as a book cover, or one you describe in full. The description of
-  `new_canvas` says so too.
+  `new_canvas` says so too, and the `document` field of `plan_edit` says that a new design has none yet.
 - **Curves, levels and exposure say what each does to dark areas,** so your AI opens shadows without turning blacks gray.
 
 ### Fixed

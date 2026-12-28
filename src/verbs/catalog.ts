@@ -107,7 +107,10 @@ const CORE: VerbSpec[] = [
         name: 'plan',
         consistency: 'n/a',
         tier: 'pro',
-        startsBlank: (args) => args.job === 'design',
+        startsBlank: {
+          when: (args) => args.job === 'design',
+          said: 'Leave it out for a new design (job=design), which has none yet.',
+        },
       },
       ...proOps('review'),
     ],

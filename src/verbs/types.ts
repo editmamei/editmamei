@@ -174,8 +174,9 @@ export interface OpSpec {
   /**
    * The calls of a document op that start something new when they name no document (a plan for a new
    * design). Such a call runs with none, whatever is open; one that names a document gets that one.
+   * `said` tells the caller so in the verb's `document` field.
    */
-  startsBlank?(args: Record<string, unknown>): boolean;
+  startsBlank?: { when(args: Record<string, unknown>): boolean; said: string };
   /** Runs an editor's own tool with that tool's fields: no shared meaning across editors. */
   native?: boolean;
   /**
@@ -272,7 +273,7 @@ export function scopeOf(verb: VerbSpec, op: string): VerbSpec['scope'] {
 
 /** Whether this call, when it names no document, runs with none, though its op acts on one. */
 export function startsBlank(verb: VerbSpec, op: string, args: Record<string, unknown>): boolean {
-  return verb.ops.find((o) => o.name === op)?.startsBlank?.(args) ?? false;
+  return verb.ops.find((o) => o.name === op)?.startsBlank?.when(args) ?? false;
 }
 
 /** An adapter: the ops one editor can run, keyed by verb then op. */
