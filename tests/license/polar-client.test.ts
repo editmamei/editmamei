@@ -132,6 +132,33 @@ describe('PolarLicenseClient', () => {
     });
   });
 
+  it.each([
+    ['activate', 403, 'License key is no longer active. This license key can not be activated.'],
+    ['activate', 403, 'License key has expired.'],
+    ['validate', 404, 'License key is no longer active.'],
+  ] as const)(
+    'tells a key that worked once from an unknown one (%s, %i: %s)',
+    async (op, status, detail) => {
+      const { fetchImpl, calls } = fake(status, { detail });
+      const client = new PolarLicenseClient(cfg, fetchImpl);
+      const asked = op === 'activate' ? client.activate(KEY, 'd') : client.validate(KEY);
+      await expect(asked).rejects.toMatchObject({
+        code: 'license_inactive',
+        httpStatus: status,
+        message: expect.stringMatching(/^This license key is no longer active\./),
+      });
+      expect(calls).toHaveLength(1);
+    }
+  );
+
+  it.each([404, 422])('names no reason the server did not give (HTTP %i)', async (status) => {
+    const { fetchImpl } = fake(status, { error: 'ResourceNotFound', detail: 'Not found' });
+    await expect(new PolarLicenseClient(cfg, fetchImpl).activate(KEY, 'd')).rejects.toMatchObject({
+      code: 'invalid_license',
+      message: expect.stringContaining(status === 404 ? 'does not know this key' : 'HTTP 422'),
+    });
+  });
+
   it('maps a generic non-OK to invalid_license', async () => {
     const { fetchImpl } = fake(404, { error: 'NotFound' });
     await expect(new PolarLicenseClient(cfg, fetchImpl).validate(KEY)).rejects.toMatchObject({

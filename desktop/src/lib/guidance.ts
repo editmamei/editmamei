@@ -1,5 +1,5 @@
 // Plain-words guidance for the first-run screens: pure, so it is unit tested.
-import type { ClientReport } from './cli';
+import type { ClientReport, LicenseReport } from './cli';
 import type { ProviderKind } from './chat/settings.svelte';
 import { RECOMMENDED_MODEL, lengthStopSentence } from './chat/local-model';
 import { panelSummary } from './chat/markdown';
@@ -194,6 +194,40 @@ export function activationSentence(output: string): string | null {
   return s === '' ? null : s;
 }
 
+/** The person as the license page finds them. The button that turns on the Pro of the account is there only while Pro is off. */
+export interface LicensePerson {
+  signedIn: boolean;
+  proOn: boolean;
+}
+
+/** Where the key that works now is, for somebody whose key is no longer accepted. */
+function newerKey(who: LicensePerson): string {
+  if (who.proOn) return 'If your plan changed, use the key from your newest purchase email.';
+  return who.signedIn
+    ? 'If your plan changed, choose "Turn on the Pro I have" above, or paste the key from your newest purchase email.'
+    : 'If your plan changed, sign in with the email you bought it with, or paste the key from your newest purchase email.';
+}
+
+/**
+ * What a failed `activate` says to the person. The engine logs its reason code beside the sentence, and `license_inactive` is a key
+ * that worked once.
+ */
+export function activationFailure(output: string, who: LicensePerson): string {
+  if (/activate failed: license_inactive\b/.test(output)) return `This license key is no longer active. ${newerKey(who)}`;
+  return activationSentence(output) ?? 'The key was not accepted. Check that you pasted all of it, then try again.';
+}
+
+/** What to say about the license on this computer, or null when there is nothing to say. */
+export function licenseNote(license: Pick<LicenseReport, 'entitled' | 'reason' | 'refused'>, who: LicensePerson): string | null {
+  if (license.entitled) {
+    if (!license.refused) return null;
+    const next = who.signedIn ? 'If your plan changed, Editmamei gets the new key from your account then.' : newerKey(who);
+    return `The license server no longer accepts this key, so it stops working here within 7 days. ${next}`;
+  }
+  if (license.refused || license.reason === 'revoked') return `This license key is no longer active. ${newerKey(who)}`;
+  return licenseReasonSentence(license.reason);
+}
+
 /** The license check's reason code as a sentence. */
 export function licenseReasonSentence(reason: string | undefined): string {
   switch (reason) {
@@ -202,7 +236,7 @@ export function licenseReasonSentence(reason: string | undefined): string {
     case 'no-license':
       return 'No license is active on this computer.';
     case 'revoked':
-      return 'This license was revoked. Contact support if you think that is a mistake.';
+      return 'This license key is no longer active. If your plan changed, use the key from your newest purchase email.';
     case 'disabled':
       return 'This license is turned off. Contact support to turn it back on.';
     case 'expired':

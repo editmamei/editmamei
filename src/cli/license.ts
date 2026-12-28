@@ -32,12 +32,15 @@ export async function runLicenseStatus(opts: LicenseStatusOptions = {}): Promise
   // Best-effort online re-check — refreshes the cached verdict so a
   // revocation / lapse propagates. Degrade to the cached record on failure.
   let offline = false;
+  // The server answered, and does not accept the key: being online will not help.
+  let refused = false;
   try {
     const updated = await refresh(opts);
     if (updated) rec = updated;
   } catch (e) {
-    if (e instanceof PolarLicenseError) offline = true;
-    else throw e;
+    if (!(e instanceof PolarLicenseError)) throw e;
+    refused = e.code === 'license_inactive' || e.httpStatus === 404;
+    offline = !refused;
   }
 
   const ent = evaluateEntitlement(rec, opts.now ? opts.now() : Date.now());
@@ -51,6 +54,7 @@ export async function runLicenseStatus(opts: LicenseStatusOptions = {}): Promise
       entitled: ent.entitled,
       reason: ent.reason,
       offline,
+      refused,
     };
     out(JSON.stringify(report, null, 2) + '\n');
     return;
@@ -62,4 +66,10 @@ export async function runLicenseStatus(opts: LicenseStatusOptions = {}): Promise
   out(`  Last check: ${rec.last_validated_at}\n`);
   out(`  Pro:        ${ent.entitled ? 'unlocked' : `locked (${ent.reason})`}\n`);
   if (offline) out('  (offline — showing last cached check)\n');
+  if (refused) {
+    out(
+      '  The license server no longer accepts this key. If your plan changed, activate the key ' +
+        'from your newest purchase email.\n'
+    );
+  }
 }

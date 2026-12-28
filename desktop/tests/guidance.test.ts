@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { ClientReport } from '../src/lib/cli';
 import { describeCall, baseName } from '../src/lib/chat/describe';
 import {
+  activationFailure,
   activationSentence,
   editorConnected,
   engineErrorSentence,
@@ -9,6 +10,7 @@ import {
   gettingStarted,
   isLinux,
   keychainName,
+  licenseNote,
   licenseReasonSentence,
   NO_EDITOR_LINE,
   NO_EDITOR_LINE_LINUX,
@@ -146,6 +148,37 @@ describe('gettingStarted', () => {
     expect(ai.detail).toBe('Chat is ready, using Editmamei AI.');
     const own = gettingStarted(base({ chat: { provider: 'openai-compatible', loaded: true, blocker: '' } }))[3];
     expect(own.detail).toBe('Chat is set to use your own provider.');
+  });
+});
+
+describe('a key that is no longer accepted', () => {
+  const out = 'Activation failed: This license key is no longer active. More.\n[2030-01-01T00:00:00.000Z] [ERROR] [CLI] activate failed: license_inactive\n';
+  const away = { signedIn: false, proOn: false };
+  const here = { signedIn: true, proOn: false };
+
+  it('leads to the sign-in, or to the button of somebody who is signed in, after pasting it', () => {
+    expect(activationFailure(out, away)).toMatch(/no longer active.*sign in with the email/);
+    expect(activationFailure(out, here)).toMatch(/no longer active.*"Turn on the Pro I have"/);
+    // With Pro on there is no such button.
+    for (const signedIn of [true, false]) expect(activationFailure(out, { signedIn, proOn: true })).not.toMatch(/sign in|Turn on/);
+  });
+  it('leaves every other refusal to the engine', () => {
+    const other = 'Activation failed: This license is on two devices.\n[2030-01-01T00:00:00.000Z] [ERROR] [CLI] activate failed: seat_limit_reached\n';
+    expect(activationFailure(other, away)).toBe('This license is on two devices.');
+    expect(activationFailure('', away)).toContain('was not accepted');
+  });
+  it('is not called a missing connection once it has ended', () => {
+    const ended = { entitled: false, reason: 'grace-expired' };
+    expect(licenseNote({ ...ended, refused: true }, away)).toMatch(/no longer active.*sign in/);
+    expect(licenseNote({ ...ended, refused: false }, away)).toContain('could not reach the license server');
+    expect(licenseNote(ended, away)).toContain('could not reach the license server');
+  });
+  it('is said also while Pro still works, and a good license says nothing', () => {
+    const works = { entitled: true, reason: 'granted' };
+    expect(licenseNote({ ...works, refused: true }, { signedIn: false, proOn: true })).toMatch(/within 7 days.*newest purchase email/);
+    expect(licenseNote({ ...works, refused: true }, { signedIn: true, proOn: true })).toMatch(/within 7 days.*from your account/);
+    expect(licenseNote({ ...works, refused: false }, away)).toBeNull();
+    expect(licenseNote(works, away)).toBeNull();
   });
 });
 

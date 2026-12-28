@@ -59,9 +59,17 @@ export class PolarLicenseError extends Error {
      * status was coded `invalid_license`, so a caller could not tell a busy
      * endpoint from a bad key, and `withRetry` below would have had nothing to
      * branch on. Definitive refusals keep their existing codes unchanged.
+     *
+     * `license_inactive` is a key the server knows and no longer accepts. A key it
+     * does not know stays `invalid_license`.
      */
     readonly code:
-      'invalid_license' | 'seat_limit_reached' | 'transient' | 'network' | 'not_configured',
+      | 'invalid_license'
+      | 'license_inactive'
+      | 'seat_limit_reached'
+      | 'transient'
+      | 'network'
+      | 'not_configured',
     /** From a 429/503 Retry-After header when the server supplied one (ms). */
     readonly retryAfterMs?: number
   ) {
@@ -351,8 +359,22 @@ export class PolarLicenseClient {
         this.retryAfterMsOf(res)
       );
     }
+    // A revoked or expired key: 403 on activate, 404 on validate.
+    if (
+      (res.status === 403 || res.status === 404) &&
+      /no longer active|key has expired/i.test(text)
+    ) {
+      throw new PolarLicenseError(
+        'This license key is no longer active. If your plan changed, your newest purchase email ' +
+          'has the key to use.',
+        res.status,
+        'license_inactive'
+      );
+    }
     throw new PolarLicenseError(
-      `License check failed (HTTP ${res.status}).`,
+      res.status === 404
+        ? 'The license server does not know this key. Copy it again from your purchase email.'
+        : `License check failed (HTTP ${res.status}).`,
       res.status,
       'invalid_license'
     );

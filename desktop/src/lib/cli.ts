@@ -21,6 +21,8 @@ export interface LicenseReport {
   entitled: boolean;
   reason: string;
   offline?: boolean;
+  /** The license server answered that it does not accept this key (any more). Pro may stay on for a few days. */
+  refused?: boolean;
 }
 
 export interface SettingsFile {

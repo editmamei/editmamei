@@ -50,6 +50,10 @@ Read the reason in brackets and follow the matching row:
 | `activation-removed` | This device was removed from your license | If you removed it on purpose, also clear the key from your AI client's settings if it's set there, or Pro will activate on this device again. Otherwise, if your license is on its maximum of 2 devices, remove one in your account portal (the "Manage" link in your purchase email). Then run `editmamei activate YOUR-KEY` and restart your AI client so the Pro tools load. If your key is set in your AI client's settings, restarting the client is enough. |
 | `expired` | The license has an end date that has passed | Renew, then run `editmamei activate YOUR-KEY` and restart your AI client so the Pro tools load. |
 
+If a last line says that **the license server no longer accepts this key**, the reason above it is not about your
+connection or your clock. If your plan changed, run `editmamei activate YOUR-KEY` with the key from your newest purchase email.
+Otherwise check your subscription status.
+
 If `editmamei license` says **"No license activated on this device"** instead of printing the
 block above, there's no license stored here at all. See [Activating Pro](installation.md#pro).
 
