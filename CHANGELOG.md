@@ -47,6 +47,8 @@ earlier versions are preserved in the archived wiki repository's
   out.
 - **`replace_last` no longer takes back the wrong step.** After an edit that failed half way it could undo what that edit had
   left behind instead of your assistant's last finished one. It now changes nothing and says why.
+- **Remote control plans a new poster, flyer or ad while photos are open.** It used to refuse, or to plan the open photo
+  instead.
 - **The usage statistics count edits made in PhotoCraft.** The totals a session reports (edits made, files saved) left them
   out. Nothing new is sent; [the privacy page](docs/privacy.md) lists every field.
 

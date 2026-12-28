@@ -28,7 +28,8 @@
  *    documentation infrastructure), and dropping them from CE would weaken the runtime spec
  *    lookup. The reference is harmless — it doesn't register a tool or carry an implementation.
  *  - `core/remote-guard.js` — the verbs another device may ask for name `make_graphic`, which may be
- *    registered by the module: a rule about a call, not an implementation.
+ *    registered by the module: a rule about a call, not an implementation. `ps_plan_edit` is there to ask
+ *    whether the installed module knows designs.
  *  - `verbs/instructions.js` — the server instructions point a new design to `make_graphic`, where
  *    it is listed: an AI picks tools by name before it reads any description.
  *  - `tools/scene-tools.js` — the CE Scene tools (ps_read_scene / select_by_reference)
@@ -71,7 +72,7 @@ const FAMILIES_DIR = 'verbs/families/';
 const ALLOWED_PRO_NAMES: Record<string, string[]> = {
   // Remote control's list of what another device may ask for: names and rules, no implementation. It is
   // written out here because it is checked against Desktop's own list, and must not depend on load order.
-  'core/remote-guard.js': ['make_graphic'],
+  'core/remote-guard.js': ['make_graphic', 'ps_plan_edit'],
   // The server instructions name the tool for a new design "if listed": a pointer, no implementation.
   'verbs/instructions.js': ['make_graphic'],
   'tools/scene-tools.js': ['ps_select_subject_instance', 'ps_select_face_feature'],

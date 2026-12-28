@@ -633,12 +633,18 @@ pub fn shows_photos(verb: &str, args: &Map<String, Value>) -> bool {
 }
 
 /// Whether a call of a verb that takes a `document` is about none: it looks a way of editing up by its words, lists the
-/// skies there are, or names several photos in a list.
+/// skies there are, names several photos in a list, or plans a design that does not exist yet.
 pub fn about_no_photo(verb: &str, args: &Map<String, Value>) -> bool {
     let op = args.get("op").and_then(Value::as_str);
     !args.contains_key("document")
         && match verb {
-            "plan_edit" => op == Some("find") || shows_photos(verb, args),
+            "plan_edit" => {
+                op == Some("find")
+                    || shows_photos(verb, args)
+                    || (op == Some("plan")
+                        && args.get("job") == Some(&Value::from("design"))
+                        && !args.contains_key("documents"))
+            }
             "replace_sky" => op == Some("list_skies"),
             _ => false,
         }
@@ -1925,6 +1931,15 @@ mod tests {
         ));
         assert!(!none(json!({ "op": "review", "documents": [] })));
         assert!(!none(json!({ "op": "plan" })));
+        assert!(none(json!({ "op": "plan", "job": "design" })));
+        assert!(!none(json!({ "op": "plan", "job": "food" })));
+        assert!(!none(json!({ "op": "review", "job": "design" })));
+        assert!(!none(
+            json!({ "op": "plan", "job": "design", "documents": [] })
+        ));
+        assert!(!none(
+            json!({ "op": "plan", "job": "design", "document": "pc:1" })
+        ));
         assert!(!none(json!({ "op": "find", "document": "pc:1" })));
         let skies = |a: Value| about_no_photo("replace_sky", a.as_object().unwrap());
         assert!(skies(json!({ "op": "list_skies" })));

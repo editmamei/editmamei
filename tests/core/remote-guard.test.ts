@@ -12,6 +12,7 @@ import { delimiter, join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { InMemoryTransport } from '@modelcontextprotocol/client';
 import {
+  NEW_DESIGN_FIELDS,
   REMOTE_NEVER_FIELDS,
   REMOTE_VERBS,
   remoteGuardFromEnv,
@@ -24,6 +25,8 @@ import { processIdsFromCore, processIdsIn } from '@editmamei/platform/windows-ru
 import { currentToolBudget } from '@editmamei/utils/tool-budget-context.ts';
 import { EditmameiServer } from '@editmamei/core/server.ts';
 import type { ToolResult } from '@editmamei/core/tool-registry.ts';
+import { PLAN_EDIT_INPUT } from '@editmamei/verbs/pro-schemas.ts';
+import type { OpRegistry } from '@editmamei/verbs/providers.ts';
 
 let root: string;
 let photos: string;
@@ -375,6 +378,7 @@ describe('the server under the guard', () => {
         def: { tool: object; handler: () => Promise<ToolResult>; budgetMs?: number }
       ): void;
     };
+    kernel: { ops: OpRegistry };
     advertisedTools(): { name: string }[];
     handleToolCall(name: string, args: Record<string, unknown>): Promise<ToolResult>;
   };
@@ -640,6 +644,7 @@ describe('the server under the guard', () => {
         { document: 'ps:4' },
         { documents: ['ps:3', 'ps:4'] },
         { documents: 'ps:3' },
+        { documents: [] },
         { documents: [3] },
         { document: 'ps:4', documents: ['ps:3', 'ps:5'] },
       ])
@@ -663,6 +668,88 @@ describe('the server under the guard', () => {
       await s.handleToolCall('edit_set', { op: 'start', sources, out: join(out, 'set') });
       expect(docs.isOurs(9)).toBe(true);
       expect(left).toBeLessThanOrEqual(105_000);
+    });
+
+    it('plans a new design with no document, and reaches no photo that way', async () => {
+      const docs = new RemoteDocuments(false, [3], '77');
+      const g = new RemoteGuard('edit', [], undefined, docs);
+      const design = { op: 'plan', job: 'design' };
+      const plan = (more: object) => g.problem('plan_edit', { ...design, ...more });
+      expect(plan({})).toBeUndefined();
+      expect(plan({ mindset: 'art_director', deliverable: 'a menu' })).toBeUndefined();
+      expect(plan({ document: 'ps:3' })).toBeUndefined();
+      // Another name for a document is none that a new design may have.
+      for (const a of [
+        { document: 'ps:4' },
+        { document: null },
+        { photo: 'ps:4' },
+        { image: 4 },
+        { doc_id: 'ps:4' },
+        { on: 'dog' },
+        { documents: [] },
+        { documents: ['ps:4'] },
+        { op: 'review' },
+        { op: undefined },
+        { job: 'food' },
+        { job: ['design'] },
+      ])
+        expect(plan(a), JSON.stringify(a)).toBeDefined();
+      expect(
+        new RemoteGuard('look', [], undefined, docs).problem('plan_edit', design)
+      ).toBeDefined();
+      // Every field plan_edit has is either one a new design may have, or a list of photos.
+      expect([...NEW_DESIGN_FIELDS, 'documents'].sort()).toEqual(
+        Object.keys(PLAN_EDIT_INPUT.properties!).sort()
+      );
+    });
+
+    it('plans no new design with a module that would plan the active photo instead', async () => {
+      const withJobs = async (
+        docs: RemoteDocuments | undefined,
+        jobs?: string[],
+        ops = true,
+        more = {}
+      ) => {
+        const s = inPhotoshop(docs);
+        const ran: unknown[] = [];
+        if (jobs) {
+          const planner = tool('ps_plan_edit', []);
+          planner.tool.inputSchema.properties = jobs.length ? { job: { enum: jobs } } : {};
+          s.toolRegistry.register('ps_plan_edit', planner);
+        }
+        if (jobs && ops)
+          s.kernel.ops.register('pro', [
+            {
+              verb: 'plan_edit',
+              editor: 'photoshop',
+              ops: {
+                plan: {
+                  needs: ['ps_plan_edit'],
+                  run: async (_args, ctx) => {
+                    ran.push(ctx.doc ?? null);
+                    return { content: [] };
+                  },
+                },
+              },
+            },
+          ]);
+        const r = await s.handleToolCall('plan_edit', { op: 'plan', job: 'design', ...more });
+        const { code, needs_pro } = r.structuredContent ?? {};
+        return { ran, code, needs_pro };
+      };
+      const remote = () => new RemoteDocuments(true, [3], '77');
+      const refused = { ran: [], code: 'remote_refused', needs_pro: undefined };
+      expect(await withJobs(remote(), ['food'])).toEqual(refused);
+      expect(await withJobs(remote(), [])).toEqual(refused);
+      expect(await withJobs(remote(), ['food'], true, { documents: ['ps:3'] })).toEqual(refused);
+      const planned = { ran: [null], code: undefined, needs_pro: undefined };
+      expect(await withJobs(remote(), ['food', 'design'])).toEqual(planned);
+      // An ordinary engine is held to none of this.
+      expect(await withJobs(undefined, ['food'])).toEqual(planned);
+      // With no module, or a tool that only explains why it cannot run, there is the general plan.
+      const general = { ran: [], code: undefined, needs_pro: true };
+      expect(await withJobs(remote())).toEqual(general);
+      expect(await withJobs(remote(), [], false)).toEqual(general);
     });
 
     it('says no path outside the shared folders, in a failure either', async () => {
