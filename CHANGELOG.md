@@ -26,6 +26,10 @@ earlier versions are preserved in the archived wiki repository's
 - **A general plan for a good edit, for everyone.** Mindsets are part of Pro. Without Pro, `plan_edit` now answers with a
   general plan, a critique to run and the measurements to check the edit by, instead of only saying that it needs Pro. A
   poster, a flyer or a schedule gets one for designs.
+- **Four mindsets for designs (Pro).** The Headliner makes posters and flyers for events, the Typographer covers and
+  invitations, the Brand Keeper ads and posts for a business, and the Wayfinder menus, schedules and other pages people look
+  something up on. Each works in its own way and has styles of its own. The Art Director makes any other design, and a photo
+  edit never gets one of the four. In Photoshop, PhotoCraft, GIMP and the Desktop chat.
 
 ### Changed
 

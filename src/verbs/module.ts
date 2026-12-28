@@ -30,6 +30,7 @@ import { documentFieldFor, editorFieldFor, formatDoc } from './documents.js';
 import { EditorSet, isBuiltinEditor } from './editors.js';
 import { VerbEngine, errorResult } from './engine.js';
 import { orGeneralPlan } from './general-plan.js';
+import { plansDesign } from './pro-schemas.js';
 import { buildGenerated } from './generate.js';
 import {
   renderGuide,
@@ -1196,7 +1197,9 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
             async (args) => {
               const result = await engine!.call(verb, args);
               const supplied = adapters.some((a) => a.bindings[verb.name]);
-              return supplied ? result : orGeneralPlan(result, args.op, args.job);
+              return supplied
+                ? result
+                : orGeneralPlan(result, args.op, plansDesign(args) ? 'design' : args.job);
             },
             true
           );

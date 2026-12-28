@@ -15,6 +15,7 @@ import {
   MY_MINDSET_INPUT,
   PLAN_EDIT_DESCRIPTION,
   PLAN_EDIT_INPUT,
+  plansDesign,
   WARP_LAYER_DESCRIPTION,
   WARP_LAYER_INPUT,
 } from './pro-schemas.js';
@@ -108,7 +109,7 @@ const CORE: VerbSpec[] = [
         consistency: 'n/a',
         tier: 'pro',
         startsBlank: {
-          when: (args) => args.job === 'design',
+          when: plansDesign,
           said: 'Leave it out for a new design (job=design), which has none yet.',
         },
       },

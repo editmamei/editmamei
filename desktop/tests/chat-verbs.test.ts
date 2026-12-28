@@ -468,6 +468,7 @@ describe('planning on verbs', () => {
       'sees',
       'document',
       'design',
+      'design_kind',
       'subject',
       'story',
       'op',
@@ -525,6 +526,9 @@ describe('plain-words cards for verbs', () => {
     expect(describeCall('plan_with_mindset', { request: 'x', design: 'no' }, { doc: 'boat.jpg' })).toMatch(/^Plan an edit for boat.jpg/);
     expect(describeCall('plan_edit', { op: 'plan', job: 'design' }, { doc: 'boat.jpg' })).toBe(design);
     expect(describeCall('plan_edit', { job: 'design', mindset: 'art_director' })).toBe('Plan a design with the art director mindset');
+    expect(describeCall('plan_edit', { mindset: 'brand_keeper' }, { doc: 'boat.jpg' })).toBe('Plan a design with the brand keeper mindset');
+    expect(describeCall('plan_edit', { mindset: 'headliner', job: 'event' }, { doc: 'boat.jpg' })).toMatch(/^Plan an edit for boat.jpg/);
+    expect(describeCall('plan_edit', { mindset: 'retoucher' }, { doc: 'boat.jpg' })).toMatch(/^Plan an edit for boat.jpg/);
     expect(describeCall('plan_edit', { job: 'design', mindset: 'art_director', document: 'ps:5' })).toMatch(/^Plan an edit/);
   });
 

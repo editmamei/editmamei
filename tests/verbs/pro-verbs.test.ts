@@ -12,6 +12,7 @@ import { convertCall } from '@editmamei/verbs/convert.ts';
 import { coveringVerb, legacyToVerb } from '@editmamei/verbs/legacy.ts';
 import { generalPlan, orGeneralPlan } from '@editmamei/verbs/general-plan.ts';
 import { createVerbsModule } from '@editmamei/verbs/module.ts';
+import { DESIGN_MINDSETS } from '@editmamei/verbs/pro-schemas.ts';
 import { OpRegistry } from '@editmamei/verbs/providers.ts';
 
 const text = (t: string): ToolResult => ({ content: [{ type: 'text', text: t }] });
@@ -222,6 +223,11 @@ describe('Pro verbs in the verbs module', () => {
       const fresh = await call({ job: 'design' });
       expect(fresh.isError, textOf(fresh)).toBeFalsy();
       expect(textOf(fresh)).toContain('"job":"design"} on null');
+      // A mindset that only makes designs says so by itself, unless the call names a photo's job.
+      for (const mindset of DESIGN_MINDSETS)
+        expect(textOf(await call({ mindset })), mindset).toContain('on null');
+      expect((await call({ mindset: 'headliner', job: 'food' })).isError).toBe(true);
+      expect((await call({ mindset: 'retoucher' })).isError).toBe(true);
       // A photo's plan still needs its photo.
       expect((await call({ job: 'food' })).isError).toBe(true);
       // The photo this conversation worked on last is not taken for the new design.
@@ -238,6 +244,19 @@ describe('Pro verbs in the verbs module', () => {
       );
       expect(field('crop')).not.toContain('design');
     }
+  });
+
+  it('without Pro, a design mindset gets the general plan for a design', async () => {
+    const { h, registered } = host(['ps_ping']);
+    createVerbsModule({ spec: (n) => specs.get(n), ops: new OpRegistry() }).register(h);
+    const plan = (args: object) =>
+      registered.get('plan_edit')!.handler({ op: 'plan', ...args }) as Promise<ToolResult>;
+    expect(textOf(await plan({ mindset: 'headliner' }))).toBe(
+      textOf(await plan({ job: 'design' }))
+    );
+    expect(textOf(await plan({ mindset: 'art_director' }))).not.toBe(
+      textOf(await plan({ job: 'design' }))
+    );
   });
 
   it('names nothing a GIMP session lacks', () => {
