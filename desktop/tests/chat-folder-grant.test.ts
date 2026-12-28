@@ -64,6 +64,7 @@ describe('folder grant', () => {
       await p.check(call('make_video', { op: 'preview', files: { logo: '/Users/me/Brand/logo.svg', font: '/Users/me/Brand/f.otf' } }))
     ).toEqual({ destructive: false, everyTime: false });
     expect(await p.check(call('make_graphic', { op: 'preview', slots: { a: '/Users/me/Brand/a.png' } }))).toEqual({ destructive: false, everyTime: false });
+    expect(await p.check(call('make_graphic', { op: 'preview', words: ['Yard Sale'], slots: { a: '/Users/me/Brand/a.png' } }))).toEqual({ destructive: false, everyTime: false });
   });
 
   it('"allow for this chat" on a call the grant narrowed then covers the tool, while paths are still checked', async () => {
