@@ -22,6 +22,7 @@ export function tierAllows(tier: Tier | undefined, edition: Tier): boolean {
  */
 export const EDITOR_TIERS: Readonly<Record<string, Tier>> = {
   photocraft: 'community',
+  photoshop: 'community',
 };
 
 /**
@@ -183,8 +184,8 @@ export const OP_TIERS: Readonly<Record<string, Tier>> = {
   transform_layer_distort_photocraft: 'community',
   // place_image
   place_image_file_photocraft: 'community',
-  place_image_cut_out_photocraft: 'dev',
-  place_image_cut_out_photoshop: 'dev',
+  place_image_cut_out_photocraft: 'community',
+  place_image_cut_out_photoshop: 'community',
   // apply_image
   apply_image_apply_photocraft: 'community',
   apply_image_calculations_photocraft: 'community',

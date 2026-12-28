@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -9,6 +9,7 @@ import {
   hostDetectionRuntime,
   ort,
 } from '@editmamei/detection/runtime.ts';
+import { hasSegmenter } from '@editmamei/detection/sam-segmenter.ts';
 import { makeFakeDetection } from '../fixtures/fake-detection.ts';
 
 // The delivered Pro module runs as a relocated esbuild bundle (no node_modules,
@@ -76,6 +77,23 @@ describe('detection runtime — injected (downloaded-module) path', () => {
     expect(resolveModelPath('pro/face_mesh_468.onnx')).toBe(
       join(ceDir, 'pro', 'face_mesh_468.onnx')
     );
+  });
+
+  it('finds the outline model in a module where the host has none, or in the host', () => {
+    const moduleDir = mkdtempSync(join(tmpdir(), 'em-module-'));
+    const hostDir = mkdtempSync(join(tmpdir(), 'em-host-'));
+    mkdirSync(join(moduleDir, 'pro'));
+    useHostRuntime(makeFakeDetection({ ceModelsDir: hostDir }), moduleDir);
+    expect(hasSegmenter()).toBe(false);
+    writeFileSync(join(moduleDir, 'pro', 'mobile_sam_encoder.onnx'), 'x');
+    expect(hasSegmenter(), 'half a model').toBe(false);
+    writeFileSync(join(moduleDir, 'pro', 'mobile_sam_decoder.onnx'), 'x');
+    expect(hasSegmenter()).toBe(true);
+    for (const part of ['encoder', 'decoder']) {
+      rmSync(join(moduleDir, 'pro', `mobile_sam_${part}.onnx`));
+      writeFileSync(join(hostDir, `mobile_sam_${part}.onnx`), 'x');
+    }
+    expect(hasSegmenter()).toBe(true);
   });
 
   it('swaps the exported ort binding to the host instance', () => {

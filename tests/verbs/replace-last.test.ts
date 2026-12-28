@@ -256,6 +256,29 @@ describe('replace_last never takes back anything else', () => {
     await refusesFor(e, exposure(2, again));
   });
 
+  it('when a failed call left something, though as many steps can be undone as before', async () => {
+    let breaks = false;
+    const e = editor({
+      edit: (_, photo) => {
+        if (!breaks) return undefined;
+        photo.push('half made');
+        return failed('it broke');
+      },
+    });
+    await e.call('add_adjustment', exposure(1));
+    // An edit by hand: the count starts again from nothing.
+    e.photo().length = 0;
+    breaks = true;
+    expect((await e.call('add_adjustment', exposure(2))).error).toBe(true);
+    breaks = false;
+    const r = await e.call('add_adjustment', exposure(3, again));
+    expect(r).toMatchObject({ error: true, sc: { replaced: false } });
+    expect(e.photo()).toEqual(['half made']);
+    // One undo takes the half made one back, so the edit is not the one that is undone.
+    await e.call('history', { op: 'undo' });
+    expect((await e.call('add_adjustment', exposure(3, again))).text).not.toMatch(/undone already/);
+  });
+
   it('when the last call left nothing to undo', async () => {
     const e = editor({ edit: (a) => (a.exposure === 0 ? ok() : undefined) });
     await e.call('add_adjustment', exposure(1));

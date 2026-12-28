@@ -1,5 +1,5 @@
 /**
- * select in PhotoCraft: its own selections (all, subject, sky, ...) and Editmamei's local AI
+ * select in PhotoCraft: its own selections (all, sky, a color range, ...) and Editmamei's local AI
  * (object detection + segmentation) placed as a real selection. An empty result is refused,
  * never left as a silent whole-image selection.
  */
@@ -7,8 +7,14 @@ import { randomUUID } from 'node:crypto';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { PhotoCraftError, type PhotoCraftBackend } from '../../backends/photocraft/backend.js';
-import { OnnxSamSegmenter } from '../../detection/sam-segmenter.js';
-import { cutObject, CutObjectError, type ObjectPrompt } from '../../detection/cut-object.js';
+import { hasSegmenter, OnnxSamSegmenter } from '../../detection/sam-segmenter.js';
+import {
+  cutObject,
+  CutObjectError,
+  NO_MAIN,
+  NOTHING_THERE,
+  type ObjectPrompt,
+} from '../../detection/cut-object.js';
 import { ModelMissingError } from '../../detection/runtime.js';
 import { encodeGrayPng } from './image.js';
 import { renderPicture } from './render.js';
@@ -29,6 +35,8 @@ export interface Modifiers {
   featherPx?: number;
   /** Invert the whole result. */
   invert?: boolean;
+  /** Follow hair and fur, where the AI's own outline is smooth. */
+  hair?: boolean;
 }
 
 function finishing(m: Modifiers): Step[] {
@@ -45,6 +53,16 @@ async function result(pc: PhotoCraftBackend, coverage?: number): Promise<Selecte
     bounds: d.selectionBounds ?? null,
     ...(coverage !== undefined ? { coverage } : {}),
   };
+}
+
+/** The selection after its last step. Refining, feathering, inverting or taking away can empty it. */
+async function kept(pc: PhotoCraftBackend, coverage?: number): Promise<Selected> {
+  const r = await result(pc, coverage);
+  if (r.hasSelection) return r;
+  throw new PhotoCraftError(
+    'It was found, but with these settings nothing stays selected.',
+    'command_failed'
+  );
 }
 
 export async function selectAll(pc: PhotoCraftBackend, index: number): Promise<Selected> {
@@ -79,7 +97,7 @@ export async function selectClassical(
   }
   const after = finishing(m);
   if (after.length) await pc.run(`Refine ${which}`, after);
-  return result(pc, r.coverage);
+  return kept(pc, r.coverage);
 }
 
 export type { ObjectPrompt };
@@ -89,6 +107,8 @@ export interface ObjectSelected extends Selected {
   /** How the object was found (label: its box and confidence). */
   found: Record<string, unknown>;
   maskQuality: number;
+  /** How far around the outline hair or fur was looked for, in px, when it was. */
+  hairPx?: number;
 }
 
 /**
@@ -117,11 +137,16 @@ export async function selectObject(
   await pc.editing(index);
   // The AI looks at a picture; its prompts and its mask are in the document's own pixels.
   const { image: img, document } = await renderPicture(pc, index);
-  const cut = await cutObject(segmenterFor(pc), img, document, prompt).catch((e: unknown) => {
+  // Refining works on the whole selection, so not on one that this is added to or taken from.
+  const alone = [undefined, 'replace', 'new'].includes(m.combine);
+  const cut = await cutObject(segmenterFor(pc), img, document, prompt, {
+    hair: m.hair === true && alone,
+  }).catch((e: unknown) => {
     if (!(e instanceof CutObjectError || e instanceof ModelMissingError)) throw e;
     const code = e instanceof CutObjectError && e.code === 'bad_input' ? e.code : 'command_failed';
     throw new PhotoCraftError(e.message, code);
   });
+  const hairPx = m.hair && alone ? cut.hair : undefined;
   const maskPath = pc.writePath('.editmamei', `mask-${randomUUID()}.png`);
   mkdirSync(dirname(maskPath), { recursive: true });
   writeFileSync(maskPath, encodeGrayPng(cut.gray, cut.width, cut.height));
@@ -130,13 +155,51 @@ export async function selectObject(
   } finally {
     rmSync(maskPath, { force: true });
   }
-  const after = finishing(m);
+  const after = [
+    ...(hairPx === undefined ? [] : [select.refineEdge({ radius: hairPx })]),
+    ...finishing(m),
+  ];
   if (after.length) await pc.run('Refine object', after);
   return {
-    ...(await result(pc, cut.coverage)),
+    ...(await kept(pc, cut.coverage)),
     found: cut.found,
     maskQuality: cut.quality,
+    ...(hairPx === undefined ? {} : { hairPx }),
   };
+}
+
+/**
+ * Select what the photo is mainly of. PhotoCraft's own finder goes by color and contrast: it tells
+ * where the thing is better than what belongs to it. So the AI does it where its model is
+ * installed, and something the AI has no name for is outlined inside the box PhotoCraft found.
+ */
+export async function selectSubject(
+  pc: PhotoCraftBackend,
+  index: number,
+  m: Modifiers = {}
+): Promise<Selected & Partial<ObjectSelected>> {
+  if (!hasSegmenter()) return selectClassical(pc, index, 'subject', m);
+  try {
+    return await selectObject(pc, index, { main: true }, m);
+  } catch (e) {
+    if (!(e instanceof PhotoCraftError && e.message === NO_MAIN)) throw e;
+  }
+  const alone = [undefined, 'replace', 'new'].includes(m.combine);
+  if (!alone) return selectClassical(pc, index, 'subject', m);
+  const own = await selectClassical(pc, index, 'subject');
+  const b = own.bounds;
+  if (b) {
+    try {
+      const box: ObjectPrompt = { box: [b[0]!, b[1]!, b[0]! + b[2]!, b[1]! + b[3]!] };
+      return await selectObject(pc, index, box, m);
+    } catch (e) {
+      // Said before anything is selected, so what PhotoCraft found still is.
+      if (!(e instanceof PhotoCraftError && e.message === NOTHING_THERE)) throw e;
+    }
+  }
+  const after = finishing(m);
+  if (after.length) await pc.run('Refine subject', after);
+  return kept(pc, own.coverage);
 }
 
 /** Load a mask file as `index`'s selection: open it, load its composite, close it. */

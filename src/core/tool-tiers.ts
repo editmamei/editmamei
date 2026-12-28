@@ -284,8 +284,8 @@ export const TOOL_TIERS: Record<string, Tier> = {
   // Subject targets it, then the mask transfers back to the original. Uses
   // Sensei; a -pro.ts file registered by the Pro module.
   ps_select_subject_instance: 'pro',
-  // Named-object selection via local MobileSAM: COCO object → CE detector box →
-  // SAM organic mask → selection.
+  // Named-object selection via local MobileSAM: COCO object → detector box →
+  // mask → selection.
   ps_select_object: 'pro',
   // Native-AI additions, both Adobe's own inference and CE-destined on the usual
   // line. Focus Area lives on ps_select as mode=focus_area, not as its own

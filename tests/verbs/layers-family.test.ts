@@ -187,7 +187,7 @@ describe('transform_layer in Photoshop', () => {
 });
 
 describe('place_image', () => {
-  it('Photoshop: places, scales, moves the top-left onto at, and renames', async () => {
+  it('Photoshop: places and scales, names it, then moves the top-left onto at', async () => {
     const { calls, ctx } = harness('photoshop', '1', {
       tool: (t) => (t === 'ps_place_image' ? { layerName: 'logo' } : undefined),
     });
@@ -200,8 +200,8 @@ describe('place_image', () => {
         tool: 'ps_place_image',
         args: { file_path: 'C:/a.png', x: 0, y: 0, width_percent: 50, height_percent: 50 },
       },
-      { tool: 'ps_transform_layer', args: { op: 'move', absolute_x: 40, absolute_y: 40 } },
       { tool: 'ps_set_layer', args: { property: 'name', name: 'Logo' } },
+      { tool: 'ps_transform_layer', args: { op: 'move', absolute_x: 40, absolute_y: 40 } },
     ]);
     expect(r.structuredContent).toEqual({ layer: 'Logo', at: [40, 40] });
   });

@@ -32,6 +32,7 @@
 
 # Binary — never touched.
 *.wasm binary
+*.onnx binary
 *.png binary
 *.jpg binary
 *.jpeg binary

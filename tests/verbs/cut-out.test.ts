@@ -78,6 +78,10 @@ function stage(
     foot?: typeof THING;
     /** What is selected in the photo it comes from. */
     selected?: typeof THING;
+    /** What select says the subject is. */
+    found?: string;
+    /** Select finds no outline of a thing. */
+    noOutlines?: boolean;
     /** That is a rectangle: as wide at its top and bottom as in the middle. */
     drawn?: boolean;
   } = {}
@@ -102,12 +106,16 @@ function stage(
       log.push(`${verb} ${op} ${doc?.id ?? '-'}`);
       ran.push({ verb, op, args, doc: doc?.id });
       if (o.fails?.includes(op)) return failed(`No ${String(args.label ?? 'subject')} was found.`);
+      if (op === 'subject' && o.found) {
+        return { content: [], structuredContent: { found: { label: o.found } } };
+      }
       return { content: [], structuredContent: verb === 'open_photo' ? { document: 'ps:7' } : {} };
     },
     open: async () => o.open ?? ['1'],
     parse: (id) => ({ editor: 'photoshop', id: String(id).slice(3) }) as DocRef,
   };
   const kit: CutOutKit = {
+    ...(o.noOutlines ? { findsThings: () => false } : {}),
     copy: async (c, selected) => {
       log.push(`copy ${c.doc!.id}${selected ? ' selected' : ''}`);
       return { editor: 'photoshop', id: '8' } as DocRef;
@@ -220,6 +228,17 @@ describe('cutting something out', () => {
     expect(main.log.filter((l) => l.startsWith('select'))).toEqual(['select subject 8']);
   });
 
+  it('says what the subject was when the editor knows', async () => {
+    const { ctx, kit } = stage({ found: 'boat', fails: ['named_object'] });
+    const text = async (label: string) => {
+      const r = await placeCutOut({ label, from_document: 'ps:2' }, ctx, kit);
+      expect(said(r).found).toBe('boat');
+      return r.content[0]!.type === 'text' ? r.content[0]!.text : '';
+    };
+    expect(await text('subject')).toMatch(/^Cut out subject \(boat\) and/);
+    expect(await text('gnome')).toMatch(/main subject \(boat\) was cut out/);
+  });
+
   it('takes what is selected in that photo, and looks for nothing', async () => {
     const args = { label: 'dog', from_document: 'ps:2' };
     // Two corners read as a box: the left half of what is selected.
@@ -272,6 +291,31 @@ describe('cutting something out', () => {
   });
 });
 
+describe('where select finds no outlines', () => {
+  const from_document = 'ps:2';
+
+  it('says how to select the thing, and leaves nothing open or changed', async () => {
+    const region = { x: 1, y: 2, width: 30, height: 40 };
+    for (const args of [{ label: 'dog' }, { label: 'subject' }, { label: 'mug', region }]) {
+      const { ctx, kit, log } = stage({ noOutlines: true });
+      await expect(placeCutOut({ from_document, ...args }, ctx, kit)).rejects.toMatchObject({
+        code: 'bad_input',
+        message: expect.stringMatching(/select mode=polygon.*from_document/),
+      });
+      expect(log.join()).not.toMatch(/put|select/);
+      expect(log.slice(-2)).toEqual(['close 8', 'at 1']);
+    }
+  });
+
+  it('cuts out exactly what is selected in that photo', async () => {
+    const { ctx, kit, log } = stage({ noOutlines: true, selected: THING });
+    const r = await placeCutOut({ from_document, label: 'gnome' }, ctx, kit);
+    expect(log).toContain('copy 2 selected');
+    expect(log).toContain('put 8 "Gnome"');
+    expect(said(r).warning).toBeUndefined();
+  });
+});
+
 describe('the shadow under a cut-out', () => {
   const args = { label: 'dog', from_document: 'ps:2', shadow: true };
 
@@ -282,17 +326,31 @@ describe('the shadow under a cut-out', () => {
     // The lowest 15% of the thing: 90 of its 600 px.
     expect(log).toContain('foot in 1310+90');
     const order = ['place_image file 1', 'layer set 1', 'put 8 "Dog"'];
-    expect(log.filter((l) => order.includes(l))).toEqual(order);
+    expect(log.filter((l) => order.includes(l))).toEqual([...order, 'layer set 1']);
     // The thing is 100 x 300 at [1450, 400] there, and its foot the middle 50 px of that.
     const box = shadowBox({ x: 1470, width: 50 }, 700);
     expect(ran.find((c) => c.verb === 'place_image')!.args).toMatchObject({
       at: [box.x, box.y],
       width_px: box.width,
       height_px: box.height,
-      name: 'Dog shadow',
+      name: expect.stringMatching(/^Dog shadow [0-9a-f]{8}$/),
       group: 'Pets',
     });
+    // Its plain name comes last: another cut-out's shadow can have it already.
+    expect(ran.at(-1)).toMatchObject({ verb: 'layer', op: 'set', args: { name: 'Dog shadow' } });
     expect(said(r)).toMatchObject({ layer: 'Dog', shadow_layer: 'Dog shadow' });
+  });
+
+  it('stays, under the name it has, when only its new name fails', async () => {
+    const { ctx, kit, ran } = stage();
+    const run = ctx.beside!.run;
+    ctx.beside!.run = async (verb, op, a, doc) => {
+      if (verb === 'layer' && a.name !== undefined) throw new Error('no');
+      return run(verb, op, a, doc);
+    };
+    const r = await placeCutOut(args, ctx, kit);
+    expect(said(r).shadow_layer).toMatch(/^Dog shadow [0-9a-f]{8}$/);
+    expect(ran.some((c) => c.op === 'delete')).toBe(false);
   });
 
   it('is only made when asked for, and not for a thing cut off at the bottom', async () => {
@@ -315,8 +373,26 @@ describe('the shadow under a cut-out', () => {
     expect(ran.at(-1)).toMatchObject({
       verb: 'layer',
       op: 'delete',
-      args: { layer: 'Dog shadow' },
+      args: { layer: expect.stringMatching(/^Dog shadow [0-9a-f]{8}$/) },
     });
+  });
+
+  it('is looked for by its own name when placing it failed part way', async () => {
+    const { ctx, kit, ran } = stage({ fails: ['file'] });
+    await expect(placeCutOut(args, ctx, kit)).rejects.toThrow();
+    const name = ran.find((c) => c.verb === 'place_image')!.args.name;
+    expect(ran.at(-1)).toMatchObject({ op: 'delete', args: { layer: name } });
+  });
+
+  it('is taken back when it cannot be made light', async () => {
+    const { ctx, kit, ran, log } = stage({ fails: ['set'] });
+    await expect(placeCutOut(args, ctx, kit)).rejects.toThrow();
+    expect(ran.at(-1)).toMatchObject({
+      verb: 'layer',
+      op: 'delete',
+      args: { layer: expect.stringMatching(/^Dog shadow [0-9a-f]{8}$/) },
+    });
+    expect(log.join()).not.toMatch(/put/);
   });
 
   it('is a flat oval around the ground line, black, dark in the middle and clear at its edge', () => {

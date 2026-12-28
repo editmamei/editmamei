@@ -65,18 +65,21 @@ md.putReference(c('At  '),mr);md.putEnumerated(c('Usng'),c('UsrM'),c('RvlS'));ex
 from.activeLayer.name=${JSON.stringify(how.name)};
 from.activeLayer.duplicate(to,ElementPlacement.PLACEATBEGINNING);
 app.activeDocument=to;
-var lay=to.layers[0];to.activeLayer=lay;
-if(g)lay.move(g,ElementPlacement.INSIDE);
-else if(sel&&sel!==lay&&!sel.isBackgroundLayer)try{lay.move(sel,ElementPlacement.PLACEBEFORE);}catch(e){}
-to.activeLayer=lay;
+var lay=to.layers[0];
 function whole(){var r=new ActionReference();r.putProperty(c('Prpr'),t('boundsNoMask'));r.putIdentifier(c('Lyr '),lay.id);
 var q=executeActionGet(r).getObjectValue(t('boundsNoMask'));var v=function(s){return q.getUnitDoubleValue(t(s));};
 return {x:v('left'),y:v('top'),width:v('right')-v('left'),height:v('bottom')-v('top')};}
+try{
+to.activeLayer=lay;
+if(g)lay.move(g,ElementPlacement.INSIDE);
+else if(sel&&sel!==lay&&!sel.isBackgroundLayer)try{lay.move(sel,ElementPlacement.PLACEBEFORE);}catch(e){}
+to.activeLayer=lay;
 var w=whole();
 lay.resize(${b.width}/w.width*100,${b.height}/w.height*100,AnchorPosition.MIDDLECENTER);
 w=whole();lay.translate(UnitValue(${b.x}-w.x,'px'),UnitValue(${b.y}-w.y,'px'));
 ${TARGET_PIXELS_BODY}
-return {layer:lay.name,box:whole()};`;
+return {layer:lay.name,box:whole()};
+}catch(e){try{lay.remove();to.activeLayer=sel;}catch(x){}throw e;}`;
 }
 
 export const photoshopCutOut: CutOutKit = {

@@ -11,12 +11,13 @@ import { looksLikeSky, refineSky, skyPoints } from './sky.js';
 
 /**
  * What to cut out, in document pixels: a box, a point (with an optional one to leave out), a label,
- * or the sky, which no box fits and the object finder has no name for.
+ * what the photo is mainly of, or the sky, which no box fits and the object finder has no name for.
  */
 export type ObjectPrompt =
   | { box: [number, number, number, number] }
   | { point: [number, number]; exclude?: [number, number] }
   | { label: string; which?: string }
+  | { main: true }
   | { sky: true };
 
 type Box = [number, number, number, number];
@@ -35,6 +36,67 @@ export class CutObjectError extends Error {
 /** Said when nothing at the top of the photo looks like a sky. */
 export const NO_SKY =
   'No sky was found at the top of this photo. If there is one, take it with mode=magic_wand and a point on it, or mode=object and a region around it.';
+
+/** Said when the object finder knows nothing in the photo. */
+export const NO_MAIN =
+  'The object finder knows nothing in this photo. Give a point or region on the thing instead.';
+
+/** Said when the segmenter outlines nothing at the box or point it was given. */
+export const NOTHING_THERE = 'The AI found nothing there. Nothing is selected.';
+
+/** What has hair or fur, which the segmenter gives a smooth outline. */
+const HAIRY = new Set(['person', 'cat', 'dog', 'horse', 'sheep', 'cow', 'bear']);
+/**
+ * How far hair reaches beyond a smooth outline, as a share of the thing's shorter side. Wider takes
+ * in clothes and skin, whose edges then smear.
+ */
+const HAIR = 0.03;
+
+/** How far to look for hair around the thing in `box`, in document pixels, when it can have any. */
+export function hairReach(label: string, box: readonly number[]): number | undefined {
+  const px = Math.round(Math.min(box[2]! - box[0]!, box[3]! - box[1]!) * HAIR);
+  return HAIRY.has(label) && px >= 1 ? Math.min(px, 250) : undefined;
+}
+
+type Found = { label: string; bbox: number[]; confidence: number };
+const areaOf = (b: readonly number[]) => (b[2]! - b[0]!) * (b[3]! - b[1]!);
+
+/** What two boxes share, of what they cover together. */
+function shared(a: readonly number[], b: readonly number[]): number {
+  const w = Math.min(a[2]!, b[2]!) - Math.max(a[0]!, b[0]!);
+  const h = Math.min(a[3]!, b[3]!) - Math.max(a[1]!, b[1]!);
+  const both = w > 0 && h > 0 ? w * h : 0;
+  return both / (areaOf(a) + areaOf(b) - both);
+}
+
+/** The most of one kind that a photo is mainly of: past that they are a crowd. */
+const MOST_MAIN = 6;
+/** How sure the finder has to be of the subject, and surer of one with less than this share of the photo. */
+const SURE = 0.5;
+const SMALL = { share: 0.05, confidence: 0.8 };
+/** A person counts for more than a thing of the same size. */
+const PERSON = 1.5;
+
+/**
+ * What the photo is mainly of: the surest, biggest and most central thing, and others of its kind
+ * at least half its size, such as the people of a group.
+ */
+export function pickMain<T extends Found>(hits: T[], photo: { width: number; height: number }) {
+  const weight = ({ label, bbox: b, confidence }: T) => {
+    const away = Math.hypot((b[0]! + b[2]!) / photo.width - 1, (b[1]! + b[3]!) / photo.height - 1);
+    const who = label === 'person' ? PERSON : 1;
+    return who * confidence * Math.sqrt(areaOf(b)) * (1 - 0.4 * away);
+  };
+  const small = SMALL.share * photo.width * photo.height;
+  const [main, ...rest] = hits
+    .filter((h) => h.confidence >= (areaOf(h.bbox) >= small ? SURE : SMALL.confidence))
+    .sort((a, b) => weight(b) - weight(a));
+  if (!main) return [];
+  return [
+    main,
+    ...rest.filter((h) => h.label === main.label && areaOf(h.bbox) >= areaOf(main.bbox) / 2),
+  ].slice(0, MOST_MAIN);
+}
 
 /** Which of several found objects: best (surest), a side, a size, or a left-to-right index. */
 export function pickObject<T extends { bbox: number[]; confidence: number }>(
@@ -78,6 +140,8 @@ export interface CutObject {
   coverage: number;
   /** How the object was found (label: its box and confidence). */
   found: Record<string, unknown>;
+  /** How far around the outline to look for hair or fur, in document pixels, when it can have any. */
+  hair?: number;
 }
 
 /** A piece apart from the object with less than this share of its biggest piece is a speck, not a part of it. */
@@ -180,21 +244,55 @@ export async function cutObject(
   sam: Pick<OnnxSamSegmenter, 'encodeImage' | 'segmentBox' | 'segmentPointsAt'>,
   img: DecodedImage,
   document: { width: number; height: number },
-  prompt: ObjectPrompt
+  prompt: ObjectPrompt,
+  /** Also look at what is inside a box, to say whether it has hair. A label always says so. */
+  opts: { hair?: boolean } = {}
 ): Promise<CutObject> {
   if ('sky' in prompt) return cutSky(sam, img, document);
   const { width: w, height: h } = document;
   const boxed = async (box: Box) => sam.segmentBox(await sam.encodeImage(img), box, w, h);
+  /** What the object finder sees, in document pixels. */
+  const seen = async () =>
+    (await detectObjects('', { threshold: 0.3 }, img)).objects.map((o) => ({
+      ...o,
+      bbox: o.bbox.map((v, i) => (v * (i % 2 ? h : w)) / (i % 2 ? img.height : img.width)) as Box,
+    }));
+  let hair: number | undefined;
   let mask: { mask: Uint8Array; width: number; height: number; iou: number };
   let found: Record<string, unknown>;
   if ('box' in prompt) {
     mask = await boxed(prompt.box);
     found = { prompt: 'box', box: prompt.box };
+    if (opts.hair) {
+      // Only for a finer edge: the box alone is enough to select by.
+      const [in_] = (await seen().catch(() => []))
+        .filter((o) => shared(o.bbox, prompt.box) >= 0.5)
+        .sort((a, b) => shared(b.bbox, prompt.box) - shared(a.bbox, prompt.box));
+      if (in_) hair = hairReach(in_.label, in_.bbox);
+    }
   } else if ('point' in prompt) {
     const [x, y] = prompt.point;
     const bg = prompt.exclude ? [{ x: prompt.exclude[0], y: prompt.exclude[1] }] : [];
     mask = await sam.segmentPointsAt(await sam.encodeImage(img), [{ x, y }], bg, w, h);
     found = { prompt: 'point', point: [x, y] };
+  } else if ('main' in prompt) {
+    const main = pickMain(await seen(), document);
+    if (!main.length) throw new CutObjectError(NO_MAIN, 'nothing_found');
+    const [first, ...others] = main as [(typeof main)[number], ...typeof main];
+    mask = await boxed(first.bbox);
+    for (const o of others) {
+      const more = await boxed(o.bbox);
+      for (let i = 0; i < more.mask.length; i++) if (more.mask[i]) mask.mask[i] = 1;
+      mask.iou = Math.min(mask.iou, more.iou);
+    }
+    hair = hairReach(first.label, first.bbox);
+    found = {
+      prompt: 'main',
+      label: first.label,
+      of: main.length,
+      confidence: Number(first.confidence.toFixed(2)),
+      box: first.bbox.map(Math.round),
+    };
   } else {
     const words = prompt.label.trim();
     const want = knownObject(words);
@@ -204,17 +302,12 @@ export async function cutObject(
         'bad_input'
       );
     }
-    const det = await detectObjects('', { threshold: 0.3 }, img);
-    const matches = det.objects
-      .filter((o) => o.label === want)
-      .map((o) => ({
-        ...o,
-        bbox: o.bbox.map((v, i) => (v * (i % 2 ? h : w)) / (i % 2 ? img.height : img.width)) as Box,
-      }));
+    const all = await seen();
+    const matches = all.filter((o) => o.label === want);
     if (!matches.length) {
-      const seen = [...new Set(det.objects.map((o) => o.label))];
+      const others = [...new Set(all.map((o) => o.label))];
       throw new CutObjectError(
-        `No ${want} found in the image${seen.length ? ` (found: ${seen.join(', ')})` : ''}. Give a point or region on it instead.`,
+        `No ${want} found in the image${others.length ? ` (found: ${others.join(', ')})` : ''}. Give a point or region on it instead.`,
         'bad_input'
       );
     }
@@ -226,6 +319,7 @@ export async function cutObject(
       );
     }
     mask = await boxed(hit.bbox);
+    hair = hairReach(want, hit.bbox);
     found = {
       prompt: 'label',
       label: want,
@@ -242,7 +336,7 @@ export async function cutObject(
     on += mask.mask[i]!;
   }
   if (on === 0) {
-    throw new CutObjectError('The AI found nothing there. Nothing is selected.', 'nothing_found');
+    throw new CutObjectError(NOTHING_THERE, 'nothing_found');
   }
   return {
     gray,
@@ -251,5 +345,6 @@ export async function cutObject(
     quality: Number(mask.iou.toFixed(3)),
     coverage: Number((on / gray.length).toFixed(4)),
     found,
+    ...(hair === undefined ? {} : { hair }),
   };
 }

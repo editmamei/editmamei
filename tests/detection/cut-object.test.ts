@@ -1,17 +1,28 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cutObject, CutObjectError, dropSpecks } from '@editmamei/detection/cut-object.ts';
+import {
+  cutObject,
+  CutObjectError,
+  dropSpecks,
+  hairReach,
+  NO_MAIN,
+  pickMain,
+} from '@editmamei/detection/cut-object.ts';
 import { hostDetectionRuntime, ModelMissingError } from '@editmamei/detection/runtime.ts';
 import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { resolveModelPath } from '@editmamei/detection/runtime.ts';
 
-const seen = vi.hoisted(() => ({ objects: [] as unknown[] }));
+const seen = vi.hoisted(() => ({ objects: [] as unknown[], breaks: false }));
 vi.mock('@editmamei/detection/object-detector.ts', () => ({
-  detectObjects: async () => ({ objects: seen.objects }),
+  detectObjects: async () => {
+    if (seen.breaks) throw new Error('no finder');
+    return { objects: seen.objects };
+  },
 }));
 afterEach(() => {
   seen.objects = [];
+  seen.breaks = false;
 });
 
 const img = { width: 100, height: 50, data: new Uint8Array(100 * 50 * 4) };
@@ -111,6 +122,93 @@ describe('cutObject', () => {
   it('never calls an empty mask a cut', async () => {
     const err = await cutObject(sam(false).fake, img, PHOTO, { box: [0, 0, 9, 9] }).catch((e) => e);
     expect(err).toMatchObject({ code: 'nothing_found' });
+  });
+});
+
+describe('what the photo is mainly of', () => {
+  const at = (label: string, bbox: number[], confidence = 0.9) => ({ label, bbox, confidence });
+
+  it('is the big thing in the middle, not the surest one at the edge', () => {
+    const car = at('car', [100, 40, 300, 180], 0.7);
+    const cup = at('cup', [0, 0, 30, 30], 0.98);
+    expect(pickMain([cup, car], PHOTO)).toEqual([car]);
+    expect(pickMain([], PHOTO)).toEqual([]);
+  });
+
+  it('is a small thing only when the finder is sure of it', () => {
+    // 60 x 60 of 400 x 200 is under a twentieth.
+    const box = [170, 70, 230, 130];
+    expect(pickMain([at('zebra', box, 0.79)], PHOTO)).toEqual([]);
+    expect(pickMain([at('person', box, 0.8)], PHOTO)).toHaveLength(1);
+    expect(pickMain([at('zebra', [170, 60, 230, 130], 0.5)], PHOTO)).toHaveLength(1);
+    expect(pickMain([at('bench', [0, 60, 400, 200], 0.49)], PHOTO)).toEqual([]);
+  });
+
+  it('is the person rather than a somewhat bigger thing beside them, but not than a big one', () => {
+    const who = at('person', [160, 60, 200, 160]);
+    expect(pickMain([at('car', [200, 80, 260, 160]), who], PHOTO)).toEqual([who]);
+    const car = at('car', [200, 40, 380, 180]);
+    expect(pickMain([who, car], PHOTO)).toEqual([car]);
+  });
+
+  it('is a whole group, without the people behind it or those it is not sure of', () => {
+    const [a, b] = [at('person', [100, 20, 180, 200]), at('person', [200, 20, 280, 200])];
+    const far = at('person', [350, 20, 370, 60]);
+    const unsure = at('person', [20, 20, 100, 200], 0.4);
+    const picked = pickMain([far, b, a, unsure, at('dog', [180, 20, 260, 200], 0.6)], PHOTO);
+    expect(picked).toHaveLength(2);
+    expect(picked).toEqual(expect.arrayContaining([a, b]));
+  });
+
+  it('takes every one of the group into the mask, and says which kind and how many', async () => {
+    seen.objects = [at('person', [20, 10, 40, 40]), at('person', [50, 10, 70, 40])];
+    const { fake, boxes } = sam();
+    const o = await cutObject(fake, img, PHOTO, { main: true });
+    expect(boxes).toHaveLength(2);
+    expect(o.found).toMatchObject({ prompt: 'main', label: 'person', of: 2 });
+    // Two of 80 x 120 px in 400 x 200.
+    expect(o.coverage).toBe(0.24);
+    expect([o.gray[100 * 400 + 100], o.gray[100 * 400 + 180], o.gray[100 * 400 + 220]]).toEqual([
+      255, 0, 255,
+    ]);
+  });
+
+  it('is said when nothing is known in the photo', async () => {
+    const e = await cutObject(sam().fake, img, PHOTO, { main: true }).catch((x) => x);
+    expect(e).toMatchObject({ code: 'nothing_found', message: NO_MAIN });
+  });
+});
+
+describe('hair and fur', () => {
+  it('are looked for on people and furry animals only, near the outline', () => {
+    expect(hairReach('person', [0, 0, 1000, 2000])).toBe(30);
+    expect(hairReach('cat', [0, 0, 20_000, 20_000])).toBe(250);
+    expect(hairReach('person', [0, 0, 10, 900])).toBeUndefined();
+    for (const hard of ['car', 'bottle', 'elephant']) {
+      expect(hairReach(hard, [0, 0, 1000, 2000]), hard).toBeUndefined();
+    }
+  });
+
+  it('come with a name, and with a box only when what is in it was asked for', async () => {
+    seen.objects = [{ label: 'dog', bbox: [10, 0, 60, 50], confidence: 0.9 }];
+    const { fake } = sam();
+    expect((await cutObject(fake, img, PHOTO, { label: 'dog' })).hair).toBe(6);
+    const around = { box: [30, 0, 250, 200] as [number, number, number, number] };
+    expect((await cutObject(fake, img, PHOTO, around)).hair).toBeUndefined();
+    expect((await cutObject(fake, img, PHOTO, around, { hair: true })).hair).toBe(6);
+    // The dog's collar, not the dog.
+    const part = { box: [100, 80, 160, 100] as [number, number, number, number] };
+    expect((await cutObject(fake, img, PHOTO, part, { hair: true })).hair).toBeUndefined();
+  });
+
+  it('are left out, and the box still cut, when what is in it cannot be looked up', async () => {
+    seen.breaks = true;
+    const { fake, boxes } = sam();
+    const box: [number, number, number, number] = [30, 0, 250, 200];
+    const cut = await cutObject(fake, img, PHOTO, { box }, { hair: true });
+    expect(cut.hair).toBeUndefined();
+    expect(cut.coverage).toBeGreaterThan(0);
+    expect(boxes).toHaveLength(1);
   });
 });
 

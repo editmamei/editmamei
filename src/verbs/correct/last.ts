@@ -53,6 +53,8 @@ export interface LastEdit {
   count: number;
   /** An undo has taken it back since. */
   undone?: true;
+  /** A failed call left something on top of it, which an undo would take back instead. */
+  covered?: true;
 }
 
 /** The last edit on each photo, as long as nothing came after it. */
@@ -76,8 +78,15 @@ export class LastEdits {
   moved(document: string, op: string, steps: unknown): void {
     const last = this.photos.get(document);
     if (!last) return;
-    if (op === 'undo' && !last.undone && (Number(steps) || 1) === 1) last.undone = true;
+    if (op === 'undo' && !last.undone && !last.covered && (Number(steps) || 1) === 1)
+      last.undone = true;
     else if (op === 'undo' || op === 'redo' || op === 'restore') this.photos.delete(document);
+  }
+
+  /** After a failed call that changed how many calls can be undone. */
+  cover(document: string): void {
+    const last = this.photos.get(document);
+    if (last) last.covered = true;
   }
 
   forget(document: string): void {

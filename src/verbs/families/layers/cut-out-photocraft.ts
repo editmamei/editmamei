@@ -6,6 +6,7 @@ import {
   mergedCopy,
   putCutOut,
 } from '../../../editors/photocraft/cut-out.js';
+import { hasSegmenter } from '../../../detection/sam-segmenter.js';
 import { docIndex } from '../../adapters/photocraft-lib.js';
 import type { CutOutKit } from './cut-out.js';
 
@@ -23,6 +24,8 @@ export const photocraftCutOut: CutOutKit = {
       editor: ctx.doc!.editor,
       id: String(await mergedCopy(photoCraft(), docIndex(ctx), selected)),
     })),
+  // PhotoCraft's own subject keeps some of what is around it, or leaves parts out: too rough to paste.
+  findsThings: hasSegmenter,
   measure: (ctx, strip) => told(() => measureSelected(photoCraft(), docIndex(ctx), strip)),
   fileFor: (name) => photoCraft().writePath('.editmamei', name),
   // Only this part changes the photo: one call, so undo takes it back in one step.
