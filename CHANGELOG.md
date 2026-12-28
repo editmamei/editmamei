@@ -24,7 +24,8 @@ earlier versions are preserved in the archived wiki repository's
   started. If much more of it is near white, or its blacks have turned gray, the answer says so with the numbers, and your AI
   can put it right.
 - **A general plan for a good edit, for everyone.** Mindsets are part of Pro. Without Pro, `plan_edit` now answers with a
-  general plan, a critique to run and the measurements to check the edit by, instead of only saying that it needs Pro.
+  general plan, a critique to run and the measurements to check the edit by, instead of only saying that it needs Pro. A
+  poster, a flyer or a schedule gets one for designs.
 
 ### Changed
 
@@ -36,7 +37,7 @@ earlier versions are preserved in the archived wiki repository's
   `tool_guide`, called with no fields.
 - **Your AI is told more clearly when to work in a mindset and how to start a design.** A job with a look of its own, such as a
   menu or a headshot, now calls for a mindset. A request that spells out its edits still gets exactly those. A new poster,
-  flyer or ad starts with `make_graphic`, where it is there.
+  flyer or ad starts with a plan made for designs (`plan_edit` with `job=design`), then `make_graphic`, where they are there.
 - **Curves, levels and exposure say what each does to dark areas,** so your AI opens shadows without turning blacks gray.
 
 ### Fixed

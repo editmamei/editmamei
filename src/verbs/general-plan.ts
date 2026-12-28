@@ -30,22 +30,48 @@ const REVIEW = [
   'Fix the worst thing found, by easing off a layer before adding another, and look again. Stop ' +
     'when the next change would not be missed.',
   'Check it against what the user asked, and tell them what you changed and what you left alone.',
+  'On a page of words and shapes, judge that instead of light and color: every word, number and ' +
+    'price as given, nothing cut off or on top of something else, equal margins, easy to read.',
+];
+
+/** The same for a page of words and shapes, where a photo's light and color are not the work. */
+const DESIGN_PLAN = [
+  'List every word it must carry, exactly as the user gave it, and what is read first, second ' +
+    'and third. Ask for a missing fact (a date, a price); never invent one.',
+  'Choose before you build: the size it runs at, one or two type families, three or four text ' +
+    'sizes, two or three colors, one margin all around, and the edge the text lines up on.',
+  'Build the big parts first (background, picture, blocks), then the words from the first read ' +
+    'to the last. Keep each part a layer of its own, and the text live.',
+  'Edit a photo that goes into it on its own first. In a design that is already in layers, change ' +
+    'only what the user named.',
+];
+
+const DESIGN_REVIEW = [
+  'Preview it small (max_px 400): is it clear in two seconds what this is, and what to do?',
+  'Preview each part up close with region: every word, number and price as given, nothing cut ' +
+    'off, touching or on top of something else.',
+  'Is every line easy to read against what is behind it? Are the margins equal, do things line ' +
+    'up, and does equal text have equal size?',
+  'Fix the worst thing found and look again. Then tell the user what you made and what they can ' +
+    'still change.',
 ];
 
 const PRO =
   'Mindsets, with their own plans and critiques, need Editmamei Pro. No mindset was taken on. ' +
-  'This is the general way to a good edit: follow it.';
+  'This is the general way to a good result: follow it.';
 
 const listed = (title: string, steps: readonly string[]) =>
   `${title}:\n${steps.map((s, i) => `${i + 1}. ${s}`).join('\n')}`;
 
-/** The general plan for a call of `op` that needs Pro. */
-export function generalPlan(op: unknown, editor?: unknown): ToolResult {
+/** The general plan for a call of `op` that needs Pro; `job` design is a page, not a photo. */
+export function generalPlan(op: unknown, editor?: unknown, job?: unknown): ToolResult {
+  const design = typeof job === 'string' && job.trim().toLowerCase() === 'design';
   const reviewing = op === 'review';
+  const [plan, review] = design ? [DESIGN_PLAN, DESIGN_REVIEW] : [PLAN, REVIEW];
   const text = [
     PRO,
-    ...(reviewing ? [] : [listed('Plan', PLAN)]),
-    listed(reviewing ? 'Review' : 'Before calling it done', REVIEW),
+    ...(reviewing ? [] : [listed('Plan', plan)]),
+    listed(reviewing ? 'Review' : 'Before calling it done', review),
   ].join('\n\n');
   return {
     content: [{ type: 'text', text }],
@@ -54,14 +80,14 @@ export function generalPlan(op: unknown, editor?: unknown): ToolResult {
       mindset: null,
       needs_pro: true,
       note: PRO,
-      ...(reviewing ? {} : { plan: PLAN }),
-      review: REVIEW,
+      ...(reviewing ? {} : { plan }),
+      review,
     },
   };
 }
 
 /** A plan_edit result, with the general plan in place of the refusal that it needs Pro. */
-export function orGeneralPlan(result: ToolResult, op: unknown): ToolResult {
+export function orGeneralPlan(result: ToolResult, op: unknown, job?: unknown): ToolResult {
   const sc = result.structuredContent;
-  return result.isError && sc?.code === 'needs_pro' ? generalPlan(op, sc.editor) : result;
+  return result.isError && sc?.code === 'needs_pro' ? generalPlan(op, sc.editor, job) : result;
 }

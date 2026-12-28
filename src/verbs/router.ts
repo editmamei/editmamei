@@ -4,7 +4,8 @@
  *      `editor` too is refused rather than guessed.
  *   2. The editor the call asks for.
  *   For an op on a document: the only loaded editor, else the editor of the document this session
- *   last worked on, else the call is refused as ambiguous. For any other op:
+ *   last worked on, else the call is refused as ambiguous. For any other op, and a call that starts
+ *   something new (`startsBlank`):
  *   3. The person's default editor (`EDITMAMEI_DEFAULT_EDITOR`, else the `default_editor` setting), when loaded and able.
  *   4. The editor this session last worked in, when it can run the op.
  *   5. The first loaded editor that can run the op, in quality order.
@@ -159,7 +160,14 @@ export class Router {
   route(
     verb: VerbSpec,
     op: string,
-    opts: { doc?: DocRef; editor?: EditorId; recent?: DocRef; recentEditor?: EditorId }
+    opts: {
+      doc?: DocRef;
+      editor?: EditorId;
+      recent?: DocRef;
+      recentEditor?: EditorId;
+      /** The call names no document because it starts a new one: no question of which. */
+      blank?: boolean;
+    }
   ): Route {
     const loaded = this.loaded();
     if (loaded.length === 0) {
@@ -198,10 +206,11 @@ export class Router {
       if (opts.recent && this.available(opts.recent.editor, verb.name, op)) {
         return pick(opts.recent.editor, 'the document you were working on is there');
       }
-      throw new VerbError(
-        `Several editors are loaded (${here.map((e) => this.label(e)).join(', ')}). Say which document: inspect with what=documents lists them.`,
-        'ambiguous_document'
-      );
+      if (!opts.blank)
+        throw new VerbError(
+          `Several editors are loaded (${here.map((e) => this.label(e)).join(', ')}). Say which document: inspect with what=documents lists them.`,
+          'ambiguous_document'
+        );
     }
 
     const preferred = this.defaultEditor();

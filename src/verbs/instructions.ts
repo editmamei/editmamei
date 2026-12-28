@@ -34,9 +34,9 @@ const REST =
   'call plan_edit with no mindset to read what each suits, pick one (the user’s words first; the ' +
   'Family Photographer when nothing calls for another), and say why. A request that spells out ' +
   'the edits gets exactly those.\n' +
-  'A new design (poster, flyer, ad, schedule): make_graphic, if listed. One that is already in ' +
-  'layers: change its own text and shapes.\n' +
-  'Keep the edits as layers: export_photo writes a flattened copy from the layered document, ' +
+  'A new design (poster, flyer, ad, schedule): plan_edit op=plan job=design, then make_graphic, ' +
+  'if listed. One already in layers: change its own text and shapes.\n' +
+  'Keep the edits as layers: export_photo writes a flattened copy, ' +
   'so never flatten or merge to export.\n' +
   'When done, offer to save (export_photo); never save unasked.';
 

@@ -81,6 +81,7 @@ import {
   type VerbSpec,
   isDirect,
   scopeOf,
+  startsBlank,
 } from './types.js';
 
 export interface VerbEngineDeps {
@@ -283,8 +284,9 @@ export class VerbEngine {
         editor,
         recent: recent.doc,
         recentEditor: recent.editor,
+        blank: startsBlank(verb, op, args),
       });
-      if (scopeOf(verb, op) === 'document' && !doc) {
+      if (scopeOf(verb, op) === 'document' && !doc && !startsBlank(verb, op, args)) {
         if (recent.doc && recent.doc.editor === route.editor) doc = recent.doc;
         else if (!this.deps.sessionKey) doc = await this.activeDocument(route.adapter);
       }
@@ -766,6 +768,7 @@ export class VerbEngine {
           editor,
           recent: recent.doc,
           recentEditor: recent.editor,
+          blank: startsBlank(verb, op, w.args),
         });
         at.editor = rulesEditor(route.adapter, verb.name, op);
         problem = undefined;
@@ -930,10 +933,12 @@ export class VerbEngine {
         editor,
         recent: recent.doc,
         recentEditor: recent.editor,
+        blank: startsBlank(verb, op, args),
       });
     let route = routed();
 
-    if (scopeOf(verb, op) === 'document' && !doc) {
+    // A new design has no document: the one last used is a photo of its own, and stays one.
+    if (scopeOf(verb, op) === 'document' && !doc && !startsBlank(verb, op, args)) {
       if (recent.doc && recent.doc.editor === route.editor) doc = recent.doc;
       else if (this.deps.sessionKey) {
         // The editor's active document may be another conversation's: name one instead.
