@@ -182,6 +182,45 @@ describe('planning a design', () => {
     expect(plan).toEqual({ op: 'plan', mindset: 'feed_creator', job: 'design' });
   });
 
+  it.each([
+    ['event', 'headliner'],
+    ['keepsake', 'typographer'],
+    ['business', 'brand_keeper'],
+    ['information', 'wayfinder']
+  ])('gives a design for %s to %s, whatever a list of words found', async (design_kind, mindset) => {
+    for (const find of [FOUND, designs('art_director', 'The Art Director')]) {
+      const { out, plan } = await sent({ request: 'for the bake sale', design: true, design_kind }, find);
+      expect(plan).toEqual({ op: 'plan', mindset, job: 'design' });
+      expect(out.text).toContain(`(${mindset})`);
+    }
+  });
+
+  it('keeps a mindset the person named, and the style found for the same one', async () => {
+    const named = await sent({ request: 'an invitation, by the Headliner', design: true, design_kind: 'keepsake' }, designs('headliner', 'The Headliner'));
+    expect(named.plan).toMatchObject({ mindset: 'headliner' });
+    const styled: Raw = { structuredContent: { suggestions: [{ mindset: 'headliner', name: 'The Headliner', style: 'show_bill', job: 'design' }] } };
+    expect((await sent({ request: 'a circus poster', design: true, design_kind: 'event' }, styled)).plan).toMatchObject({ mindset: 'headliner', style: 'show_bill' });
+  });
+
+  it('takes no kind for a photo edit, or one it does not know', async () => {
+    expect((await sent({ request: 'make it better', design_kind: 'event' }, FOUND)).plan).toMatchObject({ mindset: 'landscape_purist' });
+    expect((await sent({ request: 'for the bake sale', design: true, design_kind: 'toString' }, FOUND)).plan).toMatchObject({ mindset: 'art_director' });
+  });
+
+  it('plans with the one found when Editmamei Pro is from before the design mindsets', async () => {
+    const calls: Record<string, unknown>[] = [];
+    const last = new LastPlan();
+    const old = async (_name: string, args: Record<string, unknown>): Promise<Raw> => {
+      calls.push(args);
+      if (args.op === 'find') return FOUND;
+      return args.mindset === 'art_director' ? { content: text('PLAN') } : { content: text('Error planning an edit: "mindset" must be one of family_photographer, art_director.'), isError: true };
+    };
+    const out = await planWithMindset({ request: 'for the bake sale', design: true, design_kind: 'event' }, 'plan_edit', old, last, true);
+    expect(out.text).toMatch(/^Mindset: The Art Director/);
+    expect(calls.map((c) => c.mindset)).toEqual([undefined, 'headliner', 'art_director']);
+    expect(last.matching('for the bake sale', undefined, undefined)?.pick.mindset).toBe('art_director');
+  });
+
   it('names the document only for a design that is open', async () => {
     const { plan } = await sent({ request: 'tidy up this flyer', design: true, document: 'ps:5' }, FOUND);
     expect(plan).toEqual({ op: 'plan', mindset: 'art_director', job: 'design', document: 'ps:5' });

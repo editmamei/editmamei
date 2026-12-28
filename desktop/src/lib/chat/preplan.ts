@@ -21,6 +21,14 @@ const DEFAULT_MINDSET = { mindset: 'family_photographer', name: 'The Family Phot
 const DESIGN_JOB = 'design';
 const DEFAULT_DESIGNER = { mindset: 'art_director', name: 'The Art Director', job: DESIGN_JOB };
 
+/** Whose work each kind of design is. The model says the kind: it reads the request better than a list of words does. */
+const DESIGNERS: Record<string, Pick> = {
+  event: { mindset: 'headliner', name: 'The Headliner', job: DESIGN_JOB },
+  keepsake: { mindset: 'typographer', name: 'The Typographer', job: DESIGN_JOB },
+  business: { mindset: 'brand_keeper', name: 'The Brand Keeper', job: DESIGN_JOB },
+  information: { mindset: 'wayfinder', name: 'The Wayfinder', job: DESIGN_JOB }
+};
+
 /**
  * The planning tool: the plan_edit verb when the engine has verbs, else that of the editor the engine drives, or null
  * when it has none (no Pro module). Photoshop only when ps_ping is there, the rule the tool lists use: a GIMP-only
@@ -38,6 +46,13 @@ const SHARED_PROPS = {
   design: {
     type: 'boolean',
     description: 'true for a design: a poster, a flyer, a menu, a book cover or another page of words and shapes. A new one needs no open photo, and can be made around one.'
+  },
+  design_kind: {
+    type: 'string',
+    enum: Object.keys(DESIGNERS),
+    description:
+      'With design true, what it is for. event: a poster or flyer for something that happens or is on now (a gig, a fair, a sale). keepsake: something kept or held (a cover, an invitation, a card, a program). ' +
+      'business: it sells or speaks for a business (an ad, a launch, a social post, a banner, a business card). information: people look something up on it (a menu, prices, a schedule, opening hours, instructions). Leave out when none fits.'
   },
   subject: {
     ...BOX,
@@ -169,6 +184,10 @@ export function firstSuggestion(structured: unknown): Pick | undefined {
   return { mindset, name: str(first.name) ?? mindset, style: str(first.style), job: str(first.job) ?? str(s.job) };
 }
 
+/** Whether the request names this mindset ("by the Headliner"). */
+const isNamed = (pick: Pick, request: string): boolean =>
+  request.toLowerCase().includes(pick.name.replace(/^The /, 'the ').toLowerCase());
+
 /** Asks for a plan with `go_ahead`. A planner that does not know the field refuses it: its plan, check-in and all, is better than none. */
 async function planGoingAhead(planner: string, args: Record<string, unknown>, call: Call): Promise<Raw> {
   const raw = await call(planner, { ...args, go_ahead: true });
@@ -249,6 +268,7 @@ export async function planWithMindset(
   // Planned as a photo and now said to be a design: that plan is not the one to mark.
   const before = design && planned?.pick.job !== DESIGN_JOB ? undefined : planned;
   let pick: Pick;
+  let second: Pick | undefined;
   if (before) {
     pick = before.pick;
   } else {
@@ -262,12 +282,26 @@ export async function planWithMindset(
     pick = firstSuggestion(found.structuredContent) ?? DEFAULT_MINDSET;
     // Words that ask for a design name it as the job. Where only the model says it is one, a mindset found for a photo is not used.
     if (design && pick.job !== DESIGN_JOB) pick = DEFAULT_DESIGNER;
+    const byKind = design && typeof args.design_kind === 'string' && Object.hasOwn(DESIGNERS, args.design_kind) ? DESIGNERS[args.design_kind] : undefined;
+    // A mindset the person named is theirs to choose. The same one keeps the style its words found.
+    if (byKind && byKind.mindset !== pick.mindset && !isNamed(pick, request)) {
+      second = pick;
+      pick = byKind;
+    }
   }
 
-  const planArgs: Record<string, unknown> = { op: 'plan', mindset: pick.mindset, ...photoArgs, ...marks };
-  if (pick.style) planArgs.style = pick.style;
-  if (pick.job) planArgs.job = pick.job;
-  const raw = await (goAhead ? planGoingAhead(planner, planArgs, call) : call(planner, planArgs));
+  const planWith = ({ mindset, style, job }: Pick): Promise<Raw> => {
+    const planArgs: Record<string, unknown> = { op: 'plan', mindset, ...photoArgs, ...marks };
+    if (style) planArgs.style = style;
+    if (job) planArgs.job = job;
+    return goAhead ? planGoingAhead(planner, planArgs, call) : call(planner, planArgs);
+  };
+  let raw = await planWith(pick);
+  // An Editmamei Pro from before the design mindsets doesn't know the one this app chose: the one it found itself plans then.
+  if (second && raw.isError && outcomeFromResult(raw).text.includes('"mindset" must be one of')) {
+    pick = second;
+    raw = await planWith(pick);
+  }
   const plan = outcomeFromResult(raw);
   if (plan.isError) return plan;
   const photo = photoOf(raw.structuredContent);

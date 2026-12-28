@@ -468,6 +468,7 @@ describe('planning on verbs', () => {
       'sees',
       'document',
       'design',
+      'design_kind',
       'subject',
       'story',
       'op',
