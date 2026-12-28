@@ -5,6 +5,7 @@
   import { engine } from './engine.svelte';
   import { pro } from './pro.svelte';
   import { foundSentence } from './pro-words';
+  import { remote } from './remote-state.svelte';
 
   const said = $derived(foundSentence(pro.found));
 </script>
@@ -13,7 +14,7 @@
   {#if edition.checking}
     <p class="text-sm text-brand-light">Checking your plan...</p>
   {:else if edition.isPro}
-    <p class="text-sm font-medium">You are on Editmamei Pro.</p>
+    <p class="text-sm font-medium">You are on Editmamei {remote.plan ?? 'Pro'}.</p>
     {#if pro.fromAccount}
       <p class="mt-1 text-xs text-brand-light">It came with a sign-in, so signing out turns it off on this computer.</p>
     {:else if edition.license?.activated}

@@ -61,10 +61,22 @@ pub struct Page {
 }
 
 /// What the person's plan has.
-#[derive(Deserialize, Serialize, Clone, Copy, PartialEq, Debug, Default)]
+#[derive(Deserialize, Serialize, Clone, PartialEq, Debug, Default)]
 pub struct Included {
     pub computer: bool,
     pub storage: bool,
+    /// What the account calls the plan, to be shown as it is.
+    #[serde(default, deserialize_with = "plan_name")]
+    pub plan: Option<String>,
+}
+
+/// A short name in plain letters, or none: the rest of the answer counts without it.
+fn plan_name<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    let plain = |c: char| c.is_ascii_alphanumeric() || c == ' ';
+    let name = Value::deserialize(d)?;
+    let name = name.as_str().map(str::trim).unwrap_or_default();
+    let shown = !name.is_empty() && name.len() <= 24 && name.chars().all(plain);
+    Ok(shown.then(|| name.to_string()))
 }
 
 async fn body(mut res: reqwest::Response, max: usize) -> Option<Vec<u8>> {
@@ -646,8 +658,30 @@ mod tests {
         let computer = Some(Included {
             computer: true,
             storage: false,
+            plan: None,
         });
         assert_eq!(included(&app).await, computer);
+        for (name, plan) in [
+            (json!("Sample Plan 2"), Some("Sample Plan 2")),
+            (json!(" Sample "), Some("Sample")),
+            (json!("a".repeat(24)), Some("aaaaaaaaaaaaaaaaaaaaaaaa")),
+            (json!("a".repeat(25)), None),
+            (json!("<b>Sample</b>"), None),
+            (json!("  "), None),
+            (json!(7), None),
+            (json!(null), None),
+        ] {
+            say(
+                200,
+                json!({ "computer": true, "storage": false, "plan": name }),
+            );
+            assert_eq!(
+                included(&app).await.unwrap().plan.as_deref(),
+                plan,
+                "{name}"
+            );
+        }
+        say(200, json!({ "computer": true, "storage": false }));
         // A sign-in that is refused is renewed once.
         f.state.lock().unwrap().access = "another".into();
         assert_eq!(included(&app).await, computer);

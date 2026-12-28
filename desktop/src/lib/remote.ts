@@ -52,6 +52,8 @@ export const PLAN_PREVIEWS = false;
 export interface Included {
   computer: boolean;
   storage: boolean;
+  /** What the account calls the plan, when it has a name of its own. */
+  plan?: string | null;
 }
 
 /** `trash`: photos are gone from the folder. `remove`: photos are gone from the account. */

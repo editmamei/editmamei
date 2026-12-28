@@ -17,8 +17,12 @@
 
   onMount(() => {
     void link.refresh().then(() => account.refresh());
-    // Someone back from buying credits in the browser sees them here.
-    const back = () => void account.refresh();
+    void remote.ask();
+    // Someone back from buying credits or a plan in the browser sees them here.
+    const back = () => {
+      void account.refresh();
+      void remote.ask();
+    };
     window.addEventListener('focus', back);
     return () => window.removeEventListener('focus', back);
   });

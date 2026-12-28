@@ -1656,15 +1656,21 @@ pub async fn remote_folder_at_login(app: AppHandle, on: bool) -> Result<Status, 
 #[tauri::command]
 pub async fn remote_included(app: AppHandle) -> Result<Option<stored::Included>, AppError> {
     let state = app.state::<RemoteState>();
-    let Some(connect) = &state.connect else {
-        return Ok(Some(stored::Included::default()));
-    };
     let account = app.state::<ConnectState>();
+    let Some(connect) = &state.connect else {
+        // This version has none of it, and still shows the name of the plan.
+        let has = stored::included(&account).await;
+        return Ok(has.map(|has| stored::Included {
+            plan: has.plan,
+            ..Default::default()
+        }));
+    };
     if account.origin() != connect.origin() {
         // A build for a test server is only ever given to someone who is to try it.
         return Ok(Some(stored::Included {
             computer: true,
             storage: true,
+            plan: None,
         }));
     }
     Ok(stored::included(&account).await)

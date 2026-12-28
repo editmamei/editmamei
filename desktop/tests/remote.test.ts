@@ -115,6 +115,19 @@ describe('the Remote control page', () => {
     remote.status = null;
   });
 
+  it('names the plan of the account for as long as the person is signed in', async () => {
+    await plan({ computer: true, storage: true, plan: 'Sample Plan' });
+    expect(remote.plan).toBe('Sample Plan');
+    // An account that cannot be asked just now has what it had.
+    await plan(null);
+    expect(remote.plan).toBe('Sample Plan');
+    link.status = { linked: false, message: null } as never;
+    expect(remote.plan).toBeNull();
+    link.status = { linked: true, message: null } as never;
+    await plan({ computer: true, storage: true });
+    expect(remote.plan).toBeNull();
+  });
+
   it('warns about a shared home folder, and only then', async () => {
     await plan({ computer: true, storage: true });
     const page = (whole_home: string | null) => {
