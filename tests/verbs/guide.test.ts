@@ -41,6 +41,20 @@ function surface(served?: (name: string) => PlainTool | undefined) {
 const verb = (name: string) => CORE_VERBS.find((v) => v.name === name)!;
 
 describe('guided descriptions', () => {
+  it('sends a new design to a design plan, also around a photo, wherever one could start', async () => {
+    const { registered, guide } = surface();
+    const said = (name: string) => registered.get(name)!.tool.description ?? '';
+    expect(said('plan_edit')).toContain(
+      'A new design (poster, menu, book cover), also around a photo: job=design.'
+    );
+    expect(said('new_canvas')).toContain(
+      'A poster, a flyer or a book cover starts with plan_edit job=design, where it is listed.'
+    );
+    const { text } = await guide({ tool: 'plan_edit', op: 'plan' });
+    expect(text).toContain('leave `document` out, also when it is made around an open photo');
+    expect(text).not.toContain('no document open');
+  });
+
   it('serves the top verbs guided, each ending with its pointer', () => {
     const { registered } = surface();
     for (const name of [

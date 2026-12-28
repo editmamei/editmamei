@@ -210,7 +210,12 @@ describe('planning a design', () => {
     for (const said of [MINDSET_TOOL_SPEC.description, MINDSET_TOOL_SPEC_VERBS.description, MINDSET_PROMPT]) {
       expect(said).toContain('poster');
       expect(said).not.toMatch(/not for posters|isn't a photo edit/);
+      expect(said).toContain('book cover');
+      expect(said).toMatch(/spell(s it|ed) out or wants? (it )?around a photo/);
     }
+    // Only a change to what is there goes without a plan when it is spelled out.
+    expect(MINDSET_TOOL_SPEC.description).toContain('Not for a change the user spelled out to a photo, or to a design that is there already.');
+    expect(MINDSET_PROMPT).toContain('For a specific change to a photo or a design');
   });
 });
 
