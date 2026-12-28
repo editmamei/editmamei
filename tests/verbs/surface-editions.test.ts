@@ -95,12 +95,15 @@ describe('a verb with nothing offered in the edition', () => {
 
 describe('what a shipped edition says of an op it does not offer', () => {
   it('leaves the choice out when one op is left, and names the other way to the result', async () => {
-    // GIMP alone: its cut_out is held at dev.
+    // GIMP alone, with its cut-out held at dev.
     const spec = async (edition: 'dev' | 'community') => {
       const h = fakeHost();
+      const module = await moduleIn(edition);
+      // This module graph's own table: afterEach drops it.
+      const { TOOL_TIERS } = await import('@editmamei/core/tool-tiers.ts');
+      TOOL_TIERS.gimp_cut_out = 'dev';
       const { gimpAdapter } = await import('@editmamei/verbs/adapters/gimp.ts');
-      const adapters = [gimpAdapter];
-      (await moduleIn(edition)).createVerbsModule({ spec: anySpec, adapters }).register(h.h);
+      module.createVerbsModule({ spec: anySpec, adapters: [gimpAdapter] }).register(h.h);
       return h.registered.get('place_image')!.tool;
     };
     const { description, inputSchema } = await spec('community');
@@ -117,13 +120,16 @@ describe('what a shipped edition says of an op it does not offer', () => {
     expect(dev.description).not.toMatch(/select mode=subject/);
   });
 
-  it('offers a cut-out in Photoshop and PhotoCraft in every edition', async () => {
+  it('offers a cut-out in every editor in every edition', async () => {
     const { photoshopAdapter } = await import('@editmamei/verbs/adapters/photoshop.ts');
     const { photocraftAdapter } = await import('@editmamei/verbs/adapters/photocraft.ts');
-    for (const adapter of [photoshopAdapter, photocraftAdapter]) {
+    const { gimpAdapter } = await import('@editmamei/verbs/adapters/gimp.ts');
+    for (const [edition, adapter] of (['community', 'pro'] as const).flatMap((e) =>
+      [photoshopAdapter, photocraftAdapter, gimpAdapter].map((a) => [e, a] as const)
+    )) {
       const h = fakeHost();
       const adapters = [adapter];
-      (await moduleIn('community')).createVerbsModule({ spec: anySpec, adapters }).register(h.h);
+      (await moduleIn(edition)).createVerbsModule({ spec: anySpec, adapters }).register(h.h);
       const { inputSchema } = h.registered.get('place_image')!.tool;
       expect((inputSchema.properties!.op as { enum: string[] }).enum).toEqual(['file', 'cut_out']);
       expect(inputSchema.properties).toHaveProperty('from_document');

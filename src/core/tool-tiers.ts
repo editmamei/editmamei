@@ -377,10 +377,10 @@ export const TOOL_TIERS: Record<string, Tier> = {
   // Selections and masks: build a saved selection, refine it, and attach it as a layer mask.
   gimp_select: 'community',
   gimp_modify_selection: 'community',
-  // One object by name or box, cut out by the local segmentation model.
-  gimp_select_object: 'dev',
+  // One object by name or box, the subject or the sky, cut out by the local segmentation model.
+  gimp_select_object: 'community',
   // One selected thing, carried into another image as a masked layer.
-  gimp_cut_out: 'dev',
+  gimp_cut_out: 'community',
   gimp_layer_mask: 'community',
   gimp_get_selection_preview: 'community',
   gimp_match_layer: 'community',

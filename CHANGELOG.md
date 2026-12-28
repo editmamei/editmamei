@@ -15,9 +15,10 @@ earlier versions are preserved in the archived wiki repository's
 - **Put a person or a thing from one photo into another in one call.** `place_image` `op=cut_out` takes it out of a file or
   another open photo, which stays as it is, and places it as a layer with a mask you can still change. Editmamei works out
   the size and place when you don't give them. A side that its own photo cuts off goes to the edge, and `shadow` puts a soft
-  shadow on the ground under it. In Photoshop and PhotoCraft.
-- **PhotoCraft selects things by name or by a box in the free edition.** `select` with `mode=named_object` or `mode=object`
-  works there without Pro, on your computer, and so does everything that names a thing. The model that does it adds about
+  shadow on the ground under it. In Photoshop, PhotoCraft and GIMP.
+- **PhotoCraft and GIMP select things by name or by a box in the free edition.** `select` with `mode=named_object` or
+  `mode=object` works there without Pro, on your computer, and so does everything that names a thing. GIMP also selects the
+  subject and the sky, which it could not do before. The model that does it adds about
   23 MB to Editmamei.
 - **An edit that washes a photo out says so.** After a change to the light or color, Editmamei compares the photo with how it
   started. If much more of it is near white, or its blacks have turned gray, the answer says so with the numbers, and your AI
@@ -29,7 +30,8 @@ earlier versions are preserved in the archived wiki repository's
 
 - **`select` with `mode=subject` takes the whole subject in PhotoCraft.** It used to be found by color and contrast, which
   left parts out and took in what was behind it.
-- **A new selection of a person or a furry animal in PhotoCraft follows hair and fur,** by name, by a box or as the subject.
+- **A new selection of a person or a furry animal in PhotoCraft and GIMP follows hair and fur,** by name, by a box or as the
+  subject.
 - **`status` is much shorter.** It says which editors are connected and what is open. The list of every tool is now in
   `tool_guide`, called with no fields.
 - **Your AI is told more clearly when to work in a mindset and how to start a design.** A job with a look of its own, such as a
@@ -39,6 +41,8 @@ earlier versions are preserved in the archived wiki repository's
 
 ### Fixed
 
+- **What a photo cuts off at its edge is selected right up to that edge in PhotoCraft.** A strip a few pixels wide was left
+  out.
 - **`replace_last` no longer takes back the wrong step.** After an edit that failed half way it could undo what that edit had
   left behind instead of your assistant's last finished one. It now changes nothing and says why.
 - **The usage statistics count edits made in PhotoCraft.** The totals a session reports (edits made, files saved) left them

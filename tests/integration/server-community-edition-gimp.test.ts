@@ -55,7 +55,7 @@ describe('community edition, GIMP detected, unpinned', () => {
     const expectedGimp = toolsInTier('community')
       .filter((n) => n.startsWith('gimp_'))
       .sort();
-    expect(expectedGimp).toHaveLength(31);
+    expect(expectedGimp).toHaveLength(33);
     expect(names.filter((n) => n.startsWith('gimp_')).sort()).toEqual(expectedGimp);
   });
 });

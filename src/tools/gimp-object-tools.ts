@@ -6,6 +6,7 @@ import { cutObject, type ObjectPrompt } from '../detection/cut-object.js';
 import { decodeJpegBuffer } from '../detection/runtime.js';
 import { OnnxSamSegmenter } from '../detection/sam-segmenter.js';
 import { encodeGrayPng } from '../editors/photocraft/image.js';
+import { Logger } from '../utils/logger.js';
 import { validateArgs, type JsonSchemaObject } from '../utils/validate.js';
 import { toolGimpErrorResult } from '../utils/tool-helpers.js';
 import { GIMP_IMAGE_PROP, GIMP_REGION_PROP, readRender, runGimpTool } from './gimp-shared.js';
@@ -18,6 +19,7 @@ import { GIMP_IMAGE_PROP, GIMP_REGION_PROP, readRender, runGimpTool } from './gi
 
 /** The picture the models look at: the segmenter works at 1024 px, the finder at less. */
 const LOOK_PX = 2048;
+const logger = new Logger('GimpObjectTools');
 
 const schema: JsonSchemaObject = {
   type: 'object',
@@ -26,14 +28,18 @@ const schema: JsonSchemaObject = {
     name: { type: 'string', minLength: 1, description: 'Channel to save the selection in.' },
     region: {
       ...GIMP_REGION_PROP,
-      description: `${GIMP_REGION_PROP.description} The box around the object. This, label or sky.`,
+      description: `${GIMP_REGION_PROP.description} The box around the object. This, label, subject or sky.`,
     },
     label: {
       type: 'string',
       minLength: 1,
-      description: 'The object by name, like "dog". This, region or sky.',
+      description: 'The object by name, like "dog". This, region, subject or sky.',
     },
-    sky: { type: 'boolean', description: 'true: the sky. This, region or label.' },
+    subject: {
+      type: 'boolean',
+      description: 'true: what the photo is mainly of. This, region, label or sky.',
+    },
+    sky: { type: 'boolean', description: 'true: the sky. This, region, label or subject.' },
     which: {
       type: 'string',
       description:
@@ -49,6 +55,7 @@ function promptOf(a: Record<string, unknown>): ObjectPrompt {
   const r = a.region as Region | undefined;
   if (r) return { box: [r.x, r.y, r.x + r.width, r.y + r.height] };
   if (a.sky) return { sky: true };
+  if (a.subject) return { main: true };
   return { label: String(a.label), ...(a.which !== undefined ? { which: String(a.which) } : {}) };
 }
 
@@ -60,10 +67,9 @@ async function selectObject(
 ): Promise<ToolResult> {
   try {
     const args = validateArgs(schema, rawArgs);
-    if (
-      [args.region, args.label, args.sky || undefined].filter((v) => v !== undefined).length !== 1
-    ) {
-      throw new Error('Give region, label or sky, one of the three.');
+    const how = [args.region, args.label, args.subject || undefined, args.sky || undefined];
+    if (how.filter((v) => v !== undefined).length !== 1) {
+      throw new Error('Give region, label, subject or sky, one of the four.');
     }
     await gimp.prepare();
     const at = gimp.tempPath(`object-${randomUUID()}.jpg`);
@@ -78,14 +84,23 @@ async function selectObject(
         sam,
         decodeJpegBuffer(await readRender(at)),
         { width: shown.document_width, height: shown.document_height },
-        promptOf(args)
+        promptOf(args),
+        { hair: true }
       );
       await writeFile(maskAt, encodeGrayPng(o.gray, o.width, o.height));
-      const saved = await gimp.call<{ channel: string; fraction: number }>('load_mask', {
+      // The model gives hair and fur a smooth outline, so GIMP redraws that edge.
+      const { hair_edge, hair_error, ...saved } = await gimp.call<{
+        channel: string;
+        fraction: number;
+        hair_edge?: boolean;
+        hair_error?: string;
+      }>('load_mask', {
         image: args.image,
         path: maskAt,
         name: args.name,
+        ...(o.hair === undefined ? {} : { hair_px: o.hair }),
       });
+      if (hair_error) logger.warn(`GIMP could not redraw an edge along hair: ${hair_error}`);
       return {
         content: [
           {
@@ -93,7 +108,12 @@ async function selectObject(
             text: `Object saved as channel "${saved.channel}": ${(saved.fraction * 100).toFixed(1)}% of the image.`,
           },
         ],
-        structuredContent: { ...saved, found: o.found, mask_quality: o.quality },
+        structuredContent: {
+          ...saved,
+          found: o.found,
+          mask_quality: o.quality,
+          ...(hair_edge ? { hair_edge_px: o.hair } : {}),
+        },
       };
     } finally {
       for (const f of [at, maskAt]) await rm(f, { force: true }).catch(() => undefined);
@@ -183,7 +203,7 @@ export function createGimpObjectTools(
         name: 'gimp_select_object',
         description:
           'Headless GIMP: save one object as a selection, cut out by a model on this computer: ' +
-          'by name, inside a box, or the sky.',
+          'by name, inside a box, the main subject, or the sky.',
         inputSchema: schema,
         outputSchema: {
           type: 'object',
@@ -193,6 +213,7 @@ export function createGimpObjectTools(
             fraction: { type: 'number' },
             found: { type: 'object' },
             mask_quality: { type: 'number' },
+            hair_edge_px: { type: 'number' },
           },
         },
         annotations: {

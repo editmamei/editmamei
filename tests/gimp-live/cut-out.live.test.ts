@@ -1,6 +1,7 @@
 /**
- * gimp_cut_out against real headless GIMP, checked by the pixels: what a channel selects in one
- * image lands in another at the size and place given, masked, and its own image stays as it was.
+ * gimp_cut_out and gimp_select_object against real headless GIMP, checked by the pixels: what a
+ * channel selects in one image lands in another at the size and place given, masked, and its own
+ * image stays as it was. An outline is redrawn along the fur it runs through.
  */
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -9,6 +10,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { detectGimp, type GimpInstall } from '@editmamei/backends/gimp/detect.ts';
 import { GimpBackend } from '@editmamei/backends/gimp/backend.ts';
 import type { ToolDefinition } from '@editmamei/core/tool-registry.ts';
+import { createGimpAdjustmentTools } from '@editmamei/tools/gimp-adjustment-tools.ts';
 import { createGimpCoreTools } from '@editmamei/tools/gimp-core-tools.ts';
 import { createGimpDocumentTools } from '@editmamei/tools/gimp-document-tools.ts';
 import { createGimpInspectTools } from '@editmamei/tools/gimp-inspect-tools.ts';
@@ -20,6 +22,9 @@ import {
   pixelAt,
   readPng,
   readyGimpRegistry,
+  maxAbsDiff,
+  type PngKind,
+  writeFur,
   writeRgbaFlat,
   writeRgbaSquare,
 } from './support.ts';
@@ -38,6 +43,7 @@ describe.skipIf(!install)('gimp_cut_out against real headless GIMP', () => {
   let workDir: string;
   let backend: GimpBackend;
   let tools: ToolDefinition[];
+  let reach = 16;
 
   const run = async (name: string, args: Record<string, unknown>) => {
     const r = await callTool(tools, name, args);
@@ -60,9 +66,27 @@ describe.skipIf(!install)('gimp_cut_out against real headless GIMP', () => {
     tools = [
       ...createGimpCoreTools(backend),
       ...createGimpDocumentTools(backend),
+      ...createGimpAdjustmentTools(backend),
       ...createGimpInspectTools(backend),
       ...createGimpSelectionTools(backend),
-      ...createGimpObjectTools(backend),
+      // The model's part is a plain block, as it draws fur: GIMP does the edge.
+      ...createGimpObjectTools(backend, {
+        cut: async (_sam, _img, { width, height }) => {
+          const px = width / 160;
+          return {
+            gray: new Uint8Array(width * height).map((_, i) => {
+              const [x, y] = [(i % width) / px, Math.floor(i / width) / px];
+              return x >= 40 && x < 120 && y >= 40 && y < 120 ? 255 : 0;
+            }),
+            width,
+            height,
+            quality: 0.9,
+            coverage: 0.25,
+            found: { prompt: 'main' },
+            hair: reach * px,
+          };
+        },
+      }),
     ];
     await readyGimpRegistry((name, args) => callTool(tools, name, args));
     writeRgbaFlat(join(workDir, 'black.png'), 200, 160, [0, 0, 0], 255);
@@ -145,5 +169,77 @@ describe.skipIf(!install)('gimp_cut_out against real headless GIMP', () => {
     const tree = (await run('gimp_inspect', { what: 'layers', image })).layers;
     expect(tree).toHaveLength(2);
     for (const i of [copy, source, image]) await run('gimp_close_document', { image: i });
+  });
+
+  /** The fur picture, selected and placed over black: what shows is what was selected. */
+  async function furOverBlack(kind: PngKind, scale = 1, strand = 14) {
+    const side = 160 * scale;
+    writeFur(join(workDir, `fur-${kind}-${scale}.png`), kind, scale, strand);
+    writeRgbaFlat(join(workDir, `blank-${scale}.png`), side, side, [0, 0, 0], 255);
+    const source = await open(join(workDir, `fur-${kind}-${scale}.png`));
+    const image = await open(join(workDir, `blank-${scale}.png`));
+    const got = await run('gimp_select_object', { image: source, name: 'Fur', subject: true });
+    const whole = [0, 0, side, side];
+    const place = { op: 'place', image, from_image: source, channel: 'Fur', name: 'Fur' };
+    await run('gimp_cut_out', { ...place, keep: whole, to: whole });
+    const shown = await exported(image, `placed-${kind}-${scale}.png`);
+    for (const i of [source, image]) await run('gimp_close_document', { image: i });
+    return { got, green: (x: number, y: number) => pixelAt(shown, x, y)[1] };
+  }
+
+  // Of the green that is behind the fur, 45 to 50 shows where it was selected too.
+  it.each(['rgb', 'rgb16', 'gray', 'indexed'] as const)(
+    'redraws the outline along the strands that stand out of it: %s',
+    async (kind) => {
+      const { got, green } = await furOverBlack(kind);
+      expect(got).toMatchObject({ channel: 'Fur', hair_edge_px: 16 });
+      expect(green(76, 33), 'halfway up a strand').toBeGreaterThan(90);
+      expect(green(80, 33), 'between two strands').toBeLessThan(15);
+      expect(green(30, 100), 'beside the block, within reach').toBeLessThan(15);
+      expect(green(80, 100), 'inside').toBeGreaterThan(170);
+      expect(green(10, 100), 'far off').toBe(0);
+    }
+  );
+
+  it('does the same in a large area, which it mats on a smaller copy, and moves nothing', async () => {
+    const k = 28;
+    reach = 5;
+    const { got, green } = await furOverBlack('rgb', k, 3).finally(() => (reach = 16));
+    expect(got).toMatchObject({ hair_edge_px: 5 * k });
+    expect(green(77 * k, 38 * k), 'up a strand').toBeGreaterThan(150);
+    expect(green(81 * k, 38 * k), 'between two strands').toBeLessThan(15);
+    for (const [inside, outside] of [
+      [40 * k + 8, 40 * k - 8],
+      [120 * k - 8, 120 * k + 8],
+    ] as const) {
+      expect(green(inside, 100 * k), `${inside} across`).toBeGreaterThan(150);
+      expect(green(outside, 100 * k), `${outside} across`).toBeLessThan(20);
+    }
+    expect(green(80 * k, 120 * k - 8), 'inside the lower edge').toBeGreaterThan(150);
+    expect(green(80 * k, 120 * k + 8), 'under the lower edge').toBeLessThan(20);
+  });
+
+  it('leaves the document as it was, and a smooth outline where the band takes all of it', async () => {
+    writeFur(join(workDir, 'fur-kept.png'));
+    const image = await open(join(workDir, 'fur-kept.png'));
+    await run('gimp_add_adjustment', { image, type: 'gaussian_blur', radius: 6 });
+    const layers = async () => (await run('gimp_inspect', { what: 'layers', image })).layers;
+    const before = await layers();
+    const photo = await exported(image, 'kept-before.png');
+    const drawn = await run('gimp_select_object', { image, name: 'Fur', subject: true });
+    expect(drawn).toMatchObject({ hair_edge_px: 16 });
+    reach = 60;
+    try {
+      const smooth = await run('gimp_select_object', { image, name: 'Smooth', subject: true });
+      expect(smooth).not.toHaveProperty('hair_edge_px');
+    } finally {
+      reach = 16;
+    }
+    expect((await run('gimp_cut_out', { op: 'measure', image, channel: 'Smooth' })).box).toEqual([
+      40, 40, 80, 80,
+    ]);
+    expect(await layers()).toEqual(before);
+    expect(maxAbsDiff(await exported(image, 'kept-after.png'), photo)).toBe(0);
+    await run('gimp_close_document', { image });
   });
 });

@@ -97,10 +97,10 @@ describe('providers in the verbs module', () => {
         verb: 'select',
         editor: 'gimp',
         ops: {
-          subject: {
+          focus_area: {
             run: async (args, ctx) => {
               seen.push({ args, doc: ctx.doc });
-              return text('gimp subject');
+              return text('gimp focus');
             },
           },
         },
@@ -109,10 +109,10 @@ describe('providers in the verbs module', () => {
     const { h, registered } = host(['gimp_ping', 'gimp_inspect']);
     const m = createVerbsModule({ spec: () => undefined, ops });
     m.register(h);
-    const res = await call(registered, 'select', { mode: 'subject', document: 'gimp:3' });
+    const res = await call(registered, 'select', { mode: 'focus_area', document: 'gimp:3' });
     expect(res.isError).toBeFalsy();
-    expect(textOf(res)).toContain('gimp subject');
-    expect(seen).toEqual([{ args: { mode: 'subject' }, doc: { editor: 'gimp', id: '3' } }]);
+    expect(textOf(res)).toContain('gimp focus');
+    expect(seen).toEqual([{ args: { mode: 'focus_area' }, doc: { editor: 'gimp', id: '3' } }]);
   });
 
   it("keeps the engine's own binding when a provider names the same op", async () => {

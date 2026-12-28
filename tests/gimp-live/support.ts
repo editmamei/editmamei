@@ -298,6 +298,53 @@ function writePng(
   writeFileSync(path, png);
 }
 
+/** How a PNG stores its pixels: its color type and bits per sample. */
+const PNG_KINDS = { rgb: [2, 8], rgb16: [2, 16], gray: [0, 8], indexed: [3, 8] } as const;
+export type PngKind = keyof typeof PNG_KINDS;
+
+/** Gold fur on dark green, 160 x 160 times `scale`: a block from (40, 40) to (120, 120) with 2 px
+ * strands standing `strand` px out of its top, one every 8 px from x = 44. */
+export function writeFur(path: string, kind: PngKind = 'rgb', scale = 1, strand = 14): void {
+  const side = 160 * scale;
+  const [type, depth] = PNG_KINDS[kind];
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(side, 0);
+  ihdr.writeUInt32BE(side, 4);
+  ihdr[8] = depth;
+  ihdr[9] = type;
+  const fur = [220, 180, 90];
+  const behind = [20, 50, 30];
+  const sample = {
+    rgb: [behind, fur],
+    rgb16: [behind, fur],
+    gray: [[45], [180]],
+    indexed: [[0], [1]],
+  }[kind].map((c) => Buffer.from(depth === 16 ? c.flatMap((v) => [v, v]) : c));
+  const line = (y: number) => {
+    const row = [Buffer.from([0])];
+    for (let i = 0; i < side; i++) {
+      const x = Math.floor(i / scale);
+      const block = x >= 40 && x < 120 && y >= 40 && y < 120;
+      const inStrand = x >= 44 && x < 118 && y >= 40 - strand && y < 40 && (x - 44) % 8 < 2;
+      row.push(sample[block || inStrand ? 1 : 0]!);
+    }
+    return Buffer.concat(row);
+  };
+  const rows: Buffer[] = [];
+  for (let y = 0; y < 160; y++) {
+    const row = line(y);
+    for (let k = 0; k < scale; k++) rows.push(row);
+  }
+  const png = Buffer.concat([
+    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+    pngChunk('IHDR', ihdr),
+    ...(kind === 'indexed' ? [pngChunk('PLTE', Buffer.from([...behind, ...fur]))] : []),
+    pngChunk('IDAT', deflateSync(Buffer.concat(rows))),
+    pngChunk('IEND', Buffer.alloc(0)),
+  ]);
+  writeFileSync(path, png);
+}
+
 /** A hard black|white vertical edge at the horizontal midpoint -- unlike a smooth ramp, this
  * gives a spatial (radius-based) filter real high-frequency content to blur, so a preview proxy
  * built at reduced resolution genuinely diverges from a full-res render without radius scaling. */

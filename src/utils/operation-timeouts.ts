@@ -438,8 +438,9 @@ export const TOOL_TIMEOUT_BUDGETS_MS: Record<string, number> = {
   // heavier gimp_* budgets below.
   gimp_select: 20_000,
   // gimp_select_object: the picture out (~2 s at 24 MP), the segmentation model on one thread
-  // (~5 s, several times that on a slow machine or for its first load) and the mask back in.
-  gimp_select_object: 90_000,
+  // (~5 s, several times that on a slow machine or for its first load) and the mask back in,
+  // its edge redrawn along hair (~10 s more at 50 MP).
+  gimp_select_object: 120_000,
   // gimp_cut_out: a full-size merged copy, or a part of one scaled and copied into another image.
   gimp_cut_out: 60_000,
   // gimp_modify_selection: feather is flat ~0.5-0.6s regardless of radius (a GEGL blur); expand/

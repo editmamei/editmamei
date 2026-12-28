@@ -4215,5 +4215,23 @@ class TestBakedRender(unittest.TestCase):
         self.assertEqual(lib.padded_box(0, 0, 1000, 800, 0, 1000, 800), (0, 0, 1000, 800))
 
 
+class TestMatting(unittest.TestCase):
+    def test_the_curve_drops_a_haze_and_completes_what_is_almost_whole(self):
+        curve = lib.HAIR_CURVE
+        self.assertEqual(len(curve), 256)
+        self.assertEqual([curve[0], curve[30], curve[243], curve[255]], [0, 0, 255, 255])
+        self.assertEqual(sorted(curve), list(curve))
+        self.assertTrue(100 < curve[128] < 140)
+
+    def test_a_large_area_is_matted_smaller_in_the_same_shape(self):
+        self.assertEqual(lib.matting_size(4000, 2000), (4000, 2000))
+        w, h = lib.matting_size(8000, 4000)
+        self.assertEqual((w, h), (4000, 2000))
+        w, h = lib.matting_size(60000, 1000)
+        self.assertLessEqual(w * h, lib.MATTING_MAX_PIXELS)
+        self.assertAlmostEqual(w / h, 60, delta=0.2)
+        self.assertGreaterEqual(min(lib.matting_size(10 ** 9, 1)), 1)
+
+
 if __name__ == '__main__':
     unittest.main()

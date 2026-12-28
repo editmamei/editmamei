@@ -505,7 +505,7 @@ export const select = defineVerb({
     {
       name: 'sky',
       consistency: 'intent',
-      summary: 'The sky, found by the editor\u2019s own AI.',
+      summary: 'The sky, found by AI.',
       fields: ['sample_all_layers', ...SHAPE],
       example: { mode: 'sky', feather_px: 4 },
     },

@@ -6,6 +6,7 @@ import {
   hairReach,
   NO_MAIN,
   pickMain,
+  reachEdges,
 } from '@editmamei/detection/cut-object.ts';
 import { hostDetectionRuntime, ModelMissingError } from '@editmamei/detection/runtime.ts';
 import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
@@ -117,6 +118,41 @@ describe('cutObject', () => {
     dropSpecks(mask, 300, 4);
     expect(mask[300 + 75]).toBe(0);
     expect(mask.reduce((n, v) => n + v, 0)).toBe(before.reduce((n, v) => n + v, 0) - 30);
+  });
+
+  it('takes what the photo cuts off out to the photo edge, over a gap of one model cell', () => {
+    // 1024 wide: a cell is 4 px.
+    const [w, h] = [1024, 40];
+    const filled = (x0: number, y0: number, x1: number, y1: number) => {
+      const m = new Uint8Array(w * h);
+      for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) m[y * w + x] = 1;
+      return m;
+    };
+    const near = filled(4, 4, w - 4, h - 4);
+    reachEdges(near, w, h);
+    expect(near.every((v) => v === 1)).toBe(true);
+    const off = filled(5, 5, w - 5, h - 5);
+    const before = off.slice();
+    reachEdges(off, w, h);
+    expect(off).toEqual(before);
+    // A thin thing across the photo grows at its two ends only.
+    const wire = filled(3, 20, w - 3, 21);
+    reachEdges(wire, w, h);
+    expect(wire).toEqual(filled(0, 20, w, 21));
+    // Under half a cell there is nothing to close.
+    const small = new Uint8Array(100 * 100);
+    small[1 * 100 + 50] = 1;
+    reachEdges(small, 100, 100);
+    expect(small.reduce((a, b) => a + b, 0)).toBe(1);
+    const tiny = filled(0, 0, 1, 1);
+    reachEdges(tiny, w, 1);
+    expect(tiny.reduce((a, b) => a + b, 0)).toBe(1);
+  });
+
+  it('reaches the photo edge in what it returns', async () => {
+    const { fake } = sam();
+    const o = await cutObject(fake, img, { width: 1024, height: 512 }, { box: [8, 8, 100, 510] });
+    expect([o.gray[511 * 1024 + 50], o.gray[8 * 1024 + 7]]).toEqual([255, 0]);
   });
 
   it('never calls an empty mask a cut', async () => {

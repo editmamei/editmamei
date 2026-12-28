@@ -24,7 +24,7 @@ type Cut = typeof cutObject;
 const textOf = (r: ToolResult) =>
   (r.content ?? []).map((c) => (c as { text?: string }).text).join();
 
-function harness(cut: Cut) {
+function harness(cut: Cut, hairEdge = true) {
   const dir = mkdtempSync(join(tmpdir(), 'em-gimp-object-'));
   const files: string[] = [];
   let mask: ReturnType<typeof decodePng> | undefined;
@@ -38,7 +38,12 @@ function harness(cut: Cut) {
       if (op === 'load_mask') {
         files.push(String(args.path));
         mask = decodePng(readFileSync(String(args.path)));
-        return { channel: args.name, selected_pixels: 8, fraction: 0.25 };
+        return {
+          channel: args.name,
+          selected_pixels: 8,
+          fraction: 0.25,
+          ...(args.hair_px === undefined ? {} : { hair_edge: hairEdge }),
+        };
       }
       return undefined;
     },
@@ -58,11 +63,12 @@ const quarter: Cut = async (_sam, _img, { width, height }) => ({
 });
 
 describe('gimp_select_object', () => {
-  it('is one well-formed dev-tier tool with a time budget', () => {
+  it('is well-formed, offered in every edition, and has a time budget', () => {
     const { tools } = harness(quarter);
     expect(tools.map((t) => t.tool.name)).toEqual(['gimp_select_object', 'gimp_cut_out']);
     assertToolShape(tools);
-    expect(TOOL_TIERS['gimp_select_object']).toBe('dev');
+    expect(TOOL_TIERS['gimp_select_object']).toBe('community');
+    expect(TOOL_TIERS['gimp_cut_out']).toBe('community');
     expect(TOOL_TIMEOUT_BUDGETS_MS['gimp_select_object']).toBeGreaterThanOrEqual(60_000);
   });
 
@@ -85,12 +91,38 @@ describe('gimp_select_object', () => {
     expect(h.files.filter((f) => existsSync(f))).toEqual([]);
   });
 
-  it('takes one of region, label and sky, never two or none', async () => {
+  it('has GIMP redraw the edge along hair, as far as the cut says it reaches', async () => {
+    const cuts: unknown[] = [];
+    const furry: Cut = async (sam, img, doc, prompt, opts) => {
+      cuts.push([prompt, opts]);
+      return { ...(await quarter(sam, img, doc, prompt)), hair: 12 };
+    };
+    const args = { image: 3, name: 'Cut', subject: true };
+    for (const drawn of [true, false]) {
+      const h = harness(furry, drawn);
+      const { structuredContent: got } = await callTool(h.tools, 'gimp_select_object', args);
+      expect(h.gimp.calls[1]).toMatchObject({ op: 'load_mask', args: { hair_px: 12 } });
+      expect((got as Record<string, unknown>).hair_edge_px).toBe(drawn ? 12 : undefined);
+      expect(got).not.toHaveProperty('hair_edge');
+    }
+    expect(cuts[0]).toEqual([{ main: true }, { hair: true }]);
+    const plain = harness(quarter);
+    await callTool(plain.tools, 'gimp_select_object', args);
+    expect(plain.gimp.calls[1]!.args).not.toHaveProperty('hair_px');
+  });
+
+  it('takes one of region, label, subject and sky, never two or none', async () => {
     const h = harness(quarter);
     const region = { x: 1, y: 1, width: 4, height: 2 };
-    for (const a of [{}, { sky: false }, { region, label: 'dog' }, { region, sky: true }]) {
+    for (const a of [
+      {},
+      { sky: false },
+      { region, label: 'dog' },
+      { region, sky: true },
+      { subject: true, sky: true },
+    ]) {
       const r = await callTool(h.tools, 'gimp_select_object', { image: 3, name: 'Cut', ...a });
-      expect(textOf(r)).toContain('Give region, label or sky');
+      expect(textOf(r)).toContain('Give region, label, subject or sky');
     }
     expect(h.gimp.calls).toEqual([]);
   });
@@ -128,7 +160,10 @@ describe('select mode=object and named_object in GIMP', () => {
         calls.push({ tool, args });
         if (tool === fail) return { content: [{ type: 'text', text: 'no' }], isError: true };
         return tool === 'gimp_select_object'
-          ? { content: [], structuredContent: { found: { label: 'dog' }, mask_quality: 0.9 } }
+          ? {
+              content: [],
+              structuredContent: { found: { label: 'dog' }, mask_quality: 0.9, hair_edge_px: 12 },
+            }
           : { content: [{ type: 'text', text: 'ok' }], structuredContent: {} };
       },
     };
@@ -158,6 +193,34 @@ describe('select mode=object and named_object in GIMP', () => {
     expect(gimpSelection('3')).toBe(copy!.args.name);
     expect(JSON.stringify(calls.slice(3))).toContain(String(cut));
     expect(r.structuredContent).toMatchObject({ has_selection: true, mask_quality: 0.9 });
+  });
+
+  it('finds the subject, says how far hair was looked for, and refuses one layer alone', async () => {
+    const { calls, ctx } = bound();
+    const r = await run('subject', {}, ctx);
+    expect(calls[0]).toMatchObject({
+      tool: 'gimp_select_object',
+      args: { image: 3, subject: true },
+    });
+    expect(r.structuredContent).toMatchObject({ found: { label: 'dog' }, hair_edge_px: 12 });
+    calls.length = 0;
+    await expect(run('subject', { sample_all_layers: false }, ctx)).rejects.toMatchObject({
+      extra: { fields: ['sample_all_layers'] },
+    });
+    expect(calls).toEqual([]);
+  });
+
+  it('a selection it cannot be added to is said, and the cut does not stay in the image', async () => {
+    setGimpSelection('3', 'before');
+    const { calls, ctx } = bound('gimp_select');
+    const went = run('named_object', { label: 'dog', combine: 'add' }, ctx);
+    await expect(went).rejects.toBeInstanceOf(Error);
+    const cut = calls[0]!.args.name;
+    expect(calls.at(-1)).toMatchObject({
+      tool: 'gimp_modify_selection',
+      args: { channel: cut, op: 'delete' },
+    });
+    expect(gimpSelection('3')).toBe('before');
   });
 
   it('a cut that fails leaves the current selection as it was', async () => {

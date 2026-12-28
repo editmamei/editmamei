@@ -70,7 +70,7 @@ describe('select subject and sky sample_all_layers', () => {
     }
   });
 
-  it('GIMP finds the sky in the photo as it looks, and refuses only false', async () => {
+  it('GIMP finds the sky in the whole photo, and refuses only false', async () => {
     const x = run(gimpAdapter, 'select', 'sky', gimp, { mode: 'sky' });
     await x.go();
     expect(sent(x.r, 'gimp_select_object')).toMatchObject([{ image: 3, sky: true }]);
