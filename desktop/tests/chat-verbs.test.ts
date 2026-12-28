@@ -467,6 +467,7 @@ describe('planning on verbs', () => {
       'request',
       'sees',
       'document',
+      'design',
       'subject',
       'story',
       'op',
@@ -517,6 +518,12 @@ describe('plain-words cards for verbs', () => {
     expect(describeCall('plan_with_mindset', { op: 'review' })).toMatch(/^Review the edit/);
     expect(describeCall('plan_with_mindset', { subject: [1, 2, 3, 4] })).toMatch(/^Mark the subject/);
     expect(describeCall('plan_with_mindset', { request: 'x' })).toMatch(/^Plan an edit/);
+    const design = 'Plan a design with a mindset';
+    expect(describeCall('plan_with_mindset', { request: 'x', design: true }, { doc: 'boat.jpg' })).toBe(design);
+    expect(describeCall('plan_with_mindset', { design: true, document: 'ps:5' })).toMatch(/^Plan an edit/);
+    expect(describeCall('plan_edit', { op: 'plan', job: 'design' }, { doc: 'boat.jpg' })).toBe(design);
+    expect(describeCall('plan_edit', { job: 'design', mindset: 'art_director' })).toBe('Plan a design with the art director mindset');
+    expect(describeCall('plan_edit', { job: 'design', mindset: 'art_director', document: 'ps:5' })).toMatch(/^Plan an edit/);
   });
 
   it('names what a mindset call does, and never calls a change a look', () => {
