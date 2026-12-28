@@ -10,6 +10,7 @@
   import { nav, openSettings } from '../lib/nav.svelte';
   import { edition } from '../lib/edition.svelte';
   import { pro } from '../lib/pro.svelte';
+  import { remote } from '../lib/remote-state.svelte';
   import ProAccount from '../lib/ProAccount.svelte';
   import SignIn from '../lib/SignIn.svelte';
   import { signOut } from '../lib/sign-in';
@@ -32,16 +33,27 @@
   const ended = $derived(edition.license?.entitled === false);
   /** The engine has the Pro tools, so signing out restarts it. */
   const restarts = $derived(edition.toolsLoaded);
+  /** This computer is in an account, for remote control or the photo folder. */
+  const inAccount = $derived(remote.status?.linked === true);
   let confirming = $state(false);
+  let computerToo = $state(true);
   function leave() {
-    if (pro.fromAccount && !confirming) {
+    if ((pro.fromAccount || inAccount) && !confirming) {
+      computerToo = true;
       confirming = true;
       return;
     }
-    const warned = confirming && restarts;
+    const warned = confirming && pro.fromAccount && restarts;
+    const both = confirming && inAccount && computerToo;
     confirming = false;
-    void signOut(warned);
+    void signOut(warned, both);
   }
+  // A sign-in that began or ended by itself: the question was about the one before.
+  const linked = $derived(link.linked);
+  $effect(() => {
+    void linked;
+    confirming = false;
+  });
 
   /** Whole credits, rounded up. The total is the sum of its parts as shown, so the figures always add up. */
   const edits = $derived(Math.ceil(account.credits?.used.edits ?? 0));
@@ -52,6 +64,43 @@
   const heading = 'mt-8 text-xs font-semibold tracking-wide text-brand/70 uppercase';
   const button = 'rounded-lg border border-prompt-border bg-cream px-4 py-2 text-sm font-semibold hover:bg-sage disabled:opacity-50';
 </script>
+
+{#snippet question()}
+  <div class="mt-3 text-sm" data-testid="account-unlink-confirm">
+    {#if pro.fromAccount}
+      <p>
+        {ended
+          ? 'This also removes the Pro license that has ended from this computer.'
+          : 'This turns off Pro on this computer and frees its place for another one. Signing in again turns it back on.'}
+        {#if restarts}
+          The engine restarts, so save first: photos open in GIMP, or in PhotoCraft without its window, close, and a chat reply
+          that is running stops.
+        {/if}
+      </p>
+    {/if}
+    {#if inAccount}
+      <label class="flex items-start gap-3" class:mt-3={pro.fromAccount}>
+        <input type="checkbox" class="mt-1" bind:checked={computerToo} data-testid="account-computer-too" />
+        <span
+          >Also take this computer out of the account<span class="block text-xs text-brand-light"
+            >{remote.status?.photo_folder
+              ? 'Remote control and the photo folder turn off. Photos already downloaded stay on this computer.'
+              : 'Remote control turns off.'} Without this, AI apps signed in to the account can still edit here while Remote control is on.</span
+          ></span
+        >
+      </label>
+    {/if}
+  </div>
+  <div class="mt-3 flex gap-2">
+    <button type="button" onclick={() => (confirming = false)} class={button}>Cancel</button>
+    <button
+      type="button"
+      onclick={leave}
+      data-testid="account-unlink-yes"
+      class="rounded-lg bg-terracotta-ink px-4 py-2 text-sm font-semibold text-white hover:brightness-110">Yes, sign out</button
+    >
+  </div>
+{/snippet}
 
 <h1 class="text-3xl font-bold tracking-tight">Account</h1>
 
@@ -65,8 +114,10 @@
       <li>Editmamei Pro on this computer, if you have it. No license key to paste.</li>
     </ul>
     <SignIn />
-    {#if link.status?.old}
-      <button type="button" onclick={() => void signOut()} disabled={link.unlinking || link.linking} data-testid="account-remove-old" class="mt-3 {button}"
+    {#if link.status?.old && confirming}
+      {@render question()}
+    {:else if link.status?.old}
+      <button type="button" onclick={leave} disabled={link.unlinking || link.linking} data-testid="account-remove-old" class="mt-3 {button}"
         >{link.unlinking ? 'Removing...' : 'Remove the old sign-in'}</button
       >
     {/if}
@@ -167,26 +218,7 @@
         </button>
       {/if}
     </div>
-    {#if confirming}
-      <p class="mt-3 text-sm" data-testid="account-unlink-confirm">
-        {ended
-          ? 'This also removes the Pro license that has ended from this computer.'
-          : 'This turns off Pro on this computer and frees its place for another one. Signing in again turns it back on.'}
-        {#if restarts}
-          The engine restarts, so save first: photos open in GIMP, or in PhotoCraft without its window, close, and a chat reply
-          that is running stops.
-        {/if}
-      </p>
-      <div class="mt-3 flex gap-2">
-        <button type="button" onclick={() => (confirming = false)} class={button}>Cancel</button>
-        <button
-          type="button"
-          onclick={leave}
-          data-testid="account-unlink-yes"
-          class="rounded-lg bg-terracotta-ink px-4 py-2 text-sm font-semibold text-white hover:brightness-110">Yes, sign out</button
-        >
-      </div>
-    {/if}
+    {#if confirming}{@render question()}{/if}
     {#if link.error}<p class="mt-3 text-sm text-terracotta-ink" data-testid="account-error">{link.error}</p>{/if}
   </section>
   {#if openError}<p class="mt-3 text-sm text-terracotta-ink" role="status">{openError}</p>{/if}

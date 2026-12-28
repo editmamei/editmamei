@@ -46,6 +46,10 @@
     void remote.ask();
   });
 
+  $effect(() => {
+    if (remote.shown) remote.remember();
+  });
+
   onMount(() => {
     void pro.refresh();
     const back = () => pro.back();

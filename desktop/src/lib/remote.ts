@@ -45,6 +45,9 @@ export interface PhotoFolder {
   at_login: boolean;
 }
 
+/** Whether someone whose plan lacks a feature sees a preview of it. */
+export const PLAN_PREVIEWS = false;
+
 /** What the person's plan has. */
 export interface Included {
   computer: boolean;

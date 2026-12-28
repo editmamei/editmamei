@@ -285,6 +285,13 @@ to: the status says `available: false`, nothing of it is shown and it cannot be 
 includes it (`GET /desktop/included`, asked with the app's own sign-in), and to a computer that is in an account already, so that it
 can always be turned off. The code is in `src-tauri/src/remote/`.
 
+- **Signed out**, the page is a faded picture of itself with the sign-in under it (`lib/Preview.svelte`), on a computer where the page
+  was shown before. Cloud photos does the same on every computer, and shows no photos of the account until someone signs in. A computer
+  that is still in the account keeps the real page of Remote control, and a photo folder that is on keeps its card.
+- **Signing out asks about this computer** when it is in an account. The box "Also take this computer out of the account" is ticked at first:
+  the app then does what Forget this computer does, and signs out after that. If the computer cannot be taken out, the person stays signed
+  in and is told why. Without the tick, remote control and the photo folder go on. A sign-in that runs out changes nothing about them.
+
 Usage events do not depend on the feature. The app sends them, under the person's own setting, when it is a release build with the
 identifier `com.editmamei.desktop`. A trial needs an identifier of its own (as in `tauri.remote.conf.json`) and sends none.
 

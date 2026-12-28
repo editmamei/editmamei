@@ -1,9 +1,11 @@
+import { connectLinkState as link } from './connect-state.svelte';
 import { errorCode, errorText } from './errors';
 import { listenHere } from './window-events';
 import {
   folderAnswer,
   folderAtLogin,
   folderMerge,
+  PLAN_PREVIEWS,
   remoteCall,
   remoteIncluded,
   remoteRemoveFolder,
@@ -20,6 +22,16 @@ import {
   type RemoteStatus
 } from './remote';
 
+const USED = 'editmamei.remote.used.v1';
+
+function usedHere(): boolean {
+  try {
+    return localStorage.getItem(USED) === 'true';
+  } catch {
+    return false;
+  }
+}
+
 /** Remote control, shared by its page and the sidebar. Rust sends the whole status at every change. */
 class Remote {
   status = $state<RemoteStatus | null>(null);
@@ -29,24 +41,70 @@ class Remote {
   /** The command in progress. */
   busy = $state<string>('');
 
-  /** What the plan has, as last heard. */
-  private included = $state<Included | null>(null);
+  /** What the plan has, as last heard, and whether someone was signed in then. */
+  private included = $state<(Included & { signedIn: boolean }) | null>(null);
+  private asked = 0;
 
-  /** Whether the person sees any of it: their plan has it, or this computer is in their account already, so that it can always
-   * be turned off. */
-  get shown(): boolean {
-    return !!this.status?.available && (this.status.linked || !!this.included?.computer);
+  /** The page was here for someone on this computer before. */
+  private used = $state(usedHere());
+  planPreviews = $state(PLAN_PREVIEWS);
+
+  /** An answer from before a sign-in or a sign-out says nothing about now. */
+  private get has(): Included | null {
+    return this.included?.signedIn === link.linked ? this.included : null;
   }
 
-  /** Only a clear no is one: an account that could not be asked may well have it. */
+  /** Whether the person sees the real page: their plan has it, or this computer is in an account already, so that it can always
+   * be turned off. Until the account has answered, someone who is signed in keeps the page that was here. */
+  get shown(): boolean {
+    if (!this.status?.available) return false;
+    return this.status.linked || (this.has ? this.has.computer : link.linked && this.used);
+  }
+
+  /** What stands in the place of the page: a preview that asks to sign in, or one that leads to the plans. */
+  get preview(): 'sign_in' | 'plan' | null {
+    if (!this.status?.available || this.shown || !link.status) return null;
+    if (!link.linked) return this.used || this.planPreviews ? 'sign_in' : null;
+    return this.planPreviews && this.has?.computer === false ? 'plan' : null;
+  }
+
+  /** The account said that the plan lacks it. */
+  get notInPlan(): boolean {
+    return link.linked && !this.shown && this.has?.computer === false;
+  }
+
+  get storagePreview(): boolean {
+    return this.planPreviews && !!this.status?.available && link.linked && this.has?.storage === false;
+  }
+
+  /** Only a clear no is one: an account that could not be asked may well have it, and so may someone who is signed out. */
   get hasStorage(): boolean {
-    return this.included?.storage !== false;
+    return !link.linked || this.has?.storage !== false;
+  }
+
+  /** Keeps the tab here, as a preview, once the person is signed out. */
+  remember(): void {
+    if (this.used) return;
+    this.used = true;
+    try {
+      localStorage.setItem(USED, 'true');
+    } catch {
+      // Storage is not available: it lasts until the app closes.
+    }
   }
 
   /** Asks the account what the plan has. An answer that did not come leaves the last one. */
   async ask(): Promise<void> {
+    const ask = ++this.asked;
+    const signedIn = link.linked;
     const now = await remoteIncluded().catch(() => null);
-    if (now) this.included = now;
+    if (now && ask === this.asked) this.included = { ...now, signedIn };
+  }
+
+  /** Takes this computer out of the account. False when it is still in it; `error` says why. */
+  async leave(): Promise<boolean> {
+    await this.call('remote_forget');
+    return !this.error && !this.status?.linked;
   }
 
   /** Reads the status once and follows it. Returns how to stop. */

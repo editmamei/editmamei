@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { render } from 'svelte/server';
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(async () => null) }));
@@ -8,6 +8,7 @@ import { invoke } from '@tauri-apps/api/core';
 import Sidebar from '../src/lib/Sidebar.svelte';
 import FromConnect from '../src/screens/FromConnect.svelte';
 import Remote from '../src/screens/Remote.svelte';
+import { connectLinkState as link } from '../src/lib/connect-state.svelte';
 import { remote, settle, settleOne } from '../src/lib/remote-state.svelte';
 import { stored } from '../src/lib/stored.svelte';
 import { entryText, folderText, foundText, LEFT, missing, phaseText, sleepText, staysText, SWITCHES, when, type Included, type PhotoFolder, type RemoteStatus } from '../src/lib/remote';
@@ -18,6 +19,11 @@ const plan = async (has: Included | null) => {
 };
 
 describe('the Remote control page', () => {
+  // previews.test.ts has the pages of someone who is not.
+  beforeEach(() => {
+    link.status = { linked: true, message: null } as never;
+  });
+
   it('says what an AI app did in words', () => {
     expect(entryText({ verb: 'open_photo', about: 'beach.jpg' })).toBe('Open photo: beach.jpg');
     expect(entryText({ verb: 'preview', about: '' })).toBe('Preview');
@@ -109,7 +115,8 @@ describe('the Remote control page', () => {
     remote.status = null;
   });
 
-  it('warns about a shared home folder, and only then', () => {
+  it('warns about a shared home folder, and only then', async () => {
+    await plan({ computer: true, storage: true });
     const page = (whole_home: string | null) => {
       remote.status = {
         available: true,
@@ -140,7 +147,8 @@ describe('the Remote control page', () => {
     expect(warned).toContain('C:\\Users\\sample holds your whole home folder');
   });
 
-  it('lets the person choose what does the edits, and what is open in Photoshop only there', () => {
+  it('lets the person choose what does the edits, and what is open in Photoshop only there', async () => {
+    await plan({ computer: true, storage: true });
     const page = (over: Partial<RemoteStatus>) => {
       remote.status = {
         available: true,
