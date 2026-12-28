@@ -104,7 +104,7 @@ Plan and review an edit the way a chosen kind of editor would.
 
 | Tool | What it does | Edition | Editors |
 | --- | --- | --- | --- |
-| `plan_edit` | Finds the mindset that fits the photo or your words (`find`), plans the edit with it (`plan`), and reviews the result (`review`). Without Pro it gives a general plan and critique to follow. | Pro | All three |
+| `plan_edit` | Finds the mindset that fits the photo or your words (`find`), plans the edit, or with `job=design` a poster or a flyer, with it (`plan`), and reviews the result (`review`). Without Pro it gives a general plan and critique to follow. | Pro | All three |
 | `my_mindset` | Builds, saves, lists, shows and deletes your own mindsets, kept as `.mindset` files. | Pro | All three |
 | `edit_set` | Edits 2 to 20 photos as one set: a hero photo first, then the rest fitted to match. | Pro | All three |
 

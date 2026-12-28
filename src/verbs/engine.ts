@@ -286,10 +286,9 @@ export class VerbEngine {
         recentEditor: recent.editor,
         blank: startsBlank(verb, op, args),
       });
-      if (scopeOf(verb, op) === 'document' && !doc) {
+      if (scopeOf(verb, op) === 'document' && !doc && !startsBlank(verb, op, args)) {
         if (recent.doc && recent.doc.editor === route.editor) doc = recent.doc;
-        else if (!this.deps.sessionKey && !startsBlank(verb, op, args))
-          doc = await this.activeDocument(route.adapter);
+        else if (!this.deps.sessionKey) doc = await this.activeDocument(route.adapter);
       }
       return {
         editor: route.editor,
@@ -938,11 +937,10 @@ export class VerbEngine {
       });
     let route = routed();
 
-    if (scopeOf(verb, op) === 'document' && !doc) {
+    // A new design has no document: the one last used is a photo of its own, and stays one.
+    if (scopeOf(verb, op) === 'document' && !doc && !startsBlank(verb, op, args)) {
       if (recent.doc && recent.doc.editor === route.editor) doc = recent.doc;
-      else if (startsBlank(verb, op, args)) {
-        // Nothing of this conversation is open, and the editor's active document may be anyone's.
-      } else if (this.deps.sessionKey) {
+      else if (this.deps.sessionKey) {
         // The editor's active document may be another conversation's: name one instead.
         throw new VerbError(
           `This conversation has no document open in ${this.router.editors.label(route.editor)}. Open one with open_photo, or say which with document.`,

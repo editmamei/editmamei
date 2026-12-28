@@ -30,6 +30,8 @@ const REVIEW = [
   'Fix the worst thing found, by easing off a layer before adding another, and look again. Stop ' +
     'when the next change would not be missed.',
   'Check it against what the user asked, and tell them what you changed and what you left alone.',
+  'On a page of words and shapes, judge that instead of light and color: every word, number and ' +
+    'price as given, nothing cut off or on top of something else, equal margins, easy to read.',
 ];
 
 /** The same for a page of words and shapes, where a photo's light and color are not the work. */
@@ -63,8 +65,9 @@ const listed = (title: string, steps: readonly string[]) =>
 
 /** The general plan for a call of `op` that needs Pro; `job` design is a page, not a photo. */
 export function generalPlan(op: unknown, editor?: unknown, job?: unknown): ToolResult {
+  const design = typeof job === 'string' && job.trim().toLowerCase() === 'design';
   const reviewing = op === 'review';
-  const [plan, review] = job === 'design' ? [DESIGN_PLAN, DESIGN_REVIEW] : [PLAN, REVIEW];
+  const [plan, review] = design ? [DESIGN_PLAN, DESIGN_REVIEW] : [PLAN, REVIEW];
   const text = [
     PRO,
     ...(reviewing ? [] : [listed('Plan', plan)]),

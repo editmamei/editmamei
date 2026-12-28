@@ -172,8 +172,8 @@ export interface OpSpec {
   /** This op's scope, when it differs from the verb's (actions: list needs no document). */
   scope?: VerbSpec['scope'];
   /**
-   * The calls of a document op that can also run with nothing open (a plan for a new design). Such a
-   * call still takes the document it names, or the one this conversation is working on.
+   * The calls of a document op that start something new when they name no document (a plan for a new
+   * design). Such a call runs with none, whatever is open; one that names a document gets that one.
    */
   startsBlank?(args: Record<string, unknown>): boolean;
   /** Runs an editor's own tool with that tool's fields: no shared meaning across editors. */
@@ -270,7 +270,7 @@ export function scopeOf(verb: VerbSpec, op: string): VerbSpec['scope'] {
   return verb.ops.find((o) => o.name === op)?.scope ?? verb.scope;
 }
 
-/** Whether this call can run with no document, though its op acts on one. */
+/** Whether this call, when it names no document, runs with none, though its op acts on one. */
 export function startsBlank(verb: VerbSpec, op: string, args: Record<string, unknown>): boolean {
   return verb.ops.find((o) => o.name === op)?.startsBlank?.(args) ?? false;
 }

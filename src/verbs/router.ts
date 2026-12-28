@@ -4,7 +4,8 @@
  *      `editor` too is refused rather than guessed.
  *   2. The editor the call asks for.
  *   For an op on a document: the only loaded editor, else the editor of the document this session
- *   last worked on, else the call is refused as ambiguous. For any other op:
+ *   last worked on, else the call is refused as ambiguous. For any other op, and a call that starts
+ *   something new (`startsBlank`):
  *   3. The person's default editor (`EDITMAMEI_DEFAULT_EDITOR`, else the `default_editor` setting), when loaded and able.
  *   4. The editor this session last worked in, when it can run the op.
  *   5. The first loaded editor that can run the op, in quality order.
@@ -164,7 +165,7 @@ export class Router {
       editor?: EditorId;
       recent?: DocRef;
       recentEditor?: EditorId;
-      /** The call can run with no document, so several editors are no question of which one. */
+      /** The call names no document because it starts a new one: no question of which. */
       blank?: boolean;
     }
   ): Route {

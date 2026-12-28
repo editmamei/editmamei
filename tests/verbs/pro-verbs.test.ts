@@ -195,9 +195,12 @@ describe('Pro verbs in the verbs module', () => {
     for (const s of [...sc.plan, ...sc.review]) expect(textOf(res)).toContain(s);
     expect(sc.plan.join(' ')).toContain('one or two type families');
     expect(textOf(res)).not.toMatch(/get_histogram|crop and straighten/);
+    expect(textOf(generalPlan('plan', undefined, ' Design'))).toContain('one or two type families');
+    // A review names no job, so the photo's says what to judge on a page.
+    expect(textOf(generalPlan('review'))).toContain('On a page of words and shapes');
   });
 
-  it('plans a new design with nothing open, whatever the host, and nothing else', async () => {
+  it('plans a new design with no document, with or without a session, whatever is open', async () => {
     for (const sessionKey of [undefined, () => 'chat-1']) {
       const ops = new OpRegistry();
       const { h, registered } = host(['ps_ping', 'gimp_ping', 'ps_list_documents']);
@@ -221,6 +224,10 @@ describe('Pro verbs in the verbs module', () => {
       expect(textOf(fresh)).toContain('"job":"design"} on null');
       // A photo's plan still needs its photo.
       expect((await call({ job: 'food' })).isError).toBe(true);
+      // The photo this conversation worked on last is not taken for the new design.
+      expect(textOf(await call({ job: 'food', document: 'ps:7' }))).toMatch(/"id":"?7/);
+      expect(textOf(await call({ job: 'design' }))).toContain('on null');
+      expect(textOf(await call({ job: 'food' }))).toMatch(/"id":"?7/);
       expect(textOf(await call({ job: 'design', document: 'ps:7' }))).toMatch(/"id":"?7/);
     }
   });
