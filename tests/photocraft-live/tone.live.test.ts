@@ -109,7 +109,9 @@ describe('without a module', () => {
       try {
         const plan = await engine.ok('plan_edit', { op: 'plan', document });
         expect(plan.structuredContent).toMatchObject({ mindset: null, needs_pro: true });
-        expect(textOf(plan)).toContain('general way to a good edit');
+        expect(textOf(plan)).toContain('general way to a good result');
+        const design = await engine.ok('plan_edit', { op: 'plan', job: 'design' });
+        expect(textOf(design)).toContain('one or two type families');
         const status = await engine.ok('status');
         expect(status.structuredContent).not.toHaveProperty('families');
         expect(JSON.stringify(status.content).length).toBeLessThan(2500);
