@@ -29,6 +29,10 @@ const DESIGNERS: Record<string, Pick> = {
   information: { mindset: 'wayfinder', name: 'The Wayfinder', job: DESIGN_JOB }
 };
 
+/** Whether a plan_edit call plans a design: it says so, or names a mindset that makes nothing else. The engine has the same rule. */
+export const plansDesign = (args: Record<string, unknown>): boolean =>
+  args.job === DESIGN_JOB || (args.job === undefined && Object.values(DESIGNERS).some((d) => d.mindset === args.mindset));
+
 /**
  * The planning tool: the plan_edit verb when the engine has verbs, else that of the editor the engine drives, or null
  * when it has none (no Pro module). Photoshop only when ps_ping is there, the rule the tool lists use: a GIMP-only
@@ -184,9 +188,11 @@ export function firstSuggestion(structured: unknown): Pick | undefined {
   return { mindset, name: str(first.name) ?? mindset, style: str(first.style), job: str(first.job) ?? str(s.job) };
 }
 
-/** Whether the request names this mindset ("by the Headliner"). */
-const isNamed = (pick: Pick, request: string): boolean =>
-  request.toLowerCase().includes(pick.name.replace(/^The /, 'the ').toLowerCase());
+/** Whether the request names this mindset ("by the Headliner", "Brand Keeper style"). A name of one word is an everyday word too, so it needs its "the". */
+function isNamed(pick: Pick, request: string): boolean {
+  const name = pick.name.replace(/^The /, '').toLowerCase();
+  return request.toLowerCase().includes(name.includes(' ') ? name : `the ${name}`);
+}
 
 /** Asks for a plan with `go_ahead`. A planner that does not know the field refuses it: its plan, check-in and all, is better than none. */
 async function planGoingAhead(planner: string, args: Record<string, unknown>, call: Call): Promise<Raw> {
@@ -281,7 +287,7 @@ export async function planWithMindset(
     if (found.isError) return outcomeFromResult(found);
     pick = firstSuggestion(found.structuredContent) ?? DEFAULT_MINDSET;
     // Words that ask for a design name it as the job. Where only the model says it is one, a mindset found for a photo is not used.
-    if (design && pick.job !== DESIGN_JOB) pick = DEFAULT_DESIGNER;
+    if (design && pick.job !== DESIGN_JOB) pick = isNamed(pick, request) ? { mindset: pick.mindset, name: pick.name, job: DESIGN_JOB } : DEFAULT_DESIGNER;
     const byKind = design && typeof args.design_kind === 'string' && Object.hasOwn(DESIGNERS, args.design_kind) ? DESIGNERS[args.design_kind] : undefined;
     // A mindset the person named is theirs to choose. The same one keeps the style its words found.
     if (byKind && byKind.mindset !== pick.mindset && !isNamed(pick, request)) {

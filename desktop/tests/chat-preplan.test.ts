@@ -198,6 +198,11 @@ describe('planning a design', () => {
   it('keeps a mindset the person named, and the style found for the same one', async () => {
     const named = await sent({ request: 'an invitation, by the Headliner', design: true, design_kind: 'keepsake' }, designs('headliner', 'The Headliner'));
     expect(named.plan).toMatchObject({ mindset: 'headliner' });
+    const brand = await sent({ request: 'a sale flyer, Brand Keeper style', design: true, design_kind: 'event' }, designs('brand_keeper', 'The Brand Keeper'));
+    expect(brand.plan).toMatchObject({ mindset: 'brand_keeper' });
+    // Named for a design that only the model says is one: without the style found for a photo.
+    const feed: Raw = { structuredContent: { suggestions: [{ mindset: 'feed_creator', name: 'The Feed Creator', style: 'bold_color' }] } };
+    expect((await sent({ request: 'something for the fair, by the Feed Creator', design: true, design_kind: 'event' }, feed)).plan).toEqual({ op: 'plan', mindset: 'feed_creator', job: 'design' });
     const styled: Raw = { structuredContent: { suggestions: [{ mindset: 'headliner', name: 'The Headliner', style: 'show_bill', job: 'design' }] } };
     expect((await sent({ request: 'a circus poster', design: true, design_kind: 'event' }, styled)).plan).toMatchObject({ mindset: 'headliner', style: 'show_bill' });
   });

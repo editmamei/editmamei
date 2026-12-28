@@ -1,6 +1,7 @@
 // One plain-words line for a tool call, for approval cards and the tool cards in the chat. Unknown tools get none
 // here; their cards fall back to the tool's readable name (toolTitle).
 import { familyLabel } from './families';
+import { plansDesign } from './preplan';
 import { saysYes } from './tools';
 import type { EditorName } from './types';
 
@@ -171,7 +172,7 @@ export function describeCall(
       const mine = str(args.my_mindset);
       const built = str(args.mindset);
       // A new design is no edit of the photo that is open.
-      if (args.job === 'design' && !args.document) {
+      if (plansDesign(args) && !args.document) {
         return mine ? `Plan a design with your mindset ${mine}` : `Plan a design with ${built ? `the ${words(built).toLowerCase()}` : 'a'} mindset`;
       }
       if (mine) return `Plan an edit for ${doc} with your mindset ${mine}`;
