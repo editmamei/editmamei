@@ -30,7 +30,7 @@ Open, view, size and save a photo.
 | --- | --- | --- | --- |
 | `open_photo` | Opens an image file and returns its document id. Photoshop opens a camera raw file as a 16-bit raw smart object. | Community | All three |
 | `close_photo` | Closes a document. Photoshop can save over the file it came from first, only if this session wrote that file. | Community | All three |
-| `new_canvas` | Makes a new, empty document. | Community | All three |
+| `new_canvas` | Makes a new, empty document, to build up layer by layer. | Community | All three |
 | `inspect` | Reads documents, layers, one layer, history, the selection and installed fonts. | Community | All three. File metadata and smart object details: Photoshop and PhotoCraft only. |
 | `preview` | A JPEG of the whole document or one region, so the AI can check its work by eye. | Community | All three |
 | `export_photo` | Writes a file. The extension picks the format: Photoshop writes JPEG, PNG, PDF and PSD; GIMP writes JPEG, PNG, WebP, TIFF, PDF, PSD and its own XCF; PhotoCraft writes JPEG, PNG, WebP, TIFF and PSD. | Community | All three |
@@ -104,7 +104,7 @@ Plan and review an edit the way a chosen kind of editor would.
 
 | Tool | What it does | Edition | Editors |
 | --- | --- | --- | --- |
-| `plan_edit` | Finds the mindset that fits the photo or your words (`find`), plans the edit, or with `job=design` a poster or a flyer, with it (`plan`), and reviews the result (`review`). Without Pro it gives a general plan and critique to follow. | Pro | All three |
+| `plan_edit` | Finds the mindset that fits the photo or your words (`find`), plans the edit, or with `job=design` a poster, a flyer or a book cover, also around a photo, with it (`plan`), and reviews the result (`review`). Without Pro it gives a general plan and critique to follow. | Pro | All three |
 | `my_mindset` | Builds, saves, lists, shows and deletes your own mindsets, kept as `.mindset` files. | Pro | All three |
 | `edit_set` | Edits 2 to 20 photos as one set: a hero photo first, then the rest fitted to match. | Pro | All three |
 

@@ -1,13 +1,13 @@
 /**
  * The server instructions on the verbs surface (transition step B3): sent once at session start,
- * and loaded by clients even when their tool search defers the tool list. Kept far under Claude
- * Code's 4,096-character cap.
+ * and loaded by clients even when their tool search defers the tool list. The built-in ones stay under
+ * 1,024 characters.
  */
 import { BUILTIN_EDITORS, type EditorSet } from './editors.js';
 
 /** The opening paragraph on the built-in surface: its editors. */
 const BUILTIN_OPENING =
-  'Editmamei names each capability once, as a verb that works in every connected editor ' +
+  'Editmamei’s verbs work in every connected editor ' +
   '(Photoshop, GIMP, PhotoCraft). A description that ends with "tool_guide tool=<verb>" is ' +
   'short on purpose: call that before its first use. Call status first. Document ids carry ' +
   'their editor, like "ps:1234".\n';
@@ -31,12 +31,12 @@ function hostOpening(editors: EditorSet): string {
 const REST =
   'With plan_edit listed, work in a mindset when the request leaves taste open ("make it ' +
   'better") or names a job with a look of its own (a headshot, a photo for an ad): preview, ' +
-  'call plan_edit with no mindset to read what each suits, pick one (the user’s words first; the ' +
-  'Family Photographer when nothing calls for another), and say why. A request that spells out ' +
+  'call plan_edit with no mindset to read what each suits, pick one (the user’s words first, ' +
+  'else the Family Photographer), and say why. A request that spells out ' +
   'the edits gets exactly those.\n' +
-  'A new design (poster, ad, cover, schedule), also spelled out or around a photo: ' +
-  'plan_edit op=plan job=design, then make_graphic, if listed, with the photo in it. One in ' +
-  'layers: change its own text and shapes.\n' +
+  'A new page of words (poster, flyer, menu, ad, schedule, book cover), also spelled out or ' +
+  'around a photo: plan_edit op=plan job=design, then make_graphic, if listed, with the photo in ' +
+  'it. A design already in layers: change its own text and shapes.\n' +
   'Never flatten or merge to export: export_photo writes a flattened copy.\n' +
   'When done, offer to save (export_photo); never save unasked.';
 

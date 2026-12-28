@@ -41,7 +41,7 @@ export const newCanvas = defineVerb({
   title: 'New canvas',
   destructive: false,
   what: 'Make a new, empty document and get its document id, which every other verb takes.',
-  when: 'For a composition built up layer by layer. A poster, an ad or a cover starts with plan_edit job=design. Later calls that leave out document go to the new canvas.',
+  when: 'For a composition built up layer by layer. A poster, a flyer or a book cover starts with plan_edit job=design, where it is listed. Later calls that leave out document go to the new canvas.',
   ops: [
     {
       name: 'default',

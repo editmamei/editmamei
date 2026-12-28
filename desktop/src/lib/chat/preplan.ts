@@ -37,7 +37,7 @@ const BOX = { type: 'array', items: { type: 'number' }, minItems: 4, maxItems: 4
 const SHARED_PROPS = {
   design: {
     type: 'boolean',
-    description: 'true for a design: a poster, a flyer, a schedule or another page of words and shapes. A new one needs no open photo.'
+    description: 'true for a design: a poster, a flyer, a menu, a book cover or another page of words and shapes. A new one needs no open photo, and can be made around one.'
   },
   subject: {
     ...BOX,
@@ -64,9 +64,9 @@ export const MINDSET_TOOL_SPEC: ToolSpec = {
   name: MINDSET_TOOL,
   description:
     "Plan an open-ended photo edit, or a design, with a mindset: a professional's way of working. Call it once, before " +
-    'editing, when the user asks to improve or edit a photo without saying how, and before you make a new poster, flyer ' +
-    'or other layout (design true). Pass their own words. It picks the mindset that fits and returns its plan: follow ' +
-    'that plan. Call it again only to mark the subject or for op=review. Not for a change the user spelled out.',
+    'editing, when the user asks to improve or edit a photo without saying how, and before you make a new poster, flyer, ' +
+    'book cover or other page of words (design true), also one they spelled out or want around a photo. Pass their own ' +
+    'words. It picks the mindset that fits and returns its plan: follow that plan. Call it again only to mark the subject or for op=review. Not for a photo edit the user spelled out.',
   inputSchema: {
     type: 'object',
     properties: {
@@ -110,9 +110,10 @@ export const MINDSET_TOOL_SPEC_VERBS: ToolSpec = {
 export const MINDSET_PROMPT =
   `For an open-ended photo edit that doesn't say how ("make it better", "edit this photo"), call ${MINDSET_TOOL} ` +
   'first with the user\'s words, follow the plan it returns, and say in one line which mindset you used. Do the same, ' +
-  'with design true, before you make a new poster, flyer or other layout. Where a plan or ' +
+  'with design true, before you make a new poster, flyer, book cover or other page of words, also when the user ' +
+  'spells it out or wants it around a photo. Where a plan or ' +
   `a tool result says plan_edit, call ${MINDSET_TOOL}: its subject, story and op=review work the same way. For a ` +
-  'specific change, or anything else, do exactly what was asked.';
+  'specific change to a photo, or anything else, do exactly what was asked.';
 
 type Raw = { content?: unknown; structuredContent?: unknown; isError?: boolean };
 type Call = (name: string, args: Record<string, unknown>) => Promise<Raw>;
