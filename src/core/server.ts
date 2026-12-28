@@ -18,8 +18,12 @@ import { groupOf, GROUPS, type ToolGroup } from './tool-groups.js';
 import { CAMERA_RAW_TOOL, RAW_DEVELOP_TOOL, VERB_SCRIPT_TOOL } from './tool-activity.js';
 import { hasImageContent, withholdImages } from './preview-privacy.js';
 import {
+  knowsNewDesigns,
   LAYOUT_TOOL,
+  namesNoDesign,
   NO_LAYOUTS,
+  NO_NEW_DESIGNS,
+  PLAN_TOOL,
   REMOTE_VERBS,
   remoteGuardFromEnv,
   remoteRefusal,
@@ -1449,6 +1453,14 @@ export class EditmameiServer {
     if (barred !== undefined) return remoteRefusal(barred);
     const layout = this.remoteGuard !== undefined && name === LAYOUT_TOOL;
     if (layout && !this.toolRegistry.get(name)) return remoteRefusal(NO_LAYOUTS);
+    if (
+      remoteDocuments() &&
+      namesNoDesign(name, args) &&
+      // A tool that only explains why it cannot run has no op here, and the general plan answers instead.
+      this.verbsModule?.available('photoshop', 'plan_edit', 'plan') !== false &&
+      !knowsNewDesigns(this.toolRegistry.get(PLAN_TOOL)?.tool)
+    )
+      return remoteRefusal(NO_NEW_DESIGNS);
     // On the verbs surface a client's own call to an old per-editor name is refused with the verb
     // to call. Steps inside run_steps, and the verbs' own calls, never come through here. Only
     // when that verb is registered in this session: otherwise the old name still runs, so no

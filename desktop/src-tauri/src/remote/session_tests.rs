@@ -1945,6 +1945,45 @@ async fn photos_compared_in_a_plan_are_ones_that_are_open_here() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_new_design_is_planned_without_the_photos_that_are_open() {
+    let (mut shared, all) = in_photoshop("designall", true);
+    let (mut own, ours) = in_photoshop("designown", false);
+    for shop in [&all, &ours] {
+        shop.open("C:/x/tax.psd");
+    }
+    let design = json!({ "op": "plan", "job": "design" });
+    for r in [
+        &mut rig("designpc", Allow::default()),
+        &mut shared,
+        &mut own,
+    ] {
+        // None, one and several of them.
+        for name in ["a.jpg", "b.jpg", ""] {
+            let said = r.ask("plan_edit", design.clone()).await;
+            assert_ne!(said["result"]["isError"], true, "{said}");
+            assert_eq!(r.last(), ("plan_edit".into(), Value::Null));
+            if !name.is_empty() {
+                r.open(name).await;
+            }
+        }
+        // Not the photo that a step before it opened, either.
+        let file = r.session.shared.folders[0].join("a.jpg");
+        let steps = [
+            step("open_photo", json!({ "file_path": file })),
+            step("plan_edit", design.clone()),
+        ];
+        r.ask("run_steps", json!({ "steps": steps })).await;
+        assert_eq!(r.last(), ("plan_edit".into(), Value::Null));
+        let photo = json!({ "op": "plan", "job": "food" });
+        let said = r.ask("plan_edit", photo).await;
+        assert_eq!(said["result"]["isError"], true, "{said}");
+    }
+    for shop in [&all, &ours] {
+        assert!(shop.marks.lock().unwrap().is_empty());
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn the_folder_for_a_batch_is_made_in_the_output_folder() {
     let mut r = rig("batchdir", Allow::default());
     let shared = r.session.shared.clone();
