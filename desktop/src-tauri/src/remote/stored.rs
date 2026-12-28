@@ -1,14 +1,21 @@
 //! What the person keeps in their account, for the window to show: the list, the small pictures, and whether their plan has
-//! any of it. The photos themselves come through the photo folder.
+//! any of it. A photo also comes and goes from here: a copy to open where there is no photo folder, a copy where the person
+//! wants one, and a photo they add.
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
+use bytes::Bytes;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use super::photos::{Me, NO_STORAGE, UNREACHED, refused};
+use super::hash::Parts;
+use super::photos::{self, CUT, Me, NO_STORAGE, No, UNREACHED, refused};
+use super::policy;
 use crate::connect::ConnectState;
+use crate::files::local_path;
 
 const PATH: &str = "/desktop/photos";
 const INCLUDED: &str = "/desktop/included";
@@ -17,6 +24,12 @@ const ASK: Duration = Duration::from_secs(30);
 const PAGE: usize = 48;
 const MAX_PAGE: usize = 1024 * 1024;
 const MAX_SMALL: usize = 256 * 1024;
+/// The most a stored photo can weigh: the web page adds larger ones than this computer can.
+const MAX_STORED: u64 = 2 * 1024 * 1024 * 1024;
+/// The most one request can carry to the account.
+const MAX_ADD: u64 = 100 * 1000 * 1000;
+/// Someone waits for it, so it is tried again sooner, and less often, than a finished photo.
+const ADD_AGAIN: [Duration; 2] = [Duration::from_secs(2), Duration::from_secs(10)];
 
 #[derive(Deserialize, Serialize, Clone, PartialEq, Debug)]
 #[serde(rename_all(deserialize = "camelCase"))]
@@ -33,7 +46,7 @@ pub struct Photo {
     /// The folder of its album, when it is in the photo folder on this computer.
     #[serde(skip_deserializing)]
     pub album: Option<String>,
-    /// It is in the photo folder, so it can be opened here.
+    /// It is in the photo folder on this computer.
     #[serde(skip_deserializing)]
     pub here: bool,
 }
@@ -71,7 +84,7 @@ fn is_cursor(c: &str) -> bool {
     !c.is_empty() && c.len() <= 200 && c.bytes().all(plain)
 }
 
-fn is_id(id: &str) -> bool {
+pub fn is_id(id: &str) -> bool {
     id.len() == 32 && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
@@ -115,6 +128,198 @@ pub async fn small(me: &Me<'_>, id: &str) -> Result<String, String> {
     Ok(format!("data:image/jpeg;base64,{}", STANDARD.encode(jpeg)))
 }
 
+fn why(no: No) -> String {
+    match no {
+        No::Refused(403) => NO_STORAGE.into(),
+        No::Refused(404) => "That photo is not in your account any more.".into(),
+        No::Refused(s) => refused(s),
+        No::Said(why) => why,
+    }
+}
+
+/// A copy of a photo in this folder, to be opened. It has to be of a kind that opens here.
+pub async fn copy(me: &Me<'_>, id: &str, dir: &Path) -> Result<PathBuf, String> {
+    if !is_id(id) {
+        return Err(why(No::Refused(404)));
+    }
+    me.get_into(id, dir, MAX_STORED).await.map_err(why)
+}
+
+/// The file the person chose, with the extension of a photo: the one of the photo when they gave none. `name`: what the photo
+/// is called.
+pub fn target(chosen: PathBuf, name: &str) -> Result<PathBuf, String> {
+    let ext = |p: &Path| {
+        let e = p.extension().map(|e| e.to_string_lossy().to_lowercase());
+        e.filter(|e| policy::is_photo(e))
+    };
+    if ext(&chosen).is_some() {
+        return Ok(chosen);
+    }
+    let (Some(ext), Some(file)) = (ext(Path::new(name)), chosen.file_name()) else {
+        return Err("The photo could not be saved under that name.".into());
+    };
+    let full = chosen.with_file_name(format!("{}.{ext}", file.to_string_lossy()));
+    // They were asked about the name they gave, not about this one.
+    if full.symlink_metadata().is_ok() {
+        return Err("There is already a file with that name. Choose another.".into());
+    }
+    Ok(full)
+}
+
+/// A file beside the one that is wanted, which takes its place once it is whole. Gone again unless it does.
+struct Part {
+    file: Option<std::fs::File>,
+    at: PathBuf,
+}
+
+impl Part {
+    fn beside(to: &Path) -> Result<Self, String> {
+        let at = to.with_file_name(format!(".editmamei-{}.part", photos::new_id()?));
+        let mut options = std::fs::OpenOptions::new();
+        let file = options.write(true).create_new(true).open(&at);
+        let file = Some(file.map_err(|_| DISK)?);
+        Ok(Self { file, at })
+    }
+
+    fn write(&mut self, b: &[u8]) -> Result<(), String> {
+        let file = self.file.as_mut().expect("open until it is done");
+        file.write_all(b).map_err(|_| DISK.into())
+    }
+
+    fn done(mut self, to: &Path) -> Result<(), String> {
+        let file = self.file.take().expect("open until it is done");
+        file.sync_all().map_err(|_| DISK)?;
+        // Closed first: Windows moves no open file.
+        drop(file);
+        std::fs::rename(&self.at, to).map_err(|_| DISK.into())
+    }
+}
+
+impl Drop for Part {
+    fn drop(&mut self) {
+        // Closed first: Windows deletes no open file.
+        drop(self.file.take());
+        let _ = std::fs::remove_file(&self.at);
+    }
+}
+
+const DISK: &str =
+    "The photo could not be saved there. Choose another place, or make room on the disk.";
+
+/// Saves a photo as this file, whatever kind it is, and in place of what is there. That stays as it is until the photo is whole.
+pub async fn save(me: &Me<'_>, id: &str, to: &Path) -> Result<(), String> {
+    if !is_id(id) {
+        return Err(why(No::Refused(404)));
+    }
+    let (mut res, len) = me.begin(id, MAX_STORED).await.map_err(why)?;
+    let mut part = Part::beside(to)?;
+    let mut size = 0;
+    while let Some(b) = photos::piece(&mut res).await? {
+        size += b.len() as u64;
+        part.write(&b)?;
+    }
+    if size != len {
+        return Err(CUT.into());
+    }
+    part.done(to)
+}
+
+/// A file that can go to the account.
+pub struct Ready {
+    name: String,
+    bytes: Bytes,
+    hash: String,
+}
+
+/// Reads a photo that the person picked or dropped on the page.
+pub fn ready(raw: &str) -> Result<Ready, String> {
+    const KIND: &str = "It is not a kind of photo that can be added. JPEG, PNG, WebP, TIFF, HEIC, PSD and most raw camera files can.";
+    const LARGE: &str = "It is over 100 MB, the most the app can add. The Photos page of your account takes larger ones.";
+    const READ: &str = "It could not be read. If it is on a network drive or only online, copy it to this computer first.";
+    let at = local_path(raw).map_err(|_| READ)?;
+    let ext = at.extension().map(|e| e.to_string_lossy().to_lowercase());
+    let ext = ext.filter(|e| policy::opens(e)).ok_or(KIND)?;
+    let size = match std::fs::metadata(&at) {
+        Ok(m) if m.is_file() => m.len(),
+        _ => return Err(READ.into()),
+    };
+    if size > MAX_ADD {
+        return Err(LARGE.into());
+    }
+    // Only this app's own folder needs it. A photo that another cloud keeps online comes when it is read.
+    super::folder::bring(&at);
+    let mut bytes = Vec::with_capacity(size as usize + 1);
+    let file = std::fs::File::open(&at).map_err(|_| READ)?;
+    // Nothing larger is read whole, also when it grows meanwhile.
+    file.take(MAX_ADD + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| READ)?;
+    if bytes.len() as u64 > MAX_ADD {
+        return Err(LARGE.into());
+    }
+    if !photos::is_photo(&ext, &bytes) {
+        return Err(KIND.into());
+    }
+    let mut parts = Parts::default();
+    parts.add(&bytes);
+    Ok(Ready {
+        name: at
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default(),
+        bytes: bytes.into(),
+        hash: parts.done(),
+    })
+}
+
+/// Adds a photo to the person's storage. Its id there: that of the photo they have already, when it is the same one. It is kept
+/// in storage or not at all, never for 24 hours.
+pub async fn add(me: &Me<'_>, photo: &Ready) -> Result<String, String> {
+    let id = photos::new_id()?;
+    photos::again(&ADD_AGAIN, || add_once(me, &id, photo)).await
+}
+
+const FULL: &str =
+    "There is no room for it in your photo storage, or your plan does not include storage now.";
+
+async fn add_once(me: &Me<'_>, id: &str, photo: &Ready) -> Result<String, (String, bool)> {
+    let res = me
+        .ask_at(reqwest::Method::PUT, &format!("{PATH}/{id}"), "")
+        .map_err(|e| (e, true))?
+        .header("x-auth-filename", photos::encoded(&photo.name))
+        .header("x-photo-kind", "original")
+        .header("x-photo-hash", &photo.hash)
+        .timeout(photos::SEND)
+        .body(photo.bytes.clone())
+        .send()
+        .await
+        .map_err(|_| (UNREACHED.to_string(), false))?;
+    match res.status().as_u16() {
+        s @ (200 | 201) => {
+            let said = body(res, MAX_SMALL).await.unwrap_or_default();
+            let said: Value = serde_json::from_slice(&said).unwrap_or_default();
+            let source = said["source"].as_str().unwrap_or_default();
+            // Asked again under the same id, the account says once more where it is.
+            let stored = source.strip_prefix("storage:").filter(|i| is_id(i));
+            stored.map(str::to_string).ok_or((refused(s), false))
+        }
+        403 => Err((NO_STORAGE.into(), true)),
+        413 => {
+            let said = body(res, MAX_SMALL).await.unwrap_or_default();
+            let said: Value = serde_json::from_slice(&said).unwrap_or_default();
+            let why = if said["error"] == "storage_full" {
+                FULL
+            } else {
+                "The account did not take it. It may be too large."
+            };
+            Err((why.into(), true))
+        }
+        415 => Err(("The account does not take that kind of file.".into(), true)),
+        s @ (400 | 409 | 429 | 500..) => Err((refused(s), false)),
+        s => Err((refused(s), true)),
+    }
+}
+
 /// Asked with the person's sign-in to the app itself, since a computer that is in no account has nothing to sign with. None
 /// when it could not be asked.
 pub async fn included(account: &ConnectState) -> Option<Included> {
@@ -141,7 +346,7 @@ pub async fn included(account: &ConnectState) -> Option<Included> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::photos::tests::{account, answer, claims};
+    use super::super::photos::tests::{account, answer, claims, trickle};
     use super::*;
     use crate::connect::tests::{fake, linked, unlinked};
     use serde_json::json;
@@ -206,6 +411,226 @@ mod tests {
         assert_eq!(small(&a.me(), ID).await, Err(NO_STORAGE.into()));
         let first = &a.seen.lock().unwrap()[0].first;
         assert_eq!(*first, format!("GET /desktop/photos/{ID}/small HTTP/1.1"));
+    }
+
+    const JPEG: &[u8] = b"\xff\xd8\xff\xe0 the bytes of a photo";
+
+    fn in_dir(dir: &Path) -> Vec<String> {
+        let mut all: Vec<String> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        all.sort();
+        all
+    }
+
+    #[tokio::test]
+    async fn a_photo_is_copied_here_to_be_opened_beside_one_of_that_name() {
+        let a = account("copy", vec![answer(200, "Beach.jpg", JPEG.len(), JPEG)]).await;
+        let first = copy(&a.me(), ID, &a.out).await.unwrap();
+        let second = copy(&a.me(), ID, &a.out).await.unwrap();
+        assert_ne!(first, second);
+        assert_eq!(in_dir(&a.out), ["Beach (2).jpg", "Beach.jpg"]);
+        assert_eq!(std::fs::read(second).unwrap(), JPEG);
+        assert!(copy(&a.me(), "../folder", &a.out).await.is_err());
+        assert_eq!(a.seen.lock().unwrap().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn a_saved_photo_takes_the_place_of_a_file_only_once_it_is_whole() {
+        let answers = vec![
+            answer(200, "", JPEG.len() + 5, JPEG),
+            answer(403, "", 0, b""),
+            answer(404, "", 0, b""),
+            answer(200, "", JPEG.len(), JPEG),
+        ];
+        let a = account("save", answers).await;
+        let to = a.out.join("mine.psb");
+        std::fs::write(&to, b"before").unwrap();
+        assert!(save(&a.me(), ID, &to).await.is_err());
+        assert_eq!(save(&a.me(), ID, &to).await, Err(NO_STORAGE.into()));
+        let gone = save(&a.me(), ID, &to).await.unwrap_err();
+        assert!(gone.contains("not in your account any more"), "{gone}");
+        assert_eq!(std::fs::read(&to).unwrap(), b"before");
+        // Also a kind that does not open here.
+        save(&a.me(), ID, &to).await.unwrap();
+        assert_eq!(std::fs::read(&to).unwrap(), JPEG);
+        assert_eq!(in_dir(&a.out), ["mine.psb"]);
+        // Nowhere to put it.
+        assert!(
+            save(&a.me(), ID, &a.out.join("no").join("a.jpg"))
+                .await
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn a_saved_photo_always_ends_in_the_extension_of_one() {
+        let dir = std::env::temp_dir().join(format!("editmamei-target-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let at =
+            |n: &str| target(dir.join(n), "Beach.NEF").map(|p| p.file_name().unwrap().to_owned());
+        assert_eq!(at("a.jpeg").unwrap(), "a.jpeg");
+        assert_eq!(at("a").unwrap(), "a.nef");
+        assert_eq!(at("a.exe").unwrap(), "a.exe.nef");
+        assert!(target(dir.join("a"), "Beach.exe").is_err());
+        // A file that nobody was asked about stays.
+        std::fs::write(dir.join("b.nef"), b"x").unwrap();
+        assert!(at("b").is_err());
+        assert!(at("b.nef").is_ok());
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(policy::photo_file_name("a/b:c.JPG").unwrap(), "a_b_c.jpg");
+        assert_eq!(policy::photo_file_name("con.jpg").unwrap(), "_con.jpg");
+        assert_eq!(policy::photo_file_name("con.a.jpg").unwrap(), "_con.a.jpg");
+        assert_eq!(policy::photo_file_name("run.exe"), None);
+    }
+
+    fn file(dir: &Path, name: &str, bytes: &[u8]) -> String {
+        let at = dir.join(name);
+        std::fs::write(&at, bytes).unwrap();
+        at.to_string_lossy().into_owned()
+    }
+
+    #[tokio::test]
+    async fn an_added_photo_goes_to_storage_or_nowhere() {
+        let there = format!("storage:{ID}");
+        let a = account("add", vec![said(&json!({ "source": there }))]).await;
+        let photo = ready(&file(&a.out, "Caf\u{e9} 1.jpg", JPEG)).unwrap();
+        assert_eq!(add(&a.me(), &photo).await, Ok(ID.into()));
+        let seen = a.seen.lock().unwrap();
+        assert!(seen[0].first.starts_with("PUT /desktop/photos/"));
+        assert_eq!(seen[0].name, "Caf%C3%A9%201.jpg");
+        // What the account takes for storage alone, and by which it knows a photo it has.
+        assert_eq!(
+            (seen[0].kind.as_str(), seen[0].hash.len()),
+            ("original", 64)
+        );
+        assert_eq!(seen[0].body, JPEG);
+    }
+
+    #[tokio::test]
+    async fn a_photo_that_is_not_added_says_why_and_whether_to_try_again() {
+        let full = br#"{"error":"storage_full"}"#;
+        for (status, body, reason, last) in [
+            (400, &b""[..], "did not answer as expected", false),
+            (401, b"", "did not accept this computer", true),
+            (403, b"", "does not include cloud photos", true),
+            (404, b"", "did not answer as expected", true),
+            (409, b"", "did not answer as expected", false),
+            (413, full, "no room for it", true),
+            (413, b"", "may be too large", true),
+            (415, b"", "does not take that kind", true),
+            (429, b"", "Too many photos at once", false),
+            (503, b"", "did not answer as expected", false),
+        ] {
+            let a = account("add-no", vec![answer(status, "", body.len(), body)]).await;
+            let photo = ready(&file(&a.out, "a.jpg", JPEG)).unwrap();
+            let (why, no_use) = add_once(&a.me(), ID, &photo).await.unwrap_err();
+            assert!(why.contains(reason), "{status}: {why}");
+            assert_eq!(no_use, last, "{status}");
+            let first = &a.seen.lock().unwrap()[0].first;
+            assert_eq!(*first, format!("PUT /desktop/photos/{ID} HTTP/1.1"));
+        }
+        // Kept for a day is not kept.
+        let day = json!({ "source": "upload:0011223344aabbcc" });
+        let a = account("add-day", vec![said(&day)]).await;
+        let photo = ready(&file(&a.out, "a.jpg", JPEG)).unwrap();
+        assert!(add_once(&a.me(), ID, &photo).await.is_err());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_added_photo_is_tried_a_few_times_and_no_more_once_it_is_no_use() {
+        for (last, tries) in [(false, 1 + ADD_AGAIN.len()), (true, 1)] {
+            let mut n = 0;
+            let all = photos::again(&ADD_AGAIN, || {
+                n += 1;
+                async move { Err::<(), _>(("no".to_string(), last)) }
+            });
+            assert_eq!(all.await, Err("no".into()));
+            assert_eq!(n, tries);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_download_that_stalls_ends_and_a_slow_one_does_not() {
+        let a = account("stall", vec![answer(200, "", 0, b"")]).await;
+        let to = a.out.join("a.jpg");
+        std::fs::write(&to, b"before").unwrap();
+        let first = answer(200, "a.jpg", JPEG.len() + 4, JPEG);
+        // Each piece comes before the wait is over, and all of them take longer than it.
+        let every = photos::STALL * 3 / 10;
+        let slow = trickle(
+            first.clone(),
+            (b"1234").chunks(1).map(|b| (every, b)).collect(),
+        )
+        .await;
+        let me = Me {
+            connect: &slow,
+            ..a.me()
+        };
+        save(&me, ID, &to).await.unwrap();
+        assert_eq!(std::fs::read(&to).unwrap(), [JPEG, b"1234"].concat());
+
+        let silent = trickle(first, vec![(every, b"1")]).await;
+        let me = Me {
+            connect: &silent,
+            ..a.me()
+        };
+        let limit = photos::STALL * 5;
+        let ended = tokio::time::timeout(limit, save(&me, ID, &to)).await;
+        assert_eq!(ended.expect("it ends"), Err(CUT.into()));
+        assert_eq!(in_dir(&a.out), ["a.jpg"]);
+    }
+
+    #[tokio::test]
+    async fn a_download_that_is_stopped_leaves_nothing_behind() {
+        let a = account("save-stop", vec![answer(200, "", 0, b"")]).await;
+        let open = trickle(answer(200, "a.jpg", JPEG.len() + 3, JPEG), vec![]).await;
+        let me = Me {
+            connect: &open,
+            ..a.me()
+        };
+        let to = a.out.join("a.jpg");
+        let cut = tokio::time::timeout(photos::STALL / 2, save(&me, ID, &to)).await;
+        assert!(cut.is_err());
+        assert!(in_dir(&a.out).is_empty());
+    }
+
+    #[tokio::test]
+    async fn an_account_that_never_answers_is_not_waited_for() {
+        let a = account("mute", vec![answer(200, "", 0, b"")]).await;
+        let mute = trickle(vec![], vec![]).await;
+        let me = Me {
+            connect: &mute,
+            ..a.me()
+        };
+        let ended = tokio::time::timeout(photos::STALL * 5, copy(&me, ID, &a.out)).await;
+        assert_eq!(ended.expect("it ends"), Err(UNREACHED.into()));
+        assert!(in_dir(&a.out).is_empty());
+    }
+
+    #[test]
+    fn only_a_photo_of_a_size_that_can_be_sent_is_read() {
+        let dir = std::env::temp_dir().join(format!("editmamei-ready-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let no = |raw: &str| ready(raw).err().unwrap_or_default();
+        assert!(no(&file(&dir, "a.txt", JPEG)).contains("kind"));
+        assert!(no(&file(&dir, "a.jpg", b"not a photo at all")).contains("kind"));
+        assert!(no(&file(&dir, "a.cr3", JPEG)).contains("kind"));
+        assert!(no(&dir.join("gone.jpg").to_string_lossy()).contains("could not be read"));
+        std::fs::create_dir_all(dir.join("folder.jpg")).unwrap();
+        assert!(no(&dir.join("folder.jpg").to_string_lossy()).contains("could not be read"));
+        let large = file(&dir, "large.jpg", JPEG);
+        let f = std::fs::OpenOptions::new()
+            .write(true)
+            .open(&large)
+            .unwrap();
+        f.set_len(MAX_ADD).unwrap();
+        assert!(ready(&large).is_ok());
+        f.set_len(MAX_ADD + 1).unwrap();
+        assert!(no(&large).contains("100 MB"));
+        drop(f);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[tokio::test]

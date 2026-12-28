@@ -5,7 +5,6 @@
 //! What arrives is a new file in one folder inside the one for finished photos, named and typed here: the name is made
 //! plain, and the bytes have to be a photo's.
 
-use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::VecDeque;
@@ -31,6 +30,14 @@ const SEND_AGAIN: [Duration; 3] = [
     Duration::from_secs(30),
     Duration::from_secs(120),
 ];
+/// A connection that brings nothing for so long is broken.
+pub const STALL: Duration = if cfg!(test) {
+    Duration::from_secs(1)
+} else {
+    Duration::from_secs(45)
+};
+pub const CUT: &str = "The photo did not arrive whole. Try again.";
+const TOO_LARGE: &str = "That photo is too large to copy to this computer.";
 pub const UNREACHED: &str = "Editmamei Connect could not be reached.";
 
 /// This computer, as it signs its requests.
@@ -69,63 +76,65 @@ impl Me<'_> {
     /// Copies a photo of the account into `output`'s own folder for them. The new file.
     pub async fn get(&self, id: &str, output: &Path) -> Result<PathBuf, String> {
         let dir = folder(output)?;
-        let res = self
-            .ask(reqwest::Method::GET, id)?
-            .send()
-            .await
-            .map_err(|_| UNREACHED.to_string())?;
+        self.get_into(id, &dir, MAX_BYTES).await.map_err(|no| match no {
+            No::Refused(404) => "That photo is not in the account any more. It may have been deleted, or kept for 24 hours only: ask the person to add it again.".into(),
+            No::Refused(s) => refused(s),
+            No::Said(why) => why,
+        })
+    }
+
+    /// The bytes of a photo as they come, and how many there will be.
+    pub async fn begin(&self, id: &str, max: u64) -> Result<(reqwest::Response, u64), No> {
+        let ask = self.ask(reqwest::Method::GET, id)?;
+        let res = tokio::time::timeout(STALL, ask.send()).await;
+        let res = res
+            .ok()
+            .and_then(Result::ok)
+            .ok_or_else(|| UNREACHED.to_string())?;
         match res.status().as_u16() {
             200 => {}
-            404 => return Err("That photo is not in the account any more. It may have been deleted, or kept for 24 hours only: ask the person to add it again.".into()),
-            s => return Err(refused(s)),
+            s => return Err(No::Refused(s)),
         }
         let len = res
             .content_length()
-            .ok_or("The account did not say how large the photo is.")?;
-        if len > MAX_BYTES {
-            return Err("That photo is too large to copy to this computer.".into());
+            .ok_or_else(|| "The account did not say how large the photo is.".to_string())?;
+        if len > max {
+            return Err(No::Said(TOO_LARGE.into()));
         }
+        Ok((res, len))
+    }
+
+    /// Copies a photo of the account into this folder, which has to be a real one, under a name that is free there.
+    pub async fn get_into(&self, id: &str, dir: &Path, max: u64) -> Result<PathBuf, No> {
+        let (mut res, len) = self.begin(id, max).await?;
         let name = res
             .headers()
             .get("x-upload-filename")
             .and_then(|v| v.to_str().ok())
             .map(decoded)
             .unwrap_or_default();
-        let mut stream = res.bytes_stream();
         let mut head = Vec::new();
-        const CUT: &str = "The photo did not arrive whole. Try again.";
         while head.len() < 16 {
-            match stream.next().await {
-                Some(Ok(b)) => head.extend_from_slice(&b),
-                Some(Err(_)) => return Err(CUT.into()),
+            match piece(&mut res).await? {
+                Some(b) => head.extend_from_slice(&b),
                 None => break,
             }
         }
-        let mut file = New::create(&dir, &name, &head)?;
+        let mut file = New::create(dir, &name, &head, max)?;
         file.write(&head)?;
-        while let Some(b) = stream.next().await {
-            file.write(&b.map_err(|_| CUT)?)?;
+        while let Some(b) = piece(&mut res).await? {
+            file.write(&b)?;
         }
         if file.size != len {
-            return Err(CUT.into());
+            return Err(No::Said(CUT.into()));
         }
-        file.done()
+        Ok(file.done()?)
     }
 
     /// Sends a finished photo to the account under `id`, trying again when the way there is broken. The same id each
     /// time, so it is one photo there however often it arrives. `from`: the photo of the account it was made from.
     pub async fn put(&self, id: &str, file: &Path, from: Option<&str>) -> Result<Kept, String> {
-        let mut again = SEND_AGAIN.iter();
-        loop {
-            let (why, last) = match self.put_once(id, file, from).await {
-                Ok(kept) => return Ok(kept),
-                Err(x) => x,
-            };
-            let Some(wait) = again.next().filter(|_| !last) else {
-                return Err(why);
-            };
-            tokio::time::sleep(*wait).await;
-        }
+        again(&SEND_AGAIN, || self.put_once(id, file, from)).await
     }
 
     /// Why it did not work, and whether trying again is no use.
@@ -176,6 +185,45 @@ impl Me<'_> {
             415 => Err(("The account does not take that kind of file.".into(), true)),
             s => Err((refused(s), true)),
         }
+    }
+}
+
+/// The next bytes of a photo that is arriving, or None at its end.
+pub async fn piece(res: &mut reqwest::Response) -> Result<Option<bytes::Bytes>, String> {
+    let next = tokio::time::timeout(STALL, res.chunk()).await;
+    next.ok().and_then(Result::ok).ok_or_else(|| CUT.into())
+}
+
+/// Tries until it works, is no use any more, or the waits are used up. An error says why, and whether trying again is no use.
+pub async fn again<T, F>(waits: &[Duration], mut one: impl FnMut() -> F) -> Result<T, String>
+where
+    F: Future<Output = Result<T, (String, bool)>>,
+{
+    let mut waits = waits.iter();
+    loop {
+        let (why, last) = match one().await {
+            Ok(done) => return Ok(done),
+            Err(x) => x,
+        };
+        let Some(wait) = waits.next().filter(|_| !last) else {
+            return Err(why);
+        };
+        tokio::time::sleep(*wait).await;
+    }
+}
+
+/// Why a photo of the account did not come.
+#[derive(Debug, PartialEq)]
+pub enum No {
+    /// The account's answer.
+    Refused(u16),
+    /// Anything else, as a sentence.
+    Said(String),
+}
+
+impl From<String> for No {
+    fn from(why: String) -> Self {
+        Self::Said(why)
     }
 }
 
@@ -247,6 +295,15 @@ fn kinds(head: &[u8]) -> Option<&'static [&'static str]> {
     }
 }
 
+/// Whether a file with this extension begins as a photo of that kind does.
+pub fn is_photo(ext: &str, head: &[u8]) -> bool {
+    if policy::is_raw(ext) {
+        raw_kind(ext, head)
+    } else {
+        kinds(head).is_some()
+    }
+}
+
 /// Whether these are the first bytes of a raw file with this extension, as its camera family writes them.
 fn raw_kind(ext: &str, head: &[u8]) -> bool {
     let at = |i: usize, s: &[u8]| head.get(i..i + s.len()) == Some(s);
@@ -268,12 +325,13 @@ struct New {
     file: Option<std::fs::File>,
     at: PathBuf,
     size: u64,
+    max: u64,
     whole: bool,
 }
 
 impl New {
     /// `name`: what the account calls it. Its kind goes by its first bytes.
-    fn create(dir: &Path, name: &str, head: &[u8]) -> Result<Self, String> {
+    fn create(dir: &Path, name: &str, head: &[u8], max: u64) -> Result<Self, String> {
         const KIND: &str = "That photo is of a kind that cannot be opened on this computer. JPEG, PNG, WebP, TIFF, HEIC, PSD and most raw camera files can.";
         let ext = name
             .rsplit_once('.')
@@ -300,6 +358,7 @@ impl New {
                         file: Some(f),
                         at,
                         size: 0,
+                        max,
                         whole: false,
                     });
                 }
@@ -313,8 +372,8 @@ impl New {
 
     fn write(&mut self, b: &[u8]) -> Result<(), String> {
         self.size += b.len() as u64;
-        if self.size > MAX_BYTES {
-            return Err("That photo is too large to copy to this computer.".into());
+        if self.size > self.max {
+            return Err(TOO_LARGE.into());
         }
         let file = self.file.as_mut().expect("open until it is done");
         file.write_all(b)

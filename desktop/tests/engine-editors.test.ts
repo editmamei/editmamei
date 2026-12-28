@@ -87,3 +87,36 @@ describe('Check again', () => {
     void connecting.catch(() => {});
   });
 });
+
+describe('Open in', () => {
+  beforeEach(() => {
+    Object.assign(found, { photoshop: false, gimp: false, photocraft: true });
+    started();
+    callTool.mockClear();
+  });
+
+  it('asks the engine what it has when that is not known, and leaves out an editor that is not there', async () => {
+    // The status report alone has GIMP too. Only the engine knows that it has not loaded it.
+    found.gimp = true;
+    await engine.lookAgain();
+    engine.loadedEditors = [];
+    callTool.mockClear();
+    const choices = await engine.openChoices();
+    expect(callTool).toHaveBeenCalledTimes(1);
+    expect(choices.map((c) => [c.editor, c.why === null])).toEqual([['PhotoCraft', true], ['GIMP', false]]);
+  });
+
+  it('opens the file in the editor that was picked, whichever one the engine drives', async () => {
+    await engine.runPing();
+    expect(engine.editor).toBe('PhotoCraft');
+    callTool.mockClear();
+    await engine.openFile('/Users/sample/beach.jpg', 'GIMP');
+    const [call] = callTool.mock.calls[0] as unknown as [{ name: string; arguments: unknown }];
+    expect(call).toMatchObject({ name: 'open_photo', arguments: { file_path: '/Users/sample/beach.jpg', editor: 'gimp' } });
+  });
+
+  it('says why when the photo did not open', async () => {
+    callTool.mockResolvedValueOnce({ content: [{ type: 'text', text: 'GIMP is not running.' }], isError: true } as never);
+    await expect(engine.openFile('/Users/sample/beach.jpg', 'GIMP')).rejects.toThrow('GIMP is not running.');
+  });
+});

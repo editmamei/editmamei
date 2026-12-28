@@ -233,24 +233,35 @@ describe('the Remote control page', () => {
     expect(folderCard({ stage: 'off' })).toContain('photo-folder-on');
   });
 
-  it('offers nothing of the folder on a computer that cannot have one', async () => {
+  it('opens, downloads and adds photos on every computer, with a photo folder or without', async () => {
     await plan({ computer: true, storage: true });
     const photo = { id: 'a1', name: 'beach.jpg', bytes: 2_000_000, added_at: 1_780_000_000_000, original: null, small: false, here: false, album: null };
     const page = (over: Partial<PhotoFolder> | null, photos: unknown[]) => {
       Object.assign(stored, { photos, storage: true });
       return folderCard(over);
     };
+    const manages = (body: string) => {
+      for (const id of ['stored-open', 'stored-save', 'stored-add']) {
+        expect(button(body, id), id).not.toBe('');
+        expect(button(body, id), id).not.toContain('disabled=""');
+      }
+    };
     try {
       const mac = page(null, [photo]);
       expect(mac).toContain('beach.jpg');
-      expect(mac).toContain('stored-export-first');
-      expect(mac).not.toMatch(/stored-open"|folder above|on this computer and ready|File Explorer|Windows/);
+      manages(mac);
+      expect(mac).not.toContain('on this computer and ready');
+      expect(mac).not.toMatch(/File Explorer|Windows|the folder/);
       expect(page(null, [])).not.toContain('put them in the folder');
 
       const windows = page({ stage: 'off' }, [photo]);
-      expect(windows).toContain('Turn on the folder above to open it here');
+      manages(windows);
       expect(windows).toContain('on this computer and ready');
-      expect(windows).not.toContain('stored-export-first');
+      // While the folder is on, a photo is opened from it, so it waits until it is there. It can be downloaded before.
+      const coming = page({}, [photo]);
+      expect(button(coming, 'stored-open')).toContain('disabled=""');
+      expect(button(coming, 'stored-save')).not.toContain('disabled=""');
+      manages(page({}, [{ ...photo, here: true }]));
       expect(page({ stage: 'off' }, [])).toContain('put them in the folder');
     } finally {
       stored.clear();

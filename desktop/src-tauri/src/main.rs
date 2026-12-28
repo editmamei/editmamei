@@ -249,7 +249,10 @@ fn main() {
             remote::remote_included,
             remote::remote_stored,
             remote::remote_stored_small,
-            remote::remote_stored_file
+            remote::remote_stored_file,
+            remote::remote_stored_save,
+            remote::remote_stored_pick,
+            remote::remote_stored_add
         ])
         .build(context)
         .expect("error while building Editmamei Desktop");

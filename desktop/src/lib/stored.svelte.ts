@@ -15,7 +15,7 @@ export interface StoredPhoto {
   small: boolean;
   /** The folder of its album in the photo folder. */
   album: string | null;
-  /** It is in the photo folder, so it can be opened here. */
+  /** It is in the photo folder on this computer. */
   here: boolean;
 }
 
@@ -29,8 +29,11 @@ interface Page {
 const AT_ONCE = 6;
 const PICTURES = 400;
 
-/** The path of the photo's file on this computer, downloaded if it was not. */
+/** The path of the photo's file on this computer: the one in the photo folder, or else a copy that is downloaded now. */
 export const storedFile = (id: string) => invoke<string>('remote_stored_file', { id });
+
+/** Saves a photo where the person says in the system's dialog. Its path, or null when they chose no place. */
+export const saveStored = (p: StoredPhoto) => invoke<string | null>('remote_stored_save', { id: p.id, name: p.name });
 
 export class Stored {
   photos = $state.raw<StoredPhoto[]>([]);
@@ -39,9 +42,13 @@ export class Stored {
   storage = $state<boolean | null>(null);
   loading = $state(false);
   error = $state('');
+  /** The page shows the list. One that is cleared then is read again, since nothing else would. */
+  shown = false;
   /** The newest reading; one that ends after another began is dropped. */
   private reading = 0;
   private pictures = new Map<string, Promise<string | null>>();
+  /** The photos whose small picture was made here, since the account has none. */
+  private drawn = new Set<string>();
   private running = 0;
   private waiting: (() => void)[] = [];
 
@@ -75,6 +82,17 @@ export class Stored {
     } finally {
       if (reading === this.reading) this.loading = false;
     }
+  }
+
+  /** Whether there is a small picture to show. */
+  pictured(p: StoredPhoto): boolean {
+    return p.small || this.drawn.has(p.id);
+  }
+
+  /** Shows this picture for a photo that was added from here, until the app closes. */
+  draw(id: string, picture: string): void {
+    this.drawn.add(id);
+    this.pictures.set(id, Promise.resolve(picture));
   }
 
   /** The small picture, as an address an `img` can show. Null when there is none now; it is asked for again later. */
@@ -112,6 +130,8 @@ export class Stored {
     this.loading = false;
     this.error = '';
     this.pictures.clear();
+    this.drawn.clear();
+    if (this.shown) void this.load();
   }
 }
 

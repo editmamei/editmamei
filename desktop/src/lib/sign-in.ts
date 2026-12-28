@@ -1,5 +1,6 @@
 // Signing in and out from any screen. One sign-in covers the cloud photos, Editmamei AI and the person's Pro plan.
 import { account } from './account.svelte';
+import { forgetStored } from './adding.svelte';
 import { chat } from './chat/chat.svelte';
 import { connectLinkState as link } from './connect-state.svelte';
 import { pro } from './pro.svelte';
@@ -10,6 +11,7 @@ export async function signIn(): Promise<void> {
   if (!(await link.link())) return;
   // It may be another person than before, and a turn still under way was the one before's.
   chat.stopAccountTurn();
+  forgetStored();
   account.clear();
   void account.refresh();
   void pro.ask();
@@ -24,6 +26,7 @@ export async function signIn(): Promise<void> {
 export async function signOut(warned = false, computerToo = false): Promise<string> {
   // Before the sign-in goes: the turn's next step would be asked for as whoever signs in next.
   chat.stopAccountTurn();
+  forgetStored();
   let note = '';
   if (computerToo) {
     const wasOn = remote.status?.phase !== 'off';
