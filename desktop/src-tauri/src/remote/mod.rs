@@ -1651,8 +1651,8 @@ pub async fn remote_folder_at_login(app: AppHandle, on: bool) -> Result<Status, 
 // The photos of the account, in the window
 // ---------------------------------------------------------------------------------------------
 
-/// Whether the person's plan has remote control and photo storage: the window shows the pages for them to nobody else. None
-/// when the account could not be asked.
+/// Whether the person's plan has remote control and photo storage: the window shows the pages for them to nobody else. With it,
+/// what the plan is called. None when the account could not be asked.
 #[tauri::command]
 pub async fn remote_included(app: AppHandle) -> Result<Option<stored::Included>, AppError> {
     let state = app.state::<RemoteState>();

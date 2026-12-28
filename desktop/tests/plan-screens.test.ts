@@ -9,6 +9,7 @@ vi.mock('@tauri-apps/api/core', () => ({
 }));
 
 import Sidebar from '../src/lib/Sidebar.svelte';
+import Account from '../src/screens/Account.svelte';
 import Chat from '../src/screens/Chat.svelte';
 import Health from '../src/screens/Health.svelte';
 import License from '../src/screens/License.svelte';
@@ -19,6 +20,7 @@ import { aiSettings } from '../src/lib/chat/settings.svelte';
 import { connectLinkState as link } from '../src/lib/connect-state.svelte';
 import { edition } from '../src/lib/edition.svelte';
 import { engine } from '../src/lib/engine.svelte';
+import { remote } from '../src/lib/remote-state.svelte';
 
 const VERBS: [name: string, family: string][] = [
   ['status', 'help'],
@@ -127,5 +129,22 @@ describe('the tools a chat turn sends', () => {
   it('hold them on Pro', async () => {
     expect(await sent('pro', 'inkling')).toContain('plan_with_mindset');
     expect(await sent('pro', 'haiku')).toContain('my_mindset');
+  });
+});
+
+describe('the name of the plan', () => {
+  it('is the one the account gives, and Pro without one', async () => {
+    be('pro');
+    link.status = { linked: true, message: null } as never;
+    const named = async (plan: string | undefined) => {
+      invoke.mockResolvedValue({ computer: false, storage: false, plan });
+      await remote.ask();
+      return [sidebar(), html(Account), html(License)];
+    };
+    for (const page of await named('Sample Plan')) expect(page).toContain('Sample Plan');
+    for (const page of await named(undefined)) {
+      expect(page).not.toContain('Sample Plan');
+      expect(page).toMatch(/data-testid="plan-badge"[^>]*>\s*Pro\s*<|You are on Editmamei Pro\./);
+    }
   });
 });

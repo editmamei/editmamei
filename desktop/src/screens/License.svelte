@@ -6,6 +6,7 @@
   import { edition } from '../lib/edition.svelte';
   import { nav } from '../lib/nav.svelte';
   import { pro } from '../lib/pro.svelte';
+  import { remote } from '../lib/remote-state.svelte';
   import ProAccount from '../lib/ProAccount.svelte';
   import { PRO_ADDS } from '../lib/gating';
   import { chat } from '../lib/chat/chat.svelte';
@@ -157,7 +158,7 @@
   {edition.checking
     ? 'Checking your plan...'
     : edition.isPro
-      ? 'You are on Editmamei Pro.'
+      ? `You are on Editmamei ${remote.plan ?? 'Pro'}.`
       : pro.waiting
         ? 'Editmamei Pro is on. The engine loads its tools when it restarts.'
         : 'You are on the Free plan.'}

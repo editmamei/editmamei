@@ -17,8 +17,7 @@ earlier versions are preserved in the archived wiki repository's
   choose.
 - **Desktop asks which editor opens a cloud photo.** "Open in..." lists the ones on your computer, out of Photoshop, PhotoCraft
   and GIMP, when there is more than one. It used to open every photo in your default editor.
-- **Desktop shows the name of your plan.** The corner of the window and the Account page use the name your account gives it.
-  They said Pro for every paid plan.
+- **Desktop shows the name of your plan** in the corner of the window and on the Account and Plan pages, as your account gives it.
 - **Put a person or a thing from one photo into another in one call.** `place_image` `op=cut_out` takes it out of a file or
   another open photo, which stays as it is, and places it as a layer with a mask you can still change. Editmamei works out
   the size and place when you don't give them. A side that its own photo cuts off goes to the edge, and `shadow` puts a soft

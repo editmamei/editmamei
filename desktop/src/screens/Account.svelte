@@ -17,7 +17,6 @@
 
   onMount(() => {
     void link.refresh().then(() => account.refresh());
-    void remote.ask();
     // Someone back from buying credits or a plan in the browser sees them here.
     const back = () => {
       void account.refresh();
