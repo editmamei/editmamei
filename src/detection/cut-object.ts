@@ -239,6 +239,31 @@ async function cutSky(
   };
 }
 
+/**
+ * Take a mask that stops just short of the photo's own edge out to it, in place. The segmenter draws
+ * on a grid of 256 cells along the longer side, and what the photo cuts off comes out up to one cell
+ * short of the edge. A thing that really ends before the edge ends further from it than that.
+ */
+export function reachEdges(mask: Uint8Array, w: number, h: number): void {
+  const cell = Math.floor(Math.max(w, h) / 256);
+  const close = (from: number, step: number) => {
+    for (let k = 0; k <= cell; k++) {
+      if (!mask[from + k * step]) continue;
+      for (let j = 0; j < k; j++) mask[from + j * step] = 1;
+      return;
+    }
+  };
+  if (cell >= h || cell >= w) return;
+  for (let x = 0; x < w; x++) {
+    close(x, w);
+    close((h - 1) * w + x, -w);
+  }
+  for (let y = 0; y < h; y++) {
+    close(y * w, 1);
+    close(y * w + w - 1, -1);
+  }
+}
+
 /** Cut the prompted object out of `img`, a picture of a `document`-sized photo; the mask is that size. */
 export async function cutObject(
   sam: Pick<OnnxSamSegmenter, 'encodeImage' | 'segmentBox' | 'segmentPointsAt'>,
@@ -329,6 +354,7 @@ export async function cutObject(
     };
   }
   dropSpecks(mask.mask, mask.width, mask.height);
+  reachEdges(mask.mask, mask.width, mask.height);
   let on = 0;
   const gray = new Uint8Array(mask.width * mask.height);
   for (let i = 0; i < gray.length; i++) {

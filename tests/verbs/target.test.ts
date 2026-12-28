@@ -421,8 +421,22 @@ describe('the other edits that take a target', () => {
     expect(r.notDone.join()).toContain('saved_selection load');
   });
 
-  it('GIMP has no subject finder, and says so before anything changes', async () => {
-    const r = await engineCall(gimp, 'add_adjustment', { ...brighter, on: 'subject' }, { main });
+  it('GIMP puts an edit on the subject and on a thing by name', async () => {
+    for (const [on, op] of [
+      ['subject', 'subject'],
+      ['dog', 'named_object'],
+    ] as const) {
+      const r = await engineCall(gimp, 'add_adjustment', { ...brighter, on }, { main });
+      expect(r.refused, on).toBe(false);
+      expect(r.main).toEqual(brighter);
+      expect(names(r)).toContain(`select ${op}`);
+    }
+  });
+
+  it('an editor with no subject finder says so before anything changes', async () => {
+    const { subject: _none, ...select } = gimp.bindings.select!;
+    const plain = { ...gimp, bindings: { ...gimp.bindings, select } };
+    const r = await engineCall(plain, 'add_adjustment', { ...brighter, on: 'subject' }, { main });
     expect(r.refused).toBe(true);
     expect(r.main).toBeUndefined();
     expect(r.text).toMatch(/name the thing/i);

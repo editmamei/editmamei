@@ -160,7 +160,7 @@ Your AI app decides each step and calls Editmamei's tools. Editmamei carries the
 
 ### GIMP
 
-When GIMP 3.2 is detected on your machine, the same tools can edit in it, for when you ask for GIMP or Photoshop isn't available. Edits happen in a background `gimp-console` process with no visible window, and you follow along through previews in the conversation. GIMP doesn't yet cover heal/clone or AI subject and sky selection. Details and troubleshooting, including Linux, are in [docs/gimp.md](docs/gimp.md).
+When GIMP 3.2 is detected on your machine, the same tools can edit in it, for when you ask for GIMP or Photoshop isn't available. Edits happen in a background `gimp-console` process with no visible window, and you follow along through previews in the conversation. GIMP doesn't yet cover healing or cloning. Details and troubleshooting, including Linux, are in [docs/gimp.md](docs/gimp.md).
 
 ### PhotoCraft
 

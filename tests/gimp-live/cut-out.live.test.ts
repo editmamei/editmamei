@@ -1,6 +1,7 @@
 /**
- * gimp_cut_out against real headless GIMP, checked by the pixels: what a channel selects in one
- * image lands in another at the size and place given, masked, and its own image stays as it was.
+ * gimp_cut_out and gimp_select_object against real headless GIMP, checked by the pixels: what a
+ * channel selects in one image lands in another at the size and place given, masked, and its own
+ * image stays as it was. An outline is redrawn along the fur it runs through.
  */
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -20,6 +21,7 @@ import {
   pixelAt,
   readPng,
   readyGimpRegistry,
+  writeFur,
   writeRgbaFlat,
   writeRgbaSquare,
 } from './support.ts';
@@ -62,7 +64,21 @@ describe.skipIf(!install)('gimp_cut_out against real headless GIMP', () => {
       ...createGimpDocumentTools(backend),
       ...createGimpInspectTools(backend),
       ...createGimpSelectionTools(backend),
-      ...createGimpObjectTools(backend),
+      // The model's part is a plain block, as it draws fur: GIMP does the edge.
+      ...createGimpObjectTools(backend, {
+        cut: async (_sam, _img, { width, height }) => ({
+          gray: new Uint8Array(width * height).map((_, i) => {
+            const [x, y] = [i % width, Math.floor(i / width)];
+            return x >= 40 && x < 120 && y >= 40 && y < 120 ? 255 : 0;
+          }),
+          width,
+          height,
+          quality: 0.9,
+          coverage: 0.3,
+          found: { prompt: 'main' },
+          hair: 16,
+        }),
+      }),
     ];
     await readyGimpRegistry((name, args) => callTool(tools, name, args));
     writeRgbaFlat(join(workDir, 'black.png'), 200, 160, [0, 0, 0], 255);
@@ -145,5 +161,24 @@ describe.skipIf(!install)('gimp_cut_out against real headless GIMP', () => {
     const tree = (await run('gimp_inspect', { what: 'layers', image })).layers;
     expect(tree).toHaveLength(2);
     for (const i of [copy, source, image]) await run('gimp_close_document', { image: i });
+  });
+
+  it('redraws the outline along the strands that stand out of it, and says so', async () => {
+    writeFur(join(workDir, 'fur.png'), 160, 160);
+    writeRgbaFlat(join(workDir, 'blank.png'), 160, 160, [0, 0, 0], 255);
+    const source = await open(join(workDir, 'fur.png'));
+    const image = await open(join(workDir, 'blank.png'));
+    const got = await run('gimp_select_object', { image: source, name: 'Fur', subject: true });
+    expect(got).toMatchObject({ channel: 'Fur', hair_edge_px: 16 });
+    const whole = [0, 0, 160, 160];
+    const place = { op: 'place', image, from_image: source, channel: 'Fur', name: 'Fur' };
+    await run('gimp_cut_out', { ...place, keep: whole, to: whole });
+    const shown = await exported(image, 'fur-placed.png');
+    // Halfway up a strand, between two strands, and well inside the block.
+    expect(pixelAt(shown, 76, 33)[0]).toBeGreaterThan(110);
+    expect(pixelAt(shown, 80, 33)[0]).toBeLessThan(40);
+    expect(pixelAt(shown, 80, 100)[0]).toBeGreaterThan(210);
+    expect(pixelAt(shown, 20, 100)).toEqual([0, 0, 0]);
+    for (const i of [source, image]) await run('gimp_close_document', { image: i });
   });
 });

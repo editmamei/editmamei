@@ -6319,6 +6319,118 @@ def op_modify_mask(args):
         Gimp.Selection.none(img)
 
 
+def _fill_selected(ch, level):
+    """Paint `level` (0..1, as a mask stores it) into the selected part of a channel."""
+    Gimp.context_push()
+    try:
+        color = Gegl.Color.new('black')
+        color.set_rgba_with_space(level, level, level, 1.0, None)
+        Gimp.context_set_foreground(color)
+        ch.edit_fill(Gimp.FillType.FOREGROUND)
+    finally:
+        Gimp.context_pop()
+
+
+def _scaled_mask(work, ch, data, size, w, h):
+    """The mask `data` of `size`, brought to w x h: through `ch` and GIMP's own scaling of `work`, a
+    copy that loses its layers here."""
+    buf = ch.get_buffer()
+    buf.set(Gegl.Rectangle.new(0, 0, *size), "Y' u8", data)
+    buf.flush()
+    ch.update(0, 0, *size)
+    name = ch.get_name()
+    Gimp.Selection.none(work)
+    for layer in work.get_layers():
+        work.remove_layer(layer)
+    Gimp.context_push()
+    try:
+        Gimp.context_set_interpolation(Gimp.InterpolationType.CUBIC)
+        work.scale(w, h)
+    finally:
+        Gimp.context_pop()
+    big = _require_channel(work, name).get_buffer()
+    return big.get(Gegl.Rectangle.new(0, 0, w, h), 1.0, "Y' u8", Gegl.AbyssPolicy.NONE)
+
+
+def _hair_edge(img, ch, px):
+    """Redraw the edge of what channel `ch` selects along the hair or fur there, in the channel
+    itself, and say whether that was done. The caller refreshes the proxies.
+
+    `px` is how far strands reach on either side of the edge it has. That band is what GIMP's own
+    foreground extraction (the matting behind Foreground Select) decides, from the colors of what is
+    surely in and surely out. It reads the photo without its live filters, and only around the
+    selection. A band that comes out empty, or a matting GIMP cannot do on this image, leaves the
+    channel as it was: a smooth outline is still a good selection."""
+    name = ch.get_name()
+    w, h = img.get_width(), img.get_height()
+    try:
+        img.select_item(Gimp.ChannelOps.REPLACE, ch)
+        _ok, some, x1, y1, x2, y2 = Gimp.Selection.bounds(img)
+    finally:
+        Gimp.Selection.none(img)
+    if not some:
+        return False
+    # Room for what is surely out, beyond the band.
+    x, y, rw, rh = lib.padded_box(x1, y1, x2 - x1, y2 - y1, 3 * px, w, h)
+    work = _filter_free_copy(img)
+    try:
+        work.undo_disable()
+        work.crop(rw, rh, x, y)
+        if work.get_base_type() == Gimp.ImageBaseType.INDEXED:
+            work.convert_rgb()
+        layer = work.flatten()
+        # Growing and matting cost by the pixel, so a large area is matted smaller.
+        size = lib.matting_size(rw, rh)
+        if size != (rw, rh):
+            px = max(1, round(px * size[0] / rw))
+            Gimp.context_push()
+            try:
+                Gimp.context_set_interpolation(Gimp.InterpolationType.CUBIC)
+                work.scale(*size)
+            finally:
+                Gimp.context_pop()
+            layer = work.get_layers()[0]
+        px = min(px, lib.effective_morphology_px(*size))
+        cut = _require_channel(work, name)
+
+        def _extract(band):
+            work.select_item(Gimp.ChannelOps.REPLACE, cut)
+            _shrink_edge_locked(work, px)
+            if Gimp.Selection.is_empty(work):
+                return None
+            work.select_item(Gimp.ChannelOps.REPLACE, cut)
+            Gimp.Selection.grow(work, px)
+            _fill_selected(band, 0.5)
+            work.select_item(Gimp.ChannelOps.REPLACE, cut)
+            _shrink_edge_locked(work, px)
+            _fill_selected(band, 1.0)
+            Gimp.Selection.none(work)
+            if not layer.foreground_extract(Gimp.ForegroundExtractMode.MATTING, band):
+                return None
+            if Gimp.Selection.is_empty(work):
+                return None
+            # The matting decides pixel by pixel, which leaves grain: soften it by a pixel.
+            Gimp.Selection.feather(work, 1.0)
+            rect = Gegl.Rectangle.new(0, 0, *size)
+            data = work.get_selection().get_buffer().get(rect, 1.0, "Y' u8", Gegl.AbyssPolicy.NONE)
+            return data.translate(lib.HAIR_CURVE)
+
+        data = _with_scratch_channel(work, *size, _extract)
+        if data is not None and size != (rw, rh):
+            data = _scaled_mask(work, cut, data, size, rw, rh)
+    except Exception:
+        return False
+    finally:
+        work.delete()
+    if data is None:
+        return False
+    buf = ch.get_buffer()
+    buf.set(Gegl.Rectangle.new(x, y, rw, rh), "Y' u8", data)
+    buf.flush()
+    ch.update(0, 0, w, h)
+    return True
+
+
 def _copy_channel_to_mask(ch, mask, layer):
     """Copy a canvas-sized channel into a layer's attached mask, value for value: the mask covers
     the layer, so the channel is read at the layer's own offsets (outside the canvas reads as
@@ -6630,11 +6742,17 @@ def op_load_mask(args):
     white pixel over black reads ~128, the plain 255 x 0.5), not a linear-light blend (which would
     read ~186 for the same input) -- a mask is a plain 0-255 coverage value, not a photographed
     light, so the perceptual (byte-arithmetic) reading is the one that matches every other mask
-    value this bridge produces."""
+    value this bridge produces.
+
+    `hair_px` says the mask holds hair or fur with strands that reach about that far: its edge is
+    then redrawn along them, and `hair_edge` in the result says whether it was."""
     img = _image(args)
     name = args.get('name', 'Mask')
     _refuse_mask_in_use(img, name)
     path = lib.require(args, 'path')
+    hair_px = args.get('hair_px')
+    if hair_px is not None:
+        hair_px = lib.validate_positive_px('hair_px', hair_px)
     basename = os.path.basename(path)
     if not os.path.exists(path):
         raise FileNotFoundError('no file named %s to load as a mask' % basename)
@@ -6694,9 +6812,10 @@ def op_load_mask(args):
         buf.flush()
         ch.update(0, 0, w, h)
     Gimp.Selection.none(img)
+    hair = {} if hair_px is None else {'hair_edge': _hair_edge(img, ch, hair_px)}
     _proxies_take_channel(img, ch)
     selected, fraction = _channel_coverage(ch, w, h)
-    return {'channel': name, 'selected_pixels': selected, 'fraction': fraction}
+    return {'channel': name, 'selected_pixels': selected, 'fraction': fraction, **hair}
 
 
 def op_render_layer(args):

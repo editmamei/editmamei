@@ -39,6 +39,7 @@ const guide = async (s: Server, tool: string) =>
   JSON.stringify(await s.kernel.invokeTool('tool_guide', { tool }));
 
 describe.each([
+  // GIMP has no undo, so it cannot replace an edit.
   ['photoshop', true],
   ['photocraft', true],
   ['gimp', false],
@@ -53,12 +54,12 @@ describe.each([
     expect(said.includes('replace_last')).toBe(has);
   });
 
-  it(`on and not_on are ${has ? '' : 'not '}listed`, () => {
+  it('on and not_on are listed', () => {
     const s = sessionFor(editor);
     for (const verb of ['add_adjustment', 'add_effect']) {
       const listed = fields(s, verb);
-      expect(listed.includes('on'), verb).toBe(has);
-      expect(listed.includes('not_on'), verb).toBe(has);
+      expect(listed.includes('on'), verb).toBe(true);
+      expect(listed.includes('not_on'), verb).toBe(true);
     }
   });
 });

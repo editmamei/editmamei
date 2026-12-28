@@ -298,6 +298,16 @@ function writePng(
   writeFileSync(path, png);
 }
 
+/** Gold fur on dark green: a block from (40, 40) to (120, 120) with 2 px strands standing 14 px out of
+ * its top, one every 8 px from x = 44. */
+export function writeFur(path: string, width: number, height: number): void {
+  writePng(path, width, height, (x, y) => {
+    const block = x >= 40 && x < 120 && y >= 40 && y < 120;
+    const strand = x >= 44 && x < 118 && y >= 26 && y < 40 && (x - 44) % 8 < 2;
+    return block || strand ? [220, 180, 90] : [20, 50, 30];
+  });
+}
+
 /** A hard black|white vertical edge at the horizontal midpoint -- unlike a smooth ramp, this
  * gives a spatial (radius-based) filter real high-frequency content to blur, so a preview proxy
  * built at reduced resolution genuinely diverges from a full-res render without radius scaling. */

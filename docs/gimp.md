@@ -149,6 +149,12 @@ metadata (including any GPS location); exporting to another format removes it.
   (`layer_mask`), and check the result
   in a rendered preview (`selection_preview`). A selection confines an adjustment or effect
   when you make it first, or when you pass `mask_from_selection`.
+- **Selecting by name:** `select` with `mode=named_object` ("dog"), `mode=object` (a box around the thing),
+  `mode=subject` or `mode=sky`. A model that comes with Editmamei finds it on your computer, and the edge
+  follows hair and fur. A very large photo takes noticeably longer. The names it knows are everyday
+  things. For anything else, give a box.
+- **Cutting out:** `place_image` with `op=cut_out` takes a person or a thing out of a file or another open
+  photo and places it as a layer with a mask, with a soft shadow if you want one.
 - **Text:** live text layers you can create and restyle later, with content, font, color and
   alignment (`text`). Give a layer a box and its text wraps inside it; with `fit`, the size
   is the largest that fits the box.
@@ -166,7 +172,7 @@ metadata (including any GPS location); exporting to another format removes it.
 ## What it can't do yet
 
 - No heal, clone, or content-aware retouch.
-- No AI-backed selection (subject, sky, object): GIMP has no Sensei-equivalent built in, so selections are geometric, color-based or gradient.
+- No selection by luminance range, skin tones, focus area or out-of-gamut colors.
 - No step-by-step undo: use checkpoints instead (see below).
 - Raw camera files (DNG, CR2, CR3, NEF, ARW, and the like) open through `develop` with `op=open_raw`, which uses the best raw developer found on the computer (darktable or RawTherapee). Camera Raw's own develop options are Photoshop-only.
 

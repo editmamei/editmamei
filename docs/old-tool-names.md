@@ -38,6 +38,7 @@ option that does it.
 | `gimp_convert_image_mode` | `convert_mode` |
 | `gimp_create_document` | `new_canvas` |
 | `gimp_crop_document` | `crop` |
+| `gimp_cut_out` | `place_image` |
 | `gimp_edit_photo_set` | `edit_set editor=gimp` |
 | `gimp_export` | `export_photo` |
 | `gimp_fill` | `fill` |
@@ -59,6 +60,7 @@ option that does it.
 | `gimp_resize_image` | `resize` |
 | `gimp_save_xcf` | `export_photo` |
 | `gimp_select` | `select` |
+| `gimp_select_object` | `select` |
 | `gimp_text` | `text` |
 | `gimp_transform_canvas` | `transform_image` |
 | `gimp_transform_layer` | `transform_layer` |
@@ -165,6 +167,9 @@ it may have a new name: `tool_guide` shows it.
 | `gimp_add_effect type=outline` | `layer_style op=add` |
 | `gimp_checkpoint op=create` | `history op=checkpoint` |
 | `gimp_checkpoint op=list` | `inspect what=history` |
+| `gimp_cut_out op=copy` | `place_image op=cut_out` |
+| `gimp_cut_out op=measure` | `place_image op=cut_out` |
+| `gimp_cut_out op=place` | `place_image op=cut_out` |
 | `gimp_fill op=linear_gradient` | `fill op=gradient_layer` |
 | `gimp_fill op=paint` | `fill op=color` |
 | `gimp_fill op=radial_gradient` | `fill op=gradient_layer` |
@@ -284,6 +289,11 @@ A field keeps its name in the 2.0 tool unless it is listed here or below.
 | `gimp_compare region_a` | `compare a` | The same rectangle, as {x, y, width, height}. |
 | `gimp_compare region_b` | `compare b` | The same rectangle, as {x, y, width, height}. |
 | `gimp_create_document precision` | `new_canvas bit_depth` | precision "16" and "32" are bit_depth 16 and 32; left out it is 8. |
+| `gimp_cut_out channel` | `place_image label` | op=cut_out selects the thing itself, by label or inside region. |
+| `gimp_cut_out from_image` | `place_image from_document` | op=cut_out: the photo the thing comes from. |
+| `gimp_cut_out keep` | `place_image region` | op=cut_out: a box around the thing; how much of the photo comes along is worked out. |
+| `gimp_cut_out parent_group` | `place_image group` | The group is named, not given by layer id; the layer lands at its top. |
+| `gimp_cut_out to` | `place_image at` | op=cut_out: at, with width_px or height_px, for the visible thing. |
 | `gimp_fill mask` | `fill mask_from_selection` | The selection is the mask, not a channel named by the call: saved_selection load the one you want first. invert_mask masks the rest. |
 | `gimp_filter visible` | `manage_filters op` | show or hide. |
 | `gimp_get_histogram exact` | `get_histogram region` | Built in: the verb always reads at full resolution, region included, as exact true did. |
@@ -298,6 +308,7 @@ A field keeps its name in the 2.0 tool unless it is listed here or below.
 | `gimp_open_document precision` | `open_photo bit_depth` | precision "16" and "32" are bit_depth 16 and 32; "keep" is leaving it out. |
 | `gimp_place_image parent_group` | `place_image group` | The group is named, not given by layer id; the layer lands at its top. |
 | `gimp_place_image position` | `layer position` | place_image puts the layer at the top (index 0). For another index, place it, then layer op=reorder. |
+| `gimp_select_object name` | `saved_selection name` | select mode=object or named_object makes the selection; saved_selection op=save keeps it under a name. |
 | `gimp_select cx` | `layer_mask center` | radial gradient: fully shown here. |
 | `gimp_select cy` | `layer_mask center` | radial gradient: fully shown here. |
 | `gimp_select name` | `saved_selection name` | select makes the selection; saved_selection op=save keeps it under a name. |

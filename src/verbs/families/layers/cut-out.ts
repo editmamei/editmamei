@@ -292,7 +292,7 @@ async function pickThing(
   if (why === undefined) return { is };
   return {
     is,
-    note: `${label} wasn’t found by name, so the photo’s main subject${is ? ` (${is})` : ''} was cut out. If the picture shows the wrong thing, undo, then give region: a box around it in its own photo.`,
+    note: `${label} wasn’t found by name, so the photo’s main subject${is ? ` (${is})` : ''} was cut out. If the picture shows the wrong thing, delete that layer and call this again with region: a box around it in its own photo.`,
   };
 }
 
@@ -503,7 +503,7 @@ export async function placeCutOut(a: Args, ctx: BindContext, kit: CutOutKit): Pr
   ].join(' ');
   const { at, scale } = plan;
   return ok(
-    `Cut out ${asSelected ? 'what was selected in that photo' : is && !note ? `${label} (${is})` : label} and placed it as "${made.layer}", ${at.width} x ${at.height} px at [${at.x}, ${at.y}]. Its mask can still be changed.${shadow ? ` "${shadow}" is a layer of its own, right under it. To move or resize both, undo and call this again with at and height_px.` : ''}${warning ? ` ${warning}` : ''}`,
+    `Cut out ${asSelected ? 'what was selected in that photo' : is && !note ? `${label} (${is})` : label} and placed it as "${made.layer}", ${at.width} x ${at.height} px at [${at.x}, ${at.y}]. Its mask can still be changed.${shadow ? ` "${shadow}" is a layer of its own, right under it. To move or resize both, delete both and call this again with at and height_px.` : ''}${warning ? ` ${warning}` : ''}`,
     {
       layer: made.layer,
       ...(is ? { found: is } : {}),

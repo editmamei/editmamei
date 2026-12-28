@@ -1007,6 +1007,28 @@ def validate_positive_px(name, value, max_px=MAX_FEATHER_PX):
     return rounded
 
 
+# The most a matting works on: 50 MP whole takes most of a minute, this a few seconds.
+MATTING_MAX_PIXELS = 8_000_000
+
+
+def matting_size(width, height):
+    """The size to mat a width x height area at: its own, or smaller in the same shape."""
+    scale = math.sqrt(MATTING_MAX_PIXELS / (width * height))
+    if scale >= 1:
+        return width, height
+    return max(1, int(width * scale)), max(1, int(height * scale))
+
+
+def _hair_curve(low=0.12, high=0.95):
+    """A byte table that takes a faint haze to nothing and almost whole to whole."""
+    return bytes(max(0, min(255, int(_round_half_up((v / 255.0 - low) / (high - low) * 255))))
+                 for v in range(256))
+
+
+# What op_hair_edge does to a matted edge: the matting leaves a trace of the background near strands.
+HAIR_CURVE = _hair_curve()
+
+
 # load_mask's own DoS floor on a SOURCE mask image's dimensions. Checked right after
 # `Gimp.file_load` decodes the file (GIMP's Python environment has no cheap way to read a PNG/
 # JPEG header's own width/height without decoding -- GdkPixbuf is not bound in this environment),
