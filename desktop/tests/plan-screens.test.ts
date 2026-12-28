@@ -89,6 +89,19 @@ describe('the screens', () => {
   });
 });
 
+it('says on the license page that its key is no longer accepted, before and after Pro is off', () => {
+  const NOTE = 'data-testid="license-reason"';
+  be('pro');
+  expect(html(License)).not.toContain(NOTE);
+  edition.license = { ...PLANS.pro.license, refused: true };
+  expect(html(License)).toMatch(/license-reason">The license server no longer accepts this key/);
+  be('lapsed');
+  edition.license = { activated: true, entitled: false, reason: 'grace-expired', refused: true };
+  expect(html(License)).toMatch(/license-reason">This license key is no longer active\..*of your account above/);
+  link.status = { linked: false, message: null } as never;
+  expect(html(License)).toMatch(/no longer active\..*sign in with the email/);
+});
+
 it('keeps the last license answer when a read fails', async () => {
   be('lapsed');
   invoke.mockRejectedValue(new Error('no answer'));

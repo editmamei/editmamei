@@ -13,7 +13,7 @@
   import { engine } from '../lib/engine.svelte';
   import { activationFailure, formatDate, licenseNote, proUnlocked } from '../lib/guidance';
 
-  let lic = $state<LicenseReport | null>(null);
+  let lic = $state<LicenseReport | null>(edition.license);
   let loadError = $state('');
   let key = $state('');
   let busy = $state(false);
@@ -23,7 +23,7 @@
   let confirming = $state(false);
 
   let upgradeError = $state('');
-  const who = $derived({ signedIn: link.linked, proOn: edition.isPro });
+  const who = $derived({ signedIn: link.linked, proOn: edition.isPro, fromAccount: pro.fromAccount });
   const licNote = $derived(lic?.activated ? licenseNote(lic, who) : null);
 
   async function refresh() {

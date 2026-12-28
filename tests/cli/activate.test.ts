@@ -114,6 +114,26 @@ describe('runActivate', () => {
     expect(err).toContain('maximum of 2 devices');
   });
 
+  it('names an inactive key in its code, which Desktop reads, and stores nothing', async () => {
+    const fetchImpl: FetchLike = async () => ({
+      ok: false,
+      status: 403,
+      text: async () => '{"detail":"License key is no longer active."}',
+    });
+    await expect(
+      runActivate({
+        key: 'EDIT-77777777-7777-4777-8777-777777777777',
+        stdout: o,
+        stderr: e,
+        dir,
+        fetchImpl,
+        config: cfg,
+      })
+    ).rejects.toThrow(/^license_inactive$/);
+    expect(err).toContain('Activation failed: This license key is no longer active.');
+    expect(readLicense({ dir })).toBeNull();
+  });
+
   it('refuses a mistyped key without contacting the license server', async () => {
     let calls = 0;
     const fetchImpl: FetchLike = async (...a) => {

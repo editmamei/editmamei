@@ -39,7 +39,7 @@ export async function runLicenseStatus(opts: LicenseStatusOptions = {}): Promise
     if (updated) rec = updated;
   } catch (e) {
     if (!(e instanceof PolarLicenseError)) throw e;
-    refused = e.code === 'license_inactive' || e.httpStatus === 404;
+    refused = e.code === 'license_inactive';
     offline = !refused;
   }
 

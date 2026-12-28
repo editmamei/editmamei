@@ -198,13 +198,17 @@ export function activationSentence(output: string): string | null {
 export interface LicensePerson {
   signedIn: boolean;
   proOn: boolean;
+  /** The license here came with the sign-in, so the account has the next one too. */
+  fromAccount: boolean;
 }
+
+const KEY_IN_EMAIL = 'If your plan changed, use the key from your newest purchase email.';
 
 /** Where the key that works now is, for somebody whose key is no longer accepted. */
 function newerKey(who: LicensePerson): string {
-  if (who.proOn) return 'If your plan changed, use the key from your newest purchase email.';
+  if (who.proOn) return KEY_IN_EMAIL;
   return who.signedIn
-    ? 'If your plan changed, choose "Turn on the Pro I have" above, or paste the key from your newest purchase email.'
+    ? 'If your plan changed, turn on the Pro of your account above, or paste the key from your newest purchase email.'
     : 'If your plan changed, sign in with the email you bought it with, or paste the key from your newest purchase email.';
 }
 
@@ -221,10 +225,12 @@ export function activationFailure(output: string, who: LicensePerson): string {
 export function licenseNote(license: Pick<LicenseReport, 'entitled' | 'reason' | 'refused'>, who: LicensePerson): string | null {
   if (license.entitled) {
     if (!license.refused) return null;
-    const next = who.signedIn ? 'If your plan changed, Editmamei gets the new key from your account then.' : newerKey(who);
+    const next = who.signedIn && who.fromAccount ? 'If your plan changed, Editmamei gets the current key from your account at its next start after that.' : KEY_IN_EMAIL;
     return `The license server no longer accepts this key, so it stops working here within 7 days. ${next}`;
   }
-  if (license.refused || license.reason === 'revoked') return `This license key is no longer active. ${newerKey(who)}`;
+  // The other reasons say more than a refused key does.
+  const deadKey = license.reason === 'revoked' || (license.refused && ['grace-expired', 'activation-removed'].includes(license.reason));
+  if (deadKey) return `This license key is no longer active. ${newerKey(who)}`;
   return licenseReasonSentence(license.reason);
 }
 

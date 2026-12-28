@@ -153,14 +153,14 @@ describe('gettingStarted', () => {
 
 describe('a key that is no longer accepted', () => {
   const out = 'Activation failed: This license key is no longer active. More.\n[2030-01-01T00:00:00.000Z] [ERROR] [CLI] activate failed: license_inactive\n';
-  const away = { signedIn: false, proOn: false };
-  const here = { signedIn: true, proOn: false };
+  const away = { signedIn: false, proOn: false, fromAccount: false };
+  const here = { signedIn: true, proOn: false, fromAccount: false };
 
   it('leads to the sign-in, or to the button of somebody who is signed in, after pasting it', () => {
     expect(activationFailure(out, away)).toMatch(/no longer active.*sign in with the email/);
-    expect(activationFailure(out, here)).toMatch(/no longer active.*"Turn on the Pro I have"/);
+    expect(activationFailure(out, here)).toMatch(/no longer active.*the Pro of your account above/);
     // With Pro on there is no such button.
-    for (const signedIn of [true, false]) expect(activationFailure(out, { signedIn, proOn: true })).not.toMatch(/sign in|Turn on/);
+    for (const signedIn of [true, false]) expect(activationFailure(out, { signedIn, proOn: true, fromAccount: false })).not.toMatch(/sign in|turn on/);
   });
   it('leaves every other refusal to the engine', () => {
     const other = 'Activation failed: This license is on two devices.\n[2030-01-01T00:00:00.000Z] [ERROR] [CLI] activate failed: seat_limit_reached\n';
@@ -173,10 +173,17 @@ describe('a key that is no longer accepted', () => {
     expect(licenseNote({ ...ended, refused: false }, away)).toContain('could not reach the license server');
     expect(licenseNote(ended, away)).toContain('could not reach the license server');
   });
+  it('leaves a reason that says more as it is', () => {
+    for (const [reason, says] of [['expired', 'Renew it'], ['disabled', 'Contact support']] as const)
+      expect(licenseNote({ entitled: false, reason, refused: true }, away)).toContain(says);
+  });
   it('is said also while Pro still works, and a good license says nothing', () => {
     const works = { entitled: true, reason: 'granted' };
-    expect(licenseNote({ ...works, refused: true }, { signedIn: false, proOn: true })).toMatch(/within 7 days.*newest purchase email/);
-    expect(licenseNote({ ...works, refused: true }, { signedIn: true, proOn: true })).toMatch(/within 7 days.*from your account/);
+    const note = (signedIn: boolean, fromAccount: boolean) => licenseNote({ ...works, refused: true }, { signedIn, proOn: true, fromAccount });
+    expect(note(true, true)).toMatch(/within 7 days.*from your account at its next start/);
+    // The account may not have it: the key was pasted, or nobody is signed in.
+    for (const [signedIn, fromAccount] of [[true, false], [false, true], [false, false]] as const)
+      expect(note(signedIn, fromAccount)).toMatch(/within 7 days.*newest purchase email/);
     expect(licenseNote({ ...works, refused: false }, away)).toBeNull();
     expect(licenseNote(works, away)).toBeNull();
   });

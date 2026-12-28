@@ -1,5 +1,10 @@
 import { describe, it, expect, vi } from 'vitest';
-import { PolarLicenseClient, unrefSleep, type FetchLike } from '@editmamei/license/polar-client.ts';
+import {
+  PolarLicenseClient,
+  PolarLicenseError,
+  unrefSleep,
+  type FetchLike,
+} from '@editmamei/license/polar-client.ts';
 import type { PolarConfig } from '@editmamei/license/config.ts';
 
 const cfg: PolarConfig = {
@@ -134,7 +139,6 @@ describe('PolarLicenseClient', () => {
 
   it.each([
     ['activate', 403, 'License key is no longer active. This license key can not be activated.'],
-    ['activate', 403, 'License key has expired.'],
     ['validate', 404, 'License key is no longer active.'],
   ] as const)(
     'tells a key that worked once from an unknown one (%s, %i: %s)',
@@ -151,12 +155,29 @@ describe('PolarLicenseClient', () => {
     }
   );
 
-  it.each([404, 422])('names no reason the server did not give (HTTP %i)', async (status) => {
-    const { fetchImpl } = fake(status, { error: 'ResourceNotFound', detail: 'Not found' });
-    await expect(new PolarLicenseClient(cfg, fetchImpl).activate(KEY, 'd')).rejects.toMatchObject({
-      code: 'invalid_license',
-      message: expect.stringContaining(status === 404 ? 'does not know this key' : 'HTTP 422'),
-    });
+  it('speaks of an unknown key only where a 404 means the key', async () => {
+    const ask = (op: (c: PolarLicenseClient) => Promise<unknown>, status: number, detail: string) =>
+      op(new PolarLicenseClient(cfg, fake(status, { detail }).fetchImpl)).then(
+        () => 'no error',
+        (e: PolarLicenseError) => `${e.code}: ${e.message}`
+      );
+    const activating = (c: PolarLicenseClient) => c.activate(KEY, 'd');
+    expect(await ask(activating, 404, 'Not found')).toMatch(/^invalid_license: .*does not know/);
+    expect(await ask(activating, 422, 'Bad')).toBe(
+      'invalid_license: License check failed (HTTP 422).'
+    );
+    // A missing activation, with a key that is fine.
+    for (const op of [
+      (c: PolarLicenseClient) => c.deactivate(KEY, 'act_9'),
+      (c: PolarLicenseClient) => c.validate(KEY, 'act_9'),
+    ]) {
+      expect(await ask(op, 404, 'Not found')).toBe(
+        'invalid_license: License check failed (HTTP 404).'
+      );
+    }
+    expect(await ask(activating, 403, 'License key has expired.')).toMatch(
+      /^invalid_license: This license key has expired\. Renew/
+    );
   });
 
   it('maps a generic non-OK to invalid_license', async () => {

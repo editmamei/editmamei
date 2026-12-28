@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { runLicenseStatus } from '@editmamei/cli/license.ts';
@@ -103,13 +103,14 @@ describe('runLicenseStatus', () => {
 
   it.each([
     [404, 'License key is no longer active.', true],
-    [404, 'Not found', true],
+    [404, 'Not found', false],
     [403, 'Forbidden', false],
     [503, 'busy', false],
   ])(
     'tells a key that is not accepted from a check that failed (HTTP %i: %s)',
     async (status, detail, refused) => {
       writeLicense(rec(), { dir });
+      const stored = readFileSync(join(dir, 'license.json'), 'utf8');
       expect(await report(status, detail)).toMatchObject({
         refused,
         offline: !refused,
@@ -117,12 +118,17 @@ describe('runLicenseStatus', () => {
         entitled: true,
         reason: 'granted',
       });
+      expect(readFileSync(join(dir, 'license.json'), 'utf8')).toBe(stored);
     }
   );
 
   it('says that the key is not accepted, and not that the network is the reason', async () => {
     writeLicense(rec({ last_validated_at: new Date(0).toISOString() }), { dir });
-    const fetchImpl: FetchLike = async () => ({ ok: false, status: 404, text: async () => '{}' });
+    const fetchImpl: FetchLike = async () => ({
+      ok: false,
+      status: 404,
+      text: async () => '{"detail":"License key is no longer active."}',
+    });
     await runLicenseStatus({ stdout: o, dir, fetchImpl, config: cfg });
     expect(out).toContain('no longer accepts this key');
     expect(out).not.toContain('offline');
