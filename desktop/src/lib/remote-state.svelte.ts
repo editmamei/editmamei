@@ -44,6 +44,8 @@ class Remote {
   /** What the plan has, as last heard, and whether someone was signed in then. */
   private included = $state<(Included & { signedIn: boolean }) | null>(null);
   private asked = 0;
+  /** The question that `included` answers. */
+  private heard = 0;
 
   /** The page was here for someone on this computer before. */
   private used = $state(usedHere());
@@ -54,11 +56,17 @@ class Remote {
     return this.included?.signedIn === link.linked ? this.included : null;
   }
 
+  /** This computer is in an account, or on its way into one. */
+  get inAccount(): boolean {
+    const s = this.status;
+    return !!s?.available && (s.linked || s.phase !== 'off' || (!!s.photo_folder && s.photo_folder.stage !== 'off'));
+  }
+
   /** Whether the person sees the real page: their plan has it, or this computer is in an account already, so that it can always
    * be turned off. Until the account has answered, someone who is signed in keeps the page that was here. */
   get shown(): boolean {
     if (!this.status?.available) return false;
-    return this.status.linked || (this.has ? this.has.computer : link.linked && this.used);
+    return this.inAccount || (this.has ? this.has.computer : link.linked && this.used);
   }
 
   /** What stands in the place of the page: a preview that asks to sign in, or one that leads to the plans. */
@@ -83,8 +91,8 @@ class Remote {
   }
 
   /** Keeps the tab here, as a preview, once the person is signed out. */
-  remember(): void {
-    if (this.used) return;
+  private remember(): void {
+    if (this.used || !this.shown) return;
     this.used = true;
     try {
       localStorage.setItem(USED, 'true');
@@ -98,18 +106,32 @@ class Remote {
     const ask = ++this.asked;
     const signedIn = link.linked;
     const now = await remoteIncluded().catch(() => null);
-    if (now && ask === this.asked) this.included = { ...now, signedIn };
+    if (!now || ask < this.heard) return;
+    this.heard = ask;
+    this.included = { ...now, signedIn };
+    this.remember();
   }
 
-  /** Takes this computer out of the account. False when it is still in it; `error` says why. */
-  async leave(): Promise<boolean> {
-    await this.call('remote_forget');
-    return !this.error && !this.status?.linked;
+  /** Takes this computer out of the account, which turns off all of it. Says why when that did not work, or ''. */
+  async leave(): Promise<string> {
+    this.error = '';
+    this.busy = 'remote_forget';
+    try {
+      this.status = await remoteCall('remote_forget');
+      return this.status?.linked ? 'Try again in a moment.' : '';
+    } catch (e) {
+      return errorText(e);
+    } finally {
+      if (this.busy === 'remote_forget') this.busy = '';
+    }
   }
 
   /** Reads the status once and follows it. Returns how to stop. */
   start(): () => void {
-    const off = listenHere<RemoteStatus>('remote://status', (e) => (this.status = e.payload));
+    const off = listenHere<RemoteStatus>('remote://status', (e) => {
+      this.status = e.payload;
+      this.remember();
+    });
     void this.refresh();
     return () => void off.then((f) => f());
   }
@@ -117,7 +139,9 @@ class Remote {
   /** What the person changed in the system's own settings is not told to the app. */
   async refresh(): Promise<void> {
     const now = await remoteCall('remote_status').catch(() => null);
-    if (now) this.status = now;
+    if (!now) return;
+    this.status = now;
+    this.remember();
   }
 
   private async run(name: string, f: () => Promise<RemoteStatus>): Promise<void> {

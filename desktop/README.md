@@ -290,7 +290,7 @@ can always be turned off. The code is in `src-tauri/src/remote/`.
   that is still in the account keeps the real page of Remote control, and a photo folder that is on keeps its card.
 - **Signing out asks about this computer** when it is in an account. The box "Also take this computer out of the account" is ticked at first:
   the app then does what Forget this computer does, and signs out after that. If the computer cannot be taken out, the person stays signed
-  in and is told why. Without the tick, remote control and the photo folder go on. A sign-in that runs out changes nothing about them.
+  in and is told why. What became of photos that were open is said above every page. Without the tick, remote control and the photo folder go on. A sign-in that runs out changes nothing about them.
 
 Usage events do not depend on the feature. The app sends them, under the person's own setting, when it is a release build with the
 identifier `com.editmamei.desktop`. A trial needs an identifier of its own (as in `tauri.remote.conf.json`) and sends none.

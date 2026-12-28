@@ -32,7 +32,7 @@
       <button
         type="button"
         data-testid="account-link"
-        disabled={link.linking}
+        disabled={link.linking || link.unlinking}
         onclick={() => void signIn()}
         class="rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-accent hover:bg-brand-light disabled:opacity-50"
       >

@@ -34,6 +34,10 @@
   sending them.
 </p>
 
+{#if s && (remote.preview || remote.notInPlan)}
+  {#if s.message}<p class="mt-4 max-w-2xl text-sm text-terracotta-ink" role="status" data-testid="remote-message">{s.message}</p>{/if}
+  {#if s.kept}<p class="mt-2 max-w-2xl text-sm" role="status" data-testid="remote-kept">{s.kept}</p>{/if}
+{/if}
 {#if remote.preview}
   <Preview kind="remote">
     {#if remote.preview === 'sign_in'}

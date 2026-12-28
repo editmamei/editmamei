@@ -1,6 +1,6 @@
 // What stands in the place of Remote control and Cloud photos for someone who is signed out, and what signing out does to a
 // computer that is in the account.
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render } from 'svelte/server';
 
 const invoke = vi.fn(async (_cmd: string, _args?: unknown): Promise<unknown> => null);
@@ -14,7 +14,10 @@ import { connectLinkState as link } from '../src/lib/connect-state.svelte';
 import { pro } from '../src/lib/pro.svelte';
 import { PLAN_PREVIEWS, type Included, type PhotoFolder, type RemoteStatus } from '../src/lib/remote';
 import { remote } from '../src/lib/remote-state.svelte';
-import { signOut } from '../src/lib/sign-in';
+import { edition } from '../src/lib/edition.svelte';
+import { engine } from '../src/lib/engine.svelte';
+import { signIn, signOut } from '../src/lib/sign-in';
+import { signingOut } from '../src/lib/sign-out.svelte';
 import { stored } from '../src/lib/stored.svelte';
 
 const NONE: Included = { computer: false, storage: false };
@@ -61,6 +64,7 @@ const plan = async (has: Included | null) => {
 const page = (c: unknown) => render(c as typeof Account).body;
 const sidebar = () => render(Sidebar, { props: { current: 'home', onselect: () => {} } }).body;
 const commands = () => invoke.mock.calls.map((c) => c[0]);
+const wasHere = () => Object.assign(remote, { used: true });
 /** The store as a start of the app finds it. */
 const fresh = () => Object.assign(remote, { used: false, included: null, planPreviews: PLAN_PREVIEWS, error: '', status: null });
 
@@ -72,6 +76,10 @@ beforeEach(() => {
   link.error = '';
   pro.forget();
   pro.fromAccount = false;
+  edition.license = null;
+  engine.toolNames = [];
+  signingOut.cancel();
+  signingOut.problem = '';
 });
 
 describe('Remote control for someone who is signed out', () => {
@@ -80,7 +88,7 @@ describe('Remote control for someone who is signed out', () => {
     signed(false);
     await plan(NONE);
     expect(sidebar()).not.toContain('nav-remote');
-    remote.remember();
+    wasHere();
     expect(sidebar()).toContain('nav-remote');
     const html = page(RemotePage);
     expect(html).toContain('data-kind="remote"');
@@ -90,7 +98,7 @@ describe('Remote control for someone who is signed out', () => {
 
   it('is the real page while the computer is in the account, so that it can be turned off', async () => {
     remote.status = status({ linked: true, phase: 'on' });
-    remote.remember();
+    wasHere();
     signed(false);
     await plan(NONE);
     expect(sidebar()).toContain('nav-remote');
@@ -99,9 +107,25 @@ describe('Remote control for someone who is signed out', () => {
     expect(html).not.toContain('data-testid="preview"');
   });
 
+  it.each(['sign_in', 'starting', 'on'] as const)('is the real page while it turns on for the first time (%s)', (phase) => {
+    remote.status = status({ phase });
+    signed(false);
+    expect(page(RemotePage)).toContain('data-testid="remote-off"');
+  });
+
+  it('still says what became of open photos, and that the account may list the computer', () => {
+    remote.status = status({ kept: 'One photo was kept as a new file.', message: 'Your account may still list it.' });
+    wasHere();
+    signed(false);
+    const html = page(RemotePage);
+    expect(html).toContain('data-testid="preview"');
+    expect(html).toContain('One photo was kept as a new file.');
+    expect(html).toContain('Your account may still list it.');
+  });
+
   it('is not there in a build without it', async () => {
     remote.status = status({ available: false });
-    remote.remember();
+    wasHere();
     remote.planPreviews = true;
     signed(false);
     await plan(NONE);
@@ -110,7 +134,7 @@ describe('Remote control for someone who is signed out', () => {
 
   it('has a picture that cannot be pressed and is not read aloud', () => {
     remote.status = status();
-    remote.remember();
+    wasHere();
     signed(false);
     for (const c of [RemotePage, FromConnect]) {
       const html = page(c);
@@ -124,10 +148,49 @@ describe('Remote control for someone who is signed out', () => {
   });
 });
 
+describe('that the page was here', () => {
+  const kept = new Map<string, string>();
+  beforeEach(() => {
+    kept.clear();
+    vi.stubGlobal('localStorage', { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => kept.set(k, v) });
+  });
+  afterEach(() => vi.unstubAllGlobals());
+  /** Another start of the app, with what the last one left. */
+  const nextStart = async () => {
+    vi.resetModules();
+    const again = (await import('../src/lib/remote-state.svelte')).remote;
+    const { connectLinkState } = await import('../src/lib/connect-state.svelte');
+    connectLinkState.status = { linked: false, message: null } as never;
+    again.status = status();
+    return again;
+  };
+
+  it('is remembered for the next start, from the plan or from a computer in the account', async () => {
+    expect((await nextStart()).preview).toBeNull();
+    remote.status = status();
+    signed(true);
+    await plan(ALL);
+    expect((await nextStart()).preview).toBe('sign_in');
+
+    kept.clear();
+    fresh();
+    invoke.mockResolvedValueOnce(status({ linked: true }));
+    await remote.refresh();
+    expect((await nextStart()).preview).toBe('sign_in');
+  });
+
+  it('is not made up for someone who never had it', async () => {
+    remote.status = status();
+    signed(true);
+    await plan(NONE);
+    expect(kept.size).toBe(0);
+  });
+});
+
 describe('after signing in', () => {
   it('the tab stays until the account has answered, and an answer from before the sign-in does not count', async () => {
     remote.status = status();
-    remote.remember();
+    wasHere();
     signed(false);
     await plan(NONE);
     signed(true);
@@ -149,6 +212,18 @@ describe('after signing in', () => {
     const both = [remote.ask(), remote.ask()];
     late[1](ALL);
     late[0](NONE);
+    await Promise.all(both);
+    expect(remote.shown).toBe(true);
+  });
+
+  it('an answer counts also when a newer question got none', async () => {
+    remote.status = status();
+    signed(true);
+    const late: ((v: unknown) => void)[] = [];
+    invoke.mockImplementation(() => new Promise((r) => late.push(r)));
+    const both = [remote.ask(), remote.ask()];
+    late[1](null);
+    late[0](ALL);
     await Promise.all(both);
     expect(remote.shown).toBe(true);
   });
@@ -201,6 +276,14 @@ describe('Cloud photos for someone who is signed out', () => {
     signed(false);
     expect(page(FromConnect)).toContain('data-testid="photo-folder-off"');
   });
+
+  it('says what went wrong with a folder that is off now', () => {
+    remote.status = status({ linked: true, photo_folder: { ...folder('off'), message: 'Windows did not let go of the folder.' } });
+    signed(false);
+    const html = page(FromConnect);
+    expect(html).toContain('Windows did not let go of the folder.');
+    expect(html).not.toContain('data-testid="photo-folder"');
+  });
 });
 
 describe('signing out of an account that has this computer', () => {
@@ -235,24 +318,133 @@ describe('signing out of an account that has this computer', () => {
 
   it('signs nobody out when the computer could not be taken out, and says why', async () => {
     answers({ remote_forget: () => Promise.reject({ code: 'error', message: 'Remote control is still stopping.' }) });
-    await signOut(false, true);
+    await signingOut.start();
+    await signingOut.confirm();
     expect(commands()).not.toContain('connect_unlink');
     expect(link.linked).toBe(true);
     expect(link.unlinking).toBe(false);
+    // Reading the sign-in again does not take the reason away.
+    invoke.mockResolvedValueOnce({ linked: true, message: null });
+    await link.refresh();
     expect(page(Account)).toContain('Remote control is still stopping.');
   });
 
-  it('says so when the account could not be told', async () => {
-    answers({ remote_forget: () => status({ message: 'Your account may still list it.' }) });
+  it('says what became of open photos, and when the account could not be told', async () => {
+    answers({ remote_forget: () => status({ kept: 'One photo was kept as a new file.', message: 'Your account may still list it.' }) });
     await signOut(false, true);
-    expect(pro.notice).toBe('Your account may still list it.');
+    expect(pro.notice).toBe('One photo was kept as a new file. Your account may still list it.');
   });
 
-  it('is never what a sign-in that ran out does', async () => {
-    answers({ connect_status: () => ({ linked: false, message: 'Sign in once more.' }) });
-    await link.refresh();
-    expect(link.linked).toBe(false);
-    expect(commands()).not.toContain('remote_forget');
-    expect(remote.status?.linked).toBe(true);
+  it('does not repeat what became of photos from an earlier time', async () => {
+    remote.status = status({ linked: true, kept: 'One photo was kept as a new file.' });
+    answers({ remote_forget: () => status({ kept: 'One photo was kept as a new file.' }) });
+    await signOut(false, true);
+    expect(pro.notice).toBe('');
+  });
+
+  it('says that the computer is out when only the sign-out did not work', async () => {
+    answers({
+      remote_forget: () => status({ kept: 'One photo was kept as a new file.' }),
+      connect_unlink: () => Promise.reject({ code: 'error', message: 'The keychain is locked.' })
+    });
+    await signingOut.start();
+    await signingOut.confirm();
+    expect(link.linked).toBe(true);
+    for (const part of ['This computer is out of the account', 'The keychain is locked.', 'One photo was kept as a new file.'])
+      expect(signingOut.problem).toContain(part);
+  });
+
+  it('lets nobody sign in while it runs', async () => {
+    let done: (v: unknown) => void = () => {};
+    answers({ remote_forget: () => new Promise((r) => (done = r)) });
+    signed(false);
+    link.status = { linked: false, message: null, old: true };
+    const leaving = signOut(false, true);
+    await signIn();
+    expect(commands()).not.toContain('connect_link');
+    done(status());
+    await leaving;
+    expect(commands()).toContain('connect_unlink');
+  });
+});
+
+describe('the question before signing out', () => {
+  const ran = () => commands().filter((c) => c === 'remote_forget' || c === 'connect_unlink');
+  beforeEach(() => {
+    signed(true);
+    remote.status = status({ linked: true });
+    invoke.mockImplementation(async (cmd: string) => {
+      if (cmd === 'remote_forget') return status();
+      if (cmd === 'remote_status') return status({ linked: true });
+      if (cmd === 'connect_unlink') return { linked: false, message: null, pro: null };
+      return cmd === 'providers_list' || cmd === 'ollama_list' ? [] : null;
+    });
+  });
+
+  it('comes up for a computer in an account, with the box ticked, and does nothing by itself', async () => {
+    await signingOut.start();
+    const html = page(Account);
+    expect(html).toContain('data-testid="account-unlink-confirm"');
+    expect(/<input[^>]*data-testid="account-computer-too"[^>]*>/.exec(html)?.[0]).toContain('checked');
+    expect(ran()).toEqual([]);
+    await signingOut.confirm();
+    expect(ran()).toEqual(['remote_forget', 'connect_unlink']);
+    expect(signingOut.asking).toBe(false);
+  });
+
+  it('leaves the computer in the account when the box is not ticked, and ticks it again the next time', async () => {
+    await signingOut.start();
+    signingOut.computerToo = false;
+    signingOut.cancel();
+    expect(ran()).toEqual([]);
+    await signingOut.start();
+    expect(signingOut.computerToo).toBe(true);
+    signingOut.computerToo = false;
+    await signingOut.confirm();
+    expect(ran()).toEqual(['connect_unlink']);
+  });
+
+  it('does not come up when nothing but the sign-in goes', async () => {
+    remote.status = status();
+    await signingOut.start();
+    expect(signingOut.asking).toBe(false);
+    expect(ran()).toEqual(['connect_unlink']);
+  });
+
+  it('comes up for Pro from the sign-in, with no box when the computer is in no account', async () => {
+    remote.status = status();
+    pro.fromAccount = true;
+    await signingOut.start();
+    const html = page(Account);
+    expect(html).toContain('This turns off Pro on this computer');
+    expect(html).not.toContain('data-testid="account-computer-too"');
+    await signingOut.confirm();
+    expect(ran()).toEqual(['connect_unlink']);
+  });
+
+  it('reads first whether the computer is in an account when that is not known yet', async () => {
+    remote.status = null;
+    await signingOut.start();
+    expect(signingOut.asking).toBe(true);
+    expect(ran()).toEqual([]);
+  });
+
+  it('comes up for an old sign-in too, and closes when someone signs in', async () => {
+    link.status = { linked: false, message: null, old: true };
+    await signingOut.start();
+    expect(page(Account)).toContain('data-testid="account-computer-too"');
+    signed(true);
+    expect(signingOut.asking).toBe(false);
+    await signingOut.confirm();
+    expect(ran()).toEqual([]);
+  });
+
+  it('warns of the restart only for Pro that goes with the sign-in', async () => {
+    engine.toolNames = ['status', 'make_graphic', 'make_video', 'make_sound'];
+    await signingOut.start();
+    expect(edition.toolsLoaded).toBe(true);
+    expect(page(Account)).not.toContain('The engine restarts');
+    pro.fromAccount = true;
+    expect(page(Account)).toContain('The engine restarts');
   });
 });

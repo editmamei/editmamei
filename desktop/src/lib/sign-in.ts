@@ -17,28 +17,41 @@ export async function signIn(): Promise<void> {
 }
 
 /**
- * `warned`: the person agreed that the engine restarts, which closes photos that are open in it. `computerToo`: this computer
- * leaves the account first, which turns off remote control and the photo folder. When that does not work, nobody is signed out.
+ * Signs out, and says why when that did not work, or ''. `warned`: the person agreed that the engine restarts, which closes
+ * photos that are open in it. `computerToo`: this computer leaves the account first, which turns off remote control and the
+ * photo folder. When that does not work, the sign-in stays.
  */
-export async function signOut(warned = false, computerToo = false): Promise<void> {
+export async function signOut(warned = false, computerToo = false): Promise<string> {
   // Before the sign-in goes: the turn's next step would be asked for as whoever signs in next.
   chat.stopAccountTurn();
   let note = '';
   if (computerToo) {
+    const wasOn = remote.status?.phase !== 'off';
     link.error = '';
     link.unlinking = true;
-    if (!(await remote.leave())) {
+    const why = await remote.leave();
+    if (why) {
       link.unlinking = false;
-      link.error = `You are still signed in, because this computer could not be taken out of your account. ${remote.error || 'Try again in a moment.'}`;
-      return pro.stayed();
+      await pro.stayed();
+      return `This computer could not be taken out of the account, so you were not signed out. Remote control and the photo folder may be off already. ${why}`;
     }
-    note = remote.status?.message ?? '';
+    // The page that says these is a preview after this.
+    note = [wasOn && remote.status?.kept, remote.status?.message].filter(Boolean).join(' ');
+    // Leaving can take a while, and the chat went on meanwhile.
+    chat.stopAccountTurn();
   }
+  const before = link.linked;
   await link.unlink();
-  if (link.linked) return pro.stayed();
+  const why = link.error;
+  if (link.linked || (why && !before)) {
+    await pro.stayed();
+    if (!computerToo) return '';
+    link.error = '';
+    return ['This computer is out of the account, but signing out did not work.', why, note].filter(Boolean).join(' ');
+  }
   account.clear();
   const left = pro.signedOut(link.status?.pro, warned);
-  // The page that would say it is a preview now.
-  if (note) pro.notice = [pro.notice, note].filter(Boolean).join(' ');
+  if (note) pro.notice = [note, pro.notice].filter(Boolean).join(' ');
   await left;
+  return '';
 }

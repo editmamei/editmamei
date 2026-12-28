@@ -132,6 +132,9 @@
 
 {#if folderOn || (link.linked && remote.shown && !remote.storagePreview)}
   <PhotoFolder />
+{:else}
+  {@const why = remote.folderError || remote.status?.photo_folder?.message}
+  {#if why}<p class="mt-4 max-w-2xl text-sm text-terracotta-ink" role="status" data-testid="photo-folder-message">{why}</p>{/if}
 {/if}
 {#if link.linked && remote.status?.linked}<StoredPhotos open={openFile} />{/if}
 
@@ -202,7 +205,7 @@
   {/if}
 {/if}
 
-{#if remote.storagePreview && !stored.storage}
+{#if remote.storagePreview && (stored.storage === false || !remote.status?.linked)}
   <Preview kind="photos">
     <PlanLink text="Your plan does not include photo storage. With it, photos stay in your account and show up here." />
   </Preview>
