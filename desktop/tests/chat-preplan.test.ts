@@ -8,8 +8,10 @@ import {
   MINDSET_TOOL_SPEC_VERBS,
   firstSuggestion,
   planWithMindset,
-  plannerOf
+  plannerOf,
+  plansDesign
 } from '../src/lib/chat/preplan';
+import { DESIGN_MINDSETS, plansDesign as enginePlansDesign } from '../../src/verbs/pro-schemas';
 import { isChatDenied } from '../src/lib/chat/tools';
 
 type Raw = { content?: unknown; structuredContent?: unknown; isError?: boolean };
@@ -203,8 +205,29 @@ describe('planning a design', () => {
     // Named for a design that only the model says is one: without the style found for a photo.
     const feed: Raw = { structuredContent: { suggestions: [{ mindset: 'feed_creator', name: 'The Feed Creator', style: 'bold_color' }] } };
     expect((await sent({ request: 'something for the fair, by the Feed Creator', design: true, design_kind: 'event' }, feed)).plan).toEqual({ op: 'plan', mindset: 'feed_creator', job: 'design' });
+    const type = await sent({ request: 'a price list, Typographer style', design: true, design_kind: 'information' }, designs('typographer', 'The Typographer'));
+    expect(type.plan).toMatchObject({ mindset: 'typographer' });
     const styled: Raw = { structuredContent: { suggestions: [{ mindset: 'headliner', name: 'The Headliner', style: 'show_bill', job: 'design' }] } };
     expect((await sent({ request: 'a circus poster', design: true, design_kind: 'event' }, styled)).plan).toMatchObject({ mindset: 'headliner', style: 'show_bill' });
+  });
+
+  it.each([
+    ['a flyer for a family photographer', 'business', 'family_photographer', 'The Family Photographer', 'brand_keeper'],
+    ['a business card for an art director', 'business', 'art_director', 'The Art Director', 'brand_keeper'],
+    ['a menu for the romantic dinner', 'information', 'romantic', 'The Romantic', 'wayfinder'],
+    ['a poster for the explorers club', 'event', 'explorer', 'The Explorer', 'headliner']
+  ])('does not take who or what it is for as the mindset: %s', async (request, design_kind, found, name, mindset) => {
+    for (const job of [undefined, 'design']) {
+      const find: Raw = { structuredContent: { suggestions: [{ mindset: found, name, ...(job ? { job } : {}) }] } };
+      expect((await sent({ request, design: true, design_kind }, find)).plan).toEqual({ op: 'plan', mindset, job: 'design' });
+    }
+  });
+
+  it('knows the same design mindsets as the engine', () => {
+    expect(MINDSET_TOOL_SPEC.inputSchema.properties).toHaveProperty('design_kind');
+    for (const args of [...DESIGN_MINDSETS.map((mindset) => ({ mindset })), { mindset: 'art_director' }, { mindset: 'headliner', job: 'event' }, { job: 'design' }, {}])
+      expect(plansDesign(args), JSON.stringify(args)).toBe(enginePlansDesign(args));
+    expect(DESIGN_MINDSETS.every((mindset) => plansDesign({ mindset }))).toBe(true);
   });
 
   it('takes no kind for a photo edit, or one it does not know', async () => {

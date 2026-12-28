@@ -188,10 +188,10 @@ export function firstSuggestion(structured: unknown): Pick | undefined {
   return { mindset, name: str(first.name) ?? mindset, style: str(first.style), job: str(first.job) ?? str(s.job) };
 }
 
-/** Whether the request names this mindset ("by the Headliner", "Brand Keeper style"). A name of one word is an everyday word too, so it needs its "the". */
+/** Whether the request chooses this mindset ("by the Headliner", "Brand Keeper style"). A name alone can be who the design is for ("a flyer for a family photographer"). */
 function isNamed(pick: Pick, request: string): boolean {
-  const name = pick.name.replace(/^The /, '').toLowerCase();
-  return request.toLowerCase().includes(name.includes(' ') ? name : `the ${name}`);
+  const name = pick.name.replace(/^The /, '').replace(/[^\p{L}\p{N} ]/gu, '\\$&');
+  return new RegExp(`\\b(?:by|like|use|using) the ${name}\\b|\\bin the style of (?:the )?${name}\\b|\\b${name}(?:['’]s)? (?:style|mindset|look|way)\\b`, 'iu').test(request);
 }
 
 /** Asks for a plan with `go_ahead`. A planner that does not know the field refuses it: its plan, check-in and all, is better than none. */
@@ -286,7 +286,7 @@ export async function planWithMindset(
     const found = await call(planner, findArgs);
     if (found.isError) return outcomeFromResult(found);
     pick = firstSuggestion(found.structuredContent) ?? DEFAULT_MINDSET;
-    // Words that ask for a design name it as the job. Where only the model says it is one, a mindset found for a photo is not used.
+    // Words that ask for a design name it as the job. Where only the model says it is one, a mindset found for a photo is used only when the person chose it.
     if (design && pick.job !== DESIGN_JOB) pick = isNamed(pick, request) ? { mindset: pick.mindset, name: pick.name, job: DESIGN_JOB } : DEFAULT_DESIGNER;
     const byKind = design && typeof args.design_kind === 'string' && Object.hasOwn(DESIGNERS, args.design_kind) ? DESIGNERS[args.design_kind] : undefined;
     // A mindset the person named is theirs to choose. The same one keeps the style its words found.
