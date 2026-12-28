@@ -159,7 +159,7 @@ export function describeCall(
             : 'Add a layer mask';
     case 'plan_with_mindset':
       if (op === 'review') return `Review the edit on ${doc}`;
-      if (saysYes(args, 'design') && !args.document) return 'Plan a design with a mindset';
+      if ((args.design === true || args.design === 'true') && !args.document) return 'Plan a design with a mindset';
       return args.subject || args.story ? `Mark the subject of ${doc}` : `Plan an edit for ${doc} with a mindset`;
     case 'plan_edit': {
       if (op === 'find') return 'Look for a mindset that fits your request';

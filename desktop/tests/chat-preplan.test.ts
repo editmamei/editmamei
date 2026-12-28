@@ -188,8 +188,22 @@ describe('planning a design', () => {
   });
 
   it('needs no image in GIMP, and leaves a photo edit as it was when design is false', async () => {
-    expect((await sent({ request: 'a poster', design: true }, FOUND, 'gimp_plan_edit')).plan).toMatchObject({ job: 'design' });
+    expect((await sent({ request: 'a poster', design: true }, FOUND, 'gimp_plan_edit')).plan).toEqual({
+      op: 'plan',
+      mindset: 'art_director',
+      job: 'design'
+    });
+    const refused = await planWithMindset({ request: 'a poster' }, 'gimp_plan_edit', engine({}).call, new LastPlan());
+    expect(refused).toMatchObject({ isError: true, text: expect.stringContaining('set "design" to true') });
     expect((await sent({ request: 'make it better', design: false }, FOUND)).plan).toMatchObject({ mindset: 'landscape_purist', job: 'travel' });
+  });
+
+  it('marks nothing on an earlier photo plan of the same request once it is said to be a design', async () => {
+    const last = new LastPlan();
+    const e = engine({ find: FOUND, plan: { content: text('PLAN'), structuredContent: { document: 'ps:5' } } });
+    await planWithMindset({ request: 'for the bake sale' }, 'plan_edit', e.call, last);
+    await planWithMindset({ request: 'for the bake sale', design: true, document: 'ps:5', subject: [1, 2, 3, 4] }, 'plan_edit', e.call, last);
+    expect(e.calls.at(-1)!.args).toEqual({ op: 'plan', mindset: 'art_director', job: 'design', document: 'ps:5', subject: [1, 2, 3, 4] });
   });
 
   it('is offered: no text sends a poster elsewhere', () => {

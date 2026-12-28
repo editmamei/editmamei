@@ -79,7 +79,7 @@ export const MINDSET_TOOL_SPEC: ToolSpec = {
       image: {
         type: 'integer',
         description:
-          'GIMP only, and needed there: the image id, as gimp_overview or the open result shows it. Photoshop plans the active document.'
+          'GIMP only, and needed there except for a new design: the image id, as gimp_overview or the open result shows it. Photoshop plans the active document.'
       },
       ...SHARED_PROPS
     },
@@ -112,7 +112,7 @@ export const MINDSET_PROMPT =
   'first with the user\'s words, follow the plan it returns, and say in one line which mindset you used. Do the same, ' +
   'with design true, before you make a new poster, flyer or other layout. Where a plan or ' +
   `a tool result says plan_edit, call ${MINDSET_TOOL}: its subject, story and op=review work the same way. For a ` +
-  'specific change, or a video, do exactly what was asked.';
+  'specific change, or anything else, do exactly what was asked.';
 
 type Raw = { content?: unknown; structuredContent?: unknown; isError?: boolean };
 type Call = (name: string, args: Record<string, unknown>) => Promise<Raw>;
@@ -224,7 +224,7 @@ export async function planWithMindset(
   // Some models send a boolean as text.
   const design = args.design === true || args.design === 'true';
   if (gimp && image === undefined && !design) {
-    return refuse('"image" is needed in GIMP: the id of the image to plan, as gimp_overview or the open result shows it.');
+    return refuse('"image" is needed in GIMP: the id of the image to plan, as gimp_overview or the open result shows it. For a new design leave it out and set "design" to true.');
   }
   const photoArgs: Record<string, unknown> = { ...(image !== undefined ? { image } : {}), ...(document ? { document } : {}) };
   const marks: Record<string, unknown> = {
@@ -243,7 +243,9 @@ export async function planWithMindset(
   const request = str(args.request)?.slice(0, 300);
   if (!request) return refuse('"request" is needed: the user\'s own words about the edit.');
 
-  const before = marking ? lastPlan.matching(request, document, image) : undefined;
+  const planned = marking ? lastPlan.matching(request, document, image) : undefined;
+  // Planned as a photo and now said to be a design: that plan is not the one to mark.
+  const before = design && planned?.pick.job !== DESIGN_JOB ? undefined : planned;
   let pick: Pick;
   if (before) {
     pick = before.pick;

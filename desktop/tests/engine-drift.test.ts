@@ -250,7 +250,8 @@ describe('ps_plan_edit', () => {
     });
     const props = def.tool.inputSchema.properties;
     expect(props.op.enum).toEqual(['find', 'plan', 'review']);
-    for (const a of DESCRIBED_ARGS.plan_edit) expect(Object.keys(props), `ps_plan_edit has no "${a}"`).toContain(a);
+    // The verb's `document` is this tool's `id`.
+    for (const a of DESCRIBED_ARGS.plan_edit) expect(Object.keys(props), `ps_plan_edit has no "${a}"`).toContain(a === 'document' ? 'id' : a);
   });
 });
 
