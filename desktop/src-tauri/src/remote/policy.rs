@@ -646,6 +646,16 @@ pub fn from_field(verb: &str) -> Option<&'static String> {
     policy().verbs.get(verb).and_then(|r| r.from.as_ref())
 }
 
+/// Whether a call cuts a thing out of a file and does not say which photo it goes into. The one that is open may be of
+/// that very file.
+pub fn cuts_into_no_photo(verb: &str, args: &Map<String, Value>) -> bool {
+    let given = |f: &str| args.get(f).is_some_and(|v| !v.is_null());
+    verb == "place_image"
+        && !given("document")
+        && !given("from_document")
+        && (args.get("op") == Some(&Value::from("cut_out")) || given("label") || given("region"))
+}
+
 /// Whether a call names open photos in a field of either kind.
 pub fn shows_photos(verb: &str, args: &Map<String, Value>) -> bool {
     let given = |f: &String| match args.get(f) {
@@ -1446,6 +1456,32 @@ mod tests {
         ] {
             assert!(ask(bad.clone()).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn a_picture_is_placed_or_cut_out_of_another_photo() {
+        let p = place("cut-out");
+        let photo = at(&p, "Photos/a.jpg");
+        for good in [
+            json!({ "op": "file", "file_path": photo, "at": [40, 40] }),
+            json!({ "file_path": photo }),
+            json!({ "op": "cut_out", "label": "dog", "file_path": photo, "document": "pc:1", "shadow": true }),
+            json!({ "op": "cut_out", "from_document": "pc:7", "document": "pc:1", "region": { "x": 1, "y": 2, "width": 3, "height": 4 } }),
+        ] {
+            assert!(run(&p, "place_image", good.clone()).is_ok(), "{good}");
+        }
+        for bad in [
+            json!({ "op": "cut_out", "label": "dog", "document": "pc:1" }),
+            json!({ "op": "cut_out", "from_document": photo, "document": "pc:1" }),
+            json!({ "op": "cut_out", "from_document": "pc:7", "file_path": at(&p, "Private/d.jpg") }),
+            json!({ "op": "paste", "file_path": photo }),
+        ] {
+            assert!(run(&p, "place_image", bad.clone()).is_err(), "{bad}");
+        }
+        assert_eq!(
+            from_field("place_image").map(String::as_str),
+            Some("from_document")
+        );
     }
 
     #[test]
