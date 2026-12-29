@@ -80,7 +80,7 @@ Scope note, honestly: HEIC is not included. Photoshop opens HEIC by a route that
 
 ## What Pro adds to Editmamei
 
-Pro adds mindsets, photo sets edited as one, folder batch, graphics, videos and sound, mark up, warp and scripting.
+Pro adds mindsets, photo sets edited as one, folder batch, graphics, videos and sound, mark up, warp and scripting. In Editmamei Desktop, it also adds Remote control.
 
 ### Mindsets
 
@@ -128,6 +128,10 @@ Fonts and recorded instruments are downloaded the first time they are needed, an
 ### Scripting
 
 - `execute_script`: the escape hatch, arbitrary ExtendScript in Photoshop, or PhotoCraft's own commands, for when no specific tool fits
+
+### Remote control, in Editmamei Desktop
+
+Edit the photos on your computer from your phone or another device, in Editmamei Chat or another AI app. Turn it on in Editmamei Desktop, choose the folders to share, and sign in with the email you bought Pro with. Photoshop or PhotoCraft does the work on your computer, and the photo files stay there unless you switch on sending them. It needs Windows or a Mac, and the computer has to be on. The edits take no Editmamei credits, there is a monthly limit on how many steps AI apps can take, and the AI in Editmamei Chat uses credits. Setup: [editmamei.com/desktop/remote](https://editmamei.com/desktop/remote). What leaves your computer: [the privacy policy](https://editmamei.com/privacy#remote-control).
 
 ---
 

@@ -57,6 +57,9 @@ earlier versions are preserved in the archived wiki repository's
   yourself comes first. To know which ones it offered last, Editmamei keeps their names in a small file on your computer
   (`~/.editmamei/layouts.json`). The file holds nothing else and is never sent to us. In Photoshop, PhotoCraft, GIMP and the
   Desktop chat.
+- **Remote control comes with Pro.** Edit the photos on your Windows PC or Mac from your phone, with Photoshop or PhotoCraft
+  doing the work there. The Plan page in Editmamei Desktop lists it, the Remote control page says what it needs, and
+  "Upgrade to Pro" opens Pro on the pricing page.
 
 ### Changed
 

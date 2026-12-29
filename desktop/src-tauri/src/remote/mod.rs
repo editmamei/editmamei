@@ -1182,7 +1182,7 @@ fn next(end: &End, up: Option<Duration>, tries: &mut Tries) -> Next {
         }
         End::NoPlan => {
             return Next::Stop(Some(
-                "Your Editmamei plan does not include remote control now. Your account shows your plan. Once it includes it, turn this on again.",
+                "Remote control comes with Editmamei Pro, which your account does not have now. Once it does, turn this on again.",
             ));
         }
         End::Blocked => {
