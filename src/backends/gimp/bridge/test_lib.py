@@ -12,6 +12,7 @@ import math
 import os
 import tempfile
 import unittest
+from unittest import mock
 
 import lib
 
@@ -3228,6 +3229,9 @@ class TestFontFolders(unittest.TestCase):
         self.assertIn(os.path.join('H', 'Library', 'Fonts'), lib.font_dirs('darwin', {}, 'H'))
         self.assertIn(os.path.join('H', '.local', 'share', 'fonts'),
                       lib.font_dirs('linux', {}, 'H'))
+        moved = lib.font_dirs('linux', {'XDG_DATA_HOME': 'X'}, 'H')
+        self.assertIn(os.path.join('X', 'fonts'), moved)
+        self.assertNotIn(os.path.join('H', '.local', 'share', 'fonts'), moved)
 
     def test_a_folder_changes_its_date_when_a_font_comes_or_goes(self):
         with tempfile.TemporaryDirectory() as d:
@@ -3236,7 +3240,7 @@ class TestFontFolders(unittest.TestCase):
             # Dates in the past, so a change within the clock's own step still shows.
             os.utime(own, ns=(10**18, 10**18))
             before = lib.folder_dates([own, missing])
-            self.assertEqual(before, [10**18, None])
+            self.assertEqual(before, {own: 10**18})
             self.assertEqual(lib.folder_dates([own, missing]), before)
             font = os.path.join(own, 'a.ttf')
             with open(font, 'w'):
@@ -3247,7 +3251,56 @@ class TestFontFolders(unittest.TestCase):
             os.remove(font)
             self.assertNotEqual(lib.folder_dates([own, missing]), before)
             os.mkdir(missing)
-            self.assertIsNotNone(lib.folder_dates([own, missing])[1])
+            self.assertIn(missing, lib.folder_dates([own, missing]))
+
+    def test_a_font_in_a_subfolder_counts(self):
+        with tempfile.TemporaryDirectory() as d:
+            deep = os.path.join(d, 'truetype', 'maker', 'family')
+            too_deep = os.path.join(deep, 'more')
+            os.makedirs(too_deep)
+            os.utime(deep, ns=(10**18, 10**18))
+            before = lib.folder_dates([d])
+            self.assertEqual(before[deep], 10**18)
+            self.assertNotIn(too_deep, before)
+            with open(os.path.join(deep, 'a.ttf'), 'w'):
+                pass
+            self.assertNotEqual(lib.folder_dates([d]), before)
+
+    def test_the_number_of_folders_read_is_capped(self):
+        with tempfile.TemporaryDirectory() as d:
+            for name in 'abcd':
+                os.mkdir(os.path.join(d, name))
+            with mock.patch.object(lib, 'FONT_FOLDER_CAP', 3):
+                self.assertEqual(len(lib.folder_dates([d])), 3)
+
+
+class TestFontWatch(unittest.TestCase):
+    def setUp(self):
+        self.dates = {'fonts': 1}
+        self.reads = 0
+        self.fails = False
+        self.watch = lib.FontWatch(lambda: dict(self.dates), self.refresh)
+
+    def refresh(self):
+        self.reads += 1
+        if self.fails:
+            raise RuntimeError('no')
+
+    def test_reads_again_only_after_a_change(self):
+        self.assertFalse(self.watch.check())
+        self.assertEqual(self.reads, 0)
+        self.dates['fonts'] = 2
+        self.assertTrue(self.watch.check())
+        self.assertFalse(self.watch.check())
+        self.assertEqual(self.reads, 1)
+
+    def test_a_failed_refresh_is_not_an_error_and_is_tried_again(self):
+        self.dates['fonts'] = 2
+        self.fails = True
+        self.assertFalse(self.watch.check())
+        self.fails = False
+        self.assertTrue(self.watch.check())
+        self.assertEqual(self.reads, 2)
 
 
 class TestTextValidation(unittest.TestCase):

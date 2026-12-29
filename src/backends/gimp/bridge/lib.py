@@ -3564,19 +3564,58 @@ def font_dirs(platform, env, home):
                 os.path.join(local, 'Microsoft', 'Windows', 'Fonts')]
     if platform == 'darwin':
         return ['/Library/Fonts', os.path.join(home, 'Library', 'Fonts')]
-    return ['/usr/share/fonts', '/usr/local/share/fonts',
-            os.path.join(home, '.local', 'share', 'fonts'), os.path.join(home, '.fonts')]
+    data = env.get('XDG_DATA_HOME') or os.path.join(home, '.local', 'share')
+    return ['/usr/share/fonts', '/usr/local/share/fonts', os.path.join(data, 'fonts'),
+            os.path.join(home, '.fonts')]
+
+
+# How far below a font folder its subfolders are looked at (Linux packages use two), and how many
+# folders in all: every text call reads these dates.
+FONT_FOLDER_DEPTH = 3
+FONT_FOLDER_CAP = 2000
 
 
 def folder_dates(paths):
-    """When each folder last gained or lost a file; None for one that is not there."""
-    dates = []
-    for path in paths:
-        try:
-            dates.append(os.stat(path).st_mtime_ns)
-        except OSError:
-            dates.append(None)
+    """`{folder: when it last gained or lost a file}` for each folder and its subfolders. One that
+    is not there or can't be read is left out."""
+    dates = {}
+    level = list(paths)
+    for depth in range(FONT_FOLDER_DEPTH + 1):
+        below = []
+        for path in level:
+            if len(dates) >= FONT_FOLDER_CAP:
+                return dates
+            try:
+                dates[path] = os.stat(path).st_mtime_ns
+                if depth < FONT_FOLDER_DEPTH:
+                    with os.scandir(path) as entries:
+                        below += [e.path for e in entries if e.is_dir(follow_symlinks=False)]
+            except OSError:
+                continue
+        level = below
     return dates
+
+
+class FontWatch:
+    """Asks for the fonts to be read again when a font folder has changed since the last time."""
+
+    def __init__(self, read_dates, refresh):
+        self._read_dates = read_dates
+        self._refresh = refresh
+        self._seen = read_dates()
+
+    def check(self):
+        """True when the fonts were read again. A refresh that fails leaves the list GIMP has, so
+        text still works, and is tried again at the next call."""
+        dates = self._read_dates()
+        if dates == self._seen:
+            return False
+        try:
+            self._refresh()
+        except Exception:  # noqa: BLE001 - whatever GIMP raises, the fonts it has still work
+            return False
+        self._seen = dates
+        return True
 
 
 def list_fonts(names, substring=None):

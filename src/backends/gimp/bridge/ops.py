@@ -4455,11 +4455,9 @@ _JUSTIFICATIONS = {
 }
 
 
-def _font_dates():
-    return lib.folder_dates(lib.font_dirs(sys.platform, os.environ, os.path.expanduser('~')))
-
-
-_fonts_read_at = _font_dates()
+_font_watch = lib.FontWatch(
+    lambda: lib.folder_dates(lib.font_dirs(sys.platform, os.environ, os.path.expanduser('~'))),
+    lambda: Gimp.fonts_refresh())
 
 
 def _font_list():
@@ -4467,11 +4465,7 @@ def _font_list():
     it is asked to read them again when a font folder has changed since. A freshly started GIMP
     can report an empty list while its font cache is still loading, so an empty result is retried
     briefly."""
-    global _fonts_read_at
-    dates = _font_dates()
-    if dates != _fonts_read_at:
-        Gimp.fonts_refresh()
-        _fonts_read_at = dates
+    _font_watch.check()
     for _ in range(20):
         fonts = Gimp.fonts_get_list('')
         if fonts:
