@@ -33,7 +33,7 @@ function joined(one: ToolResult, more: ToolResult): ToolResult {
 }
 
 /** Several documents, also when they came as text. */
-function documentsIn(v: unknown): unknown {
+export function documentsIn(v: unknown): unknown {
   if (typeof v !== 'string' || !v.trim()) return v;
   try {
     const list: unknown = JSON.parse(v);
