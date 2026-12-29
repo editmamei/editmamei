@@ -2,8 +2,8 @@
 //! section of the privacy page": the addresses are fixed here, so no URL ever comes from the webview and the window
 //! gets no opener permission.
 
-/// Where every Upgrade button leads.
-pub const UPGRADE_URL: &str = "https://editmamei.com/pricing";
+/// Where every Upgrade button leads: Pro, on the pricing page.
+pub const UPGRADE_URL: &str = "https://editmamei.com/pricing#pro";
 
 /// The privacy policy on the website. Each link in the app opens one section of it.
 pub const PRIVACY_URL: &str = "https://editmamei.com/privacy";
@@ -143,7 +143,7 @@ mod tests {
 
     #[test]
     fn the_address_is_the_pricing_page_over_https() {
-        assert_eq!(UPGRADE_URL, "https://editmamei.com/pricing");
+        assert_eq!(UPGRADE_URL, "https://editmamei.com/pricing#pro");
     }
 
     #[test]

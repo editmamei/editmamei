@@ -12,7 +12,7 @@ import RemotePage from '../src/screens/Remote.svelte';
 import Sidebar from '../src/lib/Sidebar.svelte';
 import { connectLinkState as link } from '../src/lib/connect-state.svelte';
 import { pro } from '../src/lib/pro.svelte';
-import { PLAN_PREVIEWS, type Included, type PhotoFolder, type RemoteStatus } from '../src/lib/remote';
+import { NEEDS_PRO, PLAN_PREVIEWS, type Included, type PhotoFolder, type RemoteStatus } from '../src/lib/remote';
 import { remote } from '../src/lib/remote-state.svelte';
 import { edition } from '../src/lib/edition.svelte';
 import { engine } from '../src/lib/engine.svelte';
@@ -205,7 +205,7 @@ describe('after signing in', () => {
     await plan(NONE);
     expect(remote.shown).toBe(false);
     expect(sidebar()).not.toContain('nav-remote');
-    expect(page(RemotePage)).toContain('Your plan does not include Remote control.');
+    expect(page(RemotePage)).toContain(NEEDS_PRO);
     expect(page(RemotePage)).not.toContain('data-testid="see-plans"');
   });
 
@@ -244,6 +244,7 @@ describe('previews of what the plan lacks', () => {
     await plan(NONE);
     expect(sidebar()).toContain('nav-remote');
     expect(page(RemotePage)).toContain('data-testid="see-plans"');
+    expect(page(RemotePage)).toContain(NEEDS_PRO);
     const photos = page(FromConnect);
     expect(photos).toContain('data-testid="see-plans"');
     expect(photos).toContain('data-testid="connect-refresh"');

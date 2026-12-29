@@ -10,18 +10,12 @@ earlier versions are preserved in the archived wiki repository's
 
 ## [Unreleased]
 
+## [Editmamei Desktop 0.12.6] — 2026-12-29
+
+- **Editmamei Desktop runs Editmamei Engine 2.2.0.** The changes of that version, below, are in the app too.
+
 ### Added
 
-- **Every edit starts with a checklist and ends with a check, for everyone.** Your AI hands `plan_edit` a point for each thing
-  you asked, also for a small edit. A review and every save then say which points are met. No Pro needed, in Photoshop,
-  PhotoCraft and GIMP.
-  - Measured points: a thing that should be white or gray, brighter or darker, warmer or cooler, more or less color, a part
-    that must stay as it was, the shape or size of the picture, and the words on a design. Your AI judges the rest by eye.
-  - It also tells of damage nobody asked for: a new color cast, washed-out whites, gray blacks, and text that runs off the
-    page or over other text.
-  - Photos that must match can share one list (`documents`), and each is compared with the first.
-  - It only reports. It never stops a save and never changes the photo.
-  - The Desktop chat does it too, in Plan mode and with every model that can use tools. The list and the check show as their own cards.
 - **Home in Editmamei Desktop shows your team.** Eight experts, from the Director to the Producer, each with a card that says
   what it does and how it works on your computer now. A card opens a page with more. One line on top says that everything is
   ready, or what is wrong and the button that fixes it. A new install sees the setup steps there until it is set up. They are
@@ -49,6 +43,54 @@ earlier versions are preserved in the archived wiki repository's
   the first, with advice to check its clock. Now each keeps its photos. Remote control is on one computer at a time: turn it
   on where you want it, and Desktop names the computer it leaves and asks first.
 - **Desktop shows the name of your plan** in the corner of the window and on the Account and Plan pages, as your account gives it.
+- **Remote control comes with Pro.** Edit the photos on your Windows PC or Mac from your phone, with Photoshop or PhotoCraft
+  doing the work there. The Plan page in Editmamei Desktop lists it, the Remote control page says what it needs, and
+  "Upgrade to Pro" opens Pro on the pricing page.
+
+### Changed
+
+- **Mindsets are on the Director's page in Editmamei Desktop.** Everything the tab had is there, and leaving with an unsaved mindset asks
+  first.
+- **Edits in the Desktop chat look natural.** "Make it better" or "warmer" is now a small step, without the hard contrast,
+  halos and neon color it could bring. Ask for a strong look and you still get one.
+- **Remote control in Desktop is as you left it after an app update.** If it was on, it turns on again when the app is back.
+  If it was off, it stays off. An update that was not installed changes nothing either. This starts with the update after
+  this one, so turn it on yourself this time.
+- **If an AI app is working on your computer when you install an update, Desktop says so first,** and what becomes of its
+  photos.
+- **Desktop looks for an update also when Windows or macOS starts it without a window,** if you let it check when it opens.
+  The menu of its icon then says that there is a new version.
+
+### Fixed
+
+- **A notice above the Desktop chat no longer hides the message box.** The chat took the height of the whole window, so it covered
+  the end of the notice and you had to scroll down to type.
+- **Before and after pictures show in the Desktop chat.** Ask to compare in GIMP or PhotoCraft, and both pictures are there side by
+  side. They used to be only in the list of steps, while the answer said "[image]". The pair shows what adjustments and live
+  filters did; a crop or a retouch is in both.
+- **The dropdowns in Desktop's mindset builder stay inside the window.** Long choices wrap onto more lines, where they used to run
+  past the edge.
+- **Desktop says why it is not let in.** When another computer has taken Remote control over, or this one was taken out of your
+  account, the page says so and has a button to go on. You don't have to forget the computer first any more.
+- **Remote control plans a new poster, flyer or ad while photos are open.** It used to refuse, or to plan the open photo
+  instead.
+- **Desktop finds the GIMP you chose.** With a GIMP path in your settings, the app could say that GIMP is not on your computer
+  while your AI was editing in it.
+
+## [2.2.0] — 2026-12-29
+
+### Added
+
+- **Every edit starts with a checklist and ends with a check, for everyone.** Your AI hands `plan_edit` a point for each thing
+  you asked, also for a small edit. A review and every save then say which points are met. No Pro needed, in Photoshop,
+  PhotoCraft and GIMP.
+  - Measured points: a thing that should be white or gray, brighter or darker, warmer or cooler, more or less color, a part
+    that must stay as it was, the shape or size of the picture, and the words on a design. Your AI judges the rest by eye.
+  - It also tells of damage nobody asked for: a new color cast, washed-out whites, gray blacks, and text that runs off the
+    page or over other text.
+  - Photos that must match can share one list (`documents`), and each is compared with the first.
+  - It only reports. It never stops a save and never changes the photo.
+  - The Desktop chat does it too, in Plan mode and with every model that can use tools. The list and the check show as their own cards.
 - **Put a person or a thing from one photo into another in one call.** `place_image` `op=cut_out` takes it out of a file or
   another open photo, which stays as it is, and places it as a layer with a mask you can still change. Editmamei works out
   the size and place when you don't give them. A side that its own photo cuts off goes to the edge, and `shadow` puts a soft
@@ -75,8 +117,6 @@ earlier versions are preserved in the archived wiki repository's
 
 ### Changed
 
-- **Mindsets are on the Director's page in Editmamei Desktop.** Everything the tab had is there, and leaving with an unsaved mindset asks
-  first.
 - **`make_graphic` builds a page with no photos in your default editor** when the call names none. With several editors it
   used to ask which one.
 - **The Retoucher mindset is now called the Portraitist,** because your team has a Retoucher. A mindset you tuned from it keeps
@@ -84,8 +124,6 @@ earlier versions are preserved in the archived wiki repository's
 - **A histogram shows what it measured, in a shorter answer.** `get_histogram` with a region now comes with a small picture of
   that region and its average color, so your AI can see that it measured the plate and not the table. The histogram has 32
   counts; `bins` 256 gives one per level. In Photoshop, PhotoCraft and GIMP.
-- **Edits in the Desktop chat look natural.** "Make it better" or "warmer" is now a small step, without the hard contrast,
-  halos and neon color it could bring. Ask for a strong look and you still get one.
 - **`select` with `mode=subject` takes the whole subject in PhotoCraft.** It used to be found by color and contrast, which
   left parts out and took in what was behind it.
 - **A new selection of a person or a furry animal in PhotoCraft and GIMP follows hair and fur,** by name, by a box or as the
@@ -98,13 +136,6 @@ earlier versions are preserved in the archived wiki repository's
   So does one made around a photo, such as a book cover, or one you describe in full. The description of
   `new_canvas` says so too, and the `document` field of `plan_edit` says that a new design has none yet.
 - **Curves, levels and exposure say what each does to dark areas,** so your AI opens shadows without turning blacks gray.
-- **Remote control in Desktop is as you left it after an app update.** If it was on, it turns on again when the app is back.
-  If it was off, it stays off. An update that was not installed changes nothing either. This starts with the update after
-  this one, so turn it on yourself this time.
-- **If an AI app is working on your computer when you install an update, Desktop says so first,** and what becomes of its
-  photos.
-- **Desktop looks for an update also when Windows or macOS starts it without a window,** if you let it check when it opens.
-  The menu of its icon then says that there is a new version.
 
 ### Fixed
 
@@ -112,17 +143,8 @@ earlier versions are preserved in the archived wiki repository's
   exposure: above 1 brightens, as in levels. In GIMP, where levels does it, the gamma was turned around too.
 - **GIMP finds a font you install while it is open.** It read the fonts once, when it started, so new text could not use the font
   until the next start.
-- **A notice above the Desktop chat no longer hides the message box.** The chat took the height of the whole window, so it covered
-  the end of the notice and you had to scroll down to type.
-- **Before and after pictures show in the Desktop chat.** Ask to compare in GIMP or PhotoCraft, and both pictures are there side by
-  side. They used to be only in the list of steps, while the answer said "[image]". The pair shows what adjustments and live
-  filters did; a crop or a retouch is in both.
 - **A comparison in GIMP says what its pictures don't show.** `compare` now tells when a filter could not be drawn, and when there
   are no pictures because previews are turned off.
-- **The dropdowns in Desktop's mindset builder stay inside the window.** Long choices wrap onto more lines, where they used to run
-  past the edge.
-- **Desktop says why it is not let in.** When another computer has taken Remote control over, or this one was taken out of your
-  account, the page says so and has a button to go on. You don't have to forget the computer first any more.
 - **Text in PhotoCraft no longer disappears when its letters are too big for its box.** The box now grows with the text, unless you
   give a height in the same call: then the answer says that the text does not fit. In Photoshop, the answer says when none of the
   text shows.
@@ -141,12 +163,8 @@ earlier versions are preserved in the archived wiki repository's
   left behind instead of your assistant's last finished one. It now changes nothing and says why.
 - **A license key that is no longer active is called that.** `editmamei activate`, `editmamei license` and the Plan and license
   page in Desktop used to show an error number, or to blame the internet connection. They now say where to find the key to use.
-- **Remote control plans a new poster, flyer or ad while photos are open.** It used to refuse, or to plan the open photo
-  instead.
 - **The usage statistics count edits made in PhotoCraft.** The totals a session reports (edits made, files saved) left them
   out. Nothing new is sent; [the privacy page](docs/privacy.md) lists every field.
-- **Desktop finds the GIMP you chose.** With a GIMP path in your settings, the app could say that GIMP is not on your computer
-  while your AI was editing in it.
 
 ## [Editmamei Desktop 0.12.5] — 2026-12-27
 
