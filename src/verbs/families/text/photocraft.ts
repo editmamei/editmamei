@@ -118,12 +118,21 @@ async function fittedResult(
   a: Args,
   index: number,
   did: string,
-  r: { id: number; name: string; bounds: number[] | null; grew?: string; cutOff?: string }
+  r: {
+    id: number;
+    name: string;
+    bounds: number[] | null;
+    align?: string;
+    grew?: string;
+    cutOff?: string;
+  }
 ) {
+  const align = r.align ? { align: r.align } : {};
   if (a.fit !== true) {
     return result([did, r.grew, r.cutOff].filter(Boolean).join(' '), {
       layer: r.name,
       bounds: namedBox(r.bounds),
+      ...align,
       ...(r.grew ? { grew: r.grew } : {}),
       ...(r.cutOff ? { warning: r.cutOff } : {}),
     });
@@ -143,6 +152,7 @@ async function fittedResult(
           (f.splitsWord ? ' A word is split across lines: a wider box would keep it whole.' : '')),
     {
       layer: r.name,
+      ...align,
       bounds: namedBox(bounds),
       size_px: size,
       fitted: f.fitted,

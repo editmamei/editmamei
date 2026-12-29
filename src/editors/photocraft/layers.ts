@@ -121,11 +121,12 @@ export async function wholeShape(
   const shown = b && [b[0]!, b[1]!, b[0]! + b[2]!, b[1]! + b[3]!];
   const edges = [0, 0, width, height];
   if (shown && shown.every((v, i) => (i < 2 ? v > edges[i]! : v < edges[i]!))) return l;
-  const info = await pc.command<ShapeInfo>('shape.info', { layer: l.id });
+  // What is seen of it is still a box to go by.
+  const info = await pc.command<ShapeInfo>('shape.info', { layer: l.id }).catch(() => undefined);
   const points = (info?.path?.subpaths ?? []).flatMap((s) =>
     (s.knots ?? []).flatMap((k) => [k.anchor, k.in ?? k.anchor, k.out ?? k.anchor])
   );
-  if (!points.length) return l;
+  if (!info || !points.length) return l;
   const stroke = Number(info.stroke?.width ?? 0);
   const out =
     info.stroke?.align === 'inside' ? 0 : stroke / (/out/.test(info.stroke?.align ?? '') ? 1 : 2);

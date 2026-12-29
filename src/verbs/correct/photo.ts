@@ -28,12 +28,16 @@ const NAME_CUT = 40;
  * The one name that differs only in case, spaces or accents, when `name` itself isn't there; the
  * start of its words, for a text named by all of them; for the Background, the layer it has become.
  */
-function meant(name: unknown, names: readonly string[]): string | undefined {
+function meant(
+  name: unknown,
+  names: readonly string[],
+  texts: readonly string[]
+): string | undefined {
   if (typeof name !== 'string' || names.includes(name)) return undefined;
   const same = [...new Set(names)].filter((n) => loose(n) === loose(name));
   if (same.length === 1) return same[0];
   if (name.length > NAME_CUT && !/ copy( \d+)?$/.test(name)) {
-    const start = names.filter((n) => n === name.slice(0, NAME_CUT).trimEnd());
+    const start = texts.filter((n) => n === name.slice(0, NAME_CUT).trimEnd());
     if (start.length === 1) return start[0];
   }
   const was = loose(name) === 'background' && names.filter((n) => n === WAS_BACKGROUND);
@@ -100,9 +104,13 @@ const nameIn =
   async (w, read, field) => {
     const v = field && w.args[field];
     if (!field || v === undefined) return false;
-    const names = (await read.layers())?.filter(fits).map((l) => l.name);
-    if (!names) return false;
-    const to = Array.isArray(v) ? v.map((n) => meant(n, names) ?? n) : meant(v, names);
+    const layers = (await read.layers())?.filter(fits);
+    if (!layers) return false;
+    const names = layers.map((l) => l.name);
+    const texts = layers.filter((l) => l.kind === 'text').map((l) => l.name);
+    const to = Array.isArray(v)
+      ? v.map((n) => meant(n, names, texts) ?? n)
+      : meant(v, names, texts);
     if (to === undefined || JSON.stringify(to) === JSON.stringify(v)) return false;
     w.set(field, to, `the layer ${JSON.stringify(v)} names`);
     return true;

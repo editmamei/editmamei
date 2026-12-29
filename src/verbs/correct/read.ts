@@ -29,7 +29,7 @@ const list = (v: unknown): Args[] => (Array.isArray(v) ? (v as Args[]) : []);
 function kindOf(l: Args): LayerRead['kind'] {
   const kind = String(l.kind ?? '').toLowerCase();
   if (l.is_group === true || /group|layerset/.test(kind)) return 'group';
-  if (l.is_text_layer === true || /text/.test(kind)) return 'text';
+  if (l.is_text_layer === true || /text|^type$/.test(kind)) return 'text';
   if (/normal|pixel|smartobject|smart object/.test(kind) || l.has_alpha !== undefined) {
     return 'pixel';
   }

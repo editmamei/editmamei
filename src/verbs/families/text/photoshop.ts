@@ -141,6 +141,8 @@ ${lines.join('\n')}
 ${create ? 'T.position=[x,y];' : ''}
 ${fit ? `${fitLines}var b=L.bounds;` : `${warpLines}${box ? 'var b=L.bounds;' : "var b=L.bounds;if(shown&&b[2].as('px')>b[0].as('px')){L.translate(x-b[0].as('px'),y-b[1].as('px'));b=L.bounds;}"}`}
 var out={layer:L.name,font:T.font,size_px:Math.round(T.size.as('pt')*res/72*100)/100,bounds:{x:b[0].as('px'),y:b[1].as('px'),width:b[2].as('px')-b[0].as('px'),height:b[3].as('px')-b[1].as('px')}};
+// Photoshop throws for a justification that was never set: such text is left out of it.
+try{var j=String(T.justification).replace('Justification.','');if(j==='LEFT'||j==='CENTER'||j==='RIGHT')out.align=j.toLowerCase();}catch(e){}
 if(T.kind==TextType.PARAGRAPHTEXT)out.box={width:Math.round(T.width.as('px')),height:Math.round(T.height.as('px'))};
 if(T.kind==TextType.PARAGRAPHTEXT&&out.bounds.width<=0&&T.contents.replace(/\\s/g,'')!=='')out.warning='None of the text shows: its box is too small for letters of this size. Give box a larger height, or a smaller size_px.';
 return out;`;

@@ -176,7 +176,7 @@ export interface FakeLayer {
   xmp?: string;
   children?: FakeLayer[];
   /** A type layer's words, size in points and box, laid out by `layOut`. */
-  type?: { text: string; size: number; box?: number[] };
+  type?: { text: string; size: number; box?: number[]; align?: string };
   /** A shape layer's fill. */
   shapeFill?: unknown;
 }
@@ -873,6 +873,10 @@ export function fakePhotoCraft(opts: FakeOptions = {}) {
         if (params.text !== undefined) l.type.text = String(params.text);
         if (params.box !== undefined) l.type.box = params.box as number[];
         if (params.size !== undefined) l.type.size = Number(params.size);
+        if (params.align !== undefined) {
+          const align = String(params.align);
+          l.type.align = align[0]!.toUpperCase() + align.slice(1);
+        }
         return null;
       }
       case 'type.info': {
@@ -886,6 +890,7 @@ export function fakePhotoCraft(opts: FakeOptions = {}) {
           pxPerPt: (opts.ppi ?? 72) / 72,
           transform: [1, 0, 0, 1, t.box?.[0] ?? 0, t.box?.[1] ?? 0],
           runs: [{ start: 0, end: t.text.length, style: { size_pt: t.size } }],
+          paragraphs: [{ style: { align: t.align ?? 'Left' } }],
           shape: t.box ? { Box: { x: 0, y: 0, width: t.box[2], height: t.box[3] } } : 'Point',
           lines: layOut(t, (opts.ppi ?? 72) / 72),
         };

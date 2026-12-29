@@ -104,6 +104,13 @@ describe('PhotoCraft text changed with a box that says where it goes', () => {
           const told = r.bounds as { x: number; y: number };
           expect(Math.abs(told.x - at.left)).toBeLessThanOrEqual(3);
           expect(Math.abs(told.y - at.top)).toBeLessThanOrEqual(3);
+          expect(r.align).toBe(align);
+          // Moved on with no word about its alignment, which it keeps.
+          const { align: _, ...on } = { ...set, box: { ...box, y: 100 } };
+          await engine.ok('text', on);
+          const then = ink(await picture(document, `kept-${align}`));
+          expect(Math.abs(across[align](then))).toBeLessThanOrEqual(8);
+          expect(Math.abs(then.top - 100)).toBeLessThanOrEqual(12);
         });
       }
     },

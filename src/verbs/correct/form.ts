@@ -203,18 +203,19 @@ function unquoted(v: unknown, s: Schema): unknown {
   }
 }
 
+/** What the sides of a box are called. */
+const SIDES = /^([xywh]|[xy][12]|left|top|right|bottom|width|height)$/;
+
 /** A text box that also says where it goes: its corner is the text's place, its size the box. */
 function placedBox(w: Work): void {
-  const box = asBox(w.args.box);
-  if (!isObject(box)) return;
-  const { x, y, width, height, ...rest } = box;
-  if (![x, y, width].every((n) => typeof n === 'number')) return;
-  if (
-    (height !== undefined && typeof height !== 'number') ||
-    Object.keys(rest).length ||
-    w.args.on_object !== undefined
-  )
+  const { box: given } = w.args;
+  const box = asBox(given);
+  if (!isObject(box) || (isObject(given) && !Object.keys(given).every((k) => SIDES.test(k))))
     return;
+  const { x, y, width, height } = box;
+  if (![x, y, width].every((n) => typeof n === 'number')) return;
+  if (height !== undefined && typeof height !== 'number') return;
+  if (w.args.on_object !== undefined) return;
   const at = [x, y];
   const { at: own } = w.args;
   if (own !== undefined && JSON.stringify(own) !== JSON.stringify(at)) return;
@@ -460,11 +461,9 @@ function aboveThat(beside: string, w: Work): void {
   });
 }
 
-/** Where text sits across a box from `at`, by how its lines are aligned. */
-function inBox(at: readonly number[], w: Work): Args {
-  const { align, box } = w.args as { align?: unknown; box?: { width?: number } };
+/** Where text sits across a box `width` wide from `at`, by how its lines are aligned. */
+function inBox(at: readonly number[], width: number | undefined, align: unknown): Args {
   const [x, y] = at as [number, number];
-  const width = box?.width;
   if (width !== undefined && align === 'center')
     return { to: [x + Math.round(width / 2), y], anchor: 'top' };
   if (width !== undefined && align === 'right') return { to: [x + width, y], anchor: 'top_right' };
@@ -473,14 +472,16 @@ function inBox(at: readonly number[], w: Work): Args {
 
 /** A place given with a change to a text that is there: it is changed, then moved to that place. */
 function textTo(at: readonly number[], w: Work): void {
-  const { layer: named } = w.args;
-  const place = inBox(at, w);
+  const { layer: named, align } = w.args;
+  const { width } = (w.args.box ?? {}) as { width?: number };
   w.asked ??= w.args;
   w.later(without(w.args, ['at']), {
     verb: 'transform_layer',
     op: 'move',
     args: async (made) => {
       const layer = MADE.map((k) => made[k]).find((v) => typeof v === 'string') ?? named;
+      // Lines aligned earlier keep that, so the layer says how they are, not only the call.
+      const place = inBox(at, width, made.align ?? align);
       return { ...(layer === undefined ? {} : { layer }), ...place };
     },
     moves: true,

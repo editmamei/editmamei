@@ -17,6 +17,7 @@ export interface TypeInfo {
   /** Document pixels per point. */
   pxPerPt?: number;
   runs?: Array<{ style?: { size_pt?: number } }>;
+  paragraphs?: Array<{ style?: { align?: string } }>;
   shape?: { Box?: { x?: number; y?: number; width: number; height: number } } | string;
   /** start and end count characters (code points) of `text`. */
   lines?: Array<{
@@ -106,6 +107,12 @@ export async function boxOf(
   const [a, b, c, d, e, f] = info.transform ?? [1, 0, 0, 1, 0, 0];
   const [x, y] = [box.x ?? 0, box.y ?? 0];
   return { corner: [a! * x + c! * y + e!, b! * x + d! * y + f!], height: box.height };
+}
+
+/** How the lines of a text layer are aligned ("center"), when all its paragraphs are the same. */
+export async function alignOf(pc: PhotoCraftBackend, layer: number): Promise<string | undefined> {
+  const all = (await infoOf(pc, layer)).paragraphs?.map((p) => p.style?.align?.toLowerCase());
+  return all?.length && all.every((a) => a === all[0]) ? all[0] : undefined;
 }
 
 /** What was done so that text shows, and what is said when some of it still doesn't. */

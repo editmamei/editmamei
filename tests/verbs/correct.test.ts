@@ -918,6 +918,24 @@ describe('a text changed with a place given', () => {
     expect(await at('right')).toMatchObject({ to: [700, 50], anchor: 'top_right' });
   });
 
+  it('keeps the alignment it had when the call names none', async () => {
+    const box = { x: 100, y: 50, width: 600, height: 200 };
+    const args = { op: 'set', layer: 'Title', size_px: 60, box };
+    const had = (align: string) => ({ main: () => ok({ layer: 'Title', align }) });
+    const centered = await engineCall(photocraft, 'text', args, had('center'));
+    expect(centered.ran[1]!.args).toMatchObject({ to: [400, 50], anchor: 'top' });
+    const right = await engineCall(photoshop, 'text', args, had('right'));
+    expect(right.ran[1]!.args).toMatchObject({ to: [700, 50], anchor: 'top_right' });
+  });
+
+  it('refuses a box with a setting that no box has', async () => {
+    const box = { x: 100, y: 50, width: 600, height: 200, rotation: 10 };
+    const args = { op: 'set', layer: 'Title', size_px: 60, box };
+    const r = await engineCall(photocraft, 'text', args, { main });
+    expect(r.refused).toBe(true);
+    expect(r.text).toContain('rotation');
+  });
+
   it('is answered with where it is after the move', async () => {
     const was = { x: 0, y: 0, width: 80, height: 40 };
     const bounds = { ...was, x: 300, y: 50 };
@@ -926,13 +944,13 @@ describe('a text changed with a place given', () => {
       photo: { 'transform_layer move': { layer: 'Title', bounds } },
     });
     expect(r.structured.bounds).toEqual(bounds);
+    expect(r.adjusted.join()).toContain(`now at ${JSON.stringify(bounds)}`);
   });
 
   it('is found by all of its words where its name holds only the start of them', async () => {
     const words = 'Furniture, Books, Toys, Tools, Kids Clothes, Kitchen Stuff';
     const named = words.slice(0, 40);
-    const tree = [{ name: named, kind: 'LayerKind.TEXT', visible: true }];
-    const call = (layer: string) =>
+    const call = (layer: string, kind = 'LayerKind.TEXT') =>
       engineCall(
         photocraft,
         'text',
@@ -943,10 +961,12 @@ describe('a text changed with a place given', () => {
               throw new VerbError(`No layer named "${String(a.layer)}".`, 'bad_input');
             return ok({ layer: named });
           },
-          photo: { 'inspect layers': { tree } },
+          photo: { 'inspect layers': { tree: [{ name: named, kind, visible: true }] } },
         }
       );
     expect((await call(words)).main).toMatchObject({ layer: named });
+    expect((await call(words, 'Type')).main).toMatchObject({ layer: named });
+    expect((await call(words, 'Raster')).refused).toBe(true);
     expect((await call(`${words} copy`)).refused).toBe(true);
   });
 

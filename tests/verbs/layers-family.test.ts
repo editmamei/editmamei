@@ -111,6 +111,16 @@ describe('transform_layer in Photoshop', () => {
     ]);
   });
 
+  it('answers a move with the box in the form every other verb gives', async () => {
+    const new_bounds = { left: 300, top: 50, right: 1389, bottom: 262 };
+    const { ctx } = harness('photoshop', '1', { tool: () => ({ new_bounds }) });
+    const r = await ps.transform_layer!.move!.run({ op: 'move', to: [300, 50] }, ctx);
+    expect(r.structuredContent).toMatchObject({
+      new_bounds,
+      bounds: { x: 300, y: 50, width: 1089, height: 212 },
+    });
+  });
+
   it('sets a selection aside around the transform and puts it back', async () => {
     const { calls, scripts, ctx } = harness('photoshop', '1', {
       script: (b) => (b.includes('selection.store') ? { kept: true } : {}),

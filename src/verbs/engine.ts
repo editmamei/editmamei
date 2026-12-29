@@ -1132,9 +1132,12 @@ export class VerbEngine {
               w.notDone.push(s.told?.lost ?? `${s.verb} ${s.op} after it (it failed)`);
               continue;
             }
-            if (s.told) w.adjusted.push(s.told.done);
-            if (s.moves && then.bounds && made.bounds)
-              result = restated(result, { bounds: then.bounds });
+            const { bounds } = then;
+            const moved = s.moves && bounds !== undefined;
+            // An answer in words names the box too, and that one can't be put right.
+            if (s.told)
+              w.adjusted.push(`${s.told.done}${moved ? `, now at ${JSON.stringify(bounds)}` : ''}`);
+            if (moved) result = restated(result, { bounds });
           }
         }
         if (worked && changesSelection(verb.name, op, args)) {

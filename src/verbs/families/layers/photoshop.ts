@@ -489,31 +489,43 @@ const resampling = (run: Binding['run']): Binding =>
     { unsupportedValues: { interpolation: ['nohalo', 'lohalo'] } }
   );
 
+/** A move's answer with the layer's box as every other verb gives it. */
+function withBox(r: ToolResult): ToolResult {
+  const { left, top, right, bottom } = (sc(r).new_bounds ?? {}) as Record<string, unknown>;
+  const [x, y, x2, y2] = [left, top, right, bottom].map(num);
+  if (x === undefined || y === undefined || x2 === undefined || y2 === undefined) return r;
+  return withFields(r, { bounds: { x, y, width: x2 - x, height: y2 - y } });
+}
+
 const transformOps: Record<string, Binding> = {
-  move: bind(T, (a, ctx) =>
-    wholeLayer(ctx, a, async () => {
-      if ((a.to === undefined) === (a.by === undefined)) {
-        throw new VerbError('move takes to or by: one of them.', 'bad_input');
-      }
-      if (a.by !== undefined) {
-        if (a.anchor !== undefined) {
-          throw new VerbError('anchor goes with to, not by.', 'bad_input');
+  move: bind(T, async (a, ctx) =>
+    withBox(
+      await wholeLayer(ctx, a, async () => {
+        if ((a.to === undefined) === (a.by === undefined)) {
+          throw new VerbError('move takes to or by: one of them.', 'bad_input');
         }
-        const [dx, dy] = point(a.by);
-        return must(ctx, T, { op: 'move', delta_x: dx, delta_y: dy });
-      }
-      const [x, y] = point(a.to);
-      const anchor = String(a.anchor ?? 'top_left');
-      if (anchor === 'top_left') return must(ctx, T, { op: 'move', absolute_x: x, absolute_y: y });
-      if (anchor === 'center') return must(ctx, T, { op: 'move', center_on_x: x, center_on_y: y });
-      const b = await layerBox(ctx);
-      const [fx, fy] = anchorFraction(anchor);
-      return must(ctx, T, {
-        op: 'move',
-        delta_x: x - (b.x + fx * b.width),
-        delta_y: y - (b.y + fy * b.height),
-      });
-    })
+        if (a.by !== undefined) {
+          if (a.anchor !== undefined) {
+            throw new VerbError('anchor goes with to, not by.', 'bad_input');
+          }
+          const [dx, dy] = point(a.by);
+          return must(ctx, T, { op: 'move', delta_x: dx, delta_y: dy });
+        }
+        const [x, y] = point(a.to);
+        const anchor = String(a.anchor ?? 'top_left');
+        if (anchor === 'top_left')
+          return must(ctx, T, { op: 'move', absolute_x: x, absolute_y: y });
+        if (anchor === 'center')
+          return must(ctx, T, { op: 'move', center_on_x: x, center_on_y: y });
+        const b = await layerBox(ctx);
+        const [fx, fy] = anchorFraction(anchor);
+        return must(ctx, T, {
+          op: 'move',
+          delta_x: x - (b.x + fx * b.width),
+          delta_y: y - (b.y + fy * b.height),
+        });
+      })
+    )
   ),
   scale: resampling((a, ctx) =>
     wholeLayer(ctx, a, async () => {

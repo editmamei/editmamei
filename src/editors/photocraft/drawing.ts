@@ -4,9 +4,9 @@
  * saved paths.
  */
 import { PhotoCraftError, type PhotoCraftBackend } from '../../backends/photocraft/backend.js';
-import { boxOf, makeRoom, requireFittable, type Room } from './fit-text.js';
+import { alignOf, boxOf, makeRoom, requireFittable, type Room } from './fit-text.js';
 import { readActive } from './inspect.js';
-import { findLayer, layerState, pick } from './layers.js';
+import { findLayer, layerState, pick, wholeShape } from './layers.js';
 import { layers, step, transform, type Point, type Step } from './steps.js';
 
 // ── fonts ───────────────────────────────────────────────────────────────────
@@ -280,7 +280,7 @@ export async function setText(
     /** The text will be shrunk to its box: refuse, before any change, text that can't be. */
     fit?: boolean;
   }
-): Promise<{ id: number; name: string; bounds: number[] | null } & Room> {
+): Promise<{ id: number; name: string; bounds: number[] | null; align?: string } & Room> {
   const l = await findLayer(pc, index, layerName);
   if (l.kind !== 'Type') {
     throw new PhotoCraftError(`${l.name} is not a text layer.`, 'bad_input');
@@ -326,10 +326,12 @@ export async function setText(
           Number((await readActive(pc)).height)
         );
   const after = (await layerState(pc)).all.find((x) => x.id === l.id);
+  const align = await alignOf(pc, l.id);
   return {
     id: l.id,
     name: after?.name ?? l.name,
     bounds: after?.bounds ?? null,
+    ...(align ? { align } : {}),
     ...room,
   };
 }
@@ -354,8 +356,9 @@ export async function createShape(
     if (made === undefined)
       throw new PhotoCraftError('PhotoCraft made no shape layer.', 'command_failed');
     if (g) await pc.run('Move shape', [layers.moveTo(made, g.id, 'into')]);
-    const l = (await layerState(pc)).all.find((x) => x.id === made);
-    return { name: l?.name ?? '', bounds: l?.bounds ?? null };
+    const { all, size } = await layerState(pc);
+    const l = all.find((x) => x.id === made);
+    return { name: l?.name ?? '', bounds: (l && (await wholeShape(pc, l, size)).bounds) ?? null };
   });
 }
 
