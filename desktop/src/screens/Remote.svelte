@@ -72,6 +72,7 @@
   {#if s.message}<p class="mt-4 max-w-2xl text-sm text-terracotta-ink" role="status" data-testid="remote-message">{s.message}</p>{/if}
   {#if s.kept}<p class="mt-2 max-w-2xl text-sm" role="status" data-testid="remote-kept">{s.kept}</p>{/if}
   {#if s.added}<p class="mt-2 max-w-2xl text-sm" role="status" data-testid="remote-added">{s.added}</p>{/if}
+  {#if remote.error}<p class="mt-2 max-w-2xl text-sm text-terracotta-ink" role="alert" data-testid="remote-error">{remote.error}</p>{/if}
 {/if}
 {#if remote.preview}
   <Preview kind="remote">

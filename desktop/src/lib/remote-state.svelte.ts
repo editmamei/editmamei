@@ -216,7 +216,7 @@ class Remote {
     this.error = '';
     this.busy = 'remote_turn_on';
     const fresh = await this.ask();
-    this.busy = '';
+    if (this.busy === 'remote_turn_on') this.busy = '';
     const has = fresh ? this.has?.remote_on : undefined;
     if (has === null) return this.begin(true);
     this.question = { from: has || null, signedIn: link.linked };

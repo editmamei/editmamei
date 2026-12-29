@@ -264,6 +264,9 @@ describe('the Remote control page', () => {
       await plan({ computer: false, storage: false });
       expect(remote.shown).toBe(false);
       expect(page()).toContain('data-testid="remote-forget"');
+      remote.error = 'The key could not be removed.';
+      expect(page()).toContain('The key could not be removed.');
+      remote.error = '';
       remote.status = status({ linked: false, has_key: false });
       expect(remote.toForget).toBe(false);
       expect(page()).not.toContain('data-testid="remote-forget"');

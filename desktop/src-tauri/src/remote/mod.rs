@@ -716,10 +716,13 @@ async fn add_computer(
     let state = app.state::<RemoteState>();
     let connect = state.connect()?;
     let (before, key, new) = with_key(state.kept()?, &connect.origin())?;
-    if new {
-        state.keep(&before)?;
-    }
-    let Some((id, others)) = enroll(connect, &token, what, &key).await? else {
+    let keep = |id: &Identity| {
+        state.keep(id)?;
+        state.now.lock().unwrap().place = None;
+        Ok(())
+    };
+    let asks = enroll(connect, &token, what, &key);
+    let Some((id, others)) = kept_first(new.then_some(&before), keep, asks).await? else {
         return Ok(None);
     };
     // Someone else signed in. Nothing here is theirs but the computer.
@@ -754,6 +757,18 @@ async fn add_computer(
     let a = app.clone();
     tauri::async_runtime::spawn_blocking(move || folder::anew(&a));
     Ok(Some(id))
+}
+
+/// Keeps this computer's new key, if it has one, and only then asks the account to take it.
+async fn kept_first<T>(
+    new: Option<&Identity>,
+    keep: impl FnOnce(&Identity) -> Result<(), String>,
+    asks: impl Future<Output = Result<T, String>>,
+) -> Result<T, String> {
+    if let Some(id) = new {
+        keep(id)?;
+    }
+    asks.await
 }
 
 const FOLDER_OFF: &str = "Someone else signed in, so the photo folder was turned off. Photos that were downloaded are still in it.";
@@ -868,11 +883,20 @@ async fn sign_in_for_folder(app: &AppHandle) -> Result<(), AppError> {
     let Ok(_turn) = state.turn.try_lock() else {
         return Err("Remote control is starting or stopping. Try again in a moment.".into());
     };
-    if state.identity()?.is_some() || added_by_own(app, For::Photos).await?.is_some() {
+    if state.identity()?.is_some() {
         return Ok(());
     }
+    // From here on the person can stop it: the browser does not open after that.
     let (quit, mut quits) = watch::channel(false);
     *state.signing.lock().unwrap() = Some(quit);
+    let own = added_by_own(app, For::Photos).await;
+    if !matches!(own, Ok(None)) || *quits.borrow() {
+        state.signing.lock().unwrap().take();
+        return match own? {
+            Some(_) => Ok(()),
+            None => Err(AppError::cancelled()),
+        };
+    }
     folder::signing_in(app, true);
     let token = tokio::select! {
         biased;
@@ -1916,6 +1940,8 @@ pub async fn remote_clear_activity(app: AppHandle) -> Result<Status, AppError> {
 #[tauri::command]
 pub async fn remote_forget(app: AppHandle) -> Result<Status, AppError> {
     end_stored(&app);
+    // One that waits for the browser would hold this up until the person is done there.
+    end_sign_in(&app);
     let a = app.clone();
     off_thread(move || folder::turn_off(&a)).await??;
     turn_off(&app).await;
@@ -1931,6 +1957,9 @@ pub async fn remote_forget(app: AppHandle) -> Result<Status, AppError> {
         state.forget_identity()?;
         // Also what began while it was leaving.
         end_stored(&app);
+    } else {
+        // Someone took the key out of the keychain already.
+        state.now.lock().unwrap().forgotten(true);
     }
     forget_photos(&app);
     // Also an entry that the person switched off in the system's own settings.
@@ -2388,8 +2417,31 @@ mod tests {
         assert_eq!(sent[0]["jwk"], sent[1]["jwk"]);
     }
 
+    #[tokio::test]
+    async fn the_account_hears_of_a_new_key_only_once_it_is_kept() {
+        let (id, ..) = with_key(None, HOME).unwrap();
+        let steps = Mutex::new(Vec::new());
+        let step = |s: &'static str| steps.lock().unwrap().push(s);
+        let asks = || async {
+            step("asked");
+            Ok(1)
+        };
+        let keeps = |_: &Identity| {
+            step("kept");
+            Ok(())
+        };
+        assert_eq!(kept_first(Some(&id), keeps, asks()).await, Ok(1));
+        assert_eq!(steps.lock().unwrap().split_off(0), ["kept", "asked"]);
+        let fails = |_: &Identity| Err("The keychain is locked.".to_string());
+        assert!(kept_first(Some(&id), fails, asks()).await.is_err());
+        assert!(steps.lock().unwrap().is_empty());
+        // A key that is there already is not written again.
+        assert_eq!(kept_first(None, keeps, asks()).await, Ok(1));
+        assert_eq!(*steps.lock().unwrap(), ["asked"]);
+    }
+
     #[test]
-    fn a_new_key_is_kept_before_the_account_hears_of_it_and_used_again_after_a_lost_answer() {
+    fn a_key_is_used_again_after_a_lost_answer_and_made_anew_when_it_cannot_be_read() {
         let (first, key, new) = with_key(None, HOME).unwrap();
         assert!(new && first.key == key.to_text() && first.issuer == HOME);
         // No account is known to have it: nothing to forget, and no one whose photos these would be.
