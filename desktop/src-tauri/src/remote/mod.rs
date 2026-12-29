@@ -1,7 +1,8 @@
 //! Remote control: the person's AI app edits photos on this computer through Editmamei Connect.
 //!
 //! - It is off until the person turns it on, and off again at the next launch, unless they chose to have it start
-//!   with the computer (`at_login`). While it is on the app goes on with its window closed (`background`, `awake`).
+//!   with the computer (`at_login`) or an update was the reason for that launch (`by_itself`). While it is on the app
+//!   goes on with its window closed (`background`, `awake`).
 //!   Nothing listens: this side opens one connection out, to the relay (`link`).
 //! - Every call carries a grant Connect signed for this computer, once (`jws::check_grant`); the relay cannot make one.
 //!   Then this computer's own list decides (`policy::decide`): which verbs, and only the folders the person shared.
@@ -13,6 +14,7 @@ mod at_login;
 mod awake;
 #[cfg(feature = "remote")]
 mod background;
+mod by_itself;
 mod documents;
 mod engine;
 #[cfg_attr(not(all(windows, feature = "remote")), path = "folder/none.rs")]
@@ -40,6 +42,7 @@ use crate::files::{check_folder_at, local_path, private_dir, windows_system_root
 use crate::util::now_secs;
 use activity::{Activity, Entry, Outcome};
 use awake::stay_awake;
+use by_itself::{ByItself, WasOn};
 use documents::Ours;
 use engine::{Engine, ROOTS_SEPARATOR};
 use jws::{DeviceKey, Grant, Jwk, Used};
@@ -62,7 +65,11 @@ const USED_FILE: &str = "remote-used.json";
 const ORIGINS_FILE: &str = "remote-photos.json";
 /// The version of the app that ran last.
 const VERSION_FILE: &str = "last-version.txt";
+/// Here only from the moment an update is installed until the app is back.
+const WAS_ON_FILE: &str = "remote-was-on.json";
 const STATUS_EVENT: &str = "remote://status";
+/// Who did what the app itself did, on the person's list. The window knows it by this name.
+const OWN_NAME: &str = "Editmamei Desktop";
 /// Calls that may wait while one runs.
 const MAX_WAITING: usize = 5;
 const MAX_FOLDERS: usize = 20;
@@ -206,7 +213,7 @@ struct Current {
 struct Now {
     phase: Phase,
     message: Option<String>,
-    /// What became of open photos since it was last turned on.
+    /// What became of open photos since the person last turned it on.
     kept: Option<String>,
     current: Option<Current>,
     activity: Activity,
@@ -218,6 +225,10 @@ struct Now {
     engine: Option<Arc<Engine>>,
     /// This computer has been added to an account. Read from the keychain once, then kept up to date.
     linked: Option<bool>,
+    by_itself: ByItself,
+    /// A newer version of the app was found.
+    #[cfg(feature = "remote")]
+    newer: bool,
 }
 
 impl Now {
@@ -325,6 +336,8 @@ pub struct Status {
     available: bool,
     phase: Phase,
     message: Option<String>,
+    /// It is off, and tries again by itself in a moment.
+    trying: bool,
     kept: Option<String>,
     computer: String,
     /// This computer has been added to an account.
@@ -379,6 +392,7 @@ fn status(app: &AppHandle) -> Status {
         available: state.connect.is_some(),
         phase: now.phase,
         message: now.message.clone(),
+        trying: now.phase == Phase::Off && now.by_itself.is_trying(),
         kept: now.kept.clone(),
         computer: computer_name(),
         linked,
@@ -817,7 +831,7 @@ impl App {
     fn list(&self, verb: &str, about: String, outcome: Outcome, ms: u64) {
         let entry = Entry {
             at: now_secs(),
-            app: "Editmamei Desktop".into(),
+            app: OWN_NAME.into(),
             verb: verb.into(),
             about,
             outcome,
@@ -1031,6 +1045,8 @@ fn change(
     if !state.is_off() {
         return Err("Turn off Remote control first.".into());
     }
+    // It is theirs to turn on now, with what they changed.
+    by_person(app);
     let mut c = read_choices(app);
     f(&mut c)?;
     write_choices(app, &c)?;
@@ -1173,20 +1189,43 @@ pub async fn remote_set_at_login(app: AppHandle, on: bool) -> Result<Status, App
 
 #[tauri::command]
 pub async fn remote_turn_on(app: AppHandle) -> Result<Status, AppError> {
-    turn_on(&app, true).await?;
+    by_person(&app);
+    turn_on(&app, None).await?;
     remote_status(app).await
 }
 
-/// Signs in when this computer has not been added yet, starts the engine, then connects. Without the person `there` it
-/// never signs in: a browser would open by itself.
-async fn turn_on(app: &AppHandle, there: bool) -> Result<(), AppError> {
+/// The person has done something about it, so nothing turns it on by itself any more.
+fn by_person(app: &AppHandle) {
+    app.state::<RemoteState>()
+        .now
+        .lock()
+        .unwrap()
+        .by_itself
+        .by_person();
+    if let Some(file) = own_file(app, WAS_ON_FILE) {
+        let _ = std::fs::remove_file(file);
+    }
+}
+
+/// Signs in when this computer has not been added yet, starts the engine, then connects. `mine`: the tries of its own
+/// that this is one of, None when the person asks. Without the person it never signs in: a browser would open by itself.
+async fn turn_on(app: &AppHandle, mine: Option<u64>) -> Result<(), AppError> {
+    let there = mine.is_none();
     let app = app.clone();
     let state = app.state::<RemoteState>();
     let connect = state.connect()?;
-    let Ok(_turn) = state.turn.try_lock() else {
-        return Err("Remote control is already starting or stopping.".into());
+    // One of its own tries may be looking for the folders. It gives way, so the person only waits for that.
+    let _turn = if there {
+        state.turn.lock().await
+    } else {
+        let turn = state.turn.try_lock();
+        turn.map_err(|_| "Remote control is already starting or stopping.")?
     };
     if !state.is_off() {
+        let stopping = state.now.lock().unwrap().phase == Phase::Stopping;
+        if stopping && !there {
+            return Err("It is still turning off.".into());
+        }
         return Ok(());
     }
     let choices = read_choices(&app);
@@ -1195,12 +1234,22 @@ async fn turn_on(app: &AppHandle, there: bool) -> Result<(), AppError> {
         off_thread(move || shared_now(&c)).await??
     };
     let (quit_tx, quit) = watch::channel(false);
+    let mut refused = None;
     update(&app, |n| {
+        refused = n.by_itself.refuses(mine);
+        if refused.is_some() {
+            return;
+        }
         n.phase = Phase::Starting;
         n.message = None;
-        n.kept = None;
+        if there {
+            n.kept = None;
+        }
         n.quit = Some(quit_tx);
     });
+    if let Some(e) = refused {
+        return Err(e);
+    }
     let prepare = async {
         let id = match state.identity()? {
             Some(id) => id,
@@ -1342,9 +1391,22 @@ pub fn started_again(app: &AppHandle, args: &[String]) -> bool {
     told(BACKGROUND) || told(folder::BACKGROUND)
 }
 
-/// What goes on from the last time the app ran, with a window or without.
+/// What goes on from the last time the app ran, with a window or without. Also after an update that was not installed.
 pub fn resume(app: &AppHandle) {
-    if app.state::<RemoteState>().connect.is_some() {
+    let state = app.state::<RemoteState>();
+    if state.connect.is_some() {
+        let was = own_file(app, WAS_ON_FILE).and_then(|f| WasOn::take(&f, now_secs()));
+        let back = {
+            let mut now = state.now.lock().unwrap();
+            now.by_itself.update_failed().unwrap_or_else(|| {
+                // The window hears of it when it turns on, or could not.
+                now.kept = was.as_ref().and_then(|w| w.kept.clone());
+                was.is_some()
+            })
+        };
+        if back {
+            turn_on_by_itself(app, false);
+        }
         #[cfg(all(target_os = "macos", feature = "remote"))]
         at_login::is_the_only_start(app, turns_on_at_login(app));
         folder::resume(app);
@@ -1361,29 +1423,56 @@ pub fn on_uninstall() {
 /// Turns remote control on with no window open, if that is how the app was started. Why it did not is on the page and
 /// beside the clock.
 pub fn start_in_background(app: &AppHandle) {
-    if !turns_on_at_login(app) {
-        return;
+    if turns_on_at_login(app) {
+        turn_on_by_itself(app, true);
     }
+}
+
+/// `unseen`: only while no window is open. Once the person has opened the app, it is theirs to turn on.
+fn turn_on_by_itself(app: &AppHandle, unseen: bool) {
+    let began = app
+        .state::<RemoteState>()
+        .now
+        .lock()
+        .unwrap()
+        .by_itself
+        .begin();
+    let Some(mine) = began else { return };
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         for n in 0..START_TRIES {
             if n > 0 {
                 tokio::time::sleep(START_AGAIN).await;
-                // The person has opened the app since: it is theirs to turn on now.
-                if app.get_webview_window("main").is_some() {
-                    return;
+                if unseen && app.get_webview_window("main").is_some() {
+                    break;
                 }
             }
-            match turn_on(&app, false).await {
-                Ok(()) => return,
-                Err(e) if e.code == "cancelled" => return,
-                Err(e) => {
-                    let why = format!("Remote control did not turn on by itself. {}", e.message);
-                    show(&app, Phase::Off, Some(&why));
-                }
+            match turn_on(&app, Some(mine)).await {
+                Ok(()) => break,
+                Err(e) if e.code == "cancelled" => break,
+                Err(e) => update(&app, |n| {
+                    // Not over what the person has done meanwhile.
+                    if n.by_itself.goes_on(mine) && n.phase == Phase::Off {
+                        let why = &e.message;
+                        n.message =
+                            Some(format!("Remote control did not turn on by itself. {why}"));
+                    }
+                }),
             }
         }
+        update(&app, |n| n.by_itself.end(mine));
     });
+}
+
+/// Whether a newer version of the app was found. The icon beside the clock says so while no window is open.
+pub fn newer_version(app: &AppHandle, found: bool) {
+    #[cfg(feature = "remote")]
+    {
+        app.state::<RemoteState>().now.lock().unwrap().newer = found;
+        background::refresh(app);
+    }
+    #[cfg(not(feature = "remote"))]
+    let _ = (app, found);
 }
 
 /// Whether the app goes on when its window closes. Not while it is turning off: `on_exit` waits for the open photos.
@@ -1458,8 +1547,14 @@ pub fn window_shown(app: &AppHandle) {
     let _ = app;
 }
 
-/// Turns it off and waits until it is: the edit that is running is stopped, and the open photos are kept.
+/// The person turns it off.
 async fn turn_off(app: &AppHandle) {
+    by_person(app);
+    end(app).await;
+}
+
+/// Ends it and waits until it is off: the edit that is running is stopped, and the open photos are kept.
+async fn end(app: &AppHandle) {
     let state = app.state::<RemoteState>();
     if let Some(q) = &state.now.lock().unwrap().quit {
         q.send_replace(true);
@@ -1473,14 +1568,35 @@ async fn turn_off(app: &AppHandle) {
     }
 }
 
-/// Before an update is installed: on Windows the installer ends the app with no chance to keep anything.
+/// Before an update is installed: on Windows the installer ends the app with no chance to keep anything. `resume` brings
+/// back what was on.
 pub async fn before_update(app: &AppHandle) {
+    let state = app.state::<RemoteState>();
+    {
+        let mut now = state.now.lock().unwrap();
+        // Not a sign-in that waits for the browser: that one needs the person.
+        let on = matches!(now.phase, Phase::Starting | Phase::On | Phase::Waiting);
+        now.by_itself.update_begins(on);
+    }
     let a = app.clone();
     let _ = off_thread(move || folder::stop(&a)).await;
-    if !app.state::<RemoteState>().is_off() {
-        turn_off(app).await;
+    if !state.is_off() {
+        end(app).await;
         cut_off(app);
     }
+    // Written with the lock held: what the person does comes before it and counts, or after it and removes the file.
+    let now = state.now.lock().unwrap();
+    if let (true, Some(file)) = (now.by_itself.comes_back(), own_file(app, WAS_ON_FILE)) {
+        let kept = now.kept.clone();
+        let at = now_secs();
+        WasOn { at, kept }.leave(&file);
+    }
+}
+
+/// The update is in place, and the app starts again.
+pub fn update_installed(app: &AppHandle) {
+    let state = app.state::<RemoteState>();
+    state.now.lock().unwrap().by_itself.update_installed();
 }
 
 #[tauri::command]
@@ -1839,6 +1955,11 @@ pub async fn remote_stored_add(app: AppHandle, path: String) -> Result<String, A
 /// The app is closing: the open photos are kept if that goes quickly, and nothing may be left editing.
 pub fn on_exit(app: &AppHandle) {
     let state = app.state::<RemoteState>();
+    // Quitting turns it off, also while an update waits for a password.
+    let again = state.now.lock().unwrap().by_itself.is_installed();
+    if !again {
+        by_person(app);
+    }
     // First, so that a waiting call does not start another engine.
     if let Some(q) = &state.now.lock().unwrap().quit {
         q.send_replace(true);

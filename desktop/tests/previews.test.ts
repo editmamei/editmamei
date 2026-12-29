@@ -27,6 +27,7 @@ const status = (over: Partial<RemoteStatus> = {}): RemoteStatus => ({
   available: true,
   phase: 'off',
   message: null,
+  trying: false,
   kept: null,
   computer: 'STUDIO-PC',
   linked: false,

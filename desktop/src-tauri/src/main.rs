@@ -124,6 +124,7 @@ fn main() {
             }
             if remote::starts_in_background(app.handle()) {
                 remote::start_in_background(app.handle());
+                updater::check_unseen(app.handle());
             } else {
                 make_main(app.handle())?;
                 bring_up(app.handle());
