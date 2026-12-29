@@ -392,7 +392,7 @@ fn status(app: &AppHandle) -> Status {
         available: state.connect.is_some(),
         phase: now.phase,
         message: now.message.clone(),
-        trying: now.phase == Phase::Off && now.by_itself.is_trying(),
+        trying: now.phase == Phase::Off && now.by_itself.is_again(),
         kept: now.kept.clone(),
         computer: computer_name(),
         linked,
@@ -1189,8 +1189,9 @@ pub async fn remote_set_at_login(app: AppHandle, on: bool) -> Result<Status, App
 
 #[tauri::command]
 pub async fn remote_turn_on(app: AppHandle) -> Result<Status, AppError> {
-    by_person(&app);
-    turn_on(&app, None).await?;
+    let state = app.state::<RemoteState>();
+    let number = state.now.lock().unwrap().by_itself.person_turns_on()?;
+    turn_on(&app, number, true).await?;
     remote_status(app).await
 }
 
@@ -1207,10 +1208,9 @@ fn by_person(app: &AppHandle) {
     }
 }
 
-/// Signs in when this computer has not been added yet, starts the engine, then connects. `mine`: the tries of its own
-/// that this is one of, None when the person asks. Without the person it never signs in: a browser would open by itself.
-async fn turn_on(app: &AppHandle, mine: Option<u64>) -> Result<(), AppError> {
-    let there = mine.is_none();
+/// Signs in when this computer has not been added yet, starts the engine, then connects. `number`: see `by_itself`.
+/// Without the person `there` it never signs in: a browser would open by itself.
+async fn turn_on(app: &AppHandle, number: u64, there: bool) -> Result<(), AppError> {
     let app = app.clone();
     let state = app.state::<RemoteState>();
     let connect = state.connect()?;
@@ -1221,12 +1221,11 @@ async fn turn_on(app: &AppHandle, mine: Option<u64>) -> Result<(), AppError> {
         let turn = state.turn.try_lock();
         turn.map_err(|_| "Remote control is already starting or stopping.")?
     };
-    if !state.is_off() {
-        let stopping = state.now.lock().unwrap().phase == Phase::Stopping;
-        if stopping && !there {
-            return Err("It is still turning off.".into());
-        }
-        return Ok(());
+    let phase = state.now.lock().unwrap().phase;
+    match phase {
+        Phase::Off => {}
+        Phase::Stopping if !there => return Err("It is still turning off.".into()),
+        _ => return Ok(()),
     }
     let choices = read_choices(&app);
     let shared = {
@@ -1236,7 +1235,7 @@ async fn turn_on(app: &AppHandle, mine: Option<u64>) -> Result<(), AppError> {
     let (quit_tx, quit) = watch::channel(false);
     let mut refused = None;
     update(&app, |n| {
-        refused = n.by_itself.refuses(mine);
+        refused = n.by_itself.refuses(number);
         if refused.is_some() {
             return;
         }
@@ -1396,16 +1395,17 @@ pub fn resume(app: &AppHandle) {
     let state = app.state::<RemoteState>();
     if state.connect.is_some() {
         let was = own_file(app, WAS_ON_FILE).and_then(|f| WasOn::take(&f, now_secs()));
-        let back = {
+        let began = {
             let mut now = state.now.lock().unwrap();
-            now.by_itself.update_failed().unwrap_or_else(|| {
+            let back = now.by_itself.update_failed().unwrap_or_else(|| {
                 // The window hears of it when it turns on, or could not.
                 now.kept = was.as_ref().and_then(|w| w.kept.clone());
                 was.is_some()
-            })
+            });
+            back.then(|| now.by_itself.begin()).flatten()
         };
-        if back {
-            turn_on_by_itself(app, false);
+        if let Some(mine) = began {
+            turn_on_by_itself(app, mine, false);
         }
         #[cfg(all(target_os = "macos", feature = "remote"))]
         at_login::is_the_only_start(app, turns_on_at_login(app));
@@ -1424,36 +1424,34 @@ pub fn on_uninstall() {
 /// beside the clock.
 pub fn start_in_background(app: &AppHandle) {
     if turns_on_at_login(app) {
-        turn_on_by_itself(app, true);
+        let state = app.state::<RemoteState>();
+        let began = state.now.lock().unwrap().by_itself.begin();
+        if let Some(mine) = began {
+            turn_on_by_itself(app, mine, true);
+        }
     }
 }
 
 /// `unseen`: only while no window is open. Once the person has opened the app, it is theirs to turn on.
-fn turn_on_by_itself(app: &AppHandle, unseen: bool) {
-    let began = app
-        .state::<RemoteState>()
-        .now
-        .lock()
-        .unwrap()
-        .by_itself
-        .begin();
-    let Some(mine) = began else { return };
+fn turn_on_by_itself(app: &AppHandle, mine: u64, unseen: bool) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        for n in 0..START_TRIES {
-            if n > 0 {
+        for k in 0..START_TRIES {
+            if k > 0 {
                 tokio::time::sleep(START_AGAIN).await;
                 if unseen && app.get_webview_window("main").is_some() {
                     break;
                 }
             }
-            match turn_on(&app, Some(mine)).await {
+            match turn_on(&app, mine, false).await {
                 Ok(()) => break,
                 Err(e) if e.code == "cancelled" => break,
                 Err(e) => update(&app, |n| {
                     // Not over what the person has done meanwhile.
                     if n.by_itself.goes_on(mine) && n.phase == Phase::Off {
                         let why = &e.message;
+                        // An open window ends the tries that are for a start without one, so nothing is promised there.
+                        n.by_itself.failed(mine, !unseen && k + 1 < START_TRIES);
                         n.message =
                             Some(format!("Remote control did not turn on by itself. {why}"));
                     }

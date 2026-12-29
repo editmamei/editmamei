@@ -1,5 +1,6 @@
 //! When remote control turns on with nobody pressing anything: at a start by the system, and after an update when it was
-//! on before. Whatever the person does about it ends that.
+//! on before. Whatever the person does about it ends that. Turning on takes a while, so each time it is asked for has a
+//! number, and only the newest one counts.
 
 use crate::error::AppError;
 use serde::{Deserialize, Serialize};
@@ -11,10 +12,12 @@ const KEEPS: u64 = 60 * 60;
 
 #[derive(Default)]
 pub struct ByItself {
-    /// Which tries go on now, by their number.
+    /// The number of what was asked last, by the person or by the app.
+    newest: u64,
+    /// The tries of the app itself that go on now.
     trying: Option<u64>,
-    /// How many times it began.
-    begun: u64,
+    /// One of them failed, and another follows in a moment.
+    again: bool,
     /// An update is being installed: nothing starts until that is over.
     updating: bool,
     /// It was on when the update began, and the person has not turned it off since.
@@ -29,8 +32,8 @@ impl ByItself {
         if self.trying.is_some() {
             return None;
         }
-        self.begun += 1;
-        self.trying = Some(self.begun);
+        self.newest += 1;
+        self.trying = Some(self.newest);
         self.trying
     }
 
@@ -38,28 +41,52 @@ impl ByItself {
         self.trying == Some(mine)
     }
 
-    pub fn is_trying(&self) -> bool {
-        self.trying.is_some()
+    /// One of these tries failed. `again`: another follows.
+    pub fn failed(&mut self, mine: u64, again: bool) {
+        if self.goes_on(mine) {
+            self.again = again;
+        }
+    }
+
+    pub fn is_again(&self) -> bool {
+        self.trying.is_some() && self.again
     }
 
     /// These tries are over. Others stay.
     pub fn end(&mut self, mine: u64) {
         if self.goes_on(mine) {
             self.trying = None;
+            self.again = false;
         }
     }
 
-    /// The person turned it on or off, changed what is shared, took the computer out of the account or quit.
-    pub fn by_person(&mut self) {
+    /// The person turned it on or off, changed what is shared, took the computer out of the account or quit. The number
+    /// of that.
+    pub fn by_person(&mut self) -> u64 {
         self.trying = None;
+        self.again = false;
         self.back = false;
+        self.newest += 1;
+        self.newest
     }
 
-    /// Why it may not start now. `mine`: the tries that ask, None for the person.
-    pub fn refuses(&self, mine: Option<u64>) -> Option<AppError> {
-        if mine.is_some_and(|m| !self.goes_on(m)) {
+    /// The person turns it on. An update that is being installed still brings back what was on.
+    pub fn person_turns_on(&mut self) -> Result<u64, AppError> {
+        match self.while_updating() {
+            Some(no) => Err(no),
+            None => Ok(self.by_person()),
+        }
+    }
+
+    /// Why what was asked with this number may not start now.
+    pub fn refuses(&self, number: u64) -> Option<AppError> {
+        if number != self.newest {
             return Some(AppError::cancelled());
         }
+        self.while_updating()
+    }
+
+    fn while_updating(&self) -> Option<AppError> {
         self.updating
             .then(|| "An update is being installed. Turn it on when that is done.".into())
     }
@@ -68,6 +95,7 @@ impl ByItself {
     pub fn update_begins(&mut self, on: bool) {
         self.updating = true;
         self.back = on || self.trying.take().is_some();
+        self.again = false;
     }
 
     /// Whether the next start is to bring it back.
@@ -120,8 +148,8 @@ impl WasOn {
 mod tests {
     use super::*;
 
-    fn refused(b: &ByItself, mine: Option<u64>) -> Option<String> {
-        b.refuses(mine).map(|e| e.code.to_string())
+    fn refused(b: &ByItself, number: u64) -> Option<String> {
+        b.refuses(number).map(|e| e.code.to_string())
     }
 
     #[test]
@@ -157,37 +185,70 @@ mod tests {
         b.update_begins(true);
         b.update_failed();
         assert_eq!(b.update_failed(), None);
-        assert!(b.refuses(None).is_none());
+        assert!(b.person_turns_on().is_ok());
     }
 
     #[test]
     fn tries_that_the_person_ended_start_nothing() {
         let mut b = ByItself::default();
         let first = b.begin().unwrap();
-        assert!(b.refuses(Some(first)).is_none());
+        assert!(b.refuses(first).is_none());
         assert_eq!(b.begin(), None);
-        b.by_person();
-        assert_eq!(refused(&b, Some(first)).as_deref(), Some("cancelled"));
-        // The person can.
-        assert!(b.refuses(None).is_none());
+        let person = b.person_turns_on().unwrap();
+        assert_eq!(refused(&b, first).as_deref(), Some("cancelled"));
+        assert!(b.refuses(person).is_none());
         // Later ones go on alone, and the end of the first is not theirs.
         let second = b.begin().unwrap();
         b.end(first);
-        assert!(b.goes_on(second) && b.refuses(Some(second)).is_none());
-        assert_eq!(refused(&b, Some(first)).as_deref(), Some("cancelled"));
+        assert!(b.goes_on(second) && b.refuses(second).is_none());
+        assert_eq!(refused(&b, first).as_deref(), Some("cancelled"));
         b.end(second);
-        assert!(!b.is_trying());
+        assert!(!b.goes_on(second));
+    }
+
+    #[test]
+    fn turning_it_off_also_stops_a_turn_on_that_still_waits() {
+        let mut b = ByItself::default();
+        let on = b.person_turns_on().unwrap();
+        b.by_person();
+        assert_eq!(refused(&b, on).as_deref(), Some("cancelled"));
+        // Changed their mind once more: the newest counts.
+        let on = b.person_turns_on().unwrap();
+        assert!(b.refuses(on).is_none());
+    }
+
+    #[test]
+    fn it_says_that_it_tries_again_only_when_it_does() {
+        let mut b = ByItself::default();
+        let mine = b.begin().unwrap();
+        assert!(!b.is_again());
+        b.failed(mine, true);
+        assert!(b.is_again());
+        b.failed(mine, false);
+        assert!(!b.is_again());
+        b.failed(mine, true);
+        b.by_person();
+        assert!(!b.is_again());
+        b.failed(mine, true);
+        assert!(!b.is_again());
+        let mine = b.begin().unwrap();
+        assert!(!b.is_again());
+        b.failed(mine, true);
+        b.end(mine);
+        assert!(!b.is_again());
     }
 
     #[test]
     fn nothing_starts_while_an_update_is_installed() {
         let mut b = ByItself::default();
+        let on = b.person_turns_on().unwrap();
         b.update_begins(true);
-        assert_eq!(refused(&b, None).as_deref(), Some("error"));
-        let mine = b.begin().unwrap();
-        assert!(b.refuses(Some(mine)).is_some());
-        b.update_failed();
-        assert!(b.refuses(Some(mine)).is_none());
+        assert_eq!(refused(&b, on).as_deref(), Some("error"));
+        // Asking for what comes back anyway does not end that.
+        assert_eq!(b.person_turns_on().unwrap_err().code, "error");
+        assert!(b.comes_back());
+        assert_eq!(b.update_failed(), Some(true));
+        assert!(b.refuses(on).is_none());
     }
 
     #[test]
