@@ -6,7 +6,7 @@
   import SignIn from '../lib/SignIn.svelte';
   import ChatCode from '../lib/ChatCode.svelte';
   import CopyLine from '../lib/chat/CopyLine.svelte';
-  import { allowText, APP_ADDRESS, CHAT_ADDRESS, EDITORS, entryText, homeText, inSteps, KEY_LEFT, missing, OPEN_TOO, OUTCOMES, phaseText, placeNames, sharedText, sleepText, staysText, SWITCHES, takeOverText, when, type RemoteStatus } from '../lib/remote';
+  import { allowText, APP_ADDRESS, CHAT_ADDRESS, EDITORS, entryText, homeText, inSteps, KEY_LEFT, missing, NEEDS_PRO, OPEN_TOO, OUTCOMES, phaseText, placeNames, sharedText, sleepText, staysText, SWITCHES, takeOverText, when, type RemoteStatus } from '../lib/remote';
 
   const s = $derived(remote.status);
   const off = $derived(s?.phase === 'off');
@@ -399,15 +399,15 @@
   <Preview kind="remote">
     {#if remote.preview === 'sign_in'}
       <p class="mb-3 text-sm text-brand-light">{@render sees()}</p>
-      <p class="mb-4 text-sm">Sign in to your Editmamei account to use Remote control. Your plan has to include it.</p>
+      <p class="mb-4 text-sm">Sign in to your Editmamei account to use Remote control. It comes with Editmamei Pro, so use the email you bought Pro with.</p>
       <SignIn />
     {:else}
-      <PlanLink text="Your plan does not include Remote control." />
+      <PlanLink text={NEEDS_PRO} />
     {/if}
   </Preview>
   {#if s}{@render forget(s)}{/if}
 {:else if remote.notInPlan}
-  <p class="mt-6 text-sm" data-testid="remote-not-in-plan">Your plan does not include Remote control.</p>
+  <p class="mt-6 text-sm" data-testid="remote-not-in-plan">{NEEDS_PRO}</p>
   {#if s}{@render forget(s)}{/if}
 {:else if s && settingUp}
   {#if lost}

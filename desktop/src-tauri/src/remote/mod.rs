@@ -699,9 +699,7 @@ async fn enroll(
         200 => {}
         401 => return Ok(None),
         403 => {
-            return Err(
-                "Your Editmamei plan does not include this. Your account shows your plan.".into(),
-            );
+            return Err(not_in_plan(what).into());
         }
         _ if answer["error"] == "bad_proof" => {
             return Err("Connect did not accept this computer. Check that its clock is right, then try again.".into());
@@ -711,6 +709,16 @@ async fn enroll(
     identity_from(&answer, &origin, key)
         .map(|id| Some((id, place::others(&answer))))
         .ok_or_else(|| "Editmamei Connect did not answer as expected.".into())
+}
+
+/// What a 403 says to someone who adds this computer.
+fn not_in_plan(what: For) -> &'static str {
+    match what {
+        For::Photos => "Your Editmamei plan does not include this. Your account shows your plan.",
+        For::Remote => {
+            "Remote control comes with Editmamei Pro. If you have Pro, sign in with the email you bought it with. Your account shows your plan."
+        }
+    }
 }
 
 /// `token`: the person's sign-in for it, good once. Not to be dropped half way: Connect may have the computer by then.
@@ -1182,7 +1190,7 @@ fn next(end: &End, up: Option<Duration>, tries: &mut Tries) -> Next {
         }
         End::NoPlan => {
             return Next::Stop(Some(
-                "Your Editmamei plan does not include remote control now. Your account shows your plan. Once it includes it, turn this on again.",
+                "Remote control comes with Editmamei Pro, which your account does not have now. Your account shows your plan. Once it has Pro, turn this on again.",
             ));
         }
         End::Blocked => {
@@ -2793,6 +2801,19 @@ mod tests {
             next(&End::Asked, None, &mut Tries::default()),
             Next::Stop(None)
         );
+    }
+
+    #[test]
+    fn a_refusal_names_pro_only_where_pro_is_what_is_missing() {
+        assert!(not_in_plan(For::Remote).contains("comes with Editmamei Pro"));
+        assert!(!not_in_plan(For::Photos).contains("Pro"));
+        let Next::Stop(Some(stopped)) = next(&End::NoPlan, None, &mut Tries::default()) else {
+            panic!("it goes on trying");
+        };
+        assert!(stopped.contains("comes with Editmamei Pro"));
+        for said in [not_in_plan(For::Remote), not_in_plan(For::Photos), stopped] {
+            assert!(said.contains("Your account shows your plan."), "{said}");
+        }
     }
 
     /// Without the feature, as in the Linux releases, every command that would do something refuses.

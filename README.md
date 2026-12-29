@@ -184,9 +184,10 @@ PhotoCraft uses the same tools, with no setup: when PhotoCraft is installed, Edi
 | Graphics, videos and sound | | ✓ |
 | Mark up the photo, in AI apps that show interactive panels | | ✓ |
 | Warp | | ✓ |
+| Remote control in Editmamei Desktop: edit the photos on your computer from your phone | | ✓ |
 | The scripting escape hatch | | ✓ |
 
-Pro works in Photoshop, GIMP and PhotoCraft; warp and scripting are Photoshop and PhotoCraft only, and graphics, videos and sound need no editor. The split is detailed in [pro-features.md](docs/pro-features.md), and pricing is at [editmamei.com/desktop/pricing](https://editmamei.com/desktop/pricing).
+Pro works in Photoshop, GIMP and PhotoCraft; warp and scripting are Photoshop and PhotoCraft only, Remote control also needs Windows or a Mac, and graphics, videos and sound need no editor. The split is detailed in [pro-features.md](docs/pro-features.md), and pricing is at [editmamei.com/desktop/pricing](https://editmamei.com/desktop/pricing).
 
 This repository holds the Community source. Pro is a separately licensed module and its source is not published here. Community never imports it, so this tree builds and runs on its own.
 

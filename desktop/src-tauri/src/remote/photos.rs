@@ -286,7 +286,9 @@ pub const NO_STORAGE: &str =
 pub fn refused(status: u16) -> String {
     match status {
         401 => "The account did not accept this computer. Check that its clock is right.".into(),
-        403 => "The Editmamei plan does not include remote control now.".into(),
+        403 => {
+            "Remote control comes with Editmamei Pro, which the account does not have now.".into()
+        }
         429 => "Too many photos at once. Wait a minute, then try again.".into(),
         _ => "Editmamei Connect did not answer as expected. Try again.".into(),
     }
