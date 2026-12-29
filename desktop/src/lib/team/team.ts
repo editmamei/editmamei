@@ -131,7 +131,7 @@ export function doesNow(id: ExpertId, c: TeamContext): { line: string; more: str
         more: [
           'Heals spots, scratches and blemishes.',
           'Fills in what you want gone from its surroundings, or copies a clean part over it.',
-          'When the photo is checked, your AI is told to look at each repaired place again.'
+          'When your AI has the photo checked, it is told to look at the last repaired places again.'
         ]
       };
     case 'colorist':

@@ -254,8 +254,10 @@ export class PlanDesk {
       const one = await this.deps.locate({ ...args, document }, by);
       const sight = one && (await this.deps.sight(one.doc));
       const size = sight && (await sizeOf(sight));
-      if (size) at.push({ ...one!, sight: sight!, size });
-      else if (document !== undefined) {
+      if (size) {
+        // One photo named twice is no set.
+        if (!at.some((a) => a.photo === one!.photo)) at.push({ ...one!, sight: sight!, size });
+      } else if (document !== undefined) {
         throw new VerbError(
           `No open document is ${JSON.stringify(document)}. inspect what=documents lists them.`,
           'no_document'
@@ -304,10 +306,24 @@ export class PlanDesk {
     if (at) this.keeper.tookMindset(at.photo);
   }
 
-  /** The check of the document a call names, with its picture. */
-  async review(args: Args, by: string | undefined): Promise<Checked | undefined> {
+  /**
+   * The check of the document a call names, with its picture, or what there is to say in its place:
+   * nothing where a mindset's own critic reviews it.
+   */
+  async review(
+    args: Args,
+    by: string | undefined
+  ): Promise<{ checked: Checked } | { instead?: string }> {
     const at = await this.deps.locate(args, by);
-    return at && this.check(at, by, { review: true });
+    if (!at) return { instead: 'is not open' };
+    const checked = await this.check(at, by, { review: true });
+    if (checked) return { checked };
+    const p = this.keeper.get(at.photo);
+    if (p?.mindset) return {};
+    const sight = await this.deps.sight(at.doc);
+    if (!sight || !(await sizeOf(sight))) return { instead: 'is not open' };
+    if (!this.toCheck(p)) return { instead: 'has no checklist and no edits' };
+    return { instead: 'has no checklist; nothing is off in it' };
   }
 
   /** Whether a photo has a list, or edits that no mindset's critic checks. */
@@ -431,12 +447,16 @@ export class PlanDesk {
         ...(next ? { next } : {}),
       };
     });
+    const pictures = checks.flatMap((c) => c.images.map((image) => ({ image, of: c.document })));
+    if (checks.length > 1 && pictures.length > 1) {
+      text.push(`The pictures, in this order: ${pictures.map((p) => p.of).join(', ')}.`);
+    }
     return {
       ...result,
       content: [
         ...(result.content ?? []),
         { type: 'text', text: text.join('\n') },
-        ...checks.flatMap((c) => c.images),
+        ...pictures.map((p) => p.image),
       ],
       structuredContent: {
         ...result.structuredContent,

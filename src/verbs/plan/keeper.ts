@@ -42,9 +42,12 @@ export interface Kept {
   first?: string;
 }
 
-/** Whether a list that is handed in is the one there, not checked yet. */
+/** Whether a list that is handed in is the one there, not checked yet and still of use. */
 export const sameList = (there: Readonly<Kept>, points: readonly Point[], first?: string) =>
-  there.checked === 0 && there.first === first && isDeepStrictEqual(there.points, points);
+  there.checked === 0 &&
+  !there.lost &&
+  there.first === first &&
+  isDeepStrictEqual(there.points, points);
 
 /** The photo before a crop or a resize, for when that is taken back. */
 interface Frame {

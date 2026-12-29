@@ -165,6 +165,8 @@ export const GENERAL_PLAN_PROMPT =
 /** What the engine says after a list of its own; beside a plan it is this. */
 const NEXT_IN_PLAN = 'This list is handed in. The user asked for these points, so each has to be met; the plan says how to do the rest.';
 
+const LIST_NOT_KEPT = 'The checklist was NOT kept, so nothing checks this edit yet: hand it in with edit_checklist before the first change.';
+
 /** Runs the tool above. `list`: what the person asked for, which the engine keeps and checks. */
 export async function generalPlan(args: Record<string, unknown>, call: Call, list?: unknown): Promise<Outcome> {
   const design = args.design === true || args.design === 'true';
@@ -180,6 +182,7 @@ export async function generalPlan(args: Record<string, unknown>, call: Call, lis
   const listed = await call(PLAN_VERB, { op: 'plan', ...checklist, ...photo });
   const next = (listed.structuredContent as { next?: unknown } | undefined)?.next;
   const said = fullText(listed) || outcomeFromResult(listed).text;
+  if (listed.isError) return { ...plan, text: `${LIST_NOT_KEPT} ${said}\n\n${text}` };
   return { ...plan, text: `${typeof next === 'string' ? said.replace(next, () => NEXT_IN_PLAN) : said}\n\n${text}` };
 }
 

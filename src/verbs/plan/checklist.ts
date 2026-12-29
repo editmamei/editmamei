@@ -52,7 +52,7 @@ export const CHECKLIST_FIELD: Schema = {
         type: 'string',
         enum: [...CHECKS],
         description:
-          'How to check it. brighter to less_color: only for a change that was asked for. neutral: white or gray without a color. kept: looks as before. look (default): judged by eye, as in "looks natural".',
+          'How to check it. brighter, darker, warmer, cooler, more_color, less_color: only for a change that was asked for. neutral: white or gray without a color. kept: looks as before. look (default): judged by eye, as in "looks natural".',
       },
       region: {
         type: 'array',

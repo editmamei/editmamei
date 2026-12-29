@@ -3,7 +3,16 @@
  * for the AI to judge in the picture. It says what is off and corrects nothing itself.
  */
 import type { Box, TextRead } from '../correct/read.js';
-import { changeIn, colorsIn, hueWord, median, type Cells, type Lab } from './cells.js';
+import {
+  alike,
+  changeIn,
+  colorsIn,
+  hueWord,
+  meanLab,
+  median,
+  type Cells,
+  type Lab,
+} from './cells.js';
 import { shapeIn, sizeIn, type Check, type Point } from './checklist.js';
 import { sameSize, type Kept, type Size } from './keeper.js';
 
@@ -32,6 +41,8 @@ const NEUTRAL = 5;
 /** Up to here it can't be told that a part changed; after a crop its cells lie a little off. */
 const FAINT = 0.03;
 const FAINT_CROPPED = 0.5;
+/** After a crop a change has to be this much plainer: fine detail alone can move the averages. */
+const CROPPED_MORE = 1;
 /** Up to here a part looks as it did. */
 const SAME = 3;
 /** A crop ends on whole pixels, so its shape is never exact. */
@@ -75,12 +86,18 @@ export function whitenessOf(c: Cells, place: Box): { neutral: boolean; found: st
  * What a change is read from, of each cell and then on average, and from where on it is plain to
  * see. A photo with strong colors of its own hardly moves toward yellow, but it does toward orange.
  */
-const LIGHT = { read: (l: Lab) => l[0], seen: 1.5 };
-const WARMTH = { read: (l: Lab) => 0.9 * l[2] + 0.45 * l[1], seen: 1 };
-const COLOR = { read: (l: Lab) => Math.hypot(l[1], l[2]), seen: 0.6 };
-const WAYS: Partial<
-  Record<Check, { read: (l: Lab) => number; seen: number; up: boolean; word: string }>
-> = {
+const LIGHT = { read: (l: Lab) => l[0], seen: 1.5, ofColor: false };
+const WARMTH = { read: (l: Lab) => 0.9 * l[2] + 0.45 * l[1], seen: 1, ofColor: true };
+const COLOR = { read: (l: Lab) => Math.hypot(l[1], l[2]), seen: 0.6, ofColor: true };
+interface Way {
+  read: (l: Lab) => number;
+  seen: number;
+  /** Read off the color, which more or less light changes too. */
+  ofColor: boolean;
+  up: boolean;
+  word: string;
+}
+const WAYS: Partial<Record<Check, Way>> = {
   brighter: { ...LIGHT, up: true, word: 'brighter' },
   darker: { ...LIGHT, up: false, word: 'darker' },
   warmer: { ...WARMTH, up: true, word: 'warmer' },
@@ -207,14 +224,19 @@ export function judge(p: Point, list: Kept, facts: Facts): Judged {
     return met(by <= SAME, by <= SAME ? 'it looks as before' : 'it has changed');
   }
   const way = WAYS[p.check]!;
-  const level = (c: Cells): number => {
-    const cells = colorsIn(c, place);
-    return cells.reduce((sum, l) => sum + way.read(l), 0) / cells.length;
-  };
-  const by = (level(now) - level(list.base)) * (way.up ? 1 : -1);
-  if (by >= way.seen) return said('met', `it is ${way.word} than before`);
+  const pair = alike(list.base, now, list.cropped);
+  if (!pair) return said('look');
+  const [from, to] = pair.map((c) => colorsIn(c, place)) as [Lab[], Lab[]];
+  const level = (colors: readonly Lab[]): number =>
+    colors.reduce((sum, l) => sum + way.read(l), 0) / colors.length;
+  // The same colors in more light measure as stronger ones, by this much.
+  const lit = way.ofColor ? (meanLab(to)[0] + 16) / (meanLab(from)[0] + 16) : 1;
+  const steps = [1, lit].map((k) => (level(to) - level(from) * k) * (way.up ? 1 : -1));
+  // It is met when both ways of reading it say so, and missing when neither sees a step.
+  if (Math.min(...steps) >= way.seen + (list.cropped ? CROPPED_MORE : 0))
+    return said('met', `it is ${way.word} than before`);
   // A small step may be all that was asked for: calling it missing would ask for a stronger edit.
-  return by > (list.cropped ? FAINT_CROPPED : FAINT)
+  return Math.max(...steps) > (list.cropped ? FAINT_CROPPED : FAINT)
     ? said('look', `it is a little ${way.word} than before`)
     : said('not_met', `it is not ${way.word} than before`);
 }

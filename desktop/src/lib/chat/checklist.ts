@@ -75,18 +75,30 @@ export function checklistPrompt(planner: string | null): string {
     .join('\n');
 }
 
-/** Which photos a call names: none, the one, or several. */
-function named(given: unknown): Record<string, unknown> {
-  const ids = (Array.isArray(given) ? given : [given]).flatMap((v) => {
-    const id = typeof v === 'string' || typeof v === 'number' ? String(v).trim() : '';
-    return id ? [id] : [];
-  });
+/** A list of ids, also when it came as text. */
+function idsIn(given: unknown): unknown[] {
+  if (typeof given !== 'string') return Array.isArray(given) ? given : [given];
+  try {
+    const list: unknown = JSON.parse(given);
+    return Array.isArray(list) ? list : [given];
+  } catch {
+    return given.split(',');
+  }
+}
+
+/**
+ * The photos a call to one of the two tools names: none, the one, or several. Undefined when one is no id: left out, the
+ * call would be about another photo.
+ */
+function photosOf(args: Record<string, unknown>): Record<string, unknown> | undefined {
+  const given = isEmpty(args.documents) ? args.document : args.documents;
+  const ids = (isEmpty(given) ? [] : idsIn(given)).map((v) => (typeof v === 'string' || typeof v === 'number' ? String(v).trim() : v)).filter((v) => !isEmpty(v));
+  if (!ids.every((v) => typeof v === 'string')) return undefined;
   if (!ids.length) return {};
   return ids.length === 1 ? { document: ids[0] } : { documents: ids };
 }
 
-/** The photos of a call to one of the two tools. */
-const photosOf = (args: Record<string, unknown>) => named(isEmpty(args.documents) ? args.document : args.documents);
+const NO_IDS: Outcome = { text: '"documents" is a list of the ids of the photos, like ["ps:1234"]. Nothing was done.', images: [], isError: true };
 
 const whole = (raw: Awaited<ReturnType<Call>>): Outcome => {
   const out = outcomeFromResult(raw);
@@ -99,9 +111,12 @@ export async function keepList(args: Record<string, unknown>, call: Call): Promi
   if (isEmpty(list)) {
     return { text: '"points" is needed: one point for each thing the user asked for, with its goal and how to check it.', images: [], isError: true };
   }
-  return whole(await call(PLAN_VERB, { op: 'plan', checklist: list, ...photosOf(args) }));
+  const photos = photosOf(args);
+  return photos ? whole(await call(PLAN_VERB, { op: 'plan', checklist: list, ...photos })) : NO_IDS;
 }
 
 /** Checks the edit against the list. */
-export const checkEdit = async (args: Record<string, unknown>, call: Call): Promise<Outcome> =>
-  whole(await call(PLAN_VERB, { op: 'review', ...photosOf(args) }));
+export async function checkEdit(args: Record<string, unknown>, call: Call): Promise<Outcome> {
+  const photos = photosOf(args);
+  return photos ? whole(await call(PLAN_VERB, { op: 'review', ...photos })) : NO_IDS;
+}

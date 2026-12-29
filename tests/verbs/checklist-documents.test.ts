@@ -209,14 +209,52 @@ describe('several open documents', () => {
       const c = await open();
       const r = await review([a, b, c, 'ps:77'], noMindset);
       expect(critics(r).map(([id]) => id)).toEqual([a, b]);
-      expect(r.structuredContent!.warning).toContain(`Not checked: ${c}, ps:77.`);
-      expect(textOf(r)).toContain(`Not checked: ${c}, ps:77.`);
+      const said = `${c} has no checklist and no edits. ps:77 is not open.`;
+      expect(r.structuredContent!.warning).toBe(said);
+      expect(textOf(r)).toContain(said);
+      // Its own warning stays beside that of a mindset's critic.
+      const warned = await review([a, c], () => did({ warning: 'Too dark.' }));
+      expect(warned.structuredContent!.warning).toBe(
+        `Too dark. ${c} has no checklist and no edits.`
+      );
+    });
+
+    it('say of an edit without a list that nothing is off, and leave a mindset’s to its critic', async () => {
+      const [a, b] = await both();
+      const c = await open();
+      await curves(c);
+      expect((await review([b, c])).structuredContent!.warning).toBe(
+        `${c} has no checklist; nothing is off in it.`
+      );
+      const d = await open();
+      await planEdit(engine, { op: 'plan', document: d, mindset: 'x' }, async () =>
+        did({ mindset: 'x' })
+      );
+      await curves(d);
+      const r = await review([a, d], () => did({ compared: true }));
+      expect(r.structuredContent!.warning).toBeUndefined();
+      expect(critics(r)).toEqual([]);
+      expect(r.structuredContent!.critic).toMatchObject({ document: a });
+    });
+
+    it('say whose picture is whose, and look at a photo named twice once', async () => {
+      const [a, b] = await both();
+      expect(textOf(await review([a, b]))).toContain(`The pictures, in this order: ${a}, ${b}.`);
+      const once = await review([a, a]);
+      expect(once.structuredContent!.critic).toMatchObject({ document: a });
+      expect(textOf(once)).not.toContain('in this order');
     });
 
     it('stay with the refusal when none can be checked, and when there are too many', async () => {
       const [a, b] = await both();
       expect(await review(['ps:77', 'ps:78'], noMindset)).toEqual(noMindset());
-      expect(await review([a, b, a, b, a], noMindset)).toEqual(noMindset());
+      const general = await review(['ps:77']);
+      expect(general.isError).toBeFalsy();
+      expect(general.structuredContent!.warning).toBe('ps:77 is not open.');
+      const more = [await open(), await open(), await open()];
+      const many = await review([a, b, ...more]);
+      expect(many).toMatchObject({ isError: true, structuredContent: { code: 'bad_input' } });
+      expect(textOf(many)).toContain('up to 4 at once');
     });
 
     it('come after what a mindset’s critic says of them', async () => {
@@ -247,6 +285,21 @@ describe('several open documents', () => {
       // Asked for once more after that, it is about the photo as it is now.
       await plan({ document: a, checklist: [DARKER] });
       expect(met(await plan({ op: 'review', document: a }))).toEqual(['not_met']);
+    });
+
+    it('stays that of a set, where a photo named twice is one photo', async () => {
+      const [a, b] = [await open(), await open()];
+      await plan({ documents: [a, b], checklist: [DARKER] });
+      for (const id of ['1', '2']) docs.get(id)!.photo = jpeg([90, 90, 90], [90, 90, 90]);
+      await curves(a);
+      await curves(b);
+      await plan({ documents: [a, b], checklist: [DARKER] });
+      for (const document of [a, b]) {
+        expect(met(await plan({ op: 'review', document }))).toEqual(['met']);
+      }
+      const c = await open();
+      const kept = await plan({ documents: [c, c], checklist: [DARKER] });
+      expect(kept.structuredContent).toMatchObject({ document: c });
     });
 
     it('is a new one with another goal', async () => {

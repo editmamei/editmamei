@@ -59,6 +59,25 @@ describe('the two tools', () => {
     expect(sent).toEqual([base, { ...base, document: 'ps:5' }, { ...base, documents: ['ps:5', 'ps:6'] }, { ...base, document: 'ps:7' }]);
   });
 
+  it('read the ids however they are written, and refuse what is no id', async () => {
+    const { sent, call } = fakeEngine();
+    for (const documents of ['ps:5, ps:6', '["ps:5","ps:6"]', ['ps:5', '', 'ps:6']]) await checkEdit({ documents }, call);
+    expect(sent).toEqual(Array(3).fill({ op: 'review', documents: ['ps:5', 'ps:6'] }));
+    for (const documents of [[''], [], null]) await checkEdit({ documents }, call);
+    expect(sent.slice(3)).toEqual(Array(3).fill({ op: 'review' }));
+    for (const documents of [[{ id: 'ps:5' }], ['ps:5', { id: 'ps:6' }], { id: 'ps:5' }]) {
+      expect((await checkEdit({ documents }, call)).isError).toBe(true);
+      expect((await keepList({ points: POINTS, documents }, call)).isError).toBe(true);
+    }
+    expect(sent).toHaveLength(6);
+  });
+
+  it('pass on a picture of each of four photos', async () => {
+    const image = { type: 'image', mimeType: 'image/jpeg', data: 'AAAA' };
+    const out = await checkEdit({ documents: ['ps:1', 'ps:2', 'ps:3', 'ps:4'] }, async () => ({ content: [image, image, image, image] }));
+    expect(out.images).toHaveLength(4);
+  });
+
   it('refuse a list with nothing in it without asking the engine', async () => {
     const { sent, call } = fakeEngine();
     for (const points of [undefined, [], '', null]) expect((await keepList({ points }, call)).isError).toBe(true);
@@ -99,6 +118,17 @@ describe('a plan with the list', () => {
     ]);
     expect(out.text).toMatch(/^KEPT\n.*each has to be met[^]*THE PLAN$/);
     expect(out.text).not.toContain('ONLY THESE');
+  });
+
+  it('says it plainly when the list was not kept', async () => {
+    const out = await generalPlan(
+      {},
+      async (_name, args) =>
+        args.checklist ? { isError: true, content: [{ type: 'text', text: 'Nothing is open.' }] } : { content: [{ type: 'text', text: 'THE PLAN' }] },
+      POINTS
+    );
+    expect(out.isError).toBe(false);
+    expect(out.text).toMatch(/^The checklist was NOT kept.*edit_checklist.*Nothing is open\.\n\nTHE PLAN$/);
   });
 
   it('sends the list of a new design with its plan', async () => {
