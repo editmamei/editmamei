@@ -382,6 +382,8 @@ pub(crate) struct FakeState {
     pub(crate) devices: Option<(u16, serde_json::Value)>,
     /// The sign-in each of those came with.
     pub(crate) devices_auth: Vec<String>,
+    /// What each of them said.
+    pub(crate) devices_said: Vec<serde_json::Value>,
     refuse_code: bool,
 }
 
@@ -582,6 +584,8 @@ fn handle(base: &str, st: &Mutex<FakeState>, r: Req) -> Resp {
         ("POST", "/desktop/devices") if s.devices.is_some() => {
             s.devices_auth
                 .push(r.headers.get("authorization").cloned().unwrap_or_default());
+            s.devices_said
+                .push(serde_json::from_str(&r.body).unwrap_or_default());
             let (status, body) = s.devices.clone().unwrap();
             json_resp(status, body)
         }

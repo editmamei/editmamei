@@ -29,6 +29,9 @@ earlier versions are preserved in the archived wiki repository's
   choose.
 - **Desktop asks which editor opens a cloud photo.** "Open in..." lists the ones on your computer, out of Photoshop, PhotoCraft
   and GIMP, when there is more than one. It used to open every photo in your default editor.
+- **Cloud photos work on several computers of one account in Editmamei Desktop.** Adding a second computer used to end them on
+  the first, with advice to check its clock. Now each keeps its photos. Remote control is on one computer at a time: turn it
+  on where you want it, and Desktop names the computer it leaves and asks first.
 - **Desktop shows the name of your plan** in the corner of the window and on the Account and Plan pages, as your account gives it.
 - **Put a person or a thing from one photo into another in one call.** `place_image` `op=cut_out` takes it out of a file or
   another open photo, which stays as it is, and places it as a layer with a mask you can still change. Editmamei works out
@@ -84,6 +87,8 @@ earlier versions are preserved in the archived wiki repository's
 
 ### Fixed
 
+- **Desktop says why it is not let in.** When another computer has taken Remote control over, or this one was taken out of your
+  account, the page says so and has a button to go on. You don't have to forget the computer first any more.
 - **What a photo cuts off at its edge is selected right up to that edge in PhotoCraft.** A strip a few pixels wide was left
   out.
 - **`replace_last` no longer takes back the wrong step.** After an edit that failed half way it could undo what that edit had
