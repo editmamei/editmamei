@@ -199,6 +199,124 @@ describe('a point held against the photo', () => {
     expect(judge(p, list(was), { now: cells(GRAY, WHITE), size }).result).toBe('met');
   });
 
+  describe('a white thing with other things in its place', () => {
+    const TEA: Rgb = [150, 140, 50];
+    const WOOD: Rgb = [150, 100, 55];
+    const PALE: Rgb = [230, 215, 180];
+    const DEEP: Rgb = [240, 205, 110];
+    /** A photo that is only the place, in stripes of these colors with these shares. */
+    const place = (...parts: [Rgb, number][]): Cells => {
+      const width = 100;
+      const row = parts.flatMap(([rgb, n]) => Array.from({ length: n }, () => rgb));
+      expect(row).toHaveLength(width);
+      const rgb = Uint8Array.from(Array.from({ length: 10 }, () => row.flat()).flat());
+      return { width, height: 10, rgb };
+    };
+    const found = (now: Cells) => {
+      const p: Point = { goal: 'The cup is white', check: 'neutral', region: [0, 0, 2000, 1000] };
+      const { result, found: said } = judge(p, list(now), { now, size });
+      return [result, said];
+    };
+
+    it('judges the cup, not the tea in it or the table around it', () => {
+      expect(found(place([WHITE, 45], [TEA, 30], [WOOD, 25]))[0]).toBe('met');
+      // Most of the light half is tea here.
+      expect(found(place([[200, 200, 200], 30], [[175, 165, 80], 70]))[0]).toBe('met');
+    });
+
+    it.each([
+      [
+        'yellow all over',
+        [
+          [YELLOW, 70],
+          [GRAY, 30],
+        ],
+      ],
+      [
+        'pale yellow',
+        [
+          [PALE, 70],
+          [GRAY, 30],
+        ],
+      ],
+      [
+        'yellow with a white highlight',
+        [
+          [YELLOW, 64],
+          [[255, 255, 255], 6],
+          [GRAY, 30],
+        ],
+      ],
+      [
+        'deep yellow with a white highlight',
+        [
+          [DEEP, 64],
+          [[255, 255, 255], 6],
+          [GRAY, 30],
+        ],
+      ],
+      [
+        'yellow, with tea and a table',
+        [
+          [YELLOW, 45],
+          [TEA, 30],
+          [WOOD, 25],
+        ],
+      ],
+      [
+        'pale yellow, with tea and a table',
+        [
+          [PALE, 45],
+          [TEA, 30],
+          [WOOD, 25],
+        ],
+      ],
+      [
+        'yellow beside a white plate',
+        [
+          [YELLOW, 60],
+          [WHITE, 33],
+          [GRAY, 7],
+        ],
+      ],
+      [
+        'yellow beside a white plate as large',
+        [
+          [YELLOW, 48],
+          [WHITE, 48],
+          [GRAY, 4],
+        ],
+      ],
+      [
+        'deep yellow beside a white plate',
+        [
+          [DEEP, 60],
+          [WHITE, 33],
+          [GRAY, 7],
+        ],
+      ],
+      [
+        'pale yellow beside a white plate',
+        [
+          [PALE, 60],
+          [WHITE, 33],
+          [GRAY, 7],
+        ],
+      ],
+    ] as [string, [Rgb, number][]][])('does not pass a cup that is %s', (_, parts) => {
+      const [result, said] = found(place(...parts));
+      expect(result).toBe('not_met');
+      expect(said).toMatch(/yellow|orange/);
+    });
+
+    it('says when only a part of it has a color', () => {
+      expect(found(place([WHITE, 40], [PALE, 35], [GRAY, 25]))).toEqual([
+        'not_met',
+        'it is yellow in part',
+      ]);
+    });
+  });
+
   it.each([
     ['brighter', [190, 190, 190], [110, 110, 110]],
     ['darker', [110, 110, 110], [190, 190, 190]],

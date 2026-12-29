@@ -38,6 +38,18 @@ export interface Facts {
 
 /** So little color, a white or gray thing reads as white or gray. */
 const NEUTRAL = 5;
+/** From here on a color is too strong for the light of the room to have put it on a white thing. */
+const OWN_COLOR = 36;
+/** A strong color with at most this share of the light of what is beside it is another thing. */
+const DARKER = 0.7;
+/** The least share of a place that a white thing in it takes up. */
+const LEAST = 0.25;
+/** From here on a part of a white thing is seen to have a color. */
+const TINTED = 12;
+/** From this share of it on, a white thing is colored in part. */
+const IN_PART = 1 / 3;
+/** What is this much darker than the light parts, in steps of lightness, is their shadow. */
+const SHADOW = 15;
 /** Up to here it can't be told that a part changed; after a crop its cells lie a little off. */
 const FAINT = 0.03;
 const FAINT_CROPPED = 0.5;
@@ -62,9 +74,12 @@ export function placeNow(p: Point, list: Kept): Box | undefined {
   return width > 0 && height > 0 ? { x: left, y: top, width, height } : undefined;
 }
 
-/** The color of the light half of a place: what is white or gray there, without its shadows. */
-function whiteOf(c: Cells, place: Box): Lab {
-  const all = colorsIn(c, place);
+const colorOf = (l: Lab): number => Math.hypot(l[1], l[2]);
+/** The light a lightness stands for, as a share of white's. */
+const lightOf = (lightness: number): number => ((lightness + 16) / 116) ** 3;
+
+/** The middle color of the light half: what is white or gray there, without its shadows. */
+function middleOfLight(all: readonly Lab[]): Lab {
   const middle = median(all.map((l) => l[0]));
   const light = all.filter((l) => l[0] >= middle);
   return [
@@ -74,12 +89,32 @@ function whiteOf(c: Cells, place: Box): Lab {
   ];
 }
 
+/**
+ * A place without the other things in it, such as the tea in a white cup and the table around it.
+ * They have a strong color and are clearly darker. A strong color as light as what is beside it
+ * stays: that is the yellow cup next to a white plate.
+ */
+function withoutOthers(all: readonly Lab[]): readonly Lab[] {
+  const strong = all.filter((l) => colorOf(l) > OWN_COLOR);
+  if (!strong.length || strong.length > all.length * (1 - LEAST)) return all;
+  const calm = all.filter((l) => colorOf(l) <= OWN_COLOR);
+  const darker = lightOf(middleOfLight(strong)[0]) <= DARKER * lightOf(middleOfLight(calm)[0]);
+  return darker ? calm : all;
+}
+
 /** How a place reads as white or gray: its color in a word, or that it has none. */
 export function whitenessOf(c: Cells, place: Box): { neutral: boolean; found: string } {
-  const [, a, b] = whiteOf(c, place);
+  const own = withoutOthers(colorsIn(c, place));
+  const [lightness, a, b] = middleOfLight(own);
   const color = Math.hypot(a, b);
-  if (color <= NEUTRAL) return { neutral: true, found: 'without a color' };
-  return { neutral: false, found: `${color > 12 ? '' : 'slightly '}${hueWord(a, b)}` };
+  if (color > NEUTRAL) {
+    return { neutral: false, found: `${color > 12 ? '' : 'slightly '}${hueWord(a, b)}` };
+  }
+  const seen = own.filter((l) => l[0] >= lightness - SHADOW);
+  const tinted = seen.filter((l) => colorOf(l) > TINTED);
+  if (tinted.length < seen.length * IN_PART) return { neutral: true, found: 'without a color' };
+  const [, x, y] = meanLab(tinted);
+  return { neutral: false, found: `${hueWord(x, y)} in part` };
 }
 
 /**

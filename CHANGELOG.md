@@ -86,6 +86,7 @@ earlier versions are preserved in the archived wiki repository's
   PhotoCraft and GIMP.
   - Measured points: a thing that should be white or gray, brighter or darker, warmer or cooler, more or less color, a part
     that must stay as it was, the shape or size of the picture, and the words on a design. Your AI judges the rest by eye.
+  - A white thing is judged by itself: tea in a white cup, or the darker table around it, does not make the cup read as yellow.
   - It also tells of damage nobody asked for: a new color cast, washed-out whites, gray blacks, and text that runs off the
     page or over other text.
   - Photos that must match can share one list (`documents`), and each is compared with the first.
