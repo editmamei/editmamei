@@ -10,6 +10,11 @@ earlier versions are preserved in the archived wiki repository's
 
 ## [Unreleased]
 
+### Changed
+
+- **An edit that you describe exactly takes less of your AI.** When every point of the checklist can be measured, Editmamei no
+  longer sends the list of all mindsets with it, so there is less to read at each step.
+
 ## [Editmamei Desktop 0.12.6] — 2026-12-29
 
 - **Editmamei Desktop runs Editmamei Engine 2.2.0.** The changes of that version, below, are in the app too.

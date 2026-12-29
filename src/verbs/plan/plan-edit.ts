@@ -10,7 +10,7 @@ import { without } from '../correct/work.js';
 import { errorResult, type VerbEngine } from '../engine.js';
 import { plansDesign } from '../pro-schemas.js';
 import { VerbError } from '../types.js';
-import { pointsSent, readChecklist } from './checklist.js';
+import { pointsSent, readChecklist, type Point } from './checklist.js';
 import type { Checked } from './desk.js';
 
 const SPEC = CORE_VERBS.find((v) => v.name === 'plan_edit')!;
@@ -43,6 +43,13 @@ export function documentsIn(v: unknown): unknown {
   }
 }
 
+/**
+ * Whether a list with a job, and no mindset, leaves nothing to choose: each point can be measured.
+ * The rules of a job come with a mindset, so what is left to say of one is what every mindset suits.
+ */
+const saysItAll = (job: unknown, points: readonly Point[]): boolean =>
+  job !== 'design' && points.length > 0 && points.every((p) => p.check !== 'look');
+
 /** Runs the call. `plan`: what plans and reviews without the list. */
 export async function planEdit(
   engine: VerbEngine,
@@ -59,7 +66,11 @@ export async function planEdit(
       return await planned(engine, without(sent, ['checklist']), by, plan);
     }
     await engine.looked(sent);
-    const more = given(sent.mindset) || given(sent.my_mindset) || given(sent.job);
+    const points = listed ? readChecklist(sent.checklist) : [];
+    const more =
+      given(sent.mindset) ||
+      given(sent.my_mindset) ||
+      (given(sent.job) && !(listed && saysItAll(sent.job, points)));
     let list: ToolResult | undefined;
     let args: Args = {
       ...sent,
@@ -70,7 +81,6 @@ export async function planEdit(
       checkVerbArgs(SPEC, op, without(args, ['checklist', 'documents']));
     }
     if (listed) {
-      const points = readChecklist(args.checklist);
       list = await plans.write(args, points, {
         by,
         fresh: plansDesign(args) && !given(args.document),
