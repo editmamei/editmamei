@@ -798,6 +798,28 @@ describe('an edit from its request to its save', () => {
     expect(right.structuredContent).not.toHaveProperty('warning');
   });
 
+  it('measures a list whose places were put right from the start, not from the edit', async () => {
+    size = { width: 6000, height: 4000 };
+    const BRIGHT = { goal: 'Brighter', check: 'brighter' };
+    const list = (region: number[]) => plan({ checklist: [{ ...BRIGHT, region }] });
+    const found = async () => textOf(await plan({ op: 'review' }));
+    photo = jpeg(GRAY);
+    await call('open_photo', { file_path: 'C:/a.jpg' });
+    const asked = textOf(await list([400, 100, 900, 600]));
+    expect(asked).toMatch(/First: The photo is 6000 x 4000 pixels[^]*Then: Make these edits/);
+    photo = jpeg([190, 190, 190]);
+    await call('add_adjustment', curves);
+    await found();
+    await list([2400, 600, 5400, 3600]);
+    expect(await found()).toContain('1 of 1 measured points met');
+    // The same list once more is a new wish: brighter than it is now.
+    await list([2400, 600, 5400, 3600]);
+    expect(await found()).toContain('Not met: Brighter');
+    // And so is a list with another goal.
+    await plan({ checklist: [{ goal: 'The car is brighter', check: 'brighter' }] });
+    expect(await found()).toContain('Not met: The car is brighter');
+  });
+
   it('measures no picture when pictures are off, and still checks the shape', async () => {
     pictures = false;
     looks = 0;
