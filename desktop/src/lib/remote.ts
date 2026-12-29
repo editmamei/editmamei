@@ -49,7 +49,7 @@ export interface PhotoFolder {
 }
 
 /** Said to someone whose account has no Pro. The account knows Pro by the email it was bought with. */
-export const NEEDS_PRO = 'Remote control comes with Editmamei Pro. If you have Pro, sign in with the email you bought it with.';
+export const NEEDS_PRO = 'Remote control comes with Editmamei Pro. If you have Pro, sign in with the email you bought it with. Your account shows your plan.';
 
 /** Whether someone whose plan lacks a feature sees a preview of it. */
 export const PLAN_PREVIEWS = false;

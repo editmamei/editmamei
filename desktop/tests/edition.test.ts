@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { deriveEdition, proToolsPresent } from '../src/lib/edition';
-import { chatSuggestions, planBadge, suggestionAction, toolsOnPlan } from '../src/lib/gating';
+import { chatSuggestions, planBadge, PRO_ADDS, suggestionAction, toolsOnPlan } from '../src/lib/gating';
 import { PRO_MARKERS } from '../src/lib/tool-names';
 
 const FREE_TOOLS = ['ps_ping', 'ps_open_document', 'ps_export'];
@@ -50,6 +50,12 @@ describe('gating helpers', () => {
     const tools = ['open_photo', 'plan_edit', 'my_mindset', 'edit_set', 'warp_layer', 'make_graphic', 'layer'].map((name) => ({ name }));
     expect(toolsOnPlan(tools, 'free').map((t) => t.name)).toEqual(['open_photo', 'layer']);
     expect(toolsOnPlan(tools, 'pro')).toEqual(tools);
+  });
+
+  // Its page is not in the sidebar until someone whose account has it is signed in.
+  it('says where Remote control is and what it needs', () => {
+    const { text } = PRO_ADDS.find((f) => f.id === 'remote')!;
+    for (const said of ['Windows and Mac', 'Photoshop or PhotoCraft', 'Sign in under Account', 'the email you bought Pro with']) expect(text).toContain(said);
   });
 
   it('marks the mindset and layout suggestions Pro and the others free', () => {

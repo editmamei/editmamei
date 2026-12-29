@@ -131,7 +131,7 @@ Fonts and recorded instruments are downloaded the first time they are needed, an
 
 ### Remote control, in Editmamei Desktop
 
-Edit the photos on your computer from your phone or another device, in Editmamei Chat or another AI app. Turn it on in Editmamei Desktop, choose the folders to share, and sign in with the email you bought Pro with. Photoshop or PhotoCraft does the work on your computer, and the photo files stay there unless you switch on sending them. It needs Windows or a Mac, and the computer has to be on. The edits take no Editmamei credits, there is a monthly limit on how many steps AI apps can take, and the AI in Editmamei Chat uses credits. Setup: [editmamei.com/desktop/remote](https://editmamei.com/desktop/remote). What leaves your computer: [the privacy policy](https://editmamei.com/privacy#remote-control).
+Edit the photos on your computer from your phone or another device, in Editmamei Chat or another AI app. In Editmamei Desktop, sign in under Account with the email you bought Pro with. Remote control then appears on the left: choose the folders to share and turn it on. Photoshop or PhotoCraft does the work on your computer, and the photo files stay there unless you switch on sending them. It needs Windows or a Mac, and the computer has to be on. The edits take no Editmamei credits, there is a monthly limit on how many steps AI apps can take, and the AI in Editmamei Chat uses credits. Setup: [editmamei.com/desktop/remote](https://editmamei.com/desktop/remote). What leaves your computer: [the privacy policy](https://editmamei.com/privacy#remote-control).
 
 ---
 

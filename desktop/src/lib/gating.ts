@@ -7,7 +7,7 @@ import { PRO_MARKERS } from './tool-names';
 export const PRO_ADDS: { id: string; title: string; text: string }[] = [
   { id: 'mindsets', title: 'Mindsets', text: 'Plan an edit with a mindset, edit a whole set of photos, and build your own.' },
   { id: 'layouts', title: 'Layouts', text: 'Compose a page or a post from your photos.' },
-  { id: 'remote', title: 'Remote control', text: 'Edit the photos on this computer from your phone. On Windows and Mac, with Photoshop or PhotoCraft.' }
+  { id: 'remote', title: 'Remote control', text: 'Edit the photos on this computer from your phone. On Windows and Mac, with Photoshop or PhotoCraft. Sign in under Account with the email you bought Pro with, and it appears on the left.' }
 ];
 
 /**
