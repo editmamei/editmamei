@@ -74,6 +74,8 @@ earlier versions are preserved in the archived wiki repository's
 
 ### Fixed
 
+- **GIMP finds a font you install while it is open.** It read the fonts once, when it started, so new text could not use the font
+  until the next start.
 - **What a photo cuts off at its edge is selected right up to that edge in PhotoCraft.** A strip a few pixels wide was left
   out.
 - **`replace_last` no longer takes back the wrong step.** After an edit that failed half way it could undo what that edit had

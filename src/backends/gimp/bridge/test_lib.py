@@ -3218,6 +3218,38 @@ class TestDefaultFontAndList(unittest.TestCase):
         self.assertEqual(total, lib.TEXT_FONT_LIST_CAP + 37)
 
 
+class TestFontFolders(unittest.TestCase):
+    def test_each_system_has_the_users_own_folder(self):
+        win = lib.font_dirs('win32', {'WINDIR': 'W', 'LOCALAPPDATA': 'L'}, 'H')
+        self.assertEqual(win, [os.path.join('W', 'Fonts'),
+                               os.path.join('L', 'Microsoft', 'Windows', 'Fonts')])
+        self.assertEqual(lib.font_dirs('win32', {}, 'H')[1],
+                         os.path.join('H', 'AppData', 'Local', 'Microsoft', 'Windows', 'Fonts'))
+        self.assertIn(os.path.join('H', 'Library', 'Fonts'), lib.font_dirs('darwin', {}, 'H'))
+        self.assertIn(os.path.join('H', '.local', 'share', 'fonts'),
+                      lib.font_dirs('linux', {}, 'H'))
+
+    def test_a_folder_changes_its_date_when_a_font_comes_or_goes(self):
+        with tempfile.TemporaryDirectory() as d:
+            own, missing = os.path.join(d, 'own'), os.path.join(d, 'missing')
+            os.mkdir(own)
+            # Dates in the past, so a change within the clock's own step still shows.
+            os.utime(own, ns=(10**18, 10**18))
+            before = lib.folder_dates([own, missing])
+            self.assertEqual(before, [10**18, None])
+            self.assertEqual(lib.folder_dates([own, missing]), before)
+            font = os.path.join(own, 'a.ttf')
+            with open(font, 'w'):
+                pass
+            added = lib.folder_dates([own, missing])
+            self.assertNotEqual(added, before)
+            os.utime(own, ns=(10**18, 10**18))
+            os.remove(font)
+            self.assertNotEqual(lib.folder_dates([own, missing]), before)
+            os.mkdir(missing)
+            self.assertIsNotNone(lib.folder_dates([own, missing])[1])
+
+
 class TestTextValidation(unittest.TestCase):
     def test_alignment_mapping(self):
         self.assertEqual(lib.justification_nick('LEFT'), 'left')

@@ -3556,6 +3556,29 @@ def pick_default_font(names):
     return ordered[0] if ordered else None
 
 
+def font_dirs(platform, env, home):
+    """The folders fonts are installed in: the user's own, and the ones every user shares."""
+    if platform == 'win32':
+        local = env.get('LOCALAPPDATA') or os.path.join(home, 'AppData', 'Local')
+        return [os.path.join(env.get('WINDIR') or 'C:\\Windows', 'Fonts'),
+                os.path.join(local, 'Microsoft', 'Windows', 'Fonts')]
+    if platform == 'darwin':
+        return ['/Library/Fonts', os.path.join(home, 'Library', 'Fonts')]
+    return ['/usr/share/fonts', '/usr/local/share/fonts',
+            os.path.join(home, '.local', 'share', 'fonts'), os.path.join(home, '.fonts')]
+
+
+def folder_dates(paths):
+    """When each folder last gained or lost a file; None for one that is not there."""
+    dates = []
+    for path in paths:
+        try:
+            dates.append(os.stat(path).st_mtime_ns)
+        except OSError:
+            dates.append(None)
+    return dates
+
+
 def list_fonts(names, substring=None):
     """(page, total) for gimp_inspect what=fonts: names sorted case-insensitively, filtered by a
     case-insensitive substring, capped at TEXT_FONT_LIST_CAP; `total` counts every match."""
