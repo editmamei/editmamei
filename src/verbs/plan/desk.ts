@@ -10,7 +10,7 @@ import type { Args } from '../correct/work.js';
 import type { Moves } from '../correct/tone.js';
 import { VerbError, type DocRef } from '../types.js';
 import { cellsIn, type Cells } from './cells.js';
-import { MOST_POINTS, type Point } from './checklist.js';
+import { forEmptyPage, MOST_POINTS, placesOfPreview, type Point } from './checklist.js';
 import {
   besideFirst,
   judge,
@@ -150,12 +150,12 @@ export function withCheck(checks: readonly Checked[], next: Checked): Checked[] 
 
 /**
  * The answer to a checklist that was kept. `left`: how many of its points were not. `planned`: a
- * plan comes with it.
+ * plan comes with it. `places`: what may be wrong with where they are.
  */
 function kept(
   points: readonly Listed[],
   documents: readonly string[],
-  { left, planned }: { left: number; planned: boolean }
+  { left, planned, places }: { left: number; planned: boolean; places?: string | undefined }
 ): ToolResult {
   const next = planned ? NEXT_IN_PLAN : NEXT;
   const how = (p: Listed) => (p.check === 'look' ? 'by eye' : p.check.replace('_', ' '));
@@ -163,10 +163,11 @@ function kept(
   const less = left
     ? `${left} of the points sent ${left === 1 ? 'was' : 'were'} left out: a list holds ${MOST_POINTS}, and each needs a goal.`
     : undefined;
+  const warnings = [less, places].filter((w) => w !== undefined);
   const text = [
     `Checklist kept ${where}:`,
     ...points.map((p, i) => `${i + 1}. ${p.goal} (${how(p)}${p.now ? `; now ${p.now}` : ''})`),
-    ...(less ? [less] : []),
+    ...warnings,
     next,
   ].join('\n');
   return {
@@ -175,7 +176,7 @@ function kept(
       checklist: points,
       ...(documents.length === 1 ? { document: documents[0] } : {}),
       ...(documents.length > 1 ? { documents } : {}),
-      ...(less ? { warning: less } : {}),
+      ...(warnings.length ? { warning: warnings.join(' ') } : {}),
       next,
     },
   };
@@ -240,7 +241,7 @@ export class PlanDesk {
    */
   async write(
     args: Args,
-    points: readonly Point[],
+    sent: readonly Point[],
     {
       by,
       fresh = false,
@@ -273,12 +274,15 @@ export class PlanDesk {
       }
       // A new design is not for the document in use, however that came to be open.
       const there = fresh ? await this.deps.locate({}, by).catch(() => undefined) : undefined;
+      const points = fresh ? forEmptyPage(sent) : sent;
       this.keeper.keepForNext(by, points, fresh, there?.photo);
       return kept(points, [], { left, planned });
     }
     let listed: Listed[] = [];
+    let places: string | undefined;
     for (const [i, { photo, sight, size }] of at.entries()) {
       const known = this.keeper.get(photo);
+      const points = known?.made && !known.edits ? forEmptyPage(sent) : sent;
       const first = i > 0 ? at[0]!.photo : undefined;
       // The first list is about the photo as it was first seen; a later one, about the photo now.
       // Handed in again before it was checked, a list is still about the photo as it was then.
@@ -287,6 +291,8 @@ export class PlanDesk {
       const now = look ? cellsIn(await sight.picture()) : undefined;
       const list = there ?? this.keeper.keep(photo, points, size, now, first);
       if (i > 0) continue;
+      // Sent again as it was, the list is meant as it is.
+      places = there ? undefined : placesOfPreview(points, size);
       listed = points.map(({ goal, check, ...p }) => {
         const place = check === 'neutral' ? placeNow({ goal, check, ...p }, list) : undefined;
         const found = place && list.base ? whitenessOf(list.base, place).found : undefined;
@@ -296,7 +302,7 @@ export class PlanDesk {
     return kept(
       listed,
       at.map(({ doc }) => this.deps.nameOf(doc)),
-      { left, planned }
+      { left, planned, places }
     );
   }
 
@@ -512,6 +518,8 @@ export class PlanDesk {
       ...(left ? { left } : {}),
       ...(size ? { size } : {}),
     });
-    if (waiting) this.keeper.keep(photo, waiting, size);
+    if (waiting) {
+      this.keeper.keep(photo, came === 'made' ? forEmptyPage(waiting) : waiting, size);
+    }
   }
 }

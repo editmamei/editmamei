@@ -77,6 +77,8 @@ export interface Photo {
   tint?: { a: number; b: number };
   /** Opened from a file here, so it is no page of a new design. */
   opened: boolean;
+  /** Made here as an empty page. */
+  made: boolean;
   /** The edits there were when the points to judge by eye were last shown. */
   shownAt?: number;
   asked: boolean;
@@ -163,6 +165,7 @@ export class PlanKeeper {
       calls: 0,
       since: new Set(),
       opened: false,
+      made: false,
       asked: false,
       saidCast: false,
       wrote: false,
@@ -292,6 +295,7 @@ export class PlanKeeper {
     const p = this.of(photo);
     p.calls += 1;
     if (verb === 'open_photo') p.opened = true;
+    if (verb === 'new_canvas') p.made = true;
     if (edits && !OPENS.has(verb) && verb !== 'history') {
       p.edits += 1;
       if (p.list) p.list.unseen = false;
