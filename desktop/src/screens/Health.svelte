@@ -3,35 +3,22 @@
   import { onMount } from 'svelte';
   import { engine } from '../lib/engine.svelte';
   import { hasMindsets } from '../lib/tool-names';
-  import { chat } from '../lib/chat/chat.svelte';
-  import { aiSettings } from '../lib/chat/settings.svelte';
-  import { nav, openSettings } from '../lib/nav.svelte';
-  import { signIn } from '../lib/sign-in';
+  import { openSettings } from '../lib/nav.svelte';
   import { edition } from '../lib/edition.svelte';
   import { openReport } from '../lib/report/report-ui.svelte';
-  import AppLocationNote from '../lib/AppLocationNote.svelte';
-  import { getStatus, isCurrentClient, launcherPath, openGimpDownload, repair as runRepairCli, type StatusReport } from '../lib/cli';
-  import { editorConnected, engineErrorSentence, gettingStarted, isLinux, noEditorIn, visibleClients, type StepActionId } from '../lib/guidance';
+  import SetupSteps from '../lib/SetupSteps.svelte';
+  import { repair as runRepairCli } from '../lib/cli';
+  import { editorConnected, engineErrorSentence, isLinux } from '../lib/guidance';
+  import { setup } from '../lib/setup.svelte';
 
   const linux = isLinux();
+  const status = $derived(setup.status);
+  const statusError = $derived(setup.statusError);
+  const restarting = $derived(setup.restarting);
 
   let logOpen = $state(false);
-  let status = $state<StatusReport | null>(null);
-  let launcher = $state('');
-  let statusError = $state('');
   let repair = $state<{ ok: boolean; text: string } | null>(null);
   let repairing = $state(false);
-  let restarting = $state(false);
-
-  async function loadStatus() {
-    try {
-      launcher = await launcherPath();
-      status = await getStatus();
-      statusError = '';
-    } catch (e) {
-      statusError = errorText(e);
-    }
-  }
 
   async function runRepair() {
     repairing = true;
@@ -46,82 +33,10 @@
       repair = { ok: false, text: errorText(e) };
     }
     repairing = false;
-    await loadStatus();
+    await setup.load();
   }
 
-  async function start() {
-    void loadStatus();
-    void chat.refresh();
-    await engine.connect();
-    await engine.runPing();
-  }
-
-  async function restartEngine() {
-    restarting = true;
-    void loadStatus();
-    try {
-      await engine.restart();
-    } finally {
-      restarting = false;
-    }
-  }
-
-  let rechecking = $state(false);
-
-  async function recheck() {
-    if (rechecking) return;
-    rechecking = true;
-    try {
-      await engine.lookAgain();
-    } finally {
-      rechecking = false;
-    }
-  }
-
-  onMount(() => {
-    void start();
-  });
-
-  const steps = $derived(
-    gettingStarted({
-      engine: { status: engine.status, error: engine.error, restarting },
-      editor: engine.editor,
-      ping: engine.ping,
-      clients: status ? visibleClients(status.clients, linux) : null,
-      noEditorFound: status ? noEditorIn(status.editors) : null,
-      awaitingRestart: engine.awaitingRestart,
-      linux,
-      clientIsCurrent: (c) => isCurrentClient(c, launcher),
-      chat: {
-        provider: aiSettings.provider,
-        loaded: !chat.checking,
-        blocker: chat.blocker,
-        editmameiAi: chat.usingEditmameiKey,
-        signIn: chat.needsSignIn
-      }
-    })
-  );
-
-  let gimpError = $state('');
-
-  function act(id: StepActionId) {
-    if (id === 'restart') void restartEngine();
-    else if (id === 'recheck') {
-      // A new install shows up only in a fresh status report.
-      void loadStatus();
-      void recheck();
-    } else if (id === 'gimp') {
-      gimpError = '';
-      openGimpDownload().catch((e) => (gimpError = errorText(e)));
-    }
-    else if (id === 'setup') openSettings('apps');
-    else if (id === 'signin') {
-      // The Account page shows how the sign-in goes, and has its Cancel.
-      nav.current = 'account';
-      void signIn();
-    }
-    else openSettings('models');
-  }
+  onMount(() => void setup.start());
 
   const data = $derived((engine.ping?.data ?? null) as Record<string, unknown> | null);
 
@@ -167,64 +82,12 @@
         ? 'bg-terracotta/20 text-terracotta-ink'
         : 'bg-cream text-brand-light'
   );
-  const dot = (s: string) =>
-    s === 'done' ? 'bg-celadon' : s === 'problem' ? 'bg-terracotta' : s === 'checking' ? 'animate-pulse bg-ochre' : 'bg-prompt-border';
-  const stateWord = (s: string) => (s === 'done' ? 'Done' : s === 'problem' ? 'Needs attention' : s === 'checking' ? 'Checking' : 'Not yet');
 </script>
 
-<h1 class="text-3xl font-bold tracking-tight">Home</h1>
-<p class="mt-1 text-sm text-brand-light">Getting started: four things to have in place before you edit.</p>
-<AppLocationNote />
+<h2 class="text-xl font-bold tracking-tight">Setup and repair</h2>
+<p class="mt-1 text-sm text-brand-light">What has to be in place before you edit, and the details for when something is wrong.</p>
 
-<ol class="mt-6 space-y-3" data-testid="getting-started">
-  {#each steps as s (s.id)}
-    <li
-      data-testid="step-{s.id}"
-      data-state={s.state}
-      class="flex items-center justify-between gap-4 rounded-xl border border-prompt-border bg-prompt p-4"
-    >
-      <div class="flex min-w-0 items-start gap-3">
-        <span class="mt-1.5 h-2.5 w-2.5 shrink-0 rounded-full {dot(s.state)}" aria-hidden="true"></span>
-        <div class="min-w-0">
-          <div class="text-sm font-semibold">
-            {s.title}
-            <span class="ml-1 text-xs font-medium {s.state === 'problem' ? 'text-terracotta-ink' : 'text-brand-light'}">{stateWord(s.state)}</span>
-          </div>
-          <p class="mt-0.5 text-sm {s.state === 'problem' ? 'text-terracotta-ink' : 'text-brand-light'}" data-testid="step-{s.id}-detail">{s.detail}</p>
-          {#if s.secondary?.id === 'gimp' && gimpError}
-            <p class="mt-1 text-xs text-terracotta-ink" data-testid="gimp-link-error">{gimpError}</p>
-          {/if}
-        </div>
-      </div>
-      {#if s.secondary}
-        {@const extra = s.secondary}
-        <button
-          type="button"
-          data-testid="step-{s.id}-secondary"
-          onclick={() => act(extra.id)}
-          class="ml-auto shrink-0 rounded-lg border px-4 py-2 text-sm font-semibold transition-colors {extra.id === 'models'
-            ? 'border-prompt-border bg-cream hover:bg-sage'
-            : 'border-brand bg-brand text-accent hover:bg-brand-light'}"
-        >
-          {extra.label}
-        </button>
-      {/if}
-      <button
-        type="button"
-        data-testid="step-{s.id}-action"
-        disabled={(s.id === 'engine' && (restarting || engine.status === 'starting')) ||
-          (s.id === 'editor' && (restarting || rechecking || engine.status === 'starting'))}
-        onclick={() => act(s.action.id)}
-        class="shrink-0 rounded-lg border px-4 py-2 text-sm font-semibold transition-colors disabled:cursor-default disabled:border-prompt-border disabled:bg-cream disabled:text-brand/45 {s.state === 'todo' ||
-        s.state === 'problem'
-          ? 'border-brand bg-brand text-accent hover:bg-brand-light'
-          : 'border-prompt-border bg-cream hover:bg-sage'}"
-      >
-        {s.action.label}
-      </button>
-    </li>
-  {/each}
-</ol>
+<SetupSteps />
 
 <div class="mt-6 flex items-center justify-between gap-4 rounded-xl border border-prompt-border bg-prompt p-4" data-testid="home-report">
   <div class="text-sm">
@@ -318,7 +181,7 @@
         <p class="mt-3 text-sm text-terracotta-ink">Could not read the setup details: {statusError}</p>
         <button
           type="button"
-          onclick={() => void loadStatus()}
+          onclick={() => void setup.load()}
           class="mt-2 rounded-lg border border-prompt-border bg-cream px-3 py-1.5 text-xs font-semibold hover:bg-sage"
         >
           Try again

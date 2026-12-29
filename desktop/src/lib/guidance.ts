@@ -66,7 +66,7 @@ export function editorConnected(ping: { isError: boolean; data?: unknown }): boo
   return true;
 }
 
-/** The four rows of the Home screen's "Getting started" list. */
+/** The four setup steps: on Home until this install is set up, and always in Settings, "Setup and repair". */
 export function gettingStarted(i: StartInput): Step[] {
   const restarting = i.engine.restarting === true;
   const ready = i.engine.status === 'ready' && !restarting;
@@ -163,6 +163,52 @@ export function gettingStarted(i: StartInput): Step[] {
   return [engine, editor, apps, chat];
 }
 
+/**
+ * Whether this install has what it needs: an editor on the computer, and an AI to ask, in the chat here or in an AI app.
+ * An editor that is closed, or an engine that stopped, is something that is wrong now, not a setup that is not done. Null
+ * until it is known.
+ */
+export function isSetUp(i: StartInput): boolean | null {
+  const [, , apps, chat] = gettingStarted(i);
+  const editor = i.ping && editorConnected(i.ping) ? true : i.noEditorFound == null ? null : !i.noEditorFound;
+  const states = [apps.state, chat.state];
+  const ai = states.includes('done') ? true : states.includes('checking') ? null : false;
+  if (editor === false || ai === false) return false;
+  return editor && ai;
+}
+
+/** The line on top of Home. */
+export interface ReadyLine {
+  state: 'ready' | 'checking' | 'attention';
+  title: string;
+  detail: string;
+  /** What fixes it, or what is still worth doing. */
+  actions: { id: StepActionId; label: string }[];
+}
+
+/** The setup steps in one line: that everything is ready, or the first thing that is wrong and what fixes it. */
+export function readyLine([engine, editor, apps, chat]: Step[], statusError = ''): ReadyLine {
+  const both = (s: Step) => [...(s.secondary ? [s.secondary] : []), s.action];
+  const wrong = [engine, editor].find((s) => s.state === 'problem' || s.state === 'todo');
+  if (wrong) return { state: 'attention', title: 'Something needs your attention.', detail: wrong.detail, actions: both(wrong) };
+  const waiting = [engine, editor].find((s) => s.state === 'checking');
+  if (waiting) return { state: 'checking', title: 'Getting ready.', detail: waiting.detail, actions: [] };
+  if (apps.state !== 'done' && chat.state !== 'done') {
+    if (chat.state === 'checking') return { state: 'checking', title: 'Getting ready.', detail: chat.detail, actions: [] };
+    if (statusError) {
+      return { state: 'attention', title: 'Something needs your attention.', detail: `Could not read the setup details: ${statusError}`, actions: [chat.action] };
+    }
+    if (apps.state === 'checking') return { state: 'checking', title: 'Getting ready.', detail: apps.detail, actions: [] };
+    return { state: 'attention', title: 'Your team needs an AI to work with.', detail: `${chat.detail} Or use it from an AI app.`, actions: [chat.action, apps.action] };
+  }
+  // An installed editor that waits for a restart is in the editor's own words.
+  const restart = editor.secondary ? [editor.secondary] : [];
+  if (chat.state === 'todo' || chat.state === 'problem') {
+    return { state: 'ready', title: 'Ready to edit.', detail: `${editor.detail} ${apps.detail} The chat here is not ready: ${chat.detail}`, actions: [...restart, chat.action] };
+  }
+  return { state: 'ready', title: restart.length || chat.state !== 'done' ? 'Ready to edit.' : 'Everything is ready.', detail: editor.detail, actions: restart };
+}
+
 function list(names: string[]): string {
   if (names.length <= 1) return names.join('');
   return names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1];
@@ -177,7 +223,7 @@ export function proUnlocked(has: (tool: string) => boolean): string {
   if (has('make_video')) unlocked.push('video (make a short video or a GIF)');
   if (has('make_sound')) unlocked.push('sound (make music or sound effects)');
   if (unlocked.length > 0) return `Unlocked: ${list(unlocked)}.`;
-  return 'No Pro tools showed up yet. Click Restart engine on the Home screen, or try again in a minute.';
+  return 'No Pro tools showed up yet. Restart the engine in Settings, under Setup and repair, or try again in a minute.';
 }
 
 /**

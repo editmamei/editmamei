@@ -12,6 +12,12 @@ earlier versions are preserved in the archived wiki repository's
 
 ### Added
 
+- **Home in Editmamei Desktop shows your team.** Eight experts, from the Director to the Producer, each with a card that says
+  what it does and how it works on your computer now. A card opens a page with more. One line on top says that everything is
+  ready, or what is wrong and the button that fixes it. A new install sees the setup steps there until it is set up. They are
+  also in Settings, under "Setup and repair", with the engine details and Repair.
+- **The Desktop chat works from a general plan without Pro.** Ask for a better photo without saying how, or for a new poster,
+  and the chat starts from the general plan and its checks. Only other AI apps got it before.
 - **Cloud photos in Editmamei Desktop opens, downloads and adds photos, on Windows and on a Mac.** You no longer need the photo
   folder for it. Add photos with the button or drop them on the page, up to 100 MB each, and download any photo to a place you
   choose.

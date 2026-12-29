@@ -136,12 +136,16 @@ describe('the tools a chat turn sends', () => {
     ['lapsed', 'inkling'],
     ['lapsed', 'haiku']
   ] as const)('hold no Pro planning on Free (%s, %s)', async (plan, model) => {
-    expect(await sent(plan, model)).not.toMatch(LOCKED);
+    const request = await sent(plan, model);
+    expect(request).not.toMatch(LOCKED);
+    // The general plan stands in for them.
+    expect(request).toContain('general_plan');
   });
 
   it('hold them on Pro', async () => {
     expect(await sent('pro', 'inkling')).toContain('plan_with_mindset');
     expect(await sent('pro', 'haiku')).toContain('my_mindset');
+    expect(await sent('pro', 'haiku')).not.toContain('general_plan');
   });
 });
 

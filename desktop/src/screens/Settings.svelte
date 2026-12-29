@@ -1,6 +1,7 @@
 <script lang="ts">
   import Setup from './Setup.svelte';
   import License from './License.svelte';
+  import Health from './Health.svelte';
   import General from '../lib/settings/General.svelte';
   import About from '../lib/settings/About.svelte';
   import AiModelsSettings from '../lib/chat/AiModelsSettings.svelte';
@@ -36,6 +37,8 @@
       <AiModelsSettings />
     {:else if nav.section === 'general'}
       <General />
+    {:else if nav.section === 'setup'}
+      <Health />
     {:else}
       <About />
     {/if}

@@ -12,7 +12,11 @@ desktop/
     lib/engine.svelte.ts   Shared engine session: connect, initialize, tools/list, ps_ping
     lib/cli.ts             Typed wrappers over the engine CLI (status/license/config/install/updater commands)
     lib/nav.svelte.ts      Current-screen rune; the `--setup` argv handoff switches it
-    screens/Health.svelte  Engine + Photoshop card, editors and modules, Repair
+    screens/Home.svelte    The team: one line on whether everything is ready, the setup steps until this install is set up, eight cards
+    screens/Expert.svelte  The page behind a card: what the expert does on this plan and in this editor, and what Pro adds
+    lib/team/              Who the experts are and what each says (team.ts, unit tested), and their drawings, copied from editmamei.com
+    lib/setup.svelte.ts    The checks behind Home's line and the setup steps; the first one starts the engine
+    screens/Health.svelte  Settings, Setup and repair: the setup steps, engine and editor details, Repair
     screens/Setup.svelte   Per-AI-app state and "Use Editmamei Desktop", Claude Desktop extension toggle
     screens/License.svelte Status, activate, deactivate (behind a confirm)
     screens/Settings.svelte Setting toggles, editor select, AI models, About and updates
@@ -190,8 +194,19 @@ Direct launcher test: piping `initialize` + `tools/list` into the installed `edi
   through callbacks. The chat uses it to show a tool's panel inline.
 - Mindsets screen: the built-in list and the user's own mindsets through `my_mindset` (`ps_my_mindset` or `gimp_my_mindset` on an engine without verbs); a builder (from scratch, or tuning a
   built-in) rendered from the engine's `questions` payload. Mindsets are `.mindset` files in `~/.editmamei/mindsets`; "Open folder" shows that folder
-  (importing or sharing is copying a file in or out). The engine lists `my_mindset` and `plan_edit` on either plan, so the app reads the plan from the Pro module's own tools and the license (`lib/edition.ts`), never from those two. Home shows whether panels
+  (importing or sharing is copying a file in or out). The engine lists `my_mindset` and `plan_edit` on either plan, so the app reads the plan from the Pro module's own tools and the license (`lib/edition.ts`), never from those two. Settings, Setup and repair, shows whether panels
   are available (`resources/list` names the markup panel).
+
+## The team on Home
+
+- Home introduces the eight experts of the team. An expert is a name for work the engine and the AI do: there is no separate agent behind a card.
+- `doesNow` (`lib/team/team.ts`) says what each does on this plan and in this editor. It may claim only what the engine really does there.
+  No card has a Pro badge; the expert's page says what Pro adds.
+- **An install is set up** (`isSetUp` in `lib/guidance.ts`) once it had an editor on the computer and one AI to ask, in the chat or in an AI app.
+  That is kept in the window's storage. From then on Home shows one line in place of the steps, also when something is wrong later.
+- An expert's page is part of Home: it is not counted in the usage statistics.
+- **Without Pro the chat has `general_plan`** (`lib/chat/preplan.ts`), a tool of the app that returns the general plan the engine's `plan_edit` gives then.
+  `plan_edit` itself stays hidden, since its settings are about mindsets.
 
 ## Pro from the account
 

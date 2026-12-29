@@ -31,6 +31,7 @@ export const DESCRIBED_ARGS: Record<string, string[]> = {
   set_layer: ['property', 'opacity', 'visible', 'name'],
   layer_mask: ['op'],
   plan_with_mindset: ['op', 'design', 'document', 'subject', 'story'],
+  general_plan: ['design', 'document'],
   plan_edit: ['op', 'mindset', 'my_mindset', 'job', 'ids', 'document'],
   my_mindset: ['op', 'name', 'default'],
   transform_canvas: ['op', 'degrees', 'orientation'],
@@ -162,6 +163,8 @@ export function describeCall(
       if (op === 'review') return `Review the edit on ${doc}`;
       if ((args.design === true || args.design === 'true') && !args.document) return 'Plan a design with a mindset';
       return args.subject || args.story ? `Mark the subject of ${doc}` : `Plan an edit for ${doc} with a mindset`;
+    case 'general_plan':
+      return args.design === true || args.design === 'true' ? 'Plan a design' : `Plan an edit for ${doc}`;
     case 'plan_edit': {
       if (op === 'find') return 'Look for a mindset that fits your request';
       if (op === 'review') {

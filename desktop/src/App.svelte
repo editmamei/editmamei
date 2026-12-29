@@ -1,7 +1,8 @@
 <script lang="ts">
   import { onMount, untrack } from 'svelte';
   import Sidebar from './lib/Sidebar.svelte';
-  import Health from './screens/Health.svelte';
+  import Home from './screens/Home.svelte';
+  import Expert from './screens/Expert.svelte';
   import Settings from './screens/Settings.svelte';
   import Mindsets from './screens/Mindsets.svelte';
   import Chat from './screens/Chat.svelte';
@@ -12,7 +13,7 @@
   import { forgetStored } from './lib/adding.svelte';
   import Account from './screens/Account.svelte';
   import { listenHere } from './lib/window-events';
-  import { nav, openSettings, wantsSetup } from './lib/nav.svelte';
+  import { nav, openScreen, openSettings, wantsSetup } from './lib/nav.svelte';
   import { edition } from './lib/edition.svelte';
   import { startupArgs } from './lib/cli';
   import { engine } from './lib/engine.svelte';
@@ -60,11 +61,12 @@
     return () => window.removeEventListener('focus', back);
   });
 
-  // A new tab or Settings section starts at the top.
+  // A new tab, Settings section or expert's page starts at the top.
   let main: HTMLElement | undefined = $state();
   $effect(() => {
     void nav.current;
     void nav.section;
+    void nav.expert;
     main?.scrollTo(0, 0);
   });
 
@@ -108,7 +110,7 @@
 </script>
 
 <div class="flex h-full">
-  <Sidebar current={nav.current} onselect={(id) => (nav.current = id)} />
+  <Sidebar current={nav.current} onselect={openScreen} />
   <main bind:this={main} class="flex-1 overflow-y-auto bg-paper p-8">
     <UpdateBanner showUpdate={!(nav.current === 'settings' && nav.section === 'about')} />
     <ProNotice />
@@ -145,7 +147,11 @@
       <!-- One page width for every screen but Chat, centred in a large window. -->
       <div class="mx-auto w-full max-w-5xl" data-testid="page">
         {#if nav.current === 'home'}
-          <Health />
+          {#if nav.expert}
+            <Expert id={nav.expert} />
+          {:else}
+            <Home />
+          {/if}
         {:else if nav.current === 'settings'}
           <Settings />
         {:else if nav.current === 'mindsets'}

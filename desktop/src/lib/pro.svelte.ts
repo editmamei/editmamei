@@ -127,7 +127,7 @@ class AccountPro {
         this.notice =
           engine.status === 'ready'
             ? `Editmamei Pro is on. ${proUnlocked((t) => engine.hasTool(t))}`
-            : "Editmamei Pro is on, but the engine didn't restart. Click Restart engine on Home.";
+            : "Editmamei Pro is on, but the engine didn't restart. Restart it in Settings, under Setup and repair.";
     } finally {
       this.restarting = false;
     }

@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
+  GENERAL_PLAN_SPEC,
+  GENERAL_PLAN_TOOL,
   HIDDEN_FOR_APP_PLANNING,
   LastPlan,
   MINDSET_PROMPT,
@@ -7,10 +9,12 @@ import {
   MINDSET_TOOL_SPEC,
   MINDSET_TOOL_SPEC_VERBS,
   firstSuggestion,
+  generalPlan,
   planWithMindset,
   plannerOf,
   plansDesign
 } from '../src/lib/chat/preplan';
+import { orGeneralPlan } from '../../src/verbs/general-plan';
 import { DESIGN_MINDSETS, plansDesign as enginePlansDesign } from '../../src/verbs/pro-schemas';
 import { isChatDenied } from '../src/lib/chat/tools';
 
@@ -396,5 +400,42 @@ describe('marking the subject and reviewing', () => {
       expect(Object.keys(spec.inputSchema.properties as object)).toEqual(expect.arrayContaining(['subject', 'story', 'op']));
     }
     expect(MINDSET_PROMPT).toContain(`says plan_edit, call ${MINDSET_TOOL}`);
+  });
+});
+
+describe('the general plan, without Pro', () => {
+  // The engine's own answer to a call that needs Pro.
+  const free = (calls: unknown[]) => async (name: string, args: Record<string, unknown>) => {
+    calls.push({ name, args });
+    const refused = { content: text('needs Pro'), structuredContent: { code: 'needs_pro' }, isError: true };
+    return orGeneralPlan(refused as never, args.op, args.job) as Raw;
+  };
+
+  it('asks for no setting, and gives the plan the engine has', async () => {
+    expect(GENERAL_PLAN_SPEC.name).toBe(GENERAL_PLAN_TOOL);
+    expect(isChatDenied(GENERAL_PLAN_TOOL)).toBe(false);
+    expect((GENERAL_PLAN_SPEC.inputSchema as { required: string[] }).required).toEqual([]);
+    const calls: unknown[] = [];
+    const out = await generalPlan({}, free(calls));
+    expect(calls).toEqual([{ name: 'plan_edit', args: { op: 'plan' } }]);
+    expect(out.isError).toBe(false);
+    expect(out.text).toContain('Look first: preview the photo.');
+    expect(out.text).toContain('Before calling it done');
+  });
+
+  it('plans a design as one, and passes the photo that is meant', async () => {
+    const calls: unknown[] = [];
+    const out = await generalPlan({ design: 'true' }, free(calls));
+    expect(out.text).toContain('List every word it must carry');
+    await generalPlan({ document: ' ps:5 ', design: false }, free(calls));
+    expect(calls).toEqual([
+      { name: 'plan_edit', args: { op: 'plan', job: 'design' } },
+      { name: 'plan_edit', args: { op: 'plan', document: 'ps:5' } }
+    ]);
+  });
+
+  it('passes on what the engine refuses', async () => {
+    const out = await generalPlan({ document: 'ps:9' }, async () => ({ content: text('No such document.'), isError: true }));
+    expect(out).toMatchObject({ isError: true, text: 'No such document.' });
   });
 });
