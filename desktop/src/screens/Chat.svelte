@@ -26,6 +26,7 @@
   } from '../lib/guidance';
   import { openSettings } from '../lib/nav.svelte';
   import { edition } from '../lib/edition.svelte';
+  import { takeAsk } from '../lib/chat/ask';
   import { chatSuggestions, suggestionAction, type Suggestion } from '../lib/gating';
   import ProBadge from '../lib/ProBadge.svelte';
   import UpgradeCard from '../lib/UpgradeCard.svelte';
@@ -56,7 +57,9 @@
     folderToGrant: (name, args) => chat.folderToGrant(name, args)
   };
 
-  let draft = $state('');
+  const asked = takeAsk();
+  let draft = $state(asked);
+  let box: HTMLTextAreaElement | undefined = $state();
   let list: HTMLDivElement;
   /** Seconds the model has been silent since the last thing that moved. */
   let elapsed = $state(0);
@@ -183,6 +186,7 @@
   }
 
   onMount(() => {
+    if (asked) box?.focus();
     let unlisten: (() => void) | undefined;
     let gone = false;
     const listening = (async () =>
@@ -240,7 +244,8 @@
   function onKey(e: KeyboardEvent) {
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
       e.preventDefault();
-      void submit();
+      // A key that is held down, also from the button that led here, sends nothing.
+      if (!e.repeat) void submit();
     }
   }
 
@@ -560,6 +565,7 @@
         >
       </button>
       <textarea
+        bind:this={box}
         bind:value={draft}
         onkeydown={onKey}
         onpaste={onPaste}

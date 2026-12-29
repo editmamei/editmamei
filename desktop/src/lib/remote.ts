@@ -229,8 +229,8 @@ export const OPEN_TOO = {
 export const SWITCHES: { key: keyof RemoteAllow; label: string; hint: string }[] = [
   { key: 'preview', label: 'See previews', hint: 'Small copies of the photos it opens or looks through are sent to the AI app. Off: it works from text and numbers alone.' },
   { key: 'edit', label: 'Edit', hint: 'Change photos that are open for it. Off: it can only look.' },
-  { key: 'save', label: 'Save', hint: 'Make new files in the folder you choose below.' },
-  { key: 'receive', label: 'Get photos you add', hint: 'A photo you add in the AI app, from your phone for example, is copied to the folder below so it can be edited here.' },
+  { key: 'save', label: 'Save', hint: 'Make new files in your folder for finished photos.' },
+  { key: 'receive', label: 'Get photos you add', hint: 'A photo you add in the AI app, from your phone for example, is copied to that folder so it can be edited here.' },
   { key: 'send', label: 'Send finished photos', hint: 'A photo that you added in the AI app goes back to your Editmamei account when it is saved. Others go only when you ask.' }
 ];
 
@@ -287,13 +287,45 @@ export function staysText(atLogin: boolean | null, userAgent: string = thisBrows
   return `It stays on with this window closed, until you turn it off or quit the app from its icon ${icon}. After that, ${next}`;
 }
 
+/** Editmamei Chat on the web, where a person asks for edits on this computer from anywhere. */
+export const CHAT_ADDRESS = 'https://chat.editmamei.com';
+/** What another AI app adds as a connector, to work on this computer. */
+export const APP_ADDRESS = 'https://connect.editmamei.com/mcp/desktop';
+
+/** What an AI app may do here, in a few words. */
+export function allowText(a: RemoteAllow): string {
+  const may = [a.preview && 'see previews', a.edit && 'edit', a.save && 'save', a.receive && 'get photos you add', a.send && 'send finished photos'].filter((w) => w !== false);
+  if (!may.length) return 'Only see names and details';
+  const all = may.length > 1 ? `${may.slice(0, -1).join(', ')} and ${may.at(-1)}` : may[0];
+  return all.charAt(0).toUpperCase() + all.slice(1);
+}
+
+/** The folders in one line. */
+export function sharedText(s: Pick<RemoteStatus, 'folders' | 'output'>): string {
+  const n = s.folders.length;
+  const shared = n ? `${n} ${n === 1 ? 'folder' : 'folders'} shared` : 'No folder shared';
+  // The folder's own name; the whole path is inside.
+  return s.output ? `${shared}, finished photos go to ${s.output.split(/[\\/]/).filter(Boolean).at(-1) ?? s.output}` : `${shared}, no folder for finished photos`;
+}
+
+/**
+ * Whether the page goes through the setup steps. Turning it on the first time gives this computer remote control while it is
+ * still starting, and the steps stay until that has ended: `before` is what the page showed last.
+ */
+export function inSteps(before: boolean, phase: RemotePhase, has: boolean): boolean {
+  if (phase === 'off') return !has;
+  if (phase === 'sign_in' || phase === 'starting') return before || !has;
+  return false;
+}
+
 /** For someone who shares far more than photos. */
 export const homeText = (folder: string): string =>
   `${folder} holds your whole home folder. AI apps can see the names of all the files in it, and open any photo there. It is safer to choose only the folders your photos are in.`;
 
-/** What is still to choose before it can be turned on; empty when nothing is. */
-export function missing(s: Pick<RemoteStatus, 'folders' | 'output'>): string {
-  if (!s.folders.length) return 'Share a folder of photos first.';
-  if (!s.output) return 'Choose where finished photos are saved first.';
-  return '';
+/** What is still to choose before it can be on, with the call that asks the person for it. */
+export function missing(s: Pick<RemoteStatus, 'folders' | 'output'>): { command: 'remote_add_folder' | 'remote_choose_output'; what: string }[] {
+  return [
+    ...(s.folders.length ? [] : [{ command: 'remote_add_folder' as const, what: 'a folder of photos to share' }]),
+    ...(s.output ? [] : [{ command: 'remote_choose_output' as const, what: 'a folder for finished photos' }])
+  ];
 }

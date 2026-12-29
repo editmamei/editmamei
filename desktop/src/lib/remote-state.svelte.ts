@@ -5,6 +5,7 @@ import {
   folderAnswer,
   folderAtLogin,
   folderMerge,
+  missing,
   PLAN_PREVIEWS,
   remoteCall,
   remoteIncluded,
@@ -207,6 +208,23 @@ class Remote {
     } finally {
       if (this.busy === name) this.busy = '';
     }
+  }
+
+  /**
+   * Turns it on, and asks for the folders that are missing on the way. It stays off when the person closes one of those windows,
+   * when a folder is refused, and when they chose their whole home folder: they read what that shows first.
+   */
+  async chooseAndTurnOn(): Promise<void> {
+    const whole = this.status?.whole_home;
+    for (const { command } of this.status ? missing(this.status) : []) {
+      await this.call(command);
+      if (this.error || !this.status || missing(this.status).some((m) => m.command === command)) return;
+    }
+    if (this.status?.whole_home && this.status.whole_home !== whole) {
+      this.error = 'It is still off, because you chose your whole home folder. Read the note at the folders, then turn it on or choose another folder.';
+      return;
+    }
+    await this.turnOn();
   }
 
   /** Turns it on. The person is asked first, unless this computer has it or the account says just now that none does. */

@@ -97,6 +97,7 @@ describe('Remote control for someone who is signed out', () => {
     const html = page(RemotePage);
     expect(html).toContain('data-kind="remote"');
     expect(html).toContain('data-testid="account-link"');
+    expect(html).toMatch(/It also sees previews of those photos unless you switch that off/);
     expect(html).not.toMatch(/data-testid="remote-(on|switch|folders)"|STUDIO-PC|C:\\Photos/);
   });
 
