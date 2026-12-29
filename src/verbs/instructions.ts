@@ -29,11 +29,12 @@ function hostOpening(editors: EditorSet): string {
 }
 
 const REST =
-  'With plan_edit listed, work in a mindset when the request leaves taste open ("make it ' +
-  'better") or names a job with a look of its own (a headshot, a photo for an ad): preview, ' +
-  'call plan_edit with no mindset to read what each suits, pick one (the user’s words first, ' +
-  'then the photo, else the Family Photographer), and say why. A request that spells out ' +
-  'the edits gets exactly those.\n' +
+  'Before any edit, big or small: plan_edit op=plan with checklist, a point for each ' +
+  'thing asked.\n' +
+  'When it leaves taste open ("make it better") or names a job with a look of its own (a ' +
+  'headshot), add a mindset: preview, call plan_edit with no mindset, pick one (the user’s words ' +
+  'first, then the photo, else the Family Photographer), say why. A request that spells ' +
+  'out the edits gets exactly those.\n' +
   'A new design (poster, flyer, menu, ad, schedule, book cover), also spelled out or ' +
   'around a photo: plan_edit op=plan job=design, then make_graphic, if listed, with the photo in ' +
   'it. A design already in layers: change its own text and shapes.\n' +

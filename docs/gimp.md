@@ -236,5 +236,5 @@ Reinstall GIMP with Python support enabled (`python-fu-eval` must be available).
 
 ### What Pro adds here
 
-In GIMP, Pro adds mindsets (`plan_edit`, `my_mindset`), photo sets (`edit_set` with `editor=gimp`) and
+The checklist of `plan_edit` works in GIMP without Pro. Pro adds mindsets (`plan_edit`, `my_mindset`), photo sets (`edit_set` with `editor=gimp`) and
 folder batch (`batch`). Pro's warp and scripting work in Photoshop and PhotoCraft. See [pro-features.md](pro-features.md).

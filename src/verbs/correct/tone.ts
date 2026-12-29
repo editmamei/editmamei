@@ -139,6 +139,20 @@ export class ToneWatch {
     for (const k of [...this.photos.keys()]) if (test(k)) this.photos.delete(k);
   }
 
+  /** What was said of the photo and still holds. */
+  standing(photo: string): string[] {
+    const w = this.photos.get(photo);
+    if (!w) return [];
+    return [
+      ...(w.said.white === undefined
+        ? []
+        : [
+            `${Math.round(w.last.nearWhite)}% of the photo is near white, and it was ${Math.max(0, Math.round(w.start.nearWhite))}%: light parts may be washed out.`,
+          ]),
+      ...(w.said.black ? ['The blacks are gray, which looks hazy.'] : []),
+    ];
+  }
+
   /** The photo was looked at and not edited: the first look is its start. */
   looked(photo: string, now: Tone): void {
     if (this.photos.has(photo)) return;

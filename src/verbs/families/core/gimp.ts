@@ -951,7 +951,11 @@ const exportPhoto = bind(
       structuredContent: { ...sc(r), filters_baked: true },
     };
   },
-  { alsoTools: ['gimp_save_xcf'], needs: ['gimp_save_xcf'] }
+  {
+    alsoTools: ['gimp_save_xcf'],
+    needs: ['gimp_save_xcf'],
+    fullSizeOnly: true,
+  }
 );
 
 // ── the rest ────────────────────────────────────────────────────────────────

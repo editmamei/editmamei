@@ -31,6 +31,7 @@ import { EditorSet, isBuiltinEditor } from './editors.js';
 import { VerbEngine, errorResult } from './engine.js';
 import { orGeneralPlan } from './general-plan.js';
 import { plansDesign } from './pro-schemas.js';
+import { planEdit } from './plan/plan-edit.js';
 import { buildGenerated } from './generate.js';
 import {
   renderGuide,
@@ -1201,13 +1202,14 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
         } else if (verb.name === 'plan_edit') {
           define(
             verb,
-            async (args) => {
-              const result = await engine!.call(verb, args);
-              const supplied = adapters.some((a) => a.bindings[verb.name]);
-              return supplied
-                ? result
-                : orGeneralPlan(result, args.op, plansDesign(args) ? 'design' : args.job);
-            },
+            (args) =>
+              planEdit(engine!, args, async (rest) => {
+                const result = await engine!.call(verb, rest);
+                const supplied = adapters.some((a) => a.bindings[verb.name]);
+                return supplied
+                  ? result
+                  : orGeneralPlan(result, rest.op, plansDesign(rest) ? 'design' : rest.job);
+              }),
             true
           );
         } else if (verb.name === 'inspect') {

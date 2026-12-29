@@ -1,0 +1,112 @@
+/**
+ * plan_edit, with its checklist: the list is kept and checked by the engine for everyone, and what
+ * is left of the call goes on to a mindset, or to the general plan where there is none.
+ */
+import type { ToolResult } from '../../core/tool-registry.js';
+import { CORE_VERBS } from '../catalog.js';
+import { checkVerbArgs } from '../check-args.js';
+import type { Args } from '../correct/work.js';
+import { without } from '../correct/work.js';
+import { errorResult, type VerbEngine } from '../engine.js';
+import { plansDesign } from '../pro-schemas.js';
+import { VerbError } from '../types.js';
+import { pointsSent, readChecklist } from './checklist.js';
+
+const SPEC = CORE_VERBS.find((v) => v.name === 'plan_edit')!;
+const given = (v: unknown): boolean => v !== undefined && v !== null && v !== '';
+
+/** `one` with the text, pictures and fields of `more` after its own. */
+function joined(one: ToolResult, more: ToolResult): ToolResult {
+  return {
+    ...one,
+    content: [...(one.content ?? []), ...(more.content ?? [])],
+    structuredContent: { ...more.structuredContent, ...one.structuredContent },
+  };
+}
+
+/** Several documents, also when they came as text. */
+function documentsIn(v: unknown): unknown {
+  if (typeof v !== 'string' || !v.trim()) return v;
+  try {
+    const list: unknown = JSON.parse(v);
+    return Array.isArray(list) ? list : [list];
+  } catch {
+    return v.split(',').map((d) => d.trim());
+  }
+}
+
+/** Runs the call. `plan`: what plans and reviews without the list. */
+export async function planEdit(
+  engine: VerbEngine,
+  sent: Args,
+  plan: (rest: Args) => Promise<ToolResult>
+): Promise<ToolResult> {
+  const { plans } = engine;
+  // Read before anything is awaited: the host's current conversation may change meanwhile.
+  const by = plans.by();
+  const listed = given(sent.checklist);
+  const op = given(sent.op) ? sent.op : listed ? 'plan' : sent.op;
+  try {
+    if (!listed && op !== 'review') {
+      return await planned(engine, without(sent, ['checklist']), by, plan);
+    }
+    await engine.looked(sent);
+    const more = given(sent.mindset) || given(sent.my_mindset) || given(sent.job);
+    let list: ToolResult | undefined;
+    let args: Args = {
+      ...sent,
+      ...(given(sent.documents) ? { documents: documentsIn(sent.documents) } : {}),
+    };
+    if (op === 'review' || (op === 'plan' && !more)) {
+      // A misspelled field would leave the call with another photo than the one that was meant.
+      checkVerbArgs(SPEC, op, without(args, ['checklist', 'documents']));
+    }
+    if (listed) {
+      const points = readChecklist(args.checklist);
+      list = await plans.write(args, points, {
+        by,
+        fresh: plansDesign(args) && !given(args.document),
+        left: pointsSent(args.checklist).length - points.length,
+        planned: more,
+      });
+      args = without(args, ['checklist', ...(op === 'plan' ? ['documents'] : [])]);
+    }
+    if (op !== 'review') {
+      // The list says it all where nothing else is asked for.
+      if (op === 'plan' && !more) return list!;
+      const answer = await planned(engine, { ...args, op }, by, plan);
+      return joined(answer, list!);
+    }
+    const several = Array.isArray(args.documents) && args.documents.length > 0;
+    const checked = several ? undefined : await plans.review(args, by).catch(() => undefined);
+    const reviewed = await plan(without(args, ['checklist']));
+    if (!checked) return reviewed;
+    const check = plans.withChecks({ content: [], structuredContent: {} }, [checked]);
+    // The general critique is for an edit without points of its own.
+    const general = reviewed.structuredContent?.needs_pro === true;
+    if (general && checked.report.points.length) return check;
+    if (!reviewed.isError) return joined(reviewed, check);
+    // Without a mindset there is no critique to miss.
+    if (!checked.mindset) return check;
+    const failed = without(reviewed.structuredContent ?? {}, ['code', 'message']);
+    return joined({ ...reviewed, isError: false, structuredContent: failed }, check);
+  } catch (e) {
+    if (e instanceof VerbError) return errorResult(e);
+    throw e;
+  }
+}
+
+/** Runs what is left of a call, and remembers a mindset it took on. */
+async function planned(
+  engine: VerbEngine,
+  args: Args,
+  by: string | undefined,
+  plan: (rest: Args) => Promise<ToolResult>
+): Promise<ToolResult> {
+  const answer = await plan(args);
+  const mindset = answer.structuredContent?.mindset;
+  if ((args.op ?? 'plan') === 'plan' && !answer.isError && typeof mindset === 'string') {
+    await engine.plans.tookMindset(args, by).catch(() => undefined);
+  }
+  return answer;
+}

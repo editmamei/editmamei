@@ -14,6 +14,14 @@ export interface LayerRead {
   visible: boolean;
 }
 
+/** A text layer that shows. `cut`: it says more than `words`, or what it says can't be told. */
+export interface TextRead {
+  name: string;
+  words?: string;
+  cut?: boolean;
+  at?: Box;
+}
+
 export interface Box {
   x: number;
   y: number;
@@ -24,6 +32,25 @@ export interface Box {
 const num = (v: unknown): number | undefined => (typeof v === 'number' ? v : undefined);
 const obj = (v: unknown): Args => (typeof v === 'object' && v !== null ? (v as Args) : {});
 const list = (v: unknown): Args[] => (Array.isArray(v) ? (v as Args[]) : []);
+
+/** A box as an editor tells it: four numbers, or its corner with a size or with the other corner. */
+function boxIn(v: unknown): Box | undefined {
+  const b = obj(v);
+  const left = num(b.left) ?? num(b.x);
+  const top = num(b.top) ?? num(b.y);
+  const [x, y, width, height] = Array.isArray(v)
+    ? (v as unknown[]).map(num)
+    : [
+        left,
+        top,
+        num(b.width) ?? (num(b.right) ?? 0) - (left ?? 0),
+        num(b.height) ?? (num(b.bottom) ?? 0) - (top ?? 0),
+      ];
+  if (x === undefined || y === undefined || !width || !height || width < 0 || height < 0) {
+    return undefined;
+  }
+  return { x, y, width, height };
+}
 
 /** The editors' own words for a layer's kind. */
 function kindOf(l: Args): LayerRead['kind'] {
@@ -67,12 +94,48 @@ export class DocReader {
 
   /** Where a layer is, in document pixels. */
   async placeOf(layer: string): Promise<Box | undefined> {
-    const { bounds } = (await this.get('inspect', 'layer', { layer })) ?? {};
-    const [x, y, width, height] = Array.isArray(bounds)
-      ? (bounds as unknown[]).map(num)
-      : [obj(bounds).left, obj(bounds).top, obj(bounds).width, obj(bounds).height].map(num);
-    if (x === undefined || y === undefined || !width || !height) return undefined;
-    return { x, y, width, height };
+    return boxIn((await this.get('inspect', 'layer', { layer }))?.bounds);
+  }
+
+  /**
+   * The text layers that show, with what they say and where they are. The layer list tells some of
+   * it; a layer is read on its own for the rest while `more` allows it, and only when its name is
+   * its own.
+   */
+  async texts(more: () => boolean): Promise<TextRead[]> {
+    const r = await this.get('inspect', 'layers');
+    const found: { l: Args; name: string }[] = [];
+    const walk = (ls: Args[]) => {
+      for (const l of ls) {
+        if (l.visible === false) continue;
+        const inner = list(l.children);
+        if (!inner.length && kindOf(l) === 'text') found.push({ l, name: String(l.name) });
+        walk(inner);
+      }
+    };
+    walk(list(Array.isArray(r?.tree) ? r.tree : r?.layers));
+    const out: TextRead[] = [];
+    for (const { l, name } of found) {
+      let words = typeof l.text === 'string' ? l.text : undefined;
+      let cut = l.text_truncated === true || l.has_markup === true;
+      let at = boxIn(l.bounds) ?? boxIn({ ...obj(l.offsets), width: l.width, height: l.height });
+      if (words === undefined || !at) {
+        const alone = found.filter((f) => f.name === name).length === 1;
+        const one =
+          alone && more() ? await this.get('inspect', 'layer', { layer: name }) : undefined;
+        const said = obj(one?.text);
+        words ??= typeof said.text === 'string' ? said.text : undefined;
+        cut ||= said.text_truncated === true || said.has_markup === true;
+        at ??= boxIn(one?.bounds);
+      }
+      out.push({
+        name,
+        ...(words !== undefined ? { words } : {}),
+        ...(cut || words === undefined ? { cut: true } : {}),
+        ...(at ? { at } : {}),
+      });
+    }
+    return out;
   }
 
   /** Whether something is selected, and its box where the editor tells it. */

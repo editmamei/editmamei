@@ -10,7 +10,8 @@ const PLAN = [
   'Measure the start: get_histogram gives the clipped share at 0 and 255, the percentiles and ' +
     'the median. Keep them to compare with.',
   'Decide on two to four changes that serve the subject and the user’s own words, and what to ' +
-    'leave alone. A photo that is already good needs little.',
+    'leave alone. A photo that is already good needs little. Hand them in as the checklist, with ' +
+    'what the user asked: plan_edit op=plan checklist.',
   'Work from large to small: crop and straighten, then the light of the whole photo, then color, ' +
     'then single areas through a selection or mask, then distractions, and sharpening last. ' +
     'Keep each change editable: its own layer, or a live filter in GIMP.',
@@ -37,7 +38,8 @@ const REVIEW = [
 /** The same for a page of words and shapes, where a photo's light and color are not the work. */
 const DESIGN_PLAN = [
   'List every word it must carry, exactly as the user gave it, and what is read first, second ' +
-    'and third. Ask for a missing fact (a date, a price); never invent one.',
+    'and third. Ask for a missing fact (a date, a price); never invent one. Hand the words in as ' +
+    'the checklist: plan_edit op=plan job=design checklist, each with check=words.',
   'Choose before you build: the size it runs at, one or two type families, three or four text ' +
     'sizes, two or three colors, one margin all around, and the edge the text lines up on.',
   'Build the big parts first (background, picture, blocks), then the words from the first read ' +
