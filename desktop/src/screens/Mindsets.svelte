@@ -285,14 +285,15 @@
     replacing = null;
     busy = true;
     error = '';
-    let saved = false;
+    // The form can be gone before the answer is here.
+    const first = form.isDefault;
     try {
       const out = await call(saveArgs(form, questions, base));
       const slug = String(out.data?.saved ?? slug0);
       notice = out.data?.replaced ? `Replaced "${slug}".` : `Saved "${slug}".`;
-      const first = form.isDefault;
       form = null;
-      saved = true;
+      // Nothing is unsaved any more, so a step taken while this was saving goes on.
+      unsaved.go();
       await loadList();
       await show(slug);
       // The Director's setting comes before the mark in a mindset, so the newer choice is kept there too.
@@ -301,8 +302,6 @@
       error = errorText(e);
     } finally {
       busy = false;
-      // Nothing is unsaved any more, so a step taken while this was saving goes on.
-      if (saved) unsaved.go();
     }
   }
 

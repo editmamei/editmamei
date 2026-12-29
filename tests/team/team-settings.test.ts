@@ -250,7 +250,12 @@ describe('what an answer adds', () => {
       expect.stringContaining('Retoucher, removes nothing'),
       expect.stringContaining('Critic, strict'),
     ]);
-    expect(review({ mindset: 'mine-dusk' })).toEqual([expect.stringContaining('Critic, strict')]);
+    const criticOnly = [expect.stringContaining('Critic, strict')];
+    expect(review({ mindset: 'mine-dusk' })).toEqual(criticOnly);
+    expect(review({ mindsets: ['mine-dusk', 'romantic'] })).toEqual(criticOnly);
+    expect(review({ mindset: 'art_director', job: 'design' })).toEqual([
+      expect.stringContaining('Critic, relaxed'),
+    ]);
   });
 
   it('never tells a critic to leave out a warning', () => {

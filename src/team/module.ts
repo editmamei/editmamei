@@ -121,7 +121,8 @@ export function linesFor(
   if (name === 'edit_set') return op === 'start' ? photoWords(t, own) : [];
   if (name !== 'plan_edit') return [];
   const design = plansDesign(args) || sc?.job === 'design';
-  if (op === 'review') return reviewWords(t, design, own);
+  // Photos side by side each have a mindset of their own, so what may be removed is not said for all of them.
+  if (op === 'review') return reviewWords(t, design, own || Array.isArray(sc?.mindsets));
   // The list to choose a mindset from, or the ones that fit some words: no plan yet.
   if (Array.isArray(sc?.mindsets) || op === 'find') {
     const first = t.mindset;
