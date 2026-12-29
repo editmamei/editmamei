@@ -1982,7 +1982,7 @@ async fn a_thing_is_cut_out_only_of_a_photo_that_is_open_here_and_into_one_that_
         (&last(&r)["from_document"], &last(&r)["document"]),
         (&json!("pc:1"), &json!("pc:0"))
     );
-    // As a step too, and the photo a step before it opened is not the one the thing comes from.
+    // As a step too.
     let list = json!({ "steps": [step("place_image", cut(&b, &a))] });
     r.ask("run_steps", list).await;
     assert_eq!(
@@ -1991,8 +1991,17 @@ async fn a_thing_is_cut_out_only_of_a_photo_that_is_open_here_and_into_one_that_
     );
     // Closed, or never open here: the editor is not asked.
     r.ask("close_photo", json!({ "document": b })).await;
+    let closed = b;
+    // After a step that opened a photo, that one is meant.
+    let list = json!({ "steps": [
+        step("open_photo", json!({ "file_path": r.session.shared.folders[0].join("b.jpg") })),
+        step("place_image", json!({ "op": "cut_out", "label": "dog", "file_path": file })),
+    ] });
+    let said = r.ask("run_steps", list).await;
+    assert_ne!(said["result"]["isError"], true, "{said}");
+    assert_eq!(last(&r)["document"], "pc:1");
     let n = r.desk.verbs().len();
-    for from in [b.as_str(), "pc:999999"] {
+    for from in [closed.as_str(), "pc:999999"] {
         let said = r.ask("place_image", cut(from, &a)).await;
         assert!(said.to_string().contains("is not open here"), "{said}");
         let list = json!({ "steps": [step("place_image", cut(from, &a))] });
