@@ -4,7 +4,7 @@ Every pull request outside the [exemptions](#exemptions) records a QA review bef
 check enforces the *recording*: it passes only when the pull request carries a
 comment in the format below, stamped with the pull request's current head SHA,
 posted by someone with write access. This file is the canonical instruction set.
-Until then the check waits, which blocks the merge. It fails only when a review
+Without one the check waits, which blocks the merge. It fails only when a review
 comment needs correcting: a missing or wrong line, or a collaborator who has no
 write access. This page is where a reviewer, human or agent, starts.
 
