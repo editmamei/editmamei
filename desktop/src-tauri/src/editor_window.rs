@@ -135,9 +135,10 @@ pub async fn open_in_window(
                 _ => at,
             }
         });
-        let program = at.and_then(|at| windowed(editor, &at, mac, |p| Path::new(p).is_file()));
-        let (program, before) =
-            program.ok_or_else(|| format!("{} was not found on this computer.", editor.name()))?;
+        let name = editor.name();
+        let at = at.ok_or_else(|| format!("{name} was not found on this computer."))?;
+        let (program, before) = windowed(editor, &at, mac, |p| Path::new(p).is_file())
+            .ok_or_else(|| format!("No {name} with a window was found on this computer."))?;
         start(editor, &program, &before, &photo)
     })
     .await

@@ -69,6 +69,8 @@ earlier versions are preserved in the archived wiki repository's
 
 ### Fixed
 
+- **Desktop finds the GIMP you chose.** With a GIMP path in your settings, the app could say that GIMP is not on your computer
+  while your AI was editing in it.
 - **What a photo cuts off at its edge is selected right up to that edge in PhotoCraft.** A strip a few pixels wide was left
   out.
 - **`replace_last` no longer takes back the wrong step.** After an edit that failed half way it could undo what that edit had

@@ -671,6 +671,7 @@ describe('the editor a call goes to', () => {
     expect(editorAwaitingRestart({ ...linux, gimpFound: true, absent: [] })).toBeNull();
     // Left out on purpose, not known yet, or from an older engine that does not report PhotoCraft.
     expect(editorAwaitingRestart({ ...i, gimpFound: true, pinned: 'photoshop' })).toBeNull();
+    expect(editorAwaitingRestart({ ...i, gimpFound: true, pinned: 'photocraft' })).toBeNull();
     expect(editorAwaitingRestart({ ...i, gimpFound: true, loaded: [] })).toBeNull();
     expect(editorAwaitingRestart({ ...i, loaded: ['photoshop'], photocraftFound: null })).toBeNull();
   });
