@@ -502,12 +502,14 @@ describe('the Remote control page', () => {
     };
     const input = (body: string, id: string) => new RegExp(`<input[^>]*data-testid="${id}"[^>]*>`).exec(body)?.[0] ?? '';
     const craft = page({});
-    expect(craft).toContain('PhotoCraft does the work here');
+    // The setting is where an editor is named, not the description.
+    const intro = (body: string) => /<h1.*?<\/h1>\s*(?:<!--.*?-->)*\s*<p[^>]*>(.*?)<\/p>/s.exec(body)?.[1];
+    expect(intro(craft)).toContain('the software on this computer does the editing');
     expect(input(craft, 'remote-editor-photocraft')).toContain('checked');
     expect(input(craft, 'remote-editor-photoshop')).not.toContain('checked');
     expect(craft).not.toContain('remote-open-too');
     const shop = page({ editor: 'photoshop' });
-    expect(shop).toContain('Photoshop does the work here');
+    expect(intro(shop)).toBe(intro(craft));
     expect(input(shop, 'remote-open-too')).toContain('checked');
     expect(input(page({ editor: 'photoshop', open_too: false }), 'remote-open-too')).not.toContain('checked');
     // Only while it is off, and only where there is a Photoshop.
@@ -516,7 +518,7 @@ describe('the Remote control page', () => {
       expect(input(page({ editor: 'photoshop', phase: 'on' }), id)).toContain('disabled');
     }
     expect(page({ has_photoshop: false })).not.toContain('remote-editor');
-    expect(page({ editor: 'photoshop', phase: 'stopping' })).toContain('stay open in Photoshop');
+    expect(page({ editor: 'photoshop', phase: 'stopping' })).toContain('stay open on this computer');
   });
 
   it('never calls a lost connection "On"', () => {

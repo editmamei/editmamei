@@ -173,7 +173,7 @@
       {:else if s.phase === 'on'}
         Your AI apps can edit photos here now, also while this window is closed. {sleepText()}
       {:else if s.phase === 'stopping'}
-        Nothing more can come in. {s.editor === 'photoshop' ? 'Your photos stay open in Photoshop.' : 'Photos that are still open are being kept with their layers.'}
+        Nothing more can come in. {s.editor === 'photoshop' ? 'Your photos stay open on this computer.' : 'Photos that are still open are being kept with their layers.'}
       {/if}
     </p>
     {#if s.message && !lost}<p class="mt-2 text-sm text-terracotta-ink" data-testid="remote-message">{s.message}</p>{/if}
@@ -371,7 +371,7 @@
 
 <h1 class="text-3xl font-bold tracking-tight">Remote control</h1>
 <p class="mt-1 max-w-2xl text-sm text-brand-light">
-  Edit the photos on this computer from your phone or another computer. You ask in a chat there, and {editor} does the work here.
+  Edit the photos on this computer from your phone or another computer. You ask in a chat there, and the software on this computer does the editing.
 </p>
 
 {#if s && (remote.preview || remote.notInPlan)}
