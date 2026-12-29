@@ -40,7 +40,7 @@ Open, view, size and save a photo.
 | `canvas_size` | Adds space around the image or trims it, without scaling. | Community | All three |
 | `transform_image` | Rotates (any angle, to straighten a horizon) or flips the whole document. | Community | All three |
 | `convert_mode` | Changes color mode, bit depth, or both. | Community | All three |
-| `get_histogram` | Per-channel tone numbers: mean, spread, median, percentiles, clipping and the 256-value histogram. | Community | All three |
+| `get_histogram` | Per-channel tone numbers: mean, spread, median, percentiles, clipping and the histogram. A region comes with its picture and average color. | Community | All three |
 | `compare` | Measures parts of the image against each other: `regions` (every editor), `before_after` (GIMP and PhotoCraft) and `layer_to_region` (Photoshop and PhotoCraft). | Community | All three |
 | `list_folder` | Finds files in a folder and the folders inside it, by name, date, type or keyword. Says what each photo is (pixel size, date taken, camera, stars, keywords), and can show many of them small in one numbered picture. It never gives a photo's GPS position. | Community | None needed |
 | `mark_up` | Marks up the photo, in AI apps that show interactive panels. | Pro | |

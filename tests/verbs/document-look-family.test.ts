@@ -9,11 +9,14 @@ import { gimpDocument } from '@editmamei/verbs/families/document/gimp.ts';
 import { aspectFrame, parseAspect } from '@editmamei/verbs/families/document/shared.ts';
 import { photoshopLook } from '@editmamei/verbs/families/look/photoshop.ts';
 import { gimpLook } from '@editmamei/verbs/families/look/gimp.ts';
+import { histogramResult } from '@editmamei/verbs/families/look/results.ts';
+import { convertCall } from '@editmamei/verbs/convert.ts';
 import {
   GIMP_LUMINANCE,
   PHOTOSHOP_LUMINANCE,
   channelStats,
   difference,
+  statsOf,
 } from '@editmamei/verbs/families/look/stats.ts';
 import { resetGimpSelections, setGimpSelection } from '@editmamei/verbs/adapters/gimp-state.ts';
 import type { BindContext, EditorId } from '@editmamei/verbs/types.ts';
@@ -113,7 +116,19 @@ describe('get_histogram', () => {
     expect(sc(r).luminance_weights).toEqual(PHOTOSHOP_LUMINANCE);
     expect(Object.keys(sc(r).channels)).toEqual(['luminance', 'red']);
     expect(sc(r).channels.luminance).toMatchObject({ mean: 125, median: 10, p99: 240 });
-    expect(sc(r).channels.luminance.bins).toHaveLength(256);
+    expect(sc(r).bin_levels).toBe(8);
+    expect(sc(r).channels.luminance.bins).toHaveLength(32);
+    expect(sc(r).channels.luminance.bins[1]).toBe(5);
+    expect(sc(r).channels.luminance.bins[30]).toBe(5);
+    expect(sc(r).average_color).toBeUndefined();
+  });
+
+  it('gives every level when asked, and the average color of all three channels', async () => {
+    const { ctx } = harness('photoshop', '1', undefined, [{ width: 10, height: 1, reads: [READ] }]);
+    const r = await photoshopLook.get_histogram!.default!.run({ bins: 256 }, ctx);
+    expect(sc(r).channels.luminance.bins).toEqual(READ.luminance);
+    expect(sc(r).bin_levels).toBe(1);
+    expect(sc(r).average_color).toBe('#141e28');
   });
 
   it('gives the same keys in GIMP, read at full resolution, naming its own weights', async () => {
@@ -146,6 +161,20 @@ describe('get_histogram', () => {
     );
     expect(Object.keys(sc(r)).sort()).toEqual(Object.keys(sc(ps)).sort());
     expect(sc(r).channels).toEqual(sc(ps).channels);
+  });
+
+  it('gives an old call the count per level it always got', () => {
+    for (const [tool, args] of [
+      ['ps_get_histogram', { channel: 'luminosity' }],
+      ['gimp_get_histogram', { image: 2, channels: ['red'] }],
+    ] as const) {
+      expect(convertCall(tool, args)).toMatchObject({ verb: 'get_histogram', args: { bins: 256 } });
+    }
+  });
+
+  it('counts every level for a caller of the result that names no step', () => {
+    const r = histogramResult(statsOf(READ, ['red']), { red: READ.red }, GIMP_LUMINANCE, undefined);
+    expect(sc(r).channels.red.bins).toHaveLength(256);
   });
 });
 

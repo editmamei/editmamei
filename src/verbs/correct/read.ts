@@ -29,7 +29,7 @@ const list = (v: unknown): Args[] => (Array.isArray(v) ? (v as Args[]) : []);
 function kindOf(l: Args): LayerRead['kind'] {
   const kind = String(l.kind ?? '').toLowerCase();
   if (l.is_group === true || /group|layerset/.test(kind)) return 'group';
-  if (l.is_text_layer === true || /text/.test(kind)) return 'text';
+  if (l.is_text_layer === true || /text|^type$/.test(kind)) return 'text';
   if (/normal|pixel|smartobject|smart object/.test(kind) || l.has_alpha !== undefined) {
     return 'pixel';
   }
@@ -82,19 +82,22 @@ export class DocReader {
     const info = r.selection_info ? obj(r.selection_info) : r;
     if (typeof info.has_selection !== 'boolean') return undefined;
     const b = obj(info.bounds);
-    const flat = Array.isArray(info.selection_bounds)
-      ? (info.selection_bounds as number[])
-      : undefined;
-    const box = flat
-      ? { x: flat[0]!, y: flat[1]!, width: flat[2]!, height: flat[3]! }
-      : num(b.left) !== undefined
-        ? {
-            x: Number(b.left),
-            y: Number(b.top),
-            width: Number(b.right) - Number(b.left),
-            height: Number(b.bottom) - Number(b.top),
-          }
-        : undefined;
+    const told = info.selection_bounds;
+    const named = obj(told);
+    const [x, y, width, height] = (
+      Array.isArray(told) ? told : [named.x, named.y, named.width, named.height]
+    ).map(num);
+    const box =
+      x !== undefined && y !== undefined && width !== undefined && height !== undefined
+        ? { x, y, width, height }
+        : num(b.left) !== undefined
+          ? {
+              x: Number(b.left),
+              y: Number(b.top),
+              width: Number(b.right) - Number(b.left),
+              height: Number(b.bottom) - Number(b.top),
+            }
+          : undefined;
     return { has: info.has_selection, ...(box ? { box } : {}) };
   }
 

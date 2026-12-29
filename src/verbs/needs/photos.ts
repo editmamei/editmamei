@@ -311,7 +311,7 @@ export const PHOTOS: Record<string, VerbNeeds> = {
       { kind: 'photo', state: 'selection', field: 'selected_only', fix: { do: 'drop' } },
       { kind: 'photo', state: 'area_in_photo', field: 'region', fix: LIMIT },
     ],
-    alone: ['channels'],
+    alone: ['channels', 'bins'],
   },
   compare: {
     rules: [

@@ -12,14 +12,15 @@ export const getHistogram = defineVerb({
   name: 'get_histogram',
   family: 'photos',
   title: 'Histogram',
-  what: 'Measure the tones of the image as it looks now: for each channel its mean, spread, median, percentiles, the share clipped at 0 and at 255, and the 256-value histogram.',
+  what: 'Measure the tones of the image as it looks now: for each channel its mean, spread, median, percentiles, the share clipped at 0 and at 255, and the histogram.',
   when: 'For clipping and exposure by numbers, before and after an edit. Read-only; the selection does not limit it. Photoshop and GIMP weigh luminance differently; the result names the weights.',
   ops: [
     {
       name: 'default',
       consistency: 'calibrated',
-      summary: 'region measures one rectangle.',
-      fields: ['channels', 'region', 'selected_only'],
+      summary:
+        'region measures one rectangle and shows it: look that it is the thing you meant to measure.',
+      fields: ['channels', 'region', 'selected_only', 'bins'],
       example: { channels: ['luminance', 'red'] },
     },
   ],
@@ -37,6 +38,12 @@ export const getHistogram = defineVerb({
         ...REGION,
         description:
           'Measure only this rectangle, in document pixels. It must lie inside the image.',
+      },
+      bins: {
+        type: 'integer',
+        enum: [32, 256],
+        description:
+          'How many counts the histogram has: 32 steps of 8 levels, or one per level. Default 32.',
       },
       selected_only: {
         type: 'boolean',

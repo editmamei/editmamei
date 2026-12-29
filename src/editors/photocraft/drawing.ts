@@ -4,9 +4,9 @@
  * saved paths.
  */
 import { PhotoCraftError, type PhotoCraftBackend } from '../../backends/photocraft/backend.js';
-import { boxOf, requireFittable } from './fit-text.js';
+import { alignOf, boxOf, makeRoom, requireFittable, type Room } from './fit-text.js';
 import { readActive } from './inspect.js';
-import { findLayer, layerState, pick } from './layers.js';
+import { findLayer, layerState, pick, wholeShape } from './layers.js';
 import { layers, step, transform, type Point, type Step } from './steps.js';
 
 // ── fonts ───────────────────────────────────────────────────────────────────
@@ -213,7 +213,7 @@ const DEFAULT_TEXT_PX = 48;
 
 /**
  * A new type layer whose top-left corner is at `at`: point text grows to fit its words; a box
- * (width, and height or down to the canvas bottom) wraps them.
+ * (width, and height or as far down as the words need) wraps them.
  */
 export async function createText(
   pc: PhotoCraftBackend,
@@ -222,8 +222,10 @@ export async function createText(
   at: Point,
   style: TextStyle,
   box?: { width: number; height?: number },
-  warp?: Warp
-): Promise<{ id: number; name: string; bounds: number[] | null }> {
+  warp?: Warp,
+  /** The text will be shrunk to its box, so its box stays as given. */
+  fit = false
+): Promise<{ id: number; name: string; bounds: number[] | null } & Room> {
   await pc.editing(index);
   const k = await ptPerPx(pc);
   const d = await readActive(pc);
@@ -256,8 +258,12 @@ export async function createText(
         transform.translate(made.layer, at[0] - bounds[0], at[1] - bounds[1]),
       ]);
     }
+    const room =
+      box && !fit
+        ? await makeRoom(pc, made.layer, box.height === undefined, async () => Number(d.height))
+        : {};
     const l = (await layerState(pc)).all.find((x) => x.id === made.layer);
-    return { id: made.layer, name: l?.name ?? text, bounds: l?.bounds ?? null };
+    return { id: made.layer, name: l?.name ?? text, bounds: l?.bounds ?? null, ...room };
   });
 }
 
@@ -274,7 +280,7 @@ export async function setText(
     /** The text will be shrunk to its box: refuse, before any change, text that can't be. */
     fit?: boolean;
   }
-): Promise<{ id: number; name: string; bounds: number[] | null }> {
+): Promise<{ id: number; name: string; bounds: number[] | null; align?: string } & Room> {
   const l = await findLayer(pc, index, layerName);
   if (l.kind !== 'Type') {
     throw new PhotoCraftError(`${l.name} is not a text layer.`, 'bad_input');
@@ -311,8 +317,23 @@ export async function setText(
   if (!steps.length)
     throw new PhotoCraftError('Nothing to change: give text, a style, box or warp.', 'bad_input');
   await pc.run('Edit text', steps);
+  const { font, sizePx } = change.style;
+  const mayOverflow = [change.text, change.box, font, sizePx].some((v) => v !== undefined);
+  const room =
+    change.fit || !mayOverflow
+      ? {}
+      : await makeRoom(pc, l.id, change.box?.height === undefined, async () =>
+          Number((await readActive(pc)).height)
+        );
   const after = (await layerState(pc)).all.find((x) => x.id === l.id);
-  return { id: l.id, name: after?.name ?? l.name, bounds: after?.bounds ?? null };
+  const align = await alignOf(pc, l.id);
+  return {
+    id: l.id,
+    name: after?.name ?? l.name,
+    bounds: after?.bounds ?? null,
+    ...(align ? { align } : {}),
+    ...room,
+  };
 }
 
 // ── shape ───────────────────────────────────────────────────────────────────
@@ -335,8 +356,9 @@ export async function createShape(
     if (made === undefined)
       throw new PhotoCraftError('PhotoCraft made no shape layer.', 'command_failed');
     if (g) await pc.run('Move shape', [layers.moveTo(made, g.id, 'into')]);
-    const l = (await layerState(pc)).all.find((x) => x.id === made);
-    return { name: l?.name ?? '', bounds: l?.bounds ?? null };
+    const { all, size } = await layerState(pc);
+    const l = all.find((x) => x.id === made);
+    return { name: l?.name ?? '', bounds: (l && (await wholeShape(pc, l, size)).bounds) ?? null };
   });
 }
 

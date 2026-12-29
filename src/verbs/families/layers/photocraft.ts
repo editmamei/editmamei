@@ -24,6 +24,7 @@ import {
 } from '../../../editors/photocraft/transform.js';
 import {
   inWords,
+  namedBox,
   direct,
   docIndex,
   refuseUnsupported,
@@ -177,7 +178,7 @@ const transformOp = (op: string): Binding =>
     );
     return result(`${LABEL[op]} "${r.name}". Its box now: ${inWords(r.bounds)}.`, {
       layer: r.name,
-      bounds: r.bounds,
+      bounds: namedBox(r.bounds),
     });
   });
 
@@ -320,7 +321,7 @@ export const photocraftLayers: AdapterBindings = {
       );
       return result(
         `Placed "${r.name}" as a smart object. The part that shows: ${inWords(r.bounds)}.`,
-        { layer: r.name, bounds: r.bounds }
+        { layer: r.name, bounds: namedBox(r.bounds) }
       );
     }),
   },

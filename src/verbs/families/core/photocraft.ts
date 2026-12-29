@@ -101,6 +101,7 @@ import { BW_DEFAULTS } from '../fields.js';
 
 import {
   inWords,
+  namedBox,
   E,
   direct,
   docIndex,
@@ -381,7 +382,12 @@ const selectOp = (mode: SelectMode): Binding =>
         : '';
     return result(
       `Selected (${mode.replace(/_/g, ' ')}${pct}${m.invert ? ', inverted' : ''}) in ${Date.now() - t} ms. Its box: ${inWords(s.bounds)}.`,
-      { method: mode, has_selection: s.hasSelection, selection_bounds: s.bounds, ...extra }
+      {
+        method: mode,
+        has_selection: s.hasSelection,
+        selection_bounds: namedBox(s.bounds),
+        ...extra,
+      }
     );
   });
 
@@ -807,7 +813,7 @@ const inspectDoc = direct(async (_a, ctx) => {
       layers: d.layers,
       ...(d.activeLayer !== undefined ? { activeLayer: d.activeLayer } : {}),
       has_selection: d.hasSelection,
-      selection_bounds: d.selectionBounds,
+      selection_bounds: namedBox(d.selectionBounds),
       history: d.history,
     }
   );
@@ -1025,7 +1031,12 @@ const inspectLayer = direct(async (a, ctx) => {
     opacity: Math.round(Number(raw.opacity ?? 1) * 100),
     fill_opacity: Math.round(Number(raw.fill ?? 1) * 100),
     blend_mode: verbBlend(String(raw.blend ?? 'Normal')),
-    bounds: l.bounds,
+    bounds: l.bounds && {
+      left: l.bounds[0],
+      top: l.bounds[1],
+      width: l.bounds[2],
+      height: l.bounds[3],
+    },
     clipped: l.clipped,
     has_mask: l.hasMask,
   };

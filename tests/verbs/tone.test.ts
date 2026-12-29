@@ -62,6 +62,8 @@ describe('what an edit did to them', () => {
 
   it('says blacks that turned gray, not blacks that were gray', () => {
     expect(watch().after('a', toneOf(hazy)!, 'tones')).toContain('blacks have turned gray');
+    expect(watch().after('a', toneOf(jpeg(41, 0))!, 'tones')).toContain('blacks have turned gray');
+    expect(watch().after('a', toneOf(jpeg(23, 0))!, 'tones')).toBeUndefined();
     const foggy = new ToneWatch();
     foggy.looked('a', toneOf(hazy)!);
     expect(foggy.after('a', toneOf(hazy)!, 'tones')).toBeUndefined();
@@ -69,11 +71,8 @@ describe('what an edit did to them', () => {
 
   it('says less of it to a strict critic, and only to one', () => {
     const paler = toneOf(jpeg(5, 7))!;
-    const lifted = toneOf(jpeg(40, 0))!;
     expect(watch().after('a', paler, 'tones')).toBeUndefined();
-    expect(watch().after('a', lifted, 'tones')).toBeUndefined();
     expect(watch().after('a', paler, 'tones', true)).toContain('near white now');
-    expect(watch().after('a', lifted, 'tones', true)).toContain('blacks have turned gray');
     // An edit that harms nothing stays quiet for a strict one too.
     expect(watch().after('a', toneOf(good)!, 'tones', true)).toBeUndefined();
   });

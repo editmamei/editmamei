@@ -21,9 +21,8 @@ const WASHED = 10;
 const WASHED_STRICT = 4;
 /** A photo whose darkest tones were under this had true blacks. */
 const HAD_BLACK = 30;
-/** Darkest tones at this level or over look gray; a strict critic sees it start at the lower one. */
-const GRAY_BLACK = 45;
-const GRAY_BLACK_STRICT = 36;
+/** Darkest tones at this level or over look gray. A dark photo that looks right ends in the 20s. */
+const GRAY_BLACK = 36;
 /** The pictures measured are small; a larger one is not worth the time. */
 const MAX_PIXELS = 3_000_000;
 
@@ -155,7 +154,6 @@ export class ToneWatch {
   /** What to say after a call that left the photo at `now`. Each thing is said once while it holds. */
   after(photo: string, now: Tone, did: Moves, strict = false): string | undefined {
     const washes = strict ? WASHED_STRICT : WASHED;
-    const grays = strict ? GRAY_BLACK_STRICT : GRAY_BLACK;
     const w = this.photos.get(photo);
     if (!w || did === 'anew') {
       // Nothing to compare it with: never seen before the edit, or another state of the photo now.
@@ -175,7 +173,7 @@ export class ToneWatch {
     w.last = now;
     const grown = now.nearWhite - w.start.nearWhite;
     const washed = grown >= washes;
-    const hazy = w.start.black <= HAD_BLACK && now.black >= grays;
+    const hazy = w.start.black <= HAD_BLACK && now.black >= GRAY_BLACK;
     if (!washed) delete w.said.white;
     if (!hazy) delete w.said.black;
     if (did !== 'tones') return undefined;

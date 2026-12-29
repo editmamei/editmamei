@@ -26,6 +26,7 @@ import { guides } from '../../../editors/photocraft/steps.js';
 import { changeGuides } from '../../../editors/photocraft/transform.js';
 import {
   inWords,
+  namedBox,
   direct,
   docIndex,
   refuseUnsupported,
@@ -117,9 +118,25 @@ async function fittedResult(
   a: Args,
   index: number,
   did: string,
-  r: { id: number; name: string; bounds: number[] | null }
+  r: {
+    id: number;
+    name: string;
+    bounds: number[] | null;
+    align?: string;
+    grew?: string;
+    cutOff?: string;
+  }
 ) {
-  if (a.fit !== true) return result(did, { layer: r.name, bounds: r.bounds });
+  const align = r.align ? { align: r.align } : {};
+  if (a.fit !== true) {
+    return result([did, r.grew, r.cutOff].filter(Boolean).join(' '), {
+      layer: r.name,
+      bounds: namedBox(r.bounds),
+      ...align,
+      ...(r.grew ? { grew: r.grew } : {}),
+      ...(r.cutOff ? { warning: r.cutOff } : {}),
+    });
+  }
   const pc = photoCraft();
   const f = await fitText(pc, index, r.id, {
     ...(a.size_px !== undefined ? { maxPx: Number(a.size_px) } : {}),
@@ -133,7 +150,14 @@ async function fittedResult(
         ? `It does NOT fit: even at ${size} px the text overflows the box and is cut off.`
         : `Fitted to the box at ${size} px.` +
           (f.splitsWord ? ' A word is split across lines: a wider box would keep it whole.' : '')),
-    { layer: r.name, bounds, size_px: size, fitted: f.fitted, word_split: f.splitsWord }
+    {
+      layer: r.name,
+      ...align,
+      bounds: namedBox(bounds),
+      size_px: size,
+      fitted: f.fitted,
+      word_split: f.splitsWord,
+    }
   );
 }
 
@@ -155,7 +179,7 @@ function regionRect(a: Args): number[] {
 const shaped = (r: { name: string; bounds: number[] | null }) =>
   result(`Added the shape layer "${r.name}". Its box: ${inWords(r.bounds)}.`, {
     layer: r.name,
-    bounds: r.bounds,
+    bounds: namedBox(r.bounds),
   });
 
 const COMBINE: Record<string, string> = {
@@ -181,7 +205,8 @@ export const photocraftText: AdapterBindings = {
         [at[0]!, at[1]!],
         await styleOf(a),
         boxOf(a),
-        warpOf(a)
+        warpOf(a),
+        a.fit === true
       );
       const where = a.fit === true ? '' : ` Its box: ${inWords(r.bounds)}.`;
       return fittedResult(a, docIndex(ctx), `Added the text layer "${r.name}".${where}`, r);
