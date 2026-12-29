@@ -199,6 +199,196 @@ describe('a point held against the photo', () => {
     expect(judge(p, list(was), { now: cells(GRAY, WHITE), size }).result).toBe('met');
   });
 
+  describe('a white thing with other things in its place', () => {
+    const TEA: Rgb = [150, 140, 50];
+    const WOOD: Rgb = [150, 100, 55];
+    const PALE: Rgb = [230, 215, 180];
+    const DEEP: Rgb = [240, 205, 110];
+    /** A photo that is only the place, in stripes of these colors with these shares. */
+    const place = (...parts: [Rgb, number][]): Cells => {
+      const width = 100;
+      const row = parts.flatMap(([rgb, n]) => Array.from({ length: n }, () => rgb));
+      expect(row).toHaveLength(width);
+      const rgb = Uint8Array.from(Array.from({ length: 10 }, () => row.flat()).flat());
+      return { width, height: 10, rgb };
+    };
+    const found = (now: Cells) => {
+      const p: Point = { goal: 'The cup is white', check: 'neutral', region: [0, 0, 2000, 1000] };
+      const { result, found: said } = judge(p, list(now), { now, size });
+      return [result, said];
+    };
+
+    it('does not call a white cup colored for the tea in it or the table around it', () => {
+      const [result, said] = found(place([WHITE, 45], [TEA, 30], [WOOD, 25]));
+      expect(result).toBe('look');
+      expect(said).toBe(
+        'its place is partly yellow: that may be the thing itself, or something by it'
+      );
+      // Most of the light half is tea here.
+      expect(found(place([[200, 200, 200], 30], [[175, 165, 80], 70]))[0]).toBe('look');
+    });
+
+    it.each([
+      ['red', [190, 35, 35]],
+      ['blue', [40, 70, 170]],
+      ['green', [40, 120, 60]],
+      ['orange', [225, 120, 30]],
+      ['yellow', [235, 200, 40]],
+      ['maroon', [100, 30, 40]],
+      ['navy', [30, 40, 80]],
+      ['brown', [100, 70, 50]],
+    ] as [string, Rgb][])('never passes a %s cup on a light table', (_, color) => {
+      for (const share of [90, 74, 60, 50, 34])
+        for (const table of [GRAY, WHITE, [200, 200, 200]] as Rgb[])
+          expect(found(place([color, share], [table, 100 - share]))[0]).not.toBe('met');
+    });
+
+    it.each([
+      [
+        'yellow all over',
+        [
+          [YELLOW, 70],
+          [GRAY, 30],
+        ],
+      ],
+      [
+        'pale yellow',
+        [
+          [PALE, 70],
+          [GRAY, 30],
+        ],
+      ],
+      [
+        'yellow with a white highlight',
+        [
+          [YELLOW, 64],
+          [[255, 255, 255], 6],
+          [GRAY, 30],
+        ],
+      ],
+      [
+        'deep yellow with a white highlight',
+        [
+          [DEEP, 64],
+          [[255, 255, 255], 6],
+          [GRAY, 30],
+        ],
+      ],
+      [
+        'yellow, with tea and a table',
+        [
+          [YELLOW, 45],
+          [TEA, 30],
+          [WOOD, 25],
+        ],
+      ],
+      [
+        'pale yellow, with tea and a table',
+        [
+          [PALE, 45],
+          [TEA, 30],
+          [WOOD, 25],
+        ],
+      ],
+      [
+        'yellow beside a white plate',
+        [
+          [YELLOW, 60],
+          [WHITE, 33],
+          [GRAY, 7],
+        ],
+      ],
+      [
+        'yellow beside a white plate as large',
+        [
+          [YELLOW, 48],
+          [WHITE, 48],
+          [GRAY, 4],
+        ],
+      ],
+      [
+        'deep yellow beside a white plate',
+        [
+          [DEEP, 60],
+          [WHITE, 33],
+          [GRAY, 7],
+        ],
+      ],
+      [
+        'pale yellow beside a white plate',
+        [
+          [PALE, 60],
+          [WHITE, 33],
+          [GRAY, 7],
+        ],
+      ],
+    ] as [string, [Rgb, number][]][])('does not pass a cup that is %s', (_, parts) => {
+      const [result, said] = found(place(...parts));
+      expect(result).toBe('not_met');
+      expect(said).toMatch(/yellow|orange/);
+    });
+
+    it('passes a white cup with a small colored print on it', () => {
+      expect(found(place([WHITE, 91], [[190, 35, 35], 9]))).toEqual([
+        'met',
+        'it is without a color',
+      ]);
+      expect(found(place([WHITE, 90], [[190, 35, 35], 10]))[0]).toBe('look');
+    });
+
+    it('leaves a white cup on a cream cloth, or one with a colored side, to the eye', () => {
+      const part = [
+        'look',
+        'its place is partly yellow: that may be the thing itself, or something by it',
+      ];
+      expect(found(place([WHITE, 60], [PALE, 40]))).toEqual(part);
+      expect(found(place([WHITE, 40], [PALE, 20], [GRAY, 40]))).toEqual(part);
+      expect(found(place([WHITE, 41], [PALE, 19], [GRAY, 40]))[0]).toBe('met');
+    });
+
+    it('does not call a shaded white cup colored for a small bright thing beside it', () => {
+      const shaded = Array.from({ length: 46 }, (_, i): [Rgb, number] => {
+        const v = 171 + i;
+        return [[v, v, v], 1];
+      });
+      const [result, said] = found(place([[120, 25, 30], 30], ...shaded, [[255, 240, 50], 24]));
+      expect(result).toBe('look');
+      expect(said).toContain('partly orange and yellow');
+    });
+
+    it('asks for a look from a third of a dull, dark color on, and from a tenth of a strong one', () => {
+      const brown: Rgb = [100, 70, 50];
+      expect(found(place([brown, 33], [WHITE, 67]))[0]).toBe('met');
+      expect(found(place([brown, 34], [WHITE, 66]))[0]).toBe('look');
+      expect(found(place([[40, 70, 170], 9], [WHITE, 91]))[0]).toBe('met');
+      expect(found(place([[40, 70, 170], 10], [WHITE, 90]))[0]).toBe('look');
+    });
+
+    it('names each color that a place has a part of', () => {
+      expect(found(place([[40, 120, 60], 20], [PALE, 30], [WHITE, 50]))[1]).toContain(
+        'partly yellow and green:'
+      );
+      expect(found(place([[40, 120, 60], 9], [PALE, 40], [WHITE, 51]))[1]).toContain(
+        'partly yellow:'
+      );
+    });
+
+    it('sets the darker things aside only while a quarter of the place is left', () => {
+      const cup = (share: number) => found(place([DEEP, share], [WOOD, 100 - share]))[0];
+      for (const share of [24, 25, 26]) expect(cup(share)).toBe('not_met');
+    });
+
+    it('sees a yellow cup beside its tea and a white saucer', () => {
+      const [result, said] = found(place([DEEP, 30], [TEA, 40], [WHITE, 30]));
+      expect(result).not.toBe('met');
+      expect(said).toMatch(/yellow/);
+    });
+
+    it('is sure of a red cup that fills its place', () => {
+      expect(found(place([[190, 35, 35], 80], [WHITE, 20]))[0]).toBe('not_met');
+    });
+  });
+
   it.each([
     ['brighter', [190, 190, 190], [110, 110, 110]],
     ['darker', [110, 110, 110], [190, 190, 190]],

@@ -10,6 +10,11 @@ earlier versions are preserved in the archived wiki repository's
 
 ## [Unreleased]
 
+### Fixed
+
+- **A red cup on a light table no longer passes as white.** When a good part of a place that should be white has a color of its
+  own, the check now asks for a look instead of deciding. A white cup with tea in it gets a look too, where it was called colored.
+
 ## [Editmamei Desktop 0.12.6] — 2026-12-29
 
 - **Editmamei Desktop runs Editmamei Engine 2.2.0.** The changes of that version, below, are in the app too.
