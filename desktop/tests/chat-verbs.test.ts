@@ -525,6 +525,8 @@ describe('plain-words cards for verbs', () => {
     // The planner takes only true for it, so the label does too.
     expect(describeCall('plan_with_mindset', { request: 'x', design: 'no' }, { doc: 'boat.jpg' })).toMatch(/^Plan an edit for boat.jpg/);
     expect(describeCall('plan_edit', { op: 'plan', job: 'design' }, { doc: 'boat.jpg' })).toBe(design);
+    expect(describeCall('general_plan', { design: true }, { doc: 'boat.jpg' })).toBe('Plan a design');
+    expect(describeCall('general_plan', {}, { doc: 'boat.jpg' })).toBe('Plan an edit for boat.jpg');
     expect(describeCall('plan_edit', { job: 'design', mindset: 'art_director' })).toBe('Plan a design with the art director mindset');
     expect(describeCall('plan_edit', { mindset: 'brand_keeper' }, { doc: 'boat.jpg' })).toBe('Plan a design with the brand keeper mindset');
     expect(describeCall('plan_edit', { mindset: 'headliner', job: 'event' }, { doc: 'boat.jpg' })).toMatch(/^Plan an edit for boat.jpg/);

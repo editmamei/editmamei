@@ -136,12 +136,44 @@ describe('the tools a chat turn sends', () => {
     ['lapsed', 'inkling'],
     ['lapsed', 'haiku']
   ] as const)('hold no Pro planning on Free (%s, %s)', async (plan, model) => {
-    expect(await sent(plan, model)).not.toMatch(LOCKED);
+    const request = await sent(plan, model);
+    expect(request).not.toMatch(LOCKED);
+    // The general plan stands in for them.
+    expect(request).toContain('general_plan');
   });
 
   it('hold them on Pro', async () => {
     expect(await sent('pro', 'inkling')).toContain('plan_with_mindset');
     expect(await sent('pro', 'haiku')).toContain('my_mindset');
+    expect(await sent('pro', 'haiku')).not.toContain('general_plan');
+  });
+});
+
+describe('the general plan in the chat', () => {
+  type Inside = { runTool(c: unknown, s: AbortSignal, m: string): Promise<{ text: string }>; needsApproval(c: unknown): Promise<unknown> };
+  const inside = chat as unknown as Inside;
+  const call = { id: '1', name: 'general_plan', args: {} };
+  const run = (mode: string) => inside.runTool(call, new AbortController().signal, mode);
+
+  it('runs without asking, in Plan mode too, as the call that only plans', async () => {
+    be('none');
+    const proxy = vi.spyOn(engine, 'proxyCall').mockResolvedValue({ content: [{ type: 'text', text: 'THE PLAN' }] } as never);
+    aiSettings.approvals = 'risky';
+    // Where a call like it is asked about.
+    expect(await inside.needsApproval({ ...call, name: 'warp_layer' })).not.toBeNull();
+    expect(await inside.needsApproval(call)).toBeNull();
+    aiSettings.approvals = 'all';
+    for (const mode of ['edit', 'plan']) expect((await run(mode)).text).toBe('THE PLAN');
+    expect(proxy.mock.calls.map(([c]) => c)).toEqual(Array(2).fill({ name: 'plan_edit', arguments: { op: 'plan' } }));
+    vi.restoreAllMocks();
+  });
+
+  it('is not there on Pro', async () => {
+    be('pro');
+    const proxy = vi.spyOn(engine, 'proxyCall');
+    await expect(run('edit')).rejects.toThrow('not available');
+    expect(proxy).not.toHaveBeenCalled();
+    vi.restoreAllMocks();
   });
 });
 
