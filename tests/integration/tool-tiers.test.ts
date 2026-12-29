@@ -193,9 +193,9 @@ describe('TOOL_TIERS classification table', () => {
     }
   });
 
-  it('every pending-module tool has a pro-tier row and a group row', () => {
+  it('every pending-module tool has a group row and a pro-tier row, or a dev one while it is held back', () => {
     for (const name of MODULE_PENDING_TOOLS) {
-      expect(TOOL_TIERS[name], `${name} tier`).toBe('pro');
+      expect(TOOL_TIERS[name], `${name} tier`).toBe(name === 'make_font' ? 'dev' : 'pro');
       expect(TOOL_GROUPS[name], `${name} group`).toBeDefined();
     }
   });
@@ -329,6 +329,14 @@ describe('isToolAllowedInEdition (the registration gate)', () => {
       expect(tierOf(name)).toBe('pro');
       expect(TOOL_GROUPS[name]).toBe('document');
     }
+  });
+
+  it('holds make_font at the dev tier, in the document group, out of every shipped edition', () => {
+    expect(tierOf('make_font')).toBe('dev');
+    expect(TOOL_GROUPS.make_font).toBe('document');
+    expect(isToolAllowedInEdition('make_font', 'dev')).toBe(true);
+    expect(isToolAllowedInEdition('make_font', 'community')).toBe(false);
+    expect(isToolAllowedInEdition('make_font', 'pro')).toBe(false);
   });
 
   it('has no tier or group row for the retired ps_compose, gimp_compose and ps_make_video', () => {

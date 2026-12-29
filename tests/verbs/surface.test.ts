@@ -89,6 +89,7 @@ describe('catalog', () => {
       ['make', 'design'],
       ['make_video', 'video'],
       ['make_sound', 'video'],
+      ['make_font', 'design'],
       ['plan_edit', 'mindsets'],
       ['apply_look', 'mindsets'],
     ] as const) {

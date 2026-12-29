@@ -91,5 +91,6 @@ export const TOOL_FAMILIES: Readonly<Record<string, FamilyId>> = {
   make_graphic: 'design',
   make_video: 'video',
   make_sound: 'video',
+  make_font: 'design',
   execute_script: 'automation',
 };

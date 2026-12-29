@@ -472,7 +472,12 @@ export { ESCAPE_HATCHES, TOOL_FAMILIES } from './verb-names.js';
  * Tools that need no editor and already carry a verb's name (Pro): they stay under
  * their own names on the verbs surface.
  */
-export const OWN_NAME_TOOLS: readonly string[] = ['make_graphic', 'make_video', 'make_sound'];
+export const OWN_NAME_TOOLS: readonly string[] = [
+  'make_graphic',
+  'make_video',
+  'make_sound',
+  'make_font',
+];
 
 /**
  * Old names folded into a verb or an own-name tool for migration hints only: no binding runs them
