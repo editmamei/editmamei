@@ -38,6 +38,8 @@ export interface Outcome {
   notDone: string[];
   suggested?: { verb: string; args: Args };
   code?: string;
+  /** Every field of the answer. */
+  structured: Args;
 }
 
 /** What the engine finds when it looks at the photo, by "verb op". */
@@ -178,6 +180,7 @@ export async function engineCall(
   }
   const sc = (r.structuredContent ?? {}) as Args;
   return {
+    structured: sc,
     ran,
     read,
     seen,

@@ -67,6 +67,28 @@ describe('text in Photoshop', () => {
     await expect(ps('text', 'set').run({ layer: 'Title' }, r.ctx())).rejects.toThrow(VerbError);
   });
 
+  it('says when none of the text shows, and passes that on', async () => {
+    const warning = 'None of the text shows.';
+    const r = recorder();
+    const ctx = { ...r.ctx(), executeScript: async () => ({ layer: 'Title', warning }) };
+    const box = { width: 90, height: 10 };
+    for (const [op, args] of [
+      ['create', { text: 'A', at: [0, 0], box }],
+      ['set', { layer: 'Title', size_px: 90 }],
+    ] as const) {
+      const said = await ps('text', op).run(args, ctx);
+      expect(said.content[0]).toMatchObject({ text: expect.stringContaining(warning) });
+      expect(said.structuredContent).toMatchObject({ warning });
+    }
+    expect(textScript({ size_px: 90 }, false)).toContain("out.warning='None of the text shows");
+  });
+
+  it('moves no text that does not show: it has no place to be put back to', () => {
+    expect(textScript({ size_px: 90 }, false)).toContain(
+      "if(shown&&b[2].as('px')>b[0].as('px')){L.translate("
+    );
+  });
+
   describe('set on a hidden layer', () => {
     /** A context whose show script found the active layer hidden, and collects the clean-up steps. */
     function hiddenCtx(textScriptFails = false) {

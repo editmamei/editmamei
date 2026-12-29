@@ -110,12 +110,30 @@ describe('PhotoCraft fill', () => {
     const { fake, verb, sent } = setup();
     let r = await verb('fill', 'color', { color: '#ff0000', layer: 'Logo' });
     expect(sent('edit.fill')[0]).toMatchObject({ contents: 'color', color: '#ff0000' });
-    expect(r.structuredContent).toEqual({ layer: 'Logo', recolored: false });
+    expect(r.structuredContent).toEqual({ layer: 'Logo', color: '#ff0000' });
     await verb('fill', 'color_layer', { color: '#1d2a44' });
     const made = fake.state.layers.find((l) => l.kind === 'Fill')!;
     r = await verb('fill', 'color', { color: '#ffffff', layer: made.name });
     expect(sent('layer.fill.solidColor.set')[0]).toEqual({ layer: made.id, color: '#ffffff' });
     expect(r.structuredContent).toMatchObject({ recolored: true });
+  });
+
+  it('gives a shape its new color in place, and refuses one filled with a gradient', async () => {
+    const gradient = { gradient: { stops: [[0, '#000000']] } };
+    const { fake, verb, sent } = setup({
+      layers: [
+        { name: 'Box', kind: 'Shape', bounds: [10, 10, 20, 20], fill: '#ffff00' },
+        { name: 'Sky', kind: 'Shape', bounds: [40, 10, 20, 20], fill: gradient },
+      ],
+    });
+    const box = fake.state.layers.find((l) => l.name === 'Box')!;
+    const r = await verb('fill', 'color', { color: '#ff0000', layer: 'Box' });
+    expect(sent('shape.edit')).toEqual([{ layer: box.id, fill: '#ff0000' }]);
+    expect(r.structuredContent).toEqual({ layer: 'Box', color: '#ff0000', recolored: true });
+    expect(await refusal(verb('fill', 'color', { color: '#ff0000', layer: 'Sky' }))).toMatch(
+      /gradient or pattern/
+    );
+    expect(sent('shape.edit')).toHaveLength(1);
   });
 
   it('refuses a group or adjustment layer for color', async () => {

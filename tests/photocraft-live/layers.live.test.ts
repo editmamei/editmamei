@@ -170,6 +170,49 @@ describe('a color layer over a group', () => {
   });
 });
 
+describe('a shape', () => {
+  live(
+    'takes a new color, and goes where it is told from over the edge',
+    async (d) => {
+      const region = { x: 20, y: 20, width: 60, height: 40 };
+      const made = await d.ok('shape', { op: 'rectangle', region, fill: '#ffff00' });
+      const layer = String(made.layer);
+      const red = await d.ok('fill', { op: 'color', layer, color: '#ff0000' });
+      expect(red).toMatchObject({ recolored: true });
+      near((await d.at(LEFT))[0]!, [255, 0, 0]);
+      const over = await d.ok('transform_layer', { op: 'move', layer, by: [-50, 0] });
+      expect(over.bounds).toEqual({ x: -30, y: 20, width: 60, height: 40 });
+      await d.ok('transform_layer', { op: 'move', layer, by: [-100, 0] });
+      const back = await d.ok('transform_layer', { op: 'move', layer, to: [100, 50] });
+      expect(back.bounds).toEqual({ x: 100, y: 50, width: 60, height: 40 });
+      const [inside, before, after] = await d.at([130, 70], [97, 70], [163, 70]);
+      near(inside!, [255, 0, 0]);
+      near(before!, BROWN);
+      near(after!, BROWN);
+    },
+    false
+  );
+
+  live(
+    'keeps its left edge when it is made wider from over the edge',
+    async (d) => {
+      const region = { x: 10, y: 20, width: 40, height: 40 };
+      const made = await d.ok('shape', { op: 'rectangle', region, fill: '#ff0000' });
+      const layer = String(made.layer);
+      await d.ok('transform_layer', { op: 'move', layer, by: [-30, 0] });
+      const sized = { op: 'scale', layer, width_percent: 300, height_percent: 100 };
+      const wide = await d.ok('transform_layer', { ...sized, anchor: 'top_left' });
+      const b = wide.bounds as { x: number; width: number };
+      expect(Math.abs(b.x + 20)).toBeLessThanOrEqual(1);
+      expect(Math.abs(b.width - 120)).toBeLessThanOrEqual(1);
+      const [inside, after] = await d.at([95, 40], [105, 40]);
+      near(inside!, [255, 0, 0]);
+      near(after!, BROWN);
+    },
+    false
+  );
+});
+
 describe('the selection', () => {
   const kept = (name: string, verb: string, args: Out, inside = true) =>
     live(`is still there after ${name}, which covers it alone`, async (d) => {

@@ -79,6 +79,47 @@ describe('which calls show the photo', () => {
   });
 });
 
+describe('a histogram of a region', () => {
+  const region = { x: 10, y: 20, width: 30, height: 40 };
+
+  it('comes with a small picture of that region alone', async () => {
+    const r = await engineCall(photoshop, 'get_histogram', { region }, { main, picture });
+    expect(r.seen).toEqual([{ max_px: 256, region }]);
+    expect(r.kinds.at(-1)).toBe('image');
+    expect(r.text).toContain('The picture shows what was measured');
+  });
+
+  it.each([
+    ['gimp', gimp],
+    ['photocraft', photocraft],
+  ] as const)('comes with it in %s too', async (_n, editor) => {
+    const r = await engineCall(editor, 'get_histogram', { region }, { main, picture });
+    expect(r.seen).toEqual([{ max_px: 256, region }]);
+    expect(r.kinds.at(-1)).toBe('image');
+  });
+
+  it('comes without one when only the selected part of it was measured', async () => {
+    const args = { region, selected_only: true };
+    const r = await engineCall(photoshop, 'get_histogram', args, { main, picture });
+    expect(r.refused).toBe(false);
+    expect(r.seen).toEqual([]);
+    expect(r.kinds).not.toContain('image');
+  });
+
+  it('comes as it was when the picture fails', async () => {
+    const failed = { ...picture, isError: true };
+    const r = await engineCall(photoshop, 'get_histogram', { region }, { main, picture: failed });
+    expect(r.refused).toBe(false);
+    expect(r.kinds).not.toContain('image');
+  });
+
+  it('comes without one for the whole photo', async () => {
+    const r = await engineCall(photoshop, 'get_histogram', {}, { main, picture });
+    expect(r.seen).toEqual([]);
+    expect(r.kinds).not.toContain('image');
+  });
+});
+
 describe('a call that changes how the photo looks', () => {
   it.each([
     ['photoshop', photoshop],

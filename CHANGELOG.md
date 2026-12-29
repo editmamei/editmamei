@@ -53,6 +53,9 @@ earlier versions are preserved in the archived wiki repository's
 
 ### Changed
 
+- **A histogram shows what it measured, in a shorter answer.** `get_histogram` with a region now comes with a small picture of
+  that region and its average color, so your AI can see that it measured the plate and not the table. The histogram has 32
+  counts; `bins` 256 gives one per level. In Photoshop, PhotoCraft and GIMP.
 - **Edits in the Desktop chat look natural.** "Make it better" or "warmer" is now a small step, without the hard contrast,
   halos and neon color it could bring. Ask for a strong look and you still get one.
 - **`select` with `mode=subject` takes the whole subject in PhotoCraft.** It used to be found by color and contrast, which
@@ -81,6 +84,18 @@ earlier versions are preserved in the archived wiki repository's
   past the edge.
 - **Desktop says why it is not let in.** When another computer has taken Remote control over, or this one was taken out of your
   account, the page says so and has a button to go on. You don't have to forget the computer first any more.
+- **Text in PhotoCraft no longer disappears when its letters are too big for its box.** The box now grows with the text, unless you
+  give a height in the same call: then the answer says that the text does not fit. In Photoshop, the answer says when none of the
+  text shows.
+- **Text changed and moved in one call lands where it should.** Centered text now sits in the middle of the box you give, not with
+  its first letter at the box's left edge, and the answer says where the text is after the move. A box may say where it goes
+  as well as how large it is. In Photoshop, PhotoCraft and GIMP.
+- **A shape in PhotoCraft can be recolored.** `fill` with `op=color` refused every shape, saying it was a gradient.
+- **A shape that hangs over the edge of the canvas goes where you send it in PhotoCraft.** Moves and resizes were worked out from
+  the part inside the canvas, so it landed in the wrong place.
+- **PhotoCraft names the sides of a box.** Where a layer or a selection is came back as four bare numbers, which an AI could read
+  as two corners. It now says x, y, width and height, as in Photoshop.
+- **A hazy edit is noticed sooner.** The note that an edit turned the blacks gray stayed silent for some edits that looked hazy.
 - **What a photo cuts off at its edge is selected right up to that edge in PhotoCraft.** A strip a few pixels wide was left
   out.
 - **`replace_last` no longer takes back the wrong step.** After an edit that failed half way it could undo what that edit had

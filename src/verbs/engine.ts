@@ -42,6 +42,7 @@ import {
   type Args,
   type SideCall,
 } from './correct/index.js';
+import { restated } from './adapters/util.js';
 import { TakenBack } from './correct/again.js';
 import {
   canReplace,
@@ -61,6 +62,7 @@ import {
   changesSelection,
   withLayersListed,
   withPhotoSeen,
+  withRegionSeen,
   withSelectionSeen,
 } from './correct/seen.js';
 import { formatDoc, parseDoc } from './documents.js';
@@ -414,6 +416,13 @@ export class VerbEngine {
         if (now) this.tones.looked(photo, now);
       }
       return result;
+    }
+    // With selected_only the region's picture would show more than was measured.
+    const pictured = args.region !== undefined && args.selected_only !== true;
+    if (verb.name === 'get_histogram' && pictured && this.measuring()) {
+      const ctx = await this.lookingAt(doc);
+      const look = this.router.available(doc.editor, 'preview', 'default');
+      return ctx && look ? withRegionSeen(result, (a) => look.run(a, ctx), args.region) : result;
     }
     let told = result;
     if (verb.name === 'history' && (op === 'undo' || op === 'redo')) {
@@ -1118,9 +1127,17 @@ export class VerbEngine {
               ? parseDoc(made.document, [route.editor], this.router.editors)
               : doc;
           for (const s of w.after) {
-            if (!(await this.beside(s, route.editor, this.context(on, route.editor), made))) {
+            const then = await this.beside(s, route.editor, this.context(on, route.editor), made);
+            if (!then) {
               w.notDone.push(s.told?.lost ?? `${s.verb} ${s.op} after it (it failed)`);
-            } else if (s.told) w.adjusted.push(s.told.done);
+              continue;
+            }
+            const { bounds } = then;
+            const moved = s.moves && bounds !== undefined;
+            // An answer in words names the box too, and that one can't be put right.
+            if (s.told)
+              w.adjusted.push(`${s.told.done}${moved ? `, now at ${JSON.stringify(bounds)}` : ''}`);
+            if (moved) result = restated(result, { bounds });
           }
         }
         if (worked && changesSelection(verb.name, op, args)) {

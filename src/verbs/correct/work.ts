@@ -19,6 +19,8 @@ export interface SideCall {
   refuse?: (why: string) => string;
   /** Of an undo: only when the call failed. */
   onlyIfFailed?: boolean;
+  /** Of a call after: it moves what the call made, so the answer takes the box from it. */
+  moves?: true;
   /** Of a call after: what the answer says when it worked, and when it didn't. */
   told?: { done: string; lost: string };
 }

@@ -81,6 +81,43 @@ function ink(img: RgbaImage): { left: number; top: number; right: number; bottom
   return b;
 }
 
+describe('PhotoCraft text changed with a box that says where it goes', () => {
+  it(
+    'sits in that box by its alignment, answers where it is, and is found by all of its words',
+    async () => {
+      const box = { x: 200, y: 300, width: 500, height: 120 };
+      const middle = box.x + box.width / 2;
+      const across = {
+        left: (b: ReturnType<typeof ink>) => b.left - box.x,
+        center: (b: ReturnType<typeof ink>) => (b.left + b.right) / 2 - middle,
+        right: (b: ReturnType<typeof ink>) => b.right - (box.x + box.width),
+      };
+      for (const align of ['left', 'center', 'right'] as const) {
+        await withBlank(async (document) => {
+          await add(document, { size_px: 24 });
+          const set = { document, op: 'set', layer: WORDS, size_px: 32, align, box };
+          const r = (await engine.ok('text', set)).structuredContent as Record<string, unknown>;
+          expect(WORDS.startsWith(String(r.layer))).toBe(true);
+          const at = ink(await picture(document, `placed-${align}`));
+          expect(Math.abs(across[align](at))).toBeLessThanOrEqual(8);
+          expect(Math.abs(at.top - box.y)).toBeLessThanOrEqual(12);
+          const told = r.bounds as { x: number; y: number };
+          expect(Math.abs(told.x - at.left)).toBeLessThanOrEqual(3);
+          expect(Math.abs(told.y - at.top)).toBeLessThanOrEqual(3);
+          expect(r.align).toBe(align);
+          // Moved on with no word about its alignment, which it keeps.
+          const { align: _, ...on } = { ...set, box: { ...box, y: 100 } };
+          await engine.ok('text', on);
+          const then = ink(await picture(document, `kept-${align}`));
+          expect(Math.abs(across[align](then))).toBeLessThanOrEqual(8);
+          expect(Math.abs(then.top - 100)).toBeLessThanOrEqual(12);
+        });
+      }
+    },
+    CALL_TIMEOUT_MS * 6
+  );
+});
+
 describe('PhotoCraft text fit', () => {
   it(
     'fills the box with every word at the largest size that fits, whatever the alignment',
@@ -117,6 +154,58 @@ describe('PhotoCraft text fit', () => {
           expect(up.fitted === false || up.word_split === true).toBe(true);
         });
       }
+    },
+    CALL_TIMEOUT_MS
+  );
+
+  it(
+    'shows all of a line given a width and larger letters, and takes it back in one undo',
+    () =>
+      withBlank(async (document) => {
+        await engine.ok('text', {
+          document,
+          op: 'create',
+          text: 'YARD SALE today',
+          at: [BOX.x, BOX.y],
+          size_px: 40,
+        });
+        const before = await picture(document, 'small');
+        const r = (
+          await engine.ok('text', { document, op: 'set', size_px: 110, box: { width: 500 } })
+        ).structuredContent as { bounds: { x: number; width: number; height: number } };
+        expect(r).not.toHaveProperty('warning');
+        const at = ink(await picture(document, 'large'));
+        // Two lines, both drawn, where the answer says they are.
+        expect(at.bottom - at.top).toBeGreaterThan(150);
+        expect(Math.abs(at.left - r.bounds.x)).toBeLessThanOrEqual(3);
+        expect(Math.abs(at.bottom - at.top - r.bounds.height)).toBeLessThanOrEqual(4);
+        await engine.ok('history', { document, op: 'undo' });
+        const after = await picture(document, 'undone');
+        expect(Buffer.compare(Buffer.from(after.data), Buffer.from(before.data))).toBe(0);
+      }),
+    CALL_TIMEOUT_MS
+  );
+
+  it(
+    'says so when new text does not show, or runs past the bottom of the canvas',
+    async () => {
+      await withBlank(async (document) => {
+        const low = { size_px: 120, box: { width: 500, height: 20 } };
+        expect((await add(document, low)).warning).toContain('does NOT fit its box');
+      });
+      await withBlank(async (document) => {
+        const at = { at: [BOX.x, H - 60], size_px: 60, box: { width: 600 } };
+        const r = await add(document, at);
+        expect(r.grew).toContain('the box is taller now');
+        expect(r.cut_off).toHaveProperty('bottom');
+        expect(r).not.toHaveProperty('warning');
+        // The first line shows as far as the canvas goes.
+        expect(ink(await picture(document, 'low')).bottom).toBeGreaterThan(H - 60);
+      });
+      await withBlank(async (document) => {
+        const r = await add(document, { size_px: 60, box: { width: 500 } });
+        expect(r).not.toHaveProperty('warning');
+      });
     },
     CALL_TIMEOUT_MS
   );

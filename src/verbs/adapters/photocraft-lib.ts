@@ -42,6 +42,10 @@ export function result(
 export const inWords = (b: readonly number[] | null | undefined): string =>
   b ? `x ${b[0]}, y ${b[1]}, ${b[2]} x ${b[3]} px` : 'empty';
 
+/** [x, y, width, height] with its sides named, as the other editors answer. */
+export const namedBox = (b: readonly number[] | null | undefined) =>
+  b ? { x: b[0], y: b[1], width: b[2], height: b[3] } : null;
+
 export function docIndex(ctx: BindContext): number {
   if (!ctx.doc) throw new VerbError('No PhotoCraft document.', 'no_document');
   return Number(ctx.doc.id);

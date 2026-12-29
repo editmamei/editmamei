@@ -114,10 +114,37 @@ describe('PhotoCraft transform_layer', () => {
       anchor: 'bottom_right',
     });
     expect(sent('layer.translate')[0]).toMatchObject({ dx: 200, dy: 120 });
-    expect(r.structuredContent).toEqual({ layer: 'Logo', bounds: [200, 120, 100, 80] });
+    expect(r.structuredContent).toEqual({
+      layer: 'Logo',
+      bounds: { x: 200, y: 120, width: 100, height: 80 },
+    });
     expect(await refusal(verb('transform_layer', 'move', { to: [0, 0], by: [1, 1] }))).toMatch(
       /not both/
     );
+  });
+
+  it.each([
+    ['over the left edge', [-30, 10, 60, 20]],
+    ['over the bottom right corner', [80, 70, 60, 20]],
+    ['outside the canvas', [-90, 10, 60, 20]],
+  ])('moves a shape that lies %s by all of its box', async (_n, bounds) => {
+    const { verb, sent } = setup({ layers: [{ name: 'Band', kind: 'Shape', bounds }] });
+    const at = await verb('inspect', 'layer', { layer: 'Band' });
+    const [left, top, width, height] = bounds;
+    expect(at.structuredContent!.bounds).toEqual({ left, top, width, height });
+    const r = await verb('transform_layer', 'move', { layer: 'Band', to: [20, 30] });
+    expect(sent('layer.translate')[0]).toMatchObject({ dx: 20 - left!, dy: 30 - top! });
+    expect(r.structuredContent!.bounds).toEqual({ x: 20, y: 30, width, height });
+  });
+
+  it('says where all of a shape is when it goes over the edge', async () => {
+    const { fake, verb } = setup({
+      layers: [{ name: 'Band', kind: 'Shape', bounds: [10, 10, 60, 20] }],
+    });
+    const r = await verb('transform_layer', 'move', { layer: 'Band', by: [-30, 0] });
+    expect(r.structuredContent!.bounds).toEqual({ x: -20, y: 10, width: 60, height: 20 });
+    // Inside the canvas PhotoCraft's own box is right, so nothing more is read.
+    expect(fake.commands().filter((c) => c === 'shape.info')).toHaveLength(1);
   });
 
   it('fits inside a region, or covers it, centered', async () => {

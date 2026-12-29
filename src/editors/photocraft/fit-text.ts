@@ -17,6 +17,7 @@ export interface TypeInfo {
   /** Document pixels per point. */
   pxPerPt?: number;
   runs?: Array<{ style?: { size_pt?: number } }>;
+  paragraphs?: Array<{ style?: { align?: string } }>;
   shape?: { Box?: { x?: number; y?: number; width: number; height: number } } | string;
   /** start and end count characters (code points) of `text`. */
   lines?: Array<{
@@ -106,6 +107,51 @@ export async function boxOf(
   const [a, b, c, d, e, f] = info.transform ?? [1, 0, 0, 1, 0, 0];
   const [x, y] = [box.x ?? 0, box.y ?? 0];
   return { corner: [a! * x + c! * y + e!, b! * x + d! * y + f!], height: box.height };
+}
+
+/** How the lines of a text layer are aligned ("center"), when all its paragraphs are the same. */
+export async function alignOf(pc: PhotoCraftBackend, layer: number): Promise<string | undefined> {
+  const all = (await infoOf(pc, layer)).paragraphs?.map((p) => p.style?.align?.toLowerCase());
+  return all?.length && all.every((a) => a === all[0]) ? all[0] : undefined;
+}
+
+/** What was done so that text shows, and what is said when some of it still doesn't. */
+export interface Room {
+  grew?: string;
+  cutOff?: string;
+}
+
+const GREW = 'Its box was too low for the text, so the box is taller now.';
+const CUT_OFF =
+  'The text does NOT fit its box, so some or all of it does not show: give a wider or taller box, a smaller size_px, or fit true.';
+
+/**
+ * Make the box of text that outgrew it as tall as its lines: PhotoCraft draws no line past the box,
+ * so bigger letters in a box one line tall vanish. A height the caller gave stays (`mayGrow`
+ * false). The tallest box tried is as tall as the page, or twice as tall as it was. Says what was
+ * done, and what its box still hides; the engine says what the canvas edge cuts off.
+ */
+export async function makeRoom(
+  pc: PhotoCraftBackend,
+  layer: number,
+  mayGrow: boolean,
+  pageHeight: () => Promise<number>
+): Promise<Room> {
+  const info = await infoOf(pc, layer);
+  const box = typeof info.shape === 'object' ? info.shape.Box : undefined;
+  if (!box || /^vertical/i.test(info.orientation ?? '') || fitOf(info) !== 'no') return {};
+  const at = mayGrow ? await boxOf(pc, layer) : undefined;
+  if (!at) return { cutOff: CUT_OFF };
+  const tall = async (height: number) => {
+    const s = step('type.edit', { layer, box: [...at.corner, box.width, height] });
+    await pc.run('Make room for the text', [s]);
+    return infoOf(pc, layer);
+  };
+  const tried = await tall(Math.max(await pageHeight(), box.height * 2));
+  const last = tried.lines?.at(-1);
+  if (!last || fitOf(tried) === 'no') return { grew: GREW, cutOff: CUT_OFF };
+  await tall(Math.ceil(last.baseline + last.descent) + 1);
+  return { grew: GREW };
 }
 
 /** The different sizes in the text, in document pixels, largest first. */
