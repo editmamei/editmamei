@@ -81,6 +81,8 @@ earlier versions are preserved in the archived wiki repository's
 
 ### Fixed
 
+- **GIMP finds a font you install while it is open.** It read the fonts once, when it started, so new text could not use the font
+  until the next start.
 - **The dropdowns in Desktop's mindset builder stay inside the window.** Long choices wrap onto more lines, where they used to run
   past the edge.
 - **Desktop says why it is not let in.** When another computer has taken Remote control over, or this one was taken out of your
