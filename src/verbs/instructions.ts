@@ -30,9 +30,9 @@ function hostOpening(editors: EditorSet): string {
 
 const REST =
   'Before any edit, big or small: plan_edit op=plan with checklist, a point for each ' +
-  'thing the person asked.\n' +
+  'thing asked.\n' +
   'When it leaves taste open ("make it better") or names a job with a look of its own (a ' +
-  'headshot), add a mindset: preview, call plan_edit alone, pick one (the user’s words ' +
+  'headshot), add a mindset: preview, call plan_edit with no mindset, pick one (the user’s words ' +
   'first, then the photo, else the Family Photographer), say why. A request that spells ' +
   'out the edits gets exactly those.\n' +
   'A new design (poster, flyer, menu, ad, schedule, book cover), also spelled out or ' +

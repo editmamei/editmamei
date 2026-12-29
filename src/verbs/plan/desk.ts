@@ -10,18 +10,17 @@ import type { Args } from '../correct/work.js';
 import type { Moves } from '../correct/tone.js';
 import { VerbError, type DocRef } from '../types.js';
 import { cellsIn, type Cells } from './cells.js';
-import type { Point } from './checklist.js';
+import { MOST_POINTS, type Point } from './checklist.js';
 import {
   besideFirst,
   judge,
   pageFaults,
   placeNow,
-  textLayers,
   told,
   whitenessOf,
   type Judged,
 } from './critic.js';
-import { lookOf, PlanKeeper, type Size } from './keeper.js';
+import { lookOf, PlanKeeper, type Photo, type Size } from './keeper.js';
 
 /** What can be read of a document. `picture`: of all of it, or of a part; none when they are off. */
 export interface PlanSight {
@@ -29,9 +28,18 @@ export interface PlanSight {
   picture(region?: Box): Promise<ToolResult | undefined>;
 }
 
+/** An open document and the key it is remembered under. */
+export interface At {
+  doc: DocRef;
+  photo: string;
+}
+
 export interface PlanDeps {
-  /** The document a call names, or the one in use, and the key it is remembered under. */
-  locate(args: Args): Promise<{ doc: DocRef; photo: string } | undefined>;
+  /**
+   * The document a call names, or the one in use, and the key it is remembered under. `by`: the
+   * conversation the call belongs to.
+   */
+  locate(args: Args, by: string | undefined): Promise<At | undefined>;
   /** The conversation a call belongs to; none when it can't be told. */
   key(): string | undefined;
   nameOf(doc: DocRef): string;
@@ -46,11 +54,15 @@ export interface PlanDeps {
 /** Said at the first edit made without a checklist. */
 const ASK =
   'This edit has no checklist yet. Send plan_edit op=plan with checklist: one point for each thing the person asked. Saving checks it.';
+const NOT_KEPT =
+  'The checklist was not kept: nothing is open yet, and this connection can’t tell which document will be yours. Send it again with document once it is open.';
 const NEXT =
   'Make these edits and nothing else. plan_edit op=review checks the list, and so does saving.';
 
 /** Calls after which the document may have another size. */
 const RESIZES = new Set(['crop', 'resize', 'canvas_size', 'transform_image', 'history']);
+/** The longest a check goes on reading text layers one by one, in ms. */
+const READING = 3000;
 /** The most pictures a review answers with: the photo, and the places to look at. */
 const MOST_PICTURES = 3;
 
@@ -79,13 +91,31 @@ interface Listed {
   now?: string;
 }
 
-/** The answer to a checklist that was kept. */
-function kept(points: readonly Listed[], documents: readonly string[]): ToolResult {
+/** What a check found of one photo. */
+export interface Checked {
+  document: string;
+  critic: Args;
+  said: string;
+  next: string;
+  images: readonly Image[];
+  /** A mindset plans this edit. */
+  mindset: boolean;
+  /** The photo and its edits as they were checked, so that no one state is checked twice. */
+  of: Readonly<Photo>;
+  edits: number;
+}
+
+/** The answer to a checklist that was kept. `left`: how many of its points were not. */
+function kept(points: readonly Listed[], documents: readonly string[], left: number): ToolResult {
   const how = (p: Listed) => (p.check === 'look' ? 'by eye' : p.check.replace('_', ' '));
   const where = documents.length ? `for ${documents.join(', ')}` : 'for the document you make next';
+  const less = left
+    ? `${left} of the points sent ${left === 1 ? 'was' : 'were'} left out: a list holds ${MOST_POINTS}, and each needs a goal.`
+    : undefined;
   const text = [
     `Checklist kept ${where}:`,
     ...points.map((p, i) => `${i + 1}. ${p.goal} (${how(p)}${p.now ? `; now ${p.now}` : ''})`),
+    ...(less ? [less] : []),
     NEXT,
   ].join('\n');
   return {
@@ -94,6 +124,7 @@ function kept(points: readonly Listed[], documents: readonly string[]): ToolResu
       checklist: points,
       ...(documents.length === 1 ? { document: documents[0] } : {}),
       ...(documents.length > 1 ? { documents } : {}),
+      ...(less ? { warning: less } : {}),
       next: NEXT,
     },
   };
@@ -110,6 +141,15 @@ export class PlanDesk {
 
   forgetWhere(test: (photo: string) => boolean): void {
     this.keeper.forgetWhere(test);
+  }
+
+  rename(to: (photo: string) => string | undefined): void {
+    this.keeper.rename(to);
+  }
+
+  /** The conversation the current call belongs to: read before anything is awaited. */
+  by(): string | undefined {
+    return this.deps.key();
   }
 
   endSession(key: string): void {
@@ -132,12 +172,18 @@ export class PlanDesk {
    * Keeps the list for the document it is about, for each of `documents`, or for the next one when
    * a new design (`fresh`) has none yet. Answers with the list as it will be checked.
    */
-  async write(args: Args, points: readonly Point[], fresh = false): Promise<ToolResult> {
+  async write(
+    args: Args,
+    points: readonly Point[],
+    { by, fresh = false, left = 0 }: { by: string | undefined; fresh?: boolean; left?: number }
+  ): Promise<ToolResult> {
     const named = Array.isArray(args.documents) && args.documents.length ? args.documents : [];
-    const at: { doc: DocRef; photo: string }[] = [];
+    const at: (At & { sight: PlanSight; size: Size })[] = [];
     for (const document of fresh ? [] : named.length ? (named as unknown[]) : [args.document]) {
-      const one = await this.deps.locate({ ...args, document });
-      if (one) at.push(one);
+      const one = await this.deps.locate({ ...args, document }, by);
+      const sight = one && (await this.deps.sight(one.doc));
+      const size = sight && (await sizeOf(sight));
+      if (size) at.push({ ...one!, sight: sight!, size });
       else if (document !== undefined) {
         throw new VerbError(
           `No open document is ${JSON.stringify(document)}. inspect what=documents lists them.`,
@@ -146,18 +192,21 @@ export class PlanDesk {
       }
     }
     if (!at.length) {
-      const key = this.deps.key();
-      if (key !== undefined) this.keeper.keepForNext(key, points);
-      return kept(points, []);
+      if (by === undefined) {
+        return {
+          content: [{ type: 'text', text: NOT_KEPT }],
+          structuredContent: { warning: NOT_KEPT },
+        };
+      }
+      this.keeper.keepForNext(by, points, fresh);
+      return kept(points, [], left);
     }
     let listed: Listed[] = [];
-    for (const [i, { doc, photo }] of at.entries()) {
+    for (const [i, { photo, sight, size }] of at.entries()) {
       const known = this.keeper.get(photo);
-      const sight = await this.deps.sight(doc);
-      const size = sight && (await sizeOf(sight));
       // The first list is about the photo as it was first seen; a later one, about the photo now.
       const look = !known?.start || known.list !== undefined || known.mindset;
-      const now = look ? cellsIn(await sight?.picture()) : undefined;
+      const now = look ? cellsIn(await sight.picture()) : undefined;
       const list = this.keeper.keep(photo, points, size, now, at[0]!.photo);
       if (i > 0) continue;
       listed = points.map(({ goal, check, ...p }) => {
@@ -168,59 +217,64 @@ export class PlanDesk {
     }
     return kept(
       listed,
-      at.map(({ doc }) => this.deps.nameOf(doc))
+      at.map(({ doc }) => this.deps.nameOf(doc)),
+      left
     );
   }
 
   /** A mindset plans the edit of this document from here on: its critic judges the look. */
-  async tookMindset(args: Args): Promise<void> {
-    const at = await this.deps.locate(args);
+  async tookMindset(args: Args, by: string | undefined): Promise<void> {
+    const at = await this.deps.locate(args, by);
     if (at) this.keeper.tookMindset(at.photo);
   }
 
-  /** The check of a document, with its picture. Undefined when there is nothing to check. */
-  async review(args: Args): Promise<ToolResult | undefined> {
-    const at = await this.deps.locate(args);
-    if (!at || !this.toCheck(at.photo)) return undefined;
-    const none: ToolResult = { content: [] };
-    const checked = await this.withCheck(none, at.doc, at.photo, undefined, true);
-    if (checked === none) return undefined;
-    const document = this.deps.nameOf(at.doc);
-    return { ...checked, structuredContent: { ...checked.structuredContent, document } };
+  /** The check of the document a call names, with its picture. */
+  async review(args: Args, by: string | undefined): Promise<Checked | undefined> {
+    const at = await this.deps.locate(args, by);
+    return at && this.check(at, { review: true });
   }
 
   /** Whether a photo has a list, or edits that no mindset's critic checks. */
-  private toCheck(photo: string): boolean {
-    const p = this.keeper.get(photo);
+  private toCheck(p: Readonly<Photo> | undefined): boolean {
     return p !== undefined && (p.list !== undefined || (p.edits > 0 && !p.mindset));
   }
 
-  /** The result with the check of a photo: short at a save, with pictures in a review. */
-  async withCheck(
-    result: ToolResult,
-    doc: DocRef,
-    photo: string,
-    written?: Size,
-    review = false
-  ): Promise<ToolResult> {
-    if (!this.toCheck(photo)) return result;
+  /** Whether `checked` is of the photo as it is now. */
+  stillHolds(checked: Checked, photo: string): boolean {
+    return checked.of === this.keeper.get(photo) && checked.edits === checked.of.edits;
+  }
+
+  /**
+   * Checks a photo: short at a save, with pictures in a review. Undefined when there is nothing to
+   * check or to say, and when the photo was closed meanwhile.
+   */
+  async check(
+    { doc, photo }: At,
+    { written, review = false }: { written?: Size; review?: boolean } = {}
+  ): Promise<Checked | undefined> {
+    const p = this.keeper.get(photo);
+    if (!p || !this.toCheck(p)) return undefined;
     const sight = await this.deps.sight(doc);
-    if (!sight) return result;
-    const { list, mindset, edits, wrote, shownAt, repaired } = this.keeper.get(photo)!;
+    if (!sight) return undefined;
     const strict = this.deps.strict();
     const picture = await sight.picture();
-    const now = cellsIn(picture);
-    if (now) this.keeper.seen(photo, now, undefined, strict);
     const size = await sizeOf(sight);
-    const reads = wrote || list?.points.some((p) => p.check === 'words');
-    const texts = reads ? await textLayers(sight.read).catch(() => []) : [];
+    const reads = p.wrote || p.list?.points.some((x) => x.check === 'words');
+    const until = Date.now() + READING;
+    const texts = reads ? await sight.read.texts(() => Date.now() < until).catch(() => []) : [];
+    // Another call may have closed the photo while this one read it.
+    if (this.keeper.get(photo) !== p) return undefined;
+    const now = cellsIn(picture);
+    if (size) this.keeper.sized(photo, size);
+    if (now) this.keeper.seen(photo, now, undefined, strict);
+    const { list, mindset, edits, shownAt, repaired } = p;
     const facts = {
       ...(now ? { now } : {}),
       ...(size ? { size } : {}),
       ...(written ? { written } : {}),
-      words: texts.flatMap((t) => t.words ?? []),
+      texts,
     };
-    const judged = list ? list.points.map((p) => judge(p, list, facts)) : [];
+    const judged = list ? list.points.map((x) => judge(x, list, facts)) : [];
     if (review && size) judged.push(...repaired.map((r) => repairToLookAt(r, size)));
     // What was shown since the last edit need not be asked for again.
     const points = review || shownAt !== edits ? judged : judged.filter((j) => j.result !== 'look');
@@ -230,13 +284,12 @@ export class PlanDesk {
       ...(mindset
         ? []
         : [
-            ...this.deps.standing(photo),
-            ...[this.keeper.cast(photo, strict)].filter((c) => c !== undefined),
+            ...(now ? [...this.deps.standing(photo), this.keeper.cast(photo, strict)] : []),
             ...pageFaults(texts, size),
           ]),
-      ...[first && now && besideFirst(lookOf(now), lookOf(first))].filter((b) => b !== undefined),
-    ];
-    const said = told({
+      first && now && besideFirst(lookOf(now), lookOf(first)),
+    ].filter((x) => x !== undefined);
+    const report = told({
       points,
       problems,
       unlisted: !list,
@@ -244,19 +297,39 @@ export class PlanDesk {
       saving: !review,
     });
     this.keeper.checkedNow(photo, review);
-    if (!said) return result;
+    if (!report) return undefined;
     const images = review ? imagesOf(picture) : [];
     for (const { region, result: verdict } of review && size ? points : []) {
       if (verdict !== 'look' || !region || images.length >= MOST_PICTURES) continue;
       const part = roomAround([region], size!);
       if (part) images.push(...imagesOf(await sight.picture(part)));
     }
+    const document = this.deps.nameOf(doc);
+    const { said, next } = report;
+    const critic = { document, checklist: points, problems, ...(next ? { next } : {}) };
+    return { document, critic, said, next, images, mindset, of: p, edits };
+  }
+
+  /** The result with what checks found. Each is named where the answer is not about its document. */
+  withChecks(result: ToolResult, checks: readonly Checked[]): ToolResult {
+    if (!checks.length) return result;
+    const about = result.structuredContent?.document;
+    const named = checks.length > 1 || (about !== undefined && about !== checks[0]!.document);
+    const text = checks.map(({ said, next, document }) =>
+      [`Critic${named ? ` of ${document}` : ''}: ${said}`, ...(next ? [next] : [])].join('\n')
+    );
     return {
       ...result,
-      content: [...(result.content ?? []), { type: 'text', text: said }, ...images],
+      content: [
+        ...(result.content ?? []),
+        { type: 'text', text: text.join('\n') },
+        ...checks.flatMap((c) => c.images),
+      ],
       structuredContent: {
         ...result.structuredContent,
-        critic: { checklist: points, problems, said },
+        ...(checks.length === 1
+          ? { critic: checks[0]!.critic }
+          : { critics: checks.map((c) => c.critic) }),
       },
     };
   }
@@ -277,20 +350,30 @@ export class PlanDesk {
 
   /** Follows a call that worked: what it changed, and where the parts of the photo are now. */
   async follow(
-    verb: string,
-    args: Args,
-    said: Args,
-    doc: DocRef,
-    photo: string,
-    looks: boolean,
-    repaired: readonly Box[]
+    { doc, photo }: At,
+    by: string | undefined,
+    call: {
+      verb: string;
+      args: Args;
+      said: Args;
+      edits: boolean;
+      made: boolean;
+      repaired: readonly Box[];
+    }
   ): Promise<void> {
-    const waiting = this.keeper.waits(this.deps.key(), photo);
+    const { verb, args, said, edits, made, repaired } = call;
+    const waiting = this.keeper.waits(by, verb, made);
+    const sight =
+      waiting || (RESIZES.has(verb) && this.keeper.get(photo)?.list)
+        ? await this.deps.sight(doc)
+        : undefined;
+    const size = sight && (await sizeOf(sight));
     const left = verb === 'crop' ? ((said.region ?? args.region) as Box | undefined) : undefined;
-    this.keeper.did(photo, verb, looks, left, repaired);
-    if (waiting) this.keeper.keep(photo, waiting);
-    if (!this.keeper.get(photo)?.list || !(waiting || RESIZES.has(verb))) return;
-    const sight = await this.deps.sight(doc);
-    this.keeper.sized(photo, sight && (await sizeOf(sight)));
+    this.keeper.did(photo, verb, edits, {
+      repaired,
+      ...(left ? { left } : {}),
+      ...(size ? { size } : {}),
+    });
+    if (waiting) this.keeper.keep(photo, waiting, size);
   }
 }

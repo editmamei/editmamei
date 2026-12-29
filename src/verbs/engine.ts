@@ -67,7 +67,7 @@ import {
   withSelectionSeen,
 } from './correct/seen.js';
 import { cellsIn } from './plan/cells.js';
-import { PlanDesk, type PlanSight } from './plan/desk.js';
+import { PlanDesk, type At, type Checked, type PlanSight } from './plan/desk.js';
 import type { Size } from './plan/keeper.js';
 import { formatDoc, parseDoc } from './documents.js';
 import { BUILTIN_EDITORS, type EditorSet, isBuiltinEditor } from './editors.js';
@@ -155,8 +155,17 @@ interface Listed {
   doc?: DocRef;
   photo?: string;
   did: Map<string, Set<Moves>>;
-  /** The last photo a step saved. */
-  saved?: { doc: DocRef; photo: string; written?: Size };
+  /** The list runs inside another call, whose answer shows none of this. */
+  nested: boolean;
+  /** What the saves among the steps were found to be. */
+  checks: Checked[];
+}
+
+/** The size of the file a save wrote, by the fields each editor tells it in. */
+function writtenIn(said: Args): Size | undefined {
+  const width = said.width ?? said.width_px;
+  const height = said.height ?? said.height_px;
+  return typeof width === 'number' && typeof height === 'number' ? { width, height } : undefined;
 }
 
 /** Calls that leave the photo as it is, whatever else they do. */
@@ -183,7 +192,7 @@ export class VerbEngine {
       (editor) => deps.missing?.(editor) ?? false
     );
     this.plans = new PlanDesk({
-      locate: (args) => this.located(args),
+      locate: (args, by) => this.located(args, by),
       key: () => this.keyNow(),
       nameOf: (doc) => formatDoc(doc, this.router.editors),
       sight: (doc) => this.sightOf(doc),
@@ -250,7 +259,13 @@ export class VerbEngine {
       const gone = (k: string) =>
         onlyIn === undefined ? k === id || k.startsWith(`${id}:`) : k === `${id}:${onlyIn}`;
       this.tones.forgetWhere(gone);
-      this.plans.forgetWhere(gone);
+      if (!to) this.plans.forgetWhere(gone);
+      // Its plan goes with it.
+      else if (d === from) {
+        this.plans.rename((k) =>
+          gone(k) ? `${to.editor}:${to.id}${k.slice(id.length)}` : undefined
+        );
+      }
     }
     if (!to) return this.forget(from, onlyIn);
     const recents =
@@ -385,9 +400,9 @@ export class VerbEngine {
    * the last document a step changed the look of.
    */
   async withOnePicture(run: () => Promise<ToolResult>): Promise<ToolResult> {
-    const last: Listed = { did: new Map() };
-    const result = await this.listed.run(last, run);
     const nested = isNestedCall('run_steps');
+    const last: Listed = { did: new Map(), nested, checks: [] };
+    const result = await this.listed.run(last, run);
     // Only the last photo is looked at: what was done to the others goes unmeasured.
     for (const [photo, did] of last.did) {
       if (nested || !last.doc || photo !== last.photo) this.tones.unseen(photo, did);
@@ -405,12 +420,23 @@ export class VerbEngine {
         shown = { ...shown, structuredContent: { ...shown.structuredContent, document } };
       }
     }
-    if (!last.saved || result.isError) return shown;
-    return this.plans.withCheck(shown, last.saved.doc, last.saved.photo, last.saved.written);
+    return this.plans.withChecks(shown, last.checks);
+  }
+
+  /**
+   * Work on the plan of a photo, beside a call that went well: whatever goes wrong with it, the
+   * call's own answer stands.
+   */
+  private async aside<T>(work: () => T | Promise<T>): Promise<T | undefined> {
+    try {
+      return await work();
+    } catch {
+      return undefined;
+    }
   }
 
   /** The document a call names, or the one in use, with the key it is remembered under. */
-  private async located(args: Args): Promise<{ doc: DocRef; photo: string } | undefined> {
+  private async located(args: Args, by: string | undefined): Promise<At | undefined> {
     const { document, editor } = args;
     const at = await this.target(
       CORE_VERBS.find((v) => v.name === 'preview')!,
@@ -418,9 +444,9 @@ export class VerbEngine {
         ...(document === undefined ? {} : { document }),
         ...(editor === undefined ? {} : { editor }),
       }
-    );
+    ).catch(() => undefined);
     const doc = parseDoc(at?.document, this.router.here(), this.router.editors);
-    const photo = doc && this.toneKey(doc, this.keyNow());
+    const photo = doc && this.toneKey(doc, by);
     return doc && photo !== undefined ? { doc, photo } : undefined;
   }
 
@@ -461,7 +487,8 @@ export class VerbEngine {
     op: string,
     args: Args,
     doc: DocRef,
-    photo: string | undefined
+    photo: string | undefined,
+    by: string | undefined
   ): Promise<ToolResult> {
     const looks = showsLook(verb.name, op, args);
     const did = moves(verb.name, op);
@@ -470,18 +497,25 @@ export class VerbEngine {
       this.tones.forget(photo);
     }
     const said = result.structuredContent ?? {};
-    const followed = photo !== undefined && !(isNestedCall(verb.name) && !this.listed.getStore());
-    if (followed && !verb.readOnly && !SAVES_OR_CLOSES.has(verb.name)) {
-      const repaired = verb.name === 'retouch' ? repairedAt(op, args, said) : [];
-      await this.plans.follow(verb.name, args, said, doc, photo, looks, repaired);
-    }
-    const written =
-      typeof said.width === 'number' && typeof said.height === 'number'
-        ? { width: said.width, height: said.height }
-        : undefined;
     const list = this.listed.getStore();
-    if (list && followed && verb.name === 'export_photo') {
-      list.saved = { doc, photo, ...(written ? { written } : {}) };
+    const repaired = verb.name === 'retouch' ? repairedAt(op, args, said) : [];
+    if (photo !== undefined && (list ? !list.nested : !isNestedCall(verb.name))) {
+      const at = { doc, photo };
+      if (!verb.readOnly && !SAVES_OR_CLOSES.has(verb.name)) {
+        const made =
+          verb.name === 'new_canvas' ||
+          (args.document === undefined && startsBlank(verb, op, args));
+        const did = { verb: verb.name, args, said, edits: looks, made, repaired };
+        await this.aside(() => this.plans.follow(at, by, did));
+      }
+      if (verb.name === 'export_photo') {
+        // Checked at each save, also between steps: the photo may be closed after it.
+        if (list?.checks.some((c) => this.plans.stillHolds(c, photo))) return result;
+        const written = writtenIn(said);
+        const check = await this.aside(() => this.plans.check(at, written ? { written } : {}));
+        if (list && check) list.checks.push(check);
+        return list || !check ? result : this.plans.withChecks(result, [check]);
+      }
     }
     if (list) {
       if (looks) {
@@ -498,12 +532,9 @@ export class VerbEngine {
         if (now) this.tones.looked(photo, now);
       }
       if (plain && photo !== undefined && this.measuring()) {
-        this.plans.looked(photo, result);
+        await this.aside(() => this.plans.looked(photo, result));
       }
       return result;
-    }
-    if (verb.name === 'export_photo' && photo !== undefined) {
-      return this.plans.withCheck(result, doc, photo, written);
     }
     // With selected_only the region's picture would show more than was measured.
     const pictured = args.region !== undefined && args.selected_only !== true;
@@ -517,9 +548,7 @@ export class VerbEngine {
       told = await this.withLayers(told, doc);
     }
     if (!looks) return told;
-    const places =
-      verb.name === 'retouch' ? repairedAt(op, args, result.structuredContent ?? {}) : [];
-    const shown = await this.withLook(told, doc, places, photo, [did]);
+    const shown = await this.withLook(told, doc, repaired, photo, [did]);
     return this.plans.withAsk(shown, photo);
   }
 
@@ -582,7 +611,7 @@ export class VerbEngine {
     if (!now || !all) return unmeasured(shown);
     const strict = this.deps.strictCritic?.() === true;
     const cells = cellsIn(seen);
-    const cast = cells && this.plans.seen(photo!, cells, all);
+    const cast = cells && (await this.aside(() => this.plans.seen(photo!, cells, all)));
     return withTone(
       withTone(shown, this.tones.after(photo!, now, all, strict)),
       cast && `${cast} Keep it only if that look was asked for.`
@@ -1358,7 +1387,13 @@ export class VerbEngine {
       produced &&
       (scopeOf(verb, op) === 'document' || typeof sc.document === 'string')
     ) {
-      result = await this.shown(result, verb, op, args, produced, this.toneKey(produced, key));
+      const photo = this.toneKey(produced, key);
+      const was = doc && this.toneKey(doc, key);
+      // A step back can give the document a new number: its plan goes with it.
+      if (verb.name === 'history' && was !== photo) {
+        this.plans.rename((k) => (k === was ? photo : undefined));
+      }
+      result = await this.shown(result, verb, op, args, produced, photo, key);
     }
     return envelope(result, route.editor, produced, route.why, this.router.editors);
   }

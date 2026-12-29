@@ -1,0 +1,272 @@
+/** Checklists where several documents are open: each keeps its own, and an answer names whose it is. */
+import { beforeEach, describe, expect, it } from 'vitest';
+import type { ToolResult } from '@editmamei/core/tool-registry.ts';
+import { VerbEngine } from '@editmamei/verbs/engine.ts';
+import { generalPlan } from '@editmamei/verbs/general-plan.ts';
+import { planEdit } from '@editmamei/verbs/plan/plan-edit.ts';
+import type { BindContext, EditorAdapter, EditorId } from '@editmamei/verbs/types.ts';
+import { GRAY, jpeg, PURPLE, WHITE, YELLOW } from '../fixtures/color-fields.ts';
+import { verbNamed, type Args } from './probe.ts';
+
+const CUP = { goal: 'The cup is white', check: 'neutral', region: [1000, 250, 2000, 750] };
+const TITLE = { goal: 'The title', check: 'words', value: 'Harbor Night' };
+const did = (sc: Args = {}): ToolResult => ({
+  content: [{ type: 'text', text: 'done' }],
+  structuredContent: sc,
+});
+const textOf = (r: ToolResult): string =>
+  (r.content ?? []).map((c) => (c.type === 'text' ? c.text : '')).join('\n');
+
+interface Doc {
+  photo: Buffer;
+  size: { width: number; height: number };
+  texts: { name: string; words: string }[];
+}
+
+describe('several open documents', () => {
+  let docs: Map<string, Doc>;
+  let engine: VerbEngine;
+  let chat: string | undefined;
+  let next: number;
+  /** Runs while the engine reads a document's size. */
+  let meanwhile: (() => Promise<unknown>) | undefined;
+
+  const PREFIX: Partial<Record<EditorId, string>> = {
+    photoshop: 'ps',
+    photocraft: 'pc',
+    gimp: 'gimp',
+  };
+  const add = (size = { width: 2000, height: 1000 }): string => {
+    const id = String(next++);
+    docs.set(id, { photo: jpeg(GRAY, YELLOW), size, texts: [] });
+    return id;
+  };
+
+  function start(editor: 'photoshop' | 'photocraft' | 'gimp'): void {
+    docs = new Map();
+    chat = 'one';
+    next = 1;
+    meanwhile = undefined;
+    const run = (f: (a: Args, d: Doc, ctx: BindContext) => ToolResult) => ({
+      run: async (a: Args, ctx: BindContext) => {
+        const d = docs.get(ctx.doc?.id ?? '');
+        return d
+          ? f(a, d, ctx)
+          : { isError: true, content: [{ type: 'text' as const, text: 'gone' }] };
+      },
+    });
+    const opens = { run: async () => did({ document: `${PREFIX[editor]}:${add()}` }) };
+    const adapter: EditorAdapter = {
+      editor,
+      presenceTool: 'there',
+      listDocuments: async () => [...docs.keys()].map((id) => ({ id, name: id, active: false })),
+      bindings: {
+        open_photo: { default: opens },
+        new_canvas: { default: opens },
+        close_photo: {
+          default: run((_a, _d, ctx) => {
+            docs.delete(ctx.doc!.id);
+            return did();
+          }),
+        },
+        preview: {
+          default: run((_a, d) => ({
+            content: [{ type: 'image', data: d.photo.toString('base64'), mimeType: 'image/jpeg' }],
+          })),
+        },
+        inspect: {
+          document: {
+            run: async (_a: Args, ctx: BindContext) => {
+              const f = meanwhile;
+              meanwhile = undefined;
+              await f?.();
+              const d = docs.get(ctx.doc!.id);
+              return d ? did(d.size) : { isError: true, content: [] };
+            },
+          },
+          layers: run((_a, d) =>
+            did({
+              layers: d.texts.map((t) => ({
+                name: t.name,
+                is_text_layer: true,
+                text: t.words,
+                offsets: { x: 10, y: 10 },
+                width: 50,
+                height: 20,
+              })),
+            })
+          ),
+        },
+        history: {
+          restore: run((_a, d) => {
+            const id = add(d.size);
+            docs.set(id, d);
+            return did({ document: `${PREFIX[editor]}:${id}` });
+          }),
+        },
+        add_adjustment: { curves: run(() => did()) },
+        text: { create: run(() => did()) },
+        export_photo: { default: run(() => did()) },
+      },
+    };
+    engine = new VerbEngine({
+      adapters: [adapter],
+      invoke: async () => did(),
+      has: () => true,
+      previewsAllowed: () => true,
+      sessionKey: () => chat,
+    });
+  }
+  beforeEach(() => start('photoshop'));
+
+  const call = (verb: string, args: Args = {}) => engine.call(verbNamed(verb), args);
+  const plan = (args: Args) => planEdit(engine, args, async (a) => generalPlan(a.op));
+  const open = async (verb = 'open_photo') => {
+    const r = await call(
+      verb,
+      verb === 'new_canvas' ? { width: 100, height: 50 } : { file_path: 'C:/a.jpg' }
+    );
+    expect(r.isError, textOf(r)).toBeFalsy();
+    return String(r.structuredContent!.document);
+  };
+  const curves = (document: string) =>
+    call('add_adjustment', {
+      document,
+      type: 'curves',
+      points: [
+        [0, 0],
+        [255, 255],
+      ],
+    });
+  const save = (document: string) => call('export_photo', { document, file_path: 'C:/out/a.jpg' });
+  const goals = (r: ToolResult): string[] => {
+    const critic = r.structuredContent?.critic as { checklist: { goal: string }[] } | undefined;
+    return (critic?.checklist ?? []).map((p) => p.goal);
+  };
+
+  it('keep a list each', async () => {
+    const [a, b] = [await open(), await open()];
+    await plan({ document: a, checklist: [CUP] });
+    await plan({ document: b, checklist: [{ goal: 'Brighter', check: 'brighter' }] });
+    expect(goals(await save(a))).toEqual(['The cup is white']);
+    expect(goals(await save(b))).toEqual(['Brighter']);
+  });
+
+  it('share one list, also when they are named in one text, and are held against the first', async () => {
+    const [a, b] = [await open(), await open()];
+    const kept = await plan({ documents: JSON.stringify([a, b]), checklist: [CUP] });
+    expect(kept.structuredContent).toMatchObject({ documents: [a, b] });
+    docs.get('2')!.photo = jpeg([90, 90, 90], [90, 90, 90]);
+    await curves(b);
+    await save(a);
+    expect(textOf(await save(b))).toContain(
+      'Next to the first photo of the set this one is darker'
+    );
+    expect(textOf(await save(a))).not.toContain('Next to the first');
+  });
+
+  it('refuse one that is not open, and take a last-used one that was closed for none', async () => {
+    const a = await open();
+    const r = await plan({ document: 'ps:77', checklist: [CUP] });
+    expect(r).toMatchObject({ isError: true, structuredContent: { code: 'no_document' } });
+    docs.delete('1');
+    expect(textOf(await plan({ checklist: [CUP] }))).toContain('for the document you make next');
+    expect(a).toBe('ps:1');
+  });
+
+  it('a design’s list goes to its page, not to a photo opened for it', async () => {
+    await plan({ op: 'plan', job: 'design', checklist: [TITLE] });
+    const photo = await open();
+    await curves(photo);
+    expect(goals(await save(photo))).toEqual([]);
+    const page = await open('new_canvas');
+    docs.get('2')!.texts = [{ name: 'T', words: 'Harbor Night' }];
+    const r = await save(page);
+    expect(goals(r)).toEqual(['The title']);
+    expect(textOf(r)).toContain('1 of 1 measured points met');
+  });
+
+  it('a list written before its photo is opened holds from the first look at it', async () => {
+    await plan({ checklist: [CUP, { goal: 'Brighter', check: 'brighter' }] });
+    const a = await open();
+    docs.get('1')!.photo = jpeg(WHITE, WHITE);
+    await curves(a);
+    expect(textOf(await save(a))).toContain('2 of 2 measured points met');
+  });
+
+  it('one conversation’s waiting list never reaches another', async () => {
+    await plan({ op: 'plan', job: 'design', checklist: [TITLE] });
+    chat = 'two';
+    const theirs = await open('new_canvas');
+    expect(goals(await save(theirs))).toEqual([]);
+    chat = undefined;
+    const r = await plan({ op: 'plan', job: 'design', checklist: [TITLE] });
+    expect(textOf(r)).toContain('was not kept');
+    chat = 'one';
+    expect(goals(await save(await open('new_canvas')))).toEqual(['The title']);
+  });
+
+  it('a list follows its document to a new number', async () => {
+    start('gimp');
+    const a = await open();
+    await plan({ document: a, checklist: [CUP] });
+    await curves(a);
+    const back = await call('history', { op: 'restore', checkpoint_id: 'x', document: a });
+    expect(back.structuredContent).toMatchObject({ document: 'gimp:2' });
+    expect(goals(await save('gimp:2'))).toEqual(['The cup is white']);
+    docs.set('9', docs.get('2')!);
+    engine.moveDocument({ editor: 'gimp', id: '2' }, { editor: 'gimp', id: '9' });
+    expect(goals(await save('gimp:9'))).toEqual(['The cup is white']);
+    engine.moveDocument({ editor: 'gimp', id: '9' });
+    expect(goals(await save('gimp:9'))).toEqual([]);
+  });
+
+  it('a photo closed while its save is checked leaves the save as it was', async () => {
+    start('photocraft');
+    const [a, b] = [await open(), await open()];
+    await plan({ document: a, checklist: [CUP] });
+    meanwhile = () => call('close_photo', { document: b });
+    const r = await save(a);
+    expect(r.isError).toBeFalsy();
+    expect(r.structuredContent).not.toHaveProperty('critic');
+  });
+
+  it('a number that comes back for another photo brings no list with it', async () => {
+    const a = await open();
+    await plan({ document: a, checklist: [CUP] });
+    await call('close_photo', { document: a });
+    next = 1;
+    const again = await open();
+    expect(again).toBe(a);
+    expect(goals(await save(again))).toEqual([]);
+  });
+
+  it('steps are checked at each save, and every check names its document', async () => {
+    const [a, b] = [await open(), await open()];
+    for (const d of [a, b]) await plan({ document: d, checklist: [CUP] });
+    const one = await engine.withOnePicture(async () => {
+      await curves(a);
+      await save(a);
+      await save(a);
+      await call('close_photo', { document: a });
+      docs.get('2')!.photo = jpeg(PURPLE, YELLOW);
+      await curves(b);
+      return did();
+    });
+    expect(one.structuredContent).toMatchObject({ document: b, critic: { document: a } });
+    expect(textOf(one).match(/Critic of ps:1: 0 of 1/g)).toHaveLength(1);
+
+    const c = await open();
+    await plan({ document: c, checklist: [CUP] });
+    const both = await engine.withOnePicture(async () => {
+      await curves(b);
+      await save(b);
+      await curves(c);
+      await save(c);
+      return did();
+    });
+    expect(both.structuredContent!.critics).toHaveLength(2);
+    expect(textOf(both)).toContain('Critic of ps:2:');
+    expect(textOf(both)).toContain('Critic of ps:3:');
+  });
+});

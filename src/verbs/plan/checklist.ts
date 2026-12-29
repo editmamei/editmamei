@@ -137,18 +137,23 @@ function pointOf(v: unknown): Point | undefined {
   return measurable(point) ? point : { ...point, check: 'look' };
 }
 
-/** The list as it is kept. Refused only when nothing in it says what is wanted. */
-export function readChecklist(given: unknown): Point[] {
+/** The points of a list as they were sent: an array, one point, JSON, or a line for each. */
+export function pointsSent(given: unknown): unknown[] {
   let list = given;
   if (typeof list === 'string') {
     const said = list;
     try {
       list = JSON.parse(said);
     } catch {
-      list = said.split(/\r?\n/);
+      list = said.split(/\r?\n/).filter((line) => line.trim());
     }
   }
-  const points = (Array.isArray(list) ? list : [list]).flatMap((v) => pointOf(v) ?? []);
+  return Array.isArray(list) ? list : [list];
+}
+
+/** The list as it is kept. Refused only when nothing in it says what is wanted. */
+export function readChecklist(given: unknown): Point[] {
+  const points = pointsSent(given).flatMap((v) => pointOf(v) ?? []);
   if (!points.length) {
     throw new VerbError(
       'The checklist is empty. Give one point for each thing the person asked: {"goal": "The cup is white", "check": "neutral", "region": [x1, y1, x2, y2]}.',

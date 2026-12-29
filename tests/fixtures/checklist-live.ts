@@ -99,7 +99,7 @@ export async function designWithChecklist(engine: LiveEngine, folder: string): P
     checklist: [
       { goal: 'The title', check: 'words', value: 'Harbor Night' },
       { goal: 'The date', check: 'words', value: '14 March' },
-      { goal: 'The size', check: 'size', value: '800x1000' },
+      { goal: 'The size of the file', check: 'size', value: '400x500' },
     ],
   });
   const made = await engine.ok('new_canvas', { width: 800, height: 1000, fill: '#102030' });
@@ -115,6 +115,7 @@ export async function designWithChecklist(engine: LiveEngine, folder: string): P
     const r = await engine.ok('export_photo', {
       ...on,
       file_path: join(folder, 'design.png'),
+      long_edge_px: 500,
       overwrite: true,
     });
     expect(results(r)).toEqual(['met', 'not_met', 'met']);

@@ -2,7 +2,7 @@
  * The check of an edit against its list, for every edit. What can be measured is; the rest is named
  * for the AI to judge in the picture. It says what is off and corrects nothing itself.
  */
-import type { DocReader, Box } from '../correct/read.js';
+import type { Box, TextRead } from '../correct/read.js';
 import { changeIn, colorsIn, hueWord, meanLab, median, type Cells, type Lab } from './cells.js';
 import { shapeIn, sizeIn, type Check, type Point } from './checklist.js';
 import type { Kept, Size } from './keeper.js';
@@ -21,8 +21,8 @@ export interface Facts {
   size?: Size;
   /** The size of a file just written, which may be smaller than the document. */
   written?: Size;
-  /** The live text of the document, a string for each layer. */
-  words?: readonly string[];
+  /** The live text of the document. */
+  texts?: readonly TextRead[];
 }
 
 /** So little color, a white or gray thing reads as white or gray. */
@@ -83,16 +83,39 @@ const plain = (s: string): string =>
     .replace(/[\u2018\u2019]/g, "'")
     .replace(/[\u201c\u201d]/g, '"')
     .replace(/[\u2013\u2014]/g, '-')
-    .replace(/\s+/g, ' ')
+    // Photoshop writes a line break inside a paragraph as a control character.
+    .replace(/[\s\p{Cc}]+/gu, ' ')
     .trim()
     .toLowerCase();
 
-function wordsMissing(value: string, words: readonly string[]): string[] {
-  const all = plain(words.join(' '));
-  return value
+/**
+ * Whether `all` says `what` as words of their own: "$2" is not in "$25" or "$2.50", nor "June 1" in
+ * "June 13".
+ */
+function says(all: string, what: string): boolean {
+  const literal = what.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const before = /^\d/.test(what) ? '(?<![\\p{L}\\p{N}]|\\p{N}[.,:])' : '(?<![\\p{L}\\p{N}])';
+  const after = /\d$/.test(what) ? '(?![\\p{L}\\p{N}]|[.,:]\\p{N})' : '(?![\\p{L}\\p{N}])';
+  const edge = (c: string, at: string) => (/[\p{L}\p{N}]/u.test(c) ? at : '');
+  return new RegExp(edge(what[0]!, before) + literal + edge(what.at(-1)!, after), 'u').test(all);
+}
+
+/** The words of a point that the page does not say. `apart`: each is there, but not together. */
+function wordsMissing(
+  value: string,
+  texts: readonly TextRead[]
+): { gone: string[]; apart: boolean } {
+  const all = plain(texts.map((t) => t.words ?? '').join(' '));
+  const gone = value
     .split(/\r?\n|\s\|\s/)
     .map((s) => s.trim())
-    .filter((s) => s && !all.includes(plain(s)));
+    .filter((s) => s && !says(all, plain(s)));
+  const apart = gone.every((s) =>
+    plain(s)
+      .split(' ')
+      .every((w) => says(all, w))
+  );
+  return { gone, apart };
 }
 
 /** One point, held against the photo. */
@@ -126,22 +149,34 @@ export function judge(p: Point, list: Kept, facts: Facts): Judged {
     const sizes = [facts.written, size].filter((s): s is Size => s !== undefined);
     if (!want || !sizes.length) return said('look');
     const ok = sizes.some((s) => s.width === want.width && s.height === want.height);
+    const larger = !facts.written && size && size.width > want.width && size.height > want.height;
+    // The document can stay as large as it is: a save writes the copy smaller.
+    if (
+      larger &&
+      Math.abs(size.width / size.height / (want.width / want.height) - 1) <= SHAPE_SLACK
+    )
+      return said('look', `save it with long_edge_px ${Math.max(want.width, want.height)}`);
     return met(ok, `it is ${sizes[0]!.width} x ${sizes[0]!.height}`);
   }
   if (p.check === 'words') {
     // Words can be part of the picture, where nothing here reads them.
-    if (!facts.words?.length || !p.value) return said('look');
-    const missing = wordsMissing(p.value, facts.words);
-    return missing.length
-      ? said('not_met', `not in the text layers: ${missing.map((m) => `"${m}"`).join(', ')}`)
-      : said('met');
+    const { texts = [] } = facts;
+    if (!p.value || !texts.some((t) => t.words)) return said('look');
+    const { gone, apart } = wordsMissing(p.value, texts);
+    if (!gone.length) return said('met');
+    const named = gone.map((m) => `"${m}"`).join(', ');
+    if (apart) return said('look', `not together in one text: ${named}`);
+    // What could not be read may say it.
+    if (texts.some((t) => t.cut))
+      return said('look', `not found in the text that could be read: ${named}`);
+    return said('not_met', `not in the text layers: ${named}`);
   }
   if (!now || p.check === 'look' || (p.region && !place)) return said('look');
   if (p.check === 'neutral') {
     const { neutral, found } = whitenessOf(now, place!);
     return met(neutral, `it is ${found}`);
   }
-  if (!list.base) return said('look');
+  if (!list.base || list.lost) return said('look');
   if (p.check === 'kept') {
     const by = changeIn(list.base, now, place, list.cropped);
     if (by === undefined) return said('look');
@@ -154,29 +189,6 @@ export function judge(p: Point, list: Kept, facts: Facts): Judged {
   return met(ok, ok ? `it is ${way.word} than before` : `it is not ${way.word} than before`);
 }
 
-export interface TextLayer {
-  name: string;
-  words?: string;
-  at?: Box;
-}
-
-/** The most text layers read for one check. */
-const MOST_TEXTS = 24;
-
-/** The visible text layers with what they say and where they are. */
-export async function textLayers(read: DocReader): Promise<TextLayer[]> {
-  const layers = ((await read.layers()) ?? []).filter((l) => l.kind === 'text' && l.visible);
-  const out: TextLayer[] = [];
-  const names = layers.map((l) => l.name);
-  // Two layers of one name can't be told apart by it.
-  const alone = names.filter((n) => names.indexOf(n) === names.lastIndexOf(n));
-  for (const name of alone.slice(0, MOST_TEXTS)) {
-    const [words, at] = [await read.wordsOf(name), await read.placeOf(name)];
-    out.push({ name, ...(words !== undefined ? { words } : {}), ...(at ? { at } : {}) });
-  }
-  return out;
-}
-
 /** What a soft edge may stand past the page unseen, in pixels. */
 const SLACK = 2;
 /** From this share of the smaller of two texts on, they lie on each other. A text's box has air. */
@@ -184,9 +196,9 @@ const ON_TOP = 0.25;
 const MOST_FAULTS = 4;
 
 /** The faults of a page that its layers show: a text cut off by an edge, or on top of another. */
-export function pageFaults(texts: readonly TextLayer[], size: Size | undefined): string[] {
+export function pageFaults(texts: readonly TextRead[], size: Size | undefined): string[] {
   const out: string[] = [];
-  const placed = texts.filter((t): t is TextLayer & { at: Box } => t.at !== undefined);
+  const placed = texts.filter((t): t is TextRead & { at: Box } => t.at !== undefined);
   for (const { name, at } of size ? placed : []) {
     const past = Math.max(
       -at.x,
@@ -198,6 +210,8 @@ export function pageFaults(texts: readonly TextLayer[], size: Size | undefined):
   }
   placed.forEach((one, i) => {
     for (const two of placed.slice(i + 1)) {
+      // The same words twice are a shadow or an outline of themselves.
+      if (one.words !== undefined && one.words === two.words) continue;
       const [a, b] = [one.at, two.at];
       const across = Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x);
       const down = Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y);
@@ -235,8 +249,8 @@ export interface Report {
   saving: boolean;
 }
 
-/** The report in words, or undefined when there is nothing to say. */
-export function told(r: Report): string | undefined {
+/** The report in words, and what to do about it. Undefined when there is nothing to say. */
+export function told(r: Report): { said: string; next: string } | undefined {
   const by = (v: Verdict) => r.points.filter((p) => p.result === v);
   const [met, open, look] = [by('met'), by('not_met'), by('look')];
   const lines = [
@@ -245,15 +259,13 @@ export function told(r: Report): string | undefined {
     ...r.problems.map((p) => `- ${p}`),
   ];
   const measured = met.length + open.length;
+  if (!measured && !lines.length) return undefined;
   const head = measured
-    ? `Critic: ${met.length} of ${measured} measured points met.`
+    ? `${met.length} of ${measured} measured points met.`
     : r.points.length
-      ? 'Critic: these points need your eye.'
-      : r.problems.length
-        ? 'Critic:'
-        : undefined;
-  if (!head) return undefined;
-  const then = [
+      ? 'these points need your eye.'
+      : 'something may be off.';
+  const next = [
     ...(open.length || r.problems.length
       ? [
           `Fix what is off, gently, unless the person asked for it${r.saving ? ', then save again' : ''}.`,
@@ -266,6 +278,6 @@ export function told(r: Report): string | undefined {
       : []),
     ...(look.length ? ['For a point by eye, look at the picture; if it is not so, fix it.'] : []),
     ...(r.unlisted ? ['No checklist was written: compare the photo with each thing asked.'] : []),
-  ];
-  return [head, ...lines, ...then].join('\n');
+  ].join('\n');
+  return { said: [head, ...lines].join('\n'), next };
 }

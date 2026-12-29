@@ -3,7 +3,7 @@
  * made-up editor whose photo each test changes.
  */
 import { encode } from 'jpeg-js';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ToolResult } from '@editmamei/core/tool-registry.ts';
 import {
   castBetween,
@@ -21,25 +21,9 @@ import { planEdit } from '@editmamei/verbs/plan/plan-edit.ts';
 import { generalPlan } from '@editmamei/verbs/general-plan.ts';
 import { VerbEngine } from '@editmamei/verbs/engine.ts';
 import type { EditorAdapter } from '@editmamei/verbs/types.ts';
+import { cells, GRAY, jpeg, PURPLE, WHITE, YELLOW, type Rgb } from '../fixtures/color-fields.ts';
 import { verbNamed, type Args } from './probe.ts';
 
-type Rgb = [number, number, number];
-const GRAY: Rgb = [150, 150, 150];
-const YELLOW: Rgb = [230, 215, 150];
-const WHITE: Rgb = [225, 225, 225];
-
-/** A picture of `width` by `height`: `ground`, with a field of `cup` in its right half's middle. */
-function jpeg(ground: Rgb, cup: Rgb = ground, width = 200, height = 100): Buffer {
-  const data = Buffer.alloc(width * height * 4, 255);
-  for (let y = 0; y < height; y++) {
-    for (let x = 0; x < width; x++) {
-      const inCup = x >= width / 2 && y >= height / 4 && y < (height * 3) / 4;
-      (inCup ? cup : ground).forEach((v, i) => (data[(y * width + x) * 4 + i] = v));
-    }
-  }
-  return Buffer.from(encode({ data, width, height }, 95).data);
-}
-const cells = (...a: Parameters<typeof jpeg>): Cells => cellsOf(jpeg(...a))!;
 const textOf = (r: ToolResult): string =>
   (r.content ?? []).map((c) => (c.type === 'text' ? c.text : '')).join('\n');
 
@@ -146,6 +130,7 @@ describe('a point held against the photo', () => {
     frame: { x: 0, y: 0, ...size },
     cropped: false,
     lost: false,
+    unseen: false,
     checked: 0,
     ...more,
   });
@@ -168,13 +153,17 @@ describe('a point held against the photo', () => {
     ['warmer', [170, 150, 120], [130, 150, 175]],
     ['cooler', [130, 150, 175], [170, 150, 120]],
     ['more_color', [190, 140, 100], GRAY],
-  ] as [Point['check'], Rgb, Rgb][])('measures %s against the start', (check, yes, no) => {
-    const p: Point = { goal: check, check };
-    const from = list(cells(GRAY));
-    expect(judge(p, from, { now: cells(yes), size }).result).toBe('met');
-    expect(judge(p, from, { now: cells(no), size }).result).toBe('not_met');
-    expect(judge(p, from, { now: cells(GRAY), size }).result).toBe('not_met');
-  });
+    ['less_color', [150, 150, 150], [190, 140, 100], [170, 145, 125]],
+  ] as [Point['check'], Rgb, Rgb, Rgb?][])(
+    'measures %s against the start',
+    (check, yes, no, at = GRAY) => {
+      const p: Point = { goal: check, check };
+      const from = list(cells(at));
+      expect(judge(p, from, { now: cells(yes), size }).result).toBe('met');
+      expect(judge(p, from, { now: cells(no), size }).result).toBe('not_met');
+      expect(judge(p, from, { now: cells(at), size }).result).toBe('not_met');
+    }
+  );
 
   it('sees that a part was left alone while the rest changed', () => {
     const p: Point = { goal: 'The cup stays', check: 'kept', region: CUP };
@@ -193,11 +182,19 @@ describe('a point held against the photo', () => {
     const written = { width: 1080, height: 1350 };
     expect(judge(px, list(was), { size, written }).result).toBe('met');
     expect(judge(px, list(was), { size }).found).toBe('it is 2000 x 1000');
+    // One that is only larger is written smaller, never made smaller itself.
+    const large = { size: { width: 2160, height: 2700 } };
+    expect(judge(px, list(was), large)).toMatchObject({
+      result: 'look',
+      found: 'save it with long_edge_px 1350',
+    });
+    expect(judge(px, list(was), { ...large, written: large.size }).result).toBe('not_met');
   });
 
   it('finds words across layers, whatever their quotes and case', () => {
     const p: Point = { goal: 'The words', check: 'words', value: "Kids' cut | $25" };
-    const of = (words: string[]) => judge(p, list(was), { words });
+    const of = (words: string[]) =>
+      judge(p, list(was), { texts: words.map((w) => ({ name: w, words: w })) });
     expect(of(['KIDS\u2019 CUT', '$25']).result).toBe('met');
     expect(of(['Kids’ cut'])).toMatchObject({
       result: 'not_met',
@@ -207,9 +204,44 @@ describe('a point held against the photo', () => {
     expect(of([]).result).toBe('look');
   });
 
+  it.each([
+    ['$2', 'Kids $25', 'not_met'],
+    ['$25', 'Kids $2', 'not_met'],
+    ['$2', 'Tea $2.50', 'not_met'],
+    ['$2', 'Tea $2, cake $4', 'met'],
+    ['June 1', 'June 13', 'not_met'],
+    ['June 13', 'June 1', 'not_met'],
+    ['June 1', 'June 1, 2026', 'met'],
+    ['Doors 5', 'Doors 5:30', 'not_met'],
+    ['Open (daily)', 'OPEN (DAILY)!', 'met'],
+    ['Harbor Night', 'Harbor\u0003Night', 'met'],
+  ])('reads "%s" in "%s" as %s', (value, page, result) => {
+    const p: Point = { goal: 'x', check: 'words', value };
+    expect(judge(p, list(was), { texts: [{ name: 'T', words: page }] }).result).toBe(result);
+  });
+
+  it('never calls words missing that it could not read, or that stand apart', () => {
+    const p: Point = { goal: 'x', check: 'words', value: '$12' };
+    const of = (...texts: { name: string; words?: string; cut?: boolean }[]) =>
+      judge(p, list(was), { texts }).result;
+    expect(of({ name: 'A', words: 'Soup' }, { name: 'B', cut: true })).toBe('look');
+    expect(of({ name: 'A', words: 'Soup', cut: true })).toBe('look');
+    expect(of({ name: 'A', words: 'Soup $12', cut: true })).toBe('met');
+    const night: Point = { goal: 'x', check: 'words', value: 'Harbor Night' };
+    const texts = [
+      { name: 'B', words: 'Night' },
+      { name: 'A', words: 'Harbor' },
+    ];
+    expect(judge(night, list(was), { texts }).result).toBe('look');
+  });
+
   it('asks for a look where it can’t follow the place, or has no picture', () => {
     const p: Point = { goal: 'The cup is white', check: 'neutral', region: CUP };
     expect(judge(p, list(was, { lost: true }), { now: was, size }).result).toBe('look');
+    const all: Point = { goal: 'Brighter', check: 'brighter' };
+    const bright = { now: cells(WHITE), size };
+    expect(judge(all, list(cells(GRAY)), bright).result).toBe('met');
+    expect(judge(all, list(cells(GRAY), { lost: true }), bright).result).toBe('look');
     expect(judge(p, list(was), { size }).result).toBe('look');
   });
 });
@@ -218,21 +250,65 @@ describe('what is kept of a photo', () => {
   const size = { width: 2000, height: 1000 };
   const white: Point = { goal: 'White cup', check: 'neutral', region: [1000, 250, 2000, 750] };
 
-  it('follows a place through a crop, and gives up after an undo of it', () => {
+  it('follows a place through a crop, and back when the crop is undone', () => {
     const k = new PlanKeeper();
     const start = cells(GRAY, YELLOW);
     k.seen('a', start, undefined);
     const list = k.keep('a', [white], size);
-    k.did('a', 'crop', true, { x: 500, y: 250, width: 1500, height: 500 });
+    const small = { width: 1500, height: 500 };
+    k.did('a', 'crop', true, { left: { x: 500, y: 250, ...small }, size: small });
     expect(list.frame).toEqual({ x: 500, y: 250, width: 1500, height: 500 });
     const now = croppedTo(start, { x: 0.25, y: 0.25, width: 0.75, height: 0.5 });
-    const facts = { now, size: { width: 1500, height: 500 } };
+    const facts = { now, size: small };
     expect(judge(white, list, facts)).toMatchObject({
       result: 'not_met',
       region: { x: 500, y: 0, width: 1000, height: 500 },
     });
-    k.did('a', 'history', true);
+    // A step back that is not the crop's leaves the place where it is.
+    k.did('a', 'history', true, { size: small });
+    expect(list.frame).toEqual({ x: 500, y: 250, width: 1500, height: 500 });
+    k.did('a', 'history', true, { size });
+    expect(list).toMatchObject({ lost: false, cropped: false, frame: { x: 0, y: 0, ...size } });
+    expect(list.base).toBe(start);
+    expect(k.get('a')!.start).toBe(start);
+    // Forward again to a frame it did not keep.
+    k.did('a', 'history', true, { size: small });
     expect(judge(white, list, facts).result).toBe('look');
+    expect(k.get('a')!.start).toBeUndefined();
+  });
+
+  it.each([
+    ['a crop from before the list', 'crop', { left: { x: 0, y: 0, width: 1000, height: 1000 } }],
+    ['a turn', 'transform_image', {}],
+    ['a larger canvas', 'canvas_size', {}],
+  ])('compares nothing with another frame after stepping back over %s', (_what, verb, after) => {
+    const k = new PlanKeeper();
+    k.seen('a', cells(GRAY, YELLOW), undefined);
+    k.did('a', verb, true, after);
+    const square = { width: 1000, height: 1000 };
+    k.seen('a', cells(GRAY, GRAY, 100, 100), undefined);
+    const list = k.keep('a', [white], square);
+    k.did('a', 'history', true, { size: verb === 'crop' ? size : square });
+    expect(list.lost).toBe(true);
+    expect(list.base).toBeUndefined();
+    expect(k.get('a')!.start).toBeUndefined();
+  });
+
+  it('keeps its places through a resize, and gives them up when the frame changed unseen', () => {
+    const k = new PlanKeeper();
+    k.seen('a', cells(GRAY, YELLOW), undefined);
+    const list = k.keep('a', [white], size);
+    const half = { width: 1000, height: 500 };
+    k.did('a', 'resize', true, { size: half });
+    k.sized('a', half);
+    expect(judge(white, list, { now: cells(GRAY, YELLOW), size: half }).region).toEqual({
+      x: 500,
+      y: 125,
+      width: 500,
+      height: 250,
+    });
+    k.sized('a', { width: 700, height: 500 });
+    expect(list.lost).toBe(true);
   });
 
   it('says a cast once, again when it came back, and never of a mindset’s look', () => {
@@ -271,6 +347,19 @@ describe('what is kept of a photo', () => {
     expect(k.cast('a')).toBeUndefined();
   });
 
+  it('does not blame it for a part that was covered before, nor for a cast taken back', () => {
+    const k = new PlanKeeper();
+    k.seen('a', cells(GRAY), undefined);
+    k.seen('a', cells(PURPLE), 'anew');
+    expect(k.cast('a')).toBeUndefined();
+    const b = new PlanKeeper();
+    b.seen('b', cells(GRAY), undefined);
+    b.seen('b', cells(PURPLE), 'tones');
+    b.seen('b', cells(GRAY), 'anew');
+    expect(b.cast('b')).toBeUndefined();
+    expect(b.seen('b', cells(PURPLE), 'tones')).toMatch(/purple/);
+  });
+
   it('holds a first list to the start, and a later one to the photo as it is then', () => {
     const k = new PlanKeeper();
     const [start, edited] = [cells(GRAY), cells(WHITE)];
@@ -280,14 +369,30 @@ describe('what is kept of a photo', () => {
     expect(k.keep('a', [white], size, edited).base).toBe(edited);
   });
 
-  it('gives a list written before there was a document to the next one, once', () => {
+  it('gives a list written before there was a document to the one it is for, once', () => {
     const k = new PlanKeeper();
-    k.seen('open', cells(GRAY), undefined);
-    k.keepForNext('chat', [white]);
-    expect(k.waits('chat', 'open')).toBeUndefined();
-    expect(k.waits('another', 'new')).toBeUndefined();
-    expect(k.waits('chat', 'new')).toEqual([white]);
-    expect(k.waits('chat', 'newer')).toBeUndefined();
+    k.keepForNext('chat', [white], true);
+    // A photo opened for the design is not the design.
+    expect(k.waits('chat', 'open_photo', false)).toBeUndefined();
+    expect(k.waits('chat', 'text', false)).toBeUndefined();
+    expect(k.waits('another', 'new_canvas', true)).toBeUndefined();
+    expect(k.waits(undefined, 'new_canvas', true)).toBeUndefined();
+    expect(k.waits('chat', 'new_canvas', true)).toEqual([white]);
+    expect(k.waits('chat', 'new_canvas', true)).toBeUndefined();
+    k.keepForNext('chat', [white], false);
+    expect(k.waits('chat', 'open_photo', false)).toEqual([white]);
+  });
+
+  it('takes the first look at a photo as the base of a list written before it', () => {
+    const k = new PlanKeeper();
+    k.did('a', 'open_photo', true);
+    const list = k.keep('a', [white], size);
+    k.seen('a', cells(GRAY, YELLOW), 'anew');
+    expect(list.base).toBeDefined();
+    const late = k.keep('b', [white], size);
+    k.did('b', 'add_adjustment', true);
+    k.seen('b', cells(GRAY, YELLOW), 'tones');
+    expect(late.base).toBeUndefined();
   });
 
   it('keeps a bounded number of photos', () => {
@@ -327,13 +432,17 @@ describe('the faults of a page', () => {
 
 describe('the report', () => {
   const none = { points: [], problems: [], unlisted: false, again: false, saving: true };
+  const said = (r: Parameters<typeof told>[0]) => {
+    const t = told(r);
+    return t && `${t.said}\n${t.next}`;
+  };
   it('has nothing to say of an edit without a list or damage', () => {
-    expect(told({ ...none, unlisted: true })).toBeUndefined();
+    expect(said({ ...none, unlisted: true })).toBeUndefined();
   });
   it('does not send the AI round in circles', () => {
     const points = [{ goal: 'White cup', result: 'not_met' as const, found: 'it is yellow' }];
-    expect(told({ ...none, points })).toContain('Fix what is off');
-    const again = told({ ...none, points, again: true })!;
+    expect(said({ ...none, points })).toContain('Fix what is off');
+    const again = said({ ...none, points, again: true })!;
     expect(again).toContain('Not met: White cup (it is yellow)');
     expect(again).toContain('leave a point that is as good as it gets, and tell the person');
   });
@@ -344,6 +453,8 @@ describe('an edit from its request to its save', () => {
   let size: { width: number; height: number };
   let engine: VerbEngine;
   let pictures = true;
+  let looks = 0;
+  let wrote: Args = {};
   let texts: { name: string; text: string }[] = [];
   const image = (b: Buffer): ToolResult => ({
     content: [{ type: 'image', data: b.toString('base64'), mimeType: 'image/jpeg' }],
@@ -361,6 +472,7 @@ describe('an edit from its request to its save', () => {
     photo = jpeg(GRAY, YELLOW);
     size = { width: 2000, height: 1000 };
     pictures = true;
+    wrote = {};
     texts = [];
     const adapter: EditorAdapter = {
       editor: 'photoshop',
@@ -368,7 +480,12 @@ describe('an edit from its request to its save', () => {
       listDocuments: async () => [{ id: '1', name: 'a.jpg', active: true }],
       bindings: {
         open_photo: { default: run(() => did({ document: 'ps:1' })) },
-        preview: { default: run(() => image(photo)) },
+        preview: {
+          default: run(() => {
+            looks += 1;
+            return image(photo);
+          }),
+        },
         inspect: {
           document: run(() => did(size)),
           layers: run(() => did({ tree: texts.map((t) => ({ name: t.name, kind: 'TEXT' })) })),
@@ -389,7 +506,7 @@ describe('an edit from its request to its save', () => {
         add_adjustment: { curves: run(() => did()) },
         text: { create: run(() => did({ layer: 'Title' })) },
         retouch: { heal: run(() => did()) },
-        export_photo: { default: run(() => did({ file_path: 'C:/out/a.jpg' })) },
+        export_photo: { default: run(() => did({ file_path: 'C:/out/a.jpg', ...wrote })) },
       },
     };
     engine = new VerbEngine({
@@ -421,6 +538,7 @@ describe('an edit from its request to its save', () => {
     const open = await save();
     expect(open.isError).toBeFalsy();
     expect(textOf(open)).toContain('Critic: 0 of 1 measured points met.');
+    expect(textOf(open)).toContain('then save again');
     expect(textOf(open)).toMatch(/Not met: The cup is white \(it is .*yellow\)/);
     expect((open.content ?? []).some((c) => c.type === 'image')).toBe(false);
     expect(open.structuredContent).toMatchObject({
@@ -527,14 +645,76 @@ describe('an edit from its request to its save', () => {
     expect(empty).toMatchObject({ isError: true, structuredContent: { code: 'bad_input' } });
     const gone = await plan({ op: 'plan', checklist: [CUP], document: 'nowhere:9' });
     expect(gone).toMatchObject({ isError: true, structuredContent: { code: 'no_document' } });
+    const typo = await plan({ op: 'plan', checklist: [CUP], document_id: 'ps:1' });
+    expect(typo).toMatchObject({ isError: true, structuredContent: { code: 'unsupported_field' } });
+  });
+
+  it('says how many points it left out', async () => {
+    await call('open_photo', { file_path: 'C:/a.jpg' });
+    const r = await plan({ checklist: [...Array(13).fill('A point'), { check: 'warmer' }] });
+    expect(r.structuredContent?.warning).toMatch(/^2 of the points sent were left out/);
+    expect((await plan({ checklist: ['One'] })).structuredContent).not.toHaveProperty('warning');
   });
 
   it('measures no picture when pictures are off, and still checks the shape', async () => {
     pictures = false;
+    looks = 0;
     await call('open_photo', { file_path: 'C:/a.jpg' });
     await plan({ op: 'plan', checklist: [CUP, { goal: 'Wide', check: 'shape', value: '2:1' }] });
     const r = await save();
     expect(textOf(r)).toContain('Judge by eye: The cup is white');
     expect(textOf(r)).toContain('1 of 1 measured points met');
+    const review = await plan({ op: 'review' });
+    expect(textOf(review)).toContain('Critic:');
+    expect((review.content ?? []).some((c) => c.type === 'image')).toBe(false);
+    expect(looks).toBe(0);
+  });
+
+  it('measures the file a save wrote, by the names each editor gives its sides', async () => {
+    await call('open_photo', { file_path: 'C:/a.jpg' });
+    await plan({ checklist: [{ goal: 'For the web', check: 'size', value: '1000x500' }] });
+    expect(textOf(await save())).toContain('save it with long_edge_px 1000');
+    for (const sides of [
+      { width_px: 1000, height_px: 500 },
+      { width: 1000, height: 500 },
+    ]) {
+      wrote = sides;
+      expect(textOf(await save())).toContain('1 of 1 measured points met');
+    }
+  });
+
+  it('keeps a call that worked, whatever goes wrong beside it', async () => {
+    await call('open_photo', { file_path: 'C:/a.jpg' });
+    await plan({ checklist: [CUP] });
+    for (const hook of ['follow', 'check', 'seen', 'looked'] as const) {
+      const broken = vi.spyOn(engine.plans, hook).mockImplementation(() => {
+        throw new TypeError('broken');
+      });
+      expect((await call('add_adjustment', curves)).isError, hook).toBeFalsy();
+      expect((await call('preview', {})).isError, hook).toBeFalsy();
+      expect((await save()).isError, hook).toBeFalsy();
+      broken.mockRestore();
+    }
+  });
+
+  it('holds a list sent with a review to the photo at once', async () => {
+    await call('open_photo', { file_path: 'C:/a.jpg' });
+    const r = await plan({ op: 'review', checklist: [CUP] });
+    expect(textOf(r)).toContain('Critic: 0 of 1 measured points met.');
+  });
+
+  it('tells when a mindset’s own critique failed, beside its check', async () => {
+    await call('open_photo', { file_path: 'C:/a.jpg' });
+    const failed = (): ToolResult => ({
+      isError: true,
+      content: [{ type: 'text', text: 'no critique today' }],
+    });
+    await plan({ checklist: [CUP] });
+    expect(textOf(await plan({ op: 'review' }, failed))).not.toContain('no critique today');
+    await plan({ op: 'plan', mindset: 'romantic' }, () => did({ mindset: 'romantic' }));
+    const r = await plan({ op: 'review' }, failed);
+    expect(r.isError).toBeFalsy();
+    expect(textOf(r)).toContain('no critique today');
+    expect(textOf(r)).toContain('Critic:');
   });
 });
