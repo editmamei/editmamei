@@ -82,9 +82,6 @@ earlier versions are preserved in the archived wiki repository's
 
 - **Desktop says why it is not let in.** When another computer has taken Remote control over, or this one was taken out of your
   account, the page says so and has a button to go on. You don't have to forget the computer first any more.
-- **Text in PhotoCraft no longer disappears when its letters get bigger.** A text box without a height of its own now grows with
-  the text. When you give a height and the text does not fit it, the answer says so. In Photoshop, the answer says when none of
-  the text shows.
 - **Text in PhotoCraft no longer disappears when its letters are too big for its box.** The box now grows with the text, unless you
   give a height in the same call: then the answer says that the text does not fit. In Photoshop, the answer says when none of the
   text shows.
