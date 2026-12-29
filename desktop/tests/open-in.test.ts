@@ -33,6 +33,11 @@ describe('the editors a photo can be opened in', () => {
 
   it('do not have GIMP when the setting leaves it out', () => {
     expect(offered({ loaded: ['photoshop', 'photocraft'], pinned: 'photoshop' })).toEqual(['Photoshop', 'PhotoCraft']);
+    expect(offered({ loaded: ['photocraft'], pinned: 'photocraft' })).toEqual(['PhotoCraft']);
+  });
+
+  it('have an editor the engine has loaded, also when the search did not find it', () => {
+    expect(offered({ gimpFound: false, photocraftFound: null })).toEqual(['Photoshop', 'PhotoCraft', 'GIMP']);
   });
 
   it('always have one to try, so that says what is missing', () => {

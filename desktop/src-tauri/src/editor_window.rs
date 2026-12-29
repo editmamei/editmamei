@@ -10,6 +10,8 @@ use std::process::{Command, Stdio};
 
 use crate::error::AppError;
 
+const AGAIN: &str = "The photo could not be opened. Try again.";
+
 #[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Editor {
@@ -32,14 +34,19 @@ impl Editor {
     }
 }
 
-/// Where the engine found the program it runs, from its status report.
-fn found(report: &str, editor: Editor) -> Option<String> {
-    let v: serde_json::Value = serde_json::from_str(report.trim()).ok()?;
-    let at = v["editors"][editor.id()]["path"].as_str()?;
-    (!at.is_empty()).then(|| at.to_string())
+/// Where the engine found the program it runs, from its status report. An error when there is no report to read.
+fn found(code: i32, report: &str, editor: Editor) -> Result<Option<String>, String> {
+    let read = serde_json::from_str::<serde_json::Value>(report.trim());
+    let v = read
+        .ok()
+        .filter(|v| code == 0 && v["editors"].is_object())
+        .ok_or(AGAIN)?;
+    let at = v["editors"][editor.id()]["path"].as_str();
+    Ok(at.filter(|at| !at.is_empty()).map(String::from))
 }
 
-/// The program with a window that belongs to the one at `at`, and what goes before the photo. None when it is not there.
+/// The program with a window that belongs to the one at `at`, and what goes before the photo. None when it is not there,
+/// or when its name does not say which one it is: the one without a window would open the photo where nobody sees it.
 fn windowed(
     editor: Editor,
     at: &str,
@@ -55,10 +62,18 @@ fn windowed(
     }
     let cut = at.rfind(['/', '\\']).map_or(0, |i| i + 1);
     let (dir, file) = at.split_at(cut);
-    let file = match editor {
-        Editor::Gimp => file.replacen("gimp-console", "gimp", 1),
+    let (hidden, shown) = match editor {
+        Editor::Gimp => ("gimp-console", "gimp"),
+        Editor::Photocraft => ("photocraft-cli", "photocraft"),
+    };
+    let name = file.to_ascii_lowercase();
+    let file = if let Some(i) = name.find(hidden) {
+        format!("{}{shown}{}", &file[..i], &file[i + hidden.len()..])
+    } else if name.starts_with(shown) || name.ends_with(".appimage") {
         // An AppImage opens its window unless it is asked for the other program in it.
-        Editor::Photocraft => file.replacen("photocraft-cli", "photocraft", 1),
+        file.to_string()
+    } else {
+        return None;
     };
     let program = format!("{dir}{file}");
     there(&program).then_some((program, vec![]))
@@ -76,14 +91,19 @@ fn photo(raw: &str) -> Result<PathBuf, String> {
 
 fn start(editor: Editor, program: &str, before: &[String], photo: &Path) -> Result<(), String> {
     let no = |_| format!("{} could not be started.", editor.name());
-    let mut child = Command::new(program)
-        .args(before)
+    let mut cmd = Command::new(program);
+    cmd.args(before)
         .arg(photo)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(no)?;
+        .stderr(Stdio::null());
+    // The editor outlives this app: it does not hold on to the app's folder, or end with the app's group.
+    if let Some(home) = std::env::home_dir().filter(|h| h.is_dir()) {
+        cmd.current_dir(home);
+    }
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
+    let mut child = cmd.spawn().map_err(no)?;
     if program == "/usr/bin/open" {
         // It ends at once, and says whether the app took the photo.
         let took = child.wait().map_err(no)?;
@@ -107,18 +127,21 @@ pub async fn open_in_window(
     let report = crate::cli::status_json(app).await?;
     tauri::async_runtime::spawn_blocking(move || {
         let photo = photo(&path)?;
-        let at = found(&report.stdout, editor);
-        let program = at.and_then(|at| {
-            windowed(editor, &at, cfg!(target_os = "macos"), |p| {
-                Path::new(p).is_file()
-            })
+        let mac = cfg!(target_os = "macos");
+        let at = found(report.code, &report.stdout, editor)?.map(|at| {
+            // A link on the PATH of a Mac leads into the app, and only the app opens a window.
+            match std::fs::canonicalize(&at) {
+                Ok(real) if mac => real.to_string_lossy().into_owned(),
+                _ => at,
+            }
         });
+        let program = at.and_then(|at| windowed(editor, &at, mac, |p| Path::new(p).is_file()));
         let (program, before) =
             program.ok_or_else(|| format!("{} was not found on this computer.", editor.name()))?;
         start(editor, &program, &before, &photo)
     })
     .await
-    .map_err(|_| "The photo could not be opened. Try again.".to_string())?
+    .map_err(|_| AGAIN.to_string())?
     .map_err(AppError::from)
 }
 
@@ -147,7 +170,14 @@ mod tests {
                 false,
                 r"C:\Sample\GIMP 3\bin\gimp-3.exe",
             ),
+            (
+                Gimp,
+                r"C:\Sample\GIMP 3\bin\GIMP-Console-3.2.exe",
+                false,
+                r"C:\Sample\GIMP 3\bin\gimp-3.2.exe",
+            ),
             (Gimp, "/usr/bin/gimp-console", false, "/usr/bin/gimp"),
+            (Gimp, "/opt/gimp-3.2", false, "/opt/gimp-3.2"),
             (
                 Gimp,
                 "/opt/gimp-console/bin/gimp-console-3.2",
@@ -203,14 +233,33 @@ mod tests {
     }
 
     #[test]
+    fn a_program_that_may_have_no_window_is_not_started() {
+        assert_eq!(at(Editor::Gimp, "/opt/sample/run-headless", false), None);
+        assert_eq!(at(Editor::Photocraft, "/opt/sample/pc.sh", false), None);
+    }
+
+    #[test]
+    fn a_program_that_does_not_start_is_an_error() {
+        let none = std::env::temp_dir().join("editmamei-no-such-program");
+        let at = none.to_string_lossy();
+        assert_eq!(
+            start(Editor::Gimp, &at, &[], Path::new("a.jpg")),
+            Err("GIMP could not be started.".into())
+        );
+    }
+
+    #[test]
     fn where_it_is_comes_from_the_status_report() {
         let report = r#"{"editors":{"gimp":{"found":true,"path":"/usr/bin/gimp-console"},"photocraft":{"found":false}}}"#;
         assert_eq!(
-            found(report, Editor::Gimp).as_deref(),
-            Some("/usr/bin/gimp-console")
+            found(0, report, Editor::Gimp),
+            Ok(Some("/usr/bin/gimp-console".into()))
         );
-        assert_eq!(found(report, Editor::Photocraft), None);
-        assert_eq!(found("no report", Editor::Gimp), None);
+        assert_eq!(found(0, report, Editor::Photocraft), Ok(None));
+        // A report that failed says nothing about what is on the computer.
+        for (code, report) in [(1, report), (0, "no report"), (0, "{}"), (0, "")] {
+            assert_eq!(found(code, report, Editor::Gimp), Err(AGAIN.into()));
+        }
     }
 
     #[test]
@@ -235,6 +284,12 @@ mod tests {
             "//sample/share/a.jpg".into(),
         ] {
             assert!(photo(&no).is_err(), "{no}");
+        }
+        #[cfg(unix)]
+        {
+            let link = dir.join("link.jpg");
+            std::os::unix::fs::symlink(dir.join("a.scm"), &link).unwrap();
+            assert!(photo(&link.to_string_lossy()).is_err());
         }
         let _ = std::fs::remove_dir_all(dir);
     }

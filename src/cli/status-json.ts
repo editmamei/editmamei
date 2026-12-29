@@ -11,11 +11,12 @@ import { join } from 'node:path';
 import { VERSION } from '../version.js';
 import { EDITION } from '../edition.js';
 import { resolveInstallChannel } from '../install-channel.js';
-import { loadSettings, settingsDir } from '../core/settings.js';
+import { loadSettings, settingsDir, type Settings } from '../core/settings.js';
 import { readLicense } from '../license/store.js';
 import { installedPath, legacyModuleDir } from '../delivery/store.js';
 import { KERNEL_ABI } from '../kernel/host-api.js';
 import { evaluateEntitlement } from '../license/entitlement.js';
+import { configuredGimpPath } from '../backends/detect-editors.js';
 import { detectGimp } from '../backends/gimp/detect.js';
 import { photoCraftConfigFromEnv } from '../backends/photocraft/backend.js';
 import { findPhotoCraftCli } from '../backends/photocraft/detect.js';
@@ -189,7 +190,7 @@ function readModules(dir: string): StatusReport['modules'] {
   return out;
 }
 
-async function detectEditorsReport(): Promise<StatusReport['editors']> {
+async function detectEditorsReport(settings: Settings): Promise<StatusReport['editors']> {
   const photoshop: StatusReport['editors']['photoshop'] = { found: false };
   try {
     const detector = process.platform === 'darwin' ? new MacOSDetector() : new WindowsDetector();
@@ -204,7 +205,10 @@ async function detectEditorsReport(): Promise<StatusReport['editors']> {
   }
   const gimp: StatusReport['editors']['gimp'] = { found: false };
   try {
-    const install = await detectGimp();
+    // The one the engine would run, so a GIMP the person pointed Editmamei to is found here too.
+    const install = await detectGimp({
+      env: { ...process.env, EDITMAMEI_GIMP_PATH: configuredGimpPath(settings) },
+    });
     if (install) {
       gimp.found = true;
       gimp.path = install.path;
@@ -277,6 +281,6 @@ export async function buildStatusReport(opts: StatusReportOptions = {}): Promise
     modules: readModules(settingsDir({ dir: opts.dir })),
     editors: opts.skipEditors
       ? { photoshop: { found: false }, gimp: { found: false }, photocraft: { found: false } }
-      : await detectEditorsReport(),
+      : await detectEditorsReport(settings),
   };
 }

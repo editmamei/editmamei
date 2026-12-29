@@ -1,6 +1,7 @@
 // Which engine tool the app's own screens call, on either surface. The engine's verb surface (Engine 2) has one tool per
 // capability for every editor; an engine without verbs has per-editor tools. Pure, so it is unit tested.
 import type { EditorName } from './chat/types';
+import type { SettingsFile } from './cli';
 import type { PingResult } from './engine.svelte';
 
 type Has = (name: string) => boolean;
@@ -40,6 +41,9 @@ export function drivenEditor(i: {
   return names.find((e) => (e === 'Photoshop' ? found[e] !== false : found[e] === true)) ?? 'Photoshop';
 }
 
+/** Whether the `editor` setting lets the engine have GIMP. */
+const allowsGimp = (pinned: SettingsFile['editor']) => pinned === 'auto' || pinned === 'gimp';
+
 /**
  * An editor that is on this computer but that the engine does not have, because it looks for GIMP and PhotoCraft only
  * when it starts: it was installed since, or that search ran out of time. Null until the engine's `status` has
@@ -50,11 +54,11 @@ export function editorAwaitingRestart(i: {
   absent: readonly string[];
   gimpFound: boolean | null;
   photocraftFound: boolean | null;
-  pinned: 'auto' | 'photoshop' | 'gimp';
+  pinned: SettingsFile['editor'];
 }): EditorName | null {
   if (!i.loaded.length) return null;
   const has = (id: string) => i.loaded.includes(id) && !i.absent.includes(id);
-  if (i.gimpFound === true && !has('gimp') && i.pinned !== 'photoshop') return 'GIMP';
+  if (i.gimpFound === true && !has('gimp') && allowsGimp(i.pinned)) return 'GIMP';
   return i.photocraftFound === true && !has('photocraft') ? 'PhotoCraft' : null;
 }
 
@@ -62,7 +66,7 @@ export function editorAwaitingRestart(i: {
  * The editors on this computer that a photo can be opened in by hand, the one the engine drives first. GIMP and PhotoCraft
  * open it in their own window, so the engine need not have them. GIMP is left out when the `editor` setting leaves it out.
  */
-export function openChoices(i: Parameters<typeof drivenEditor>[0] & { pinned: 'auto' | 'photoshop' | 'gimp' }): EditorName[] {
+export function openChoices(i: Parameters<typeof drivenEditor>[0] & { pinned: SettingsFile['editor'] }): EditorName[] {
   const driven = drivenEditor(i);
   const found = { Photoshop: i.photoshopFound, GIMP: i.gimpFound, PhotoCraft: i.photocraftFound };
   const out = [driven, ...(['Photoshop', 'PhotoCraft', 'GIMP'] as const).filter((e) => e !== driven)].filter((editor) => {
@@ -71,7 +75,7 @@ export function openChoices(i: Parameters<typeof drivenEditor>[0] & { pinned: 'a
     if (found[editor] !== true) return false;
     // The engine opens it in Photoshop, so it has to have that one.
     if (editor === 'Photoshop') return !i.loaded.length || i.loaded.includes(id);
-    return editor === 'PhotoCraft' || i.pinned !== 'photoshop';
+    return editor === 'PhotoCraft' || allowsGimp(i.pinned);
   });
   // Nothing was found: trying one says what is missing better than an empty list.
   return out.length ? out : [driven];

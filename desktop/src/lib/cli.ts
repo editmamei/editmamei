@@ -32,7 +32,7 @@ export interface SettingsFile {
   /** Offline mode: the engine keeps usage statistics, diagnostics and the update check off while it is on. */
   offline?: boolean;
   desktop_offer?: boolean;
-  editor: 'auto' | 'photoshop' | 'gimp';
+  editor: 'auto' | 'photoshop' | 'gimp' | 'photocraft';
   /** Which loaded editor a verb call goes to (Engine 2). Absent reads as 'auto'. */
   default_editor?: 'photoshop' | 'gimp' | 'photocraft';
 }
