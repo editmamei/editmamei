@@ -82,7 +82,7 @@ const histogram = bind('ps_get_histogram', async (a, ctx) => {
     binsOf(reply, channels),
     PHOTOSHOP_LUMINANCE,
     a.region,
-    a.bins
+    a.bins ?? 32
   );
 });
 

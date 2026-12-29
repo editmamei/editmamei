@@ -593,6 +593,7 @@
     "channels",
     "region",
     "selected_only",
+    "bins",
     "document"
    ]
   },

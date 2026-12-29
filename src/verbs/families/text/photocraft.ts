@@ -118,10 +118,16 @@ async function fittedResult(
   a: Args,
   index: number,
   did: string,
-  r: { id: number; name: string; bounds: number[] | null },
-  more: Args = {}
+  r: { id: number; name: string; bounds: number[] | null; grew?: string; cutOff?: string }
 ) {
-  if (a.fit !== true) return result(did, { layer: r.name, bounds: namedBox(r.bounds), ...more });
+  if (a.fit !== true) {
+    return result([did, r.grew, r.cutOff].filter(Boolean).join(' '), {
+      layer: r.name,
+      bounds: namedBox(r.bounds),
+      ...(r.grew ? { grew: r.grew } : {}),
+      ...(r.cutOff ? { warning: r.cutOff } : {}),
+    });
+  }
   const pc = photoCraft();
   const f = await fitText(pc, index, r.id, {
     ...(a.size_px !== undefined ? { maxPx: Number(a.size_px) } : {}),
@@ -189,7 +195,8 @@ export const photocraftText: AdapterBindings = {
         [at[0]!, at[1]!],
         await styleOf(a),
         boxOf(a),
-        warpOf(a)
+        warpOf(a),
+        a.fit === true
       );
       const where = a.fit === true ? '' : ` Its box: ${inWords(r.bounds)}.`;
       return fittedResult(a, docIndex(ctx), `Added the text layer "${r.name}".${where}`, r);
@@ -203,13 +210,7 @@ export const photocraftText: AdapterBindings = {
         ...(warpOf(a) ? { warp: warpOf(a) } : {}),
         fit: a.fit === true,
       });
-      return fittedResult(
-        a,
-        docIndex(ctx),
-        [`Changed the text layer "${r.name}".`, r.grew, r.cutOff].filter(Boolean).join(' '),
-        r,
-        r.cutOff ? { warning: r.cutOff } : {}
-      );
+      return fittedResult(a, docIndex(ctx), `Changed the text layer "${r.name}".`, r);
     }),
   },
   shape: {

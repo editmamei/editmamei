@@ -108,32 +108,49 @@ export async function boxOf(
   return { corner: [a! * x + c! * y + e!, b! * x + d! * y + f!], height: box.height };
 }
 
+/** What was done so that text shows, and what is said when some of it still doesn't. */
+export interface Room {
+  grew?: string;
+  cutOff?: string;
+}
+
+const GREW = 'Its box was too low for the text, so the box is taller now.';
+const CUT_OFF =
+  'The text does NOT fit its box, so some or all of it does not show: give a wider or taller box, a smaller size_px, or fit true.';
+const PAST_PAGE =
+  'The text runs past the bottom of the canvas, so some of it does not show: place it higher, or give a wider box or a smaller size_px.';
+
 /**
  * Make the box of text that outgrew it as tall as its lines: PhotoCraft draws no line past the box,
  * so bigger letters in a box one line tall vanish. A height the caller gave stays (`mayGrow`
- * false). `reach` gives the tallest box tried, in pixels.
+ * false). The tallest box tried is as tall as the page, or twice as tall as it was. Says what was
+ * done, and what still doesn't show.
  */
 export async function makeRoom(
   pc: PhotoCraftBackend,
   layer: number,
   mayGrow: boolean,
-  reach: () => Promise<number>
-): Promise<'fits' | 'grown' | 'cut off'> {
+  pageHeight: () => Promise<number>
+): Promise<Room> {
   const info = await infoOf(pc, layer);
   const box = typeof info.shape === 'object' ? info.shape.Box : undefined;
-  if (!box || /^vertical/i.test(info.orientation ?? '') || fitOf(info) !== 'no') return 'fits';
+  if (!box || /^vertical/i.test(info.orientation ?? '') || fitOf(info) !== 'no') return {};
   const at = mayGrow ? await boxOf(pc, layer) : undefined;
-  if (!at) return 'cut off';
+  if (!at) return { cutOff: CUT_OFF };
   const tall = async (height: number) => {
     const s = step('type.edit', { layer, box: [...at.corner, box.width, height] });
     await pc.run('Make room for the text', [s]);
     return infoOf(pc, layer);
   };
-  const tried = await tall(Math.max(await reach(), box.height * 2));
+  const page = await pageHeight();
+  const tried = await tall(Math.max(page, box.height * 2));
   const last = tried.lines?.at(-1);
-  if (!last || fitOf(tried) === 'no') return 'cut off';
-  await tall(Math.ceil(last.baseline + last.descent) + 1);
-  return 'grown';
+  if (!last || fitOf(tried) === 'no') return { grew: GREW, cutOff: CUT_OFF };
+  const height = Math.ceil(last.baseline + last.descent) + 1;
+  await tall(height);
+  // The last row is the pixel of room below the letters.
+  const bottom = at.corner[1] + (info.transform?.[3] ?? 1) * (height - 1);
+  return { grew: GREW, ...(bottom > page ? { cutOff: PAST_PAGE } : {}) };
 }
 
 /** The different sizes in the text, in document pixels, largest first. */

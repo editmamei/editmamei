@@ -416,7 +416,9 @@ export class VerbEngine {
       }
       return result;
     }
-    if (verb.name === 'get_histogram' && args.region !== undefined && this.measuring()) {
+    // With selected_only the region's picture would show more than was measured.
+    const pictured = args.region !== undefined && args.selected_only !== true;
+    if (verb.name === 'get_histogram' && pictured && this.measuring()) {
       const ctx = await this.lookingAt(doc);
       const look = this.router.available(doc.editor, 'preview', 'default');
       return ctx && look ? withRegionSeen(result, (a) => look.run(a, ctx), args.region) : result;

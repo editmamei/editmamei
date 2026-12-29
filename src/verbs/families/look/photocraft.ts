@@ -66,7 +66,7 @@ const histogram = direct(async (a, ctx) => {
     binsOf(bins, channels),
     PHOTOCRAFT_LUMINANCE,
     a.region,
-    a.bins
+    a.bins ?? 32
   );
 });
 

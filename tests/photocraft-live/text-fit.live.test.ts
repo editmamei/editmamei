@@ -150,6 +150,28 @@ describe('PhotoCraft text fit', () => {
   );
 
   it(
+    'says so when new text does not show, or runs past the bottom of the canvas',
+    async () => {
+      await withBlank(async (document) => {
+        const low = { size_px: 120, box: { width: 500, height: 20 } };
+        expect((await add(document, low)).warning).toContain('does NOT fit its box');
+      });
+      await withBlank(async (document) => {
+        const at = { at: [BOX.x, H - 60], size_px: 60, box: { width: 600 } };
+        const r = await add(document, at);
+        expect(r.warning).toContain('past the bottom of the canvas');
+        // The first line shows as far as the canvas goes.
+        expect(ink(await picture(document, 'low')).bottom).toBeGreaterThan(H - 60);
+      });
+      await withBlank(async (document) => {
+        const r = await add(document, { size_px: 60, box: { width: 500 } });
+        expect(r).not.toHaveProperty('warning');
+      });
+    },
+    CALL_TIMEOUT_MS
+  );
+
+  it(
     'is one undo, and leaves no other document open',
     () =>
       withBlank(async (document) => {

@@ -4,7 +4,7 @@
  * saved paths.
  */
 import { PhotoCraftError, type PhotoCraftBackend } from '../../backends/photocraft/backend.js';
-import { boxOf, makeRoom, requireFittable } from './fit-text.js';
+import { boxOf, makeRoom, requireFittable, type Room } from './fit-text.js';
 import { readActive } from './inspect.js';
 import { findLayer, layerState, pick } from './layers.js';
 import { layers, step, transform, type Point, type Step } from './steps.js';
@@ -222,8 +222,10 @@ export async function createText(
   at: Point,
   style: TextStyle,
   box?: { width: number; height?: number },
-  warp?: Warp
-): Promise<{ id: number; name: string; bounds: number[] | null }> {
+  warp?: Warp,
+  /** The text will be shrunk to its box, so its box stays as given. */
+  fit = false
+): Promise<{ id: number; name: string; bounds: number[] | null } & Room> {
   await pc.editing(index);
   const k = await ptPerPx(pc);
   const d = await readActive(pc);
@@ -256,8 +258,12 @@ export async function createText(
         transform.translate(made.layer, at[0] - bounds[0], at[1] - bounds[1]),
       ]);
     }
+    const room =
+      box && !fit
+        ? await makeRoom(pc, made.layer, box.height === undefined, async () => Number(d.height))
+        : {};
     const l = (await layerState(pc)).all.find((x) => x.id === made.layer);
-    return { id: made.layer, name: l?.name ?? text, bounds: l?.bounds ?? null };
+    return { id: made.layer, name: l?.name ?? text, bounds: l?.bounds ?? null, ...room };
   });
 }
 
@@ -274,15 +280,7 @@ export async function setText(
     /** The text will be shrunk to its box: refuse, before any change, text that can't be. */
     fit?: boolean;
   }
-): Promise<{
-  id: number;
-  name: string;
-  bounds: number[] | null;
-  /** What was done so that all of the text shows. */
-  grew?: string;
-  /** Said when part of the text doesn't show, or none of it. */
-  cutOff?: string;
-}> {
+): Promise<{ id: number; name: string; bounds: number[] | null } & Room> {
   const l = await findLayer(pc, index, layerName);
   if (l.kind !== 'Type') {
     throw new PhotoCraftError(`${l.name} is not a text layer.`, 'bad_input');
@@ -323,7 +321,7 @@ export async function setText(
   const mayOverflow = [change.text, change.box, font, sizePx].some((v) => v !== undefined);
   const room =
     change.fit || !mayOverflow
-      ? undefined
+      ? {}
       : await makeRoom(pc, l.id, change.box?.height === undefined, async () =>
           Number((await readActive(pc)).height)
         );
@@ -332,15 +330,7 @@ export async function setText(
     id: l.id,
     name: after?.name ?? l.name,
     bounds: after?.bounds ?? null,
-    ...(room === 'grown'
-      ? { grew: 'Its box was too low for the text, so the box is taller now.' }
-      : {}),
-    ...(room === 'cut off'
-      ? {
-          cutOff:
-            'The text does NOT fit its box, so some or all of it does not show: give a larger box, a smaller size_px, or fit true.',
-        }
-      : {}),
+    ...room,
   };
 }
 

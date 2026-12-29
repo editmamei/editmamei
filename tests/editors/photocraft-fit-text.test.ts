@@ -237,6 +237,7 @@ describe('text fit on PhotoCraft', () => {
     // Two lines, 36 px apart and 30 px tall: all of it shows, and the box ends with it.
     expect(fake.state.layers[0]!.type!.box).toEqual([5, 5, 60, 67]);
     expect(r.content[0]!.text).toContain('the box is taller now');
+    expect(r.structuredContent.grew).toContain('the box is taller now');
     expect(r.structuredContent).not.toHaveProperty('warning');
     const calls = fake.sent.length;
     await text('set', { color: '#ff0000' });
@@ -254,6 +255,39 @@ describe('text fit on PhotoCraft', () => {
     const r = await text('set', { size_px: 60 });
     expect(fake.state.layers[0]!.type!.box).toEqual([5, 5, 90, 80]);
     expect(r.structuredContent.warning).toContain('does NOT fit its box');
+  });
+
+  it('makes room for new text whose box runs only to the bottom of the page', async () => {
+    const { text, fake } = setup();
+    const r = await text('create', { text: 'ab cd', at: [5, 70], size_px: 30, box: { width: 60 } });
+    const [x, y, width, height] = fake.state.layers[0]!.type!.box!;
+    expect([x, y, width]).toEqual([5, 70, 60]);
+    expect(height).toBe(67);
+    expect(r.structuredContent.grew).toContain('the box is taller now');
+    expect(r.structuredContent.warning).toContain('past the bottom of the canvas');
+  });
+
+  it('says so when new text does not show in the height it was given', async () => {
+    const { text, fake } = setup();
+    const box = { width: 90, height: 20 };
+    const r = await text('create', { text: 'ab cd', at: [5, 5], size_px: 40, box });
+    expect(fake.state.layers[0]!.type!.box).toEqual([5, 5, 90, 20]);
+    expect(r.structuredContent.warning).toContain('does NOT fit its box');
+    expect(r.content[0]!.text).toContain('does NOT fit its box');
+    expect(r.structuredContent).not.toHaveProperty('grew');
+  });
+
+  it('leaves new text alone when it fits, has no box, or is to be shrunk', async () => {
+    for (const args of [
+      { size_px: 10, box: { width: 90, height: 20 } },
+      { size_px: 40 },
+      { size_px: 40, box: { width: 90, height: 20 }, fit: true },
+    ]) {
+      const { text, fake } = setup();
+      const r = await text('create', { text: 'ab cd', at: [5, 5], ...args });
+      expect(fake.sent.filter((c) => c.id === 'type.edit')).toEqual([]);
+      expect(r.structuredContent).not.toHaveProperty('warning');
+    }
   });
 
   it('keeps a height that was given, and says what does not show', async () => {

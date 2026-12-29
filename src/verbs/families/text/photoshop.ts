@@ -123,6 +123,7 @@ var fb=L.bounds;var fw=fb[2].as('px')-fb[0].as('px');
 if(fw>0){var ns=T.size.as('pt')*${fit.width}/fw;T.size=Math.max(1,Math.min(1296,ns));}
 var cb=L.bounds;L.translate(${fit.cx}-(cb[0].as('px')+cb[2].as('px'))/2,${fit.cy}-(cb[1].as('px')+cb[3].as('px'))/2);`
     : '';
+  // `shown`: text that doesn't show has no place to be moved back to.
   const [x, y] = fit ? [fit.cx, fit.cy] : create ? (a.at as number[]) : [0, 0];
   return `${FONT_LOOKUP}
 var doc=app.activeDocument;var res=doc.resolution;
@@ -131,14 +132,14 @@ var px=${a.size_px !== undefined ? Number(a.size_px) : 'null'};var pt=px===null?
 if(pt!==null&&pt>1296)throw new Error('size_px '+px+' is more than Photoshop allows here: at most '+Math.floor(1296*res/72)+' px at '+res+' ppi.');
 ${
   create
-    ? `var L=doc.artLayers.add();L.kind=LayerKind.TEXT;var T=L.textItem;var x=${x},y=${y};`
+    ? `var L=doc.artLayers.add();L.kind=LayerKind.TEXT;var T=L.textItem;var x=${x},y=${y};var shown=true;`
     : `var L=doc.activeLayer;
 if(L.typename!=='ArtLayer'||__kindOf(L)!==LayerKind.TEXT)throw new Error('Layer "'+L.name+'" is not a text layer; text set changes text layers only.');
-var T=L.textItem;var b0=L.bounds;var x=b0[0].as('px'),y=b0[1].as('px');`
+var T=L.textItem;var b0=L.bounds;var x=b0[0].as('px'),y=b0[1].as('px');var shown=b0[2].as('px')>b0[0].as('px');`
 }
 ${lines.join('\n')}
 ${create ? 'T.position=[x,y];' : ''}
-${fit ? `${fitLines}var b=L.bounds;` : `${warpLines}${box ? 'var b=L.bounds;' : "var b=L.bounds;L.translate(x-b[0].as('px'),y-b[1].as('px'));b=L.bounds;"}`}
+${fit ? `${fitLines}var b=L.bounds;` : `${warpLines}${box ? 'var b=L.bounds;' : "var b=L.bounds;if(shown&&b[2].as('px')>b[0].as('px')){L.translate(x-b[0].as('px'),y-b[1].as('px'));b=L.bounds;}"}`}
 var out={layer:L.name,font:T.font,size_px:Math.round(T.size.as('pt')*res/72*100)/100,bounds:{x:b[0].as('px'),y:b[1].as('px'),width:b[2].as('px')-b[0].as('px'),height:b[3].as('px')-b[1].as('px')}};
 if(T.kind==TextType.PARAGRAPHTEXT)out.box={width:Math.round(T.width.as('px')),height:Math.round(T.height.as('px'))};
 if(T.kind==TextType.PARAGRAPHTEXT&&out.bounds.width<=0&&T.contents.replace(/\\s/g,'')!=='')out.warning='None of the text shows: its box is too small for letters of this size. Give box a larger height, or a smaller size_px.';
@@ -201,9 +202,12 @@ const textOps: Record<string, Binding> = {
       textScript({ ...start, color: '#000000', align: on ? 'center' : 'left', ...a }, true, on?.fit)
     )) as Args;
     return ok(
-      on
-        ? `Added the text layer "${String(r?.layer ?? '')}" on the ${on.label}.`
-        : `Added the text layer "${String(r?.layer ?? '')}".`,
+      [
+        `Added the text layer "${String(r?.layer ?? '')}"${on ? ` on the ${on.label}` : ''}.`,
+        r?.warning,
+      ]
+        .filter(Boolean)
+        .join(' '),
       { ...(r ?? {}), ...(on ? { on_object: on.label } : {}) }
     );
   }),

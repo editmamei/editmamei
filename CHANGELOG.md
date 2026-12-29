@@ -85,6 +85,9 @@ earlier versions are preserved in the archived wiki repository's
 - **Text in PhotoCraft no longer disappears when its letters get bigger.** A text box without a height of its own now grows with
   the text. When you give a height and the text does not fit it, the answer says so. In Photoshop, the answer says when none of
   the text shows.
+- **Text in PhotoCraft no longer disappears when its letters are too big for its box.** The box now grows with the text, unless you
+  give a height in the same call: then the answer says that the text does not fit. In Photoshop, the answer says when none of the
+  text shows.
 - **PhotoCraft names the sides of a box.** Where a layer or a selection is came back as four bare numbers, which an AI could read
   as two corners. It now says x, y, width and height, as in Photoshop.
 - **A hazy edit is noticed sooner.** The note that an edit turned the blacks gray stayed silent for some edits that looked hazy.

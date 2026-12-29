@@ -19,9 +19,10 @@ export function histogramResult(
   bins: Record<string, number[]>,
   weights: LuminanceWeights,
   region: unknown,
-  steps?: unknown
+  /** How many counts each channel is given in: 256 is one per level. */
+  steps: unknown = 256
 ): ToolResult {
-  const count = steps === 256 ? 256 : 32;
+  const count = steps === 32 ? 32 : 256;
   const channels: Record<string, unknown> = {};
   for (const [ch, s] of Object.entries(stats)) {
     const { pixels: _pixels, ...rest } = s;

@@ -57,7 +57,7 @@ const histogram = bind('gimp_get_histogram', async (a, ctx) => {
     binsOf(reply, channels),
     GIMP_LUMINANCE,
     a.region,
-    a.bins
+    a.bins ?? 32
   );
 });
 
