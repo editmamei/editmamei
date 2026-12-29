@@ -16,6 +16,12 @@ earlier versions are preserved in the archived wiki repository's
   what it does and how it works on your computer now. A card opens a page with more. One line on top says that everything is
   ready, or what is wrong and the button that fixes it. A new install sees the setup steps there until it is set up. They are
   also in Settings, under "Setup and repair", with the engine details and Repair.
+- **Set how each expert of your team works.** Their pages in Editmamei Desktop have a few settings each: what the Retoucher may
+  remove, how strong the Colorist's edits are, how strict the Critic is, and your usual fonts and colors, video shape and
+  length, and music style. New designs can start in another editor than your photos. What you ask for always comes first, and
+  with nothing set everything works as it did. The Critic never leaves out a warning, however relaxed. From the command
+  line: `editmamei config set team.strength light`.
+- **The Director tries the mindset you choose first** when your words leave the look open.
 - **The Desktop chat works from a general plan without Pro.** Ask for a better photo without saying how, or for a new poster,
   and the chat starts from the general plan and its checks. Only other AI apps got it before.
 - **Cloud photos in Editmamei Desktop opens, downloads and adds photos, on Windows and on a Mac.** You no longer need the photo
@@ -50,6 +56,10 @@ earlier versions are preserved in the archived wiki repository's
 
 ### Changed
 
+- **Mindsets are on the Director's page in Editmamei Desktop.** Everything the tab had is there, and leaving with an unsaved mindset asks
+  first.
+- **The Retoucher mindset is now called the Portraitist,** because your team has a Retoucher. A mindset you tuned from it keeps
+  working.
 - **Edits in the Desktop chat look natural.** "Make it better" or "warmer" is now a small step, without the hard contrast,
   halos and neon color it could bring. Ask for a strong look and you still get one.
 - **`select` with `mode=subject` takes the whole subject in PhotoCraft.** It used to be found by color and contrast, which

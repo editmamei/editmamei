@@ -197,7 +197,7 @@ Direct launcher test: piping `initialize` + `tools/list` into the installed `edi
   tight CSP (`lib/panel-host.ts`: no network, frames or forms). It speaks the host side of the protocol with `@modelcontextprotocol/ext-apps` (`AppBridge`,
   pinned to 2.1.0), delivers the tool input and result, proxies the panel's `tools/call` to a callback, and reports `updateModelContext` / `ui/message`
   through callbacks. The chat uses it to show a tool's panel inline.
-- Mindsets screen: the built-in list and the user's own mindsets through `my_mindset` (`ps_my_mindset` or `gimp_my_mindset` on an engine without verbs); a builder (from scratch, or tuning a
+- Mindsets, on the Director's page (`screens/Mindsets.svelte`): the built-in list and the user's own mindsets through `my_mindset` (`ps_my_mindset` or `gimp_my_mindset` on an engine without verbs); a builder (from scratch, or tuning a
   built-in) rendered from the engine's `questions` payload. Mindsets are `.mindset` files in `~/.editmamei/mindsets`; "Open folder" shows that folder
   (importing or sharing is copying a file in or out). The engine lists `my_mindset` and `plan_edit` on either plan, so the app reads the plan from the Pro module's own tools and the license (`lib/edition.ts`), never from those two. Settings, Setup and repair, shows whether panels
   are available (`resources/list` names the markup panel).
@@ -209,7 +209,12 @@ Direct launcher test: piping `initialize` + `tools/list` into the installed `edi
   No card has a Pro badge; the expert's page says what Pro adds.
 - **An install is set up** (`isSetUp` in `lib/guidance.ts`) once it had an editor on the computer and one AI to ask, in the chat or in an AI app.
   That is kept in the window's storage. From then on Home shows one line in place of the steps, also when something is wrong later.
-- An expert's page is part of Home: it is not counted in the usage statistics.
+- An expert's page is part of Home: it is not counted in the usage statistics, so `screen_mindsets` stays 0.
+- **Settings on the pages** (`lib/team/settings.ts`) are kept under `team` in `~/.editmamei/settings.json`, and the engine reads them at
+  every call (`src/team`). A page shows one only where it does something on this plan and editor. On Pro, those marked `followed` also
+  need a Pro module that says in `status` (`team_settings_followed`) that it follows them. `cli.rs` lets only known values through.
+- **What comes first, on every page:** the request, then a mindset the person built, then the setting, then a built-in mindset.
+- A page with unsaved work registers `guardLeaving` (`lib/nav.svelte.ts`), so every way off it asks first.
 - **Without Pro the chat has `general_plan`** (`lib/chat/preplan.ts`), a tool of the app that returns the general plan the engine's `plan_edit` gives then.
   `plan_edit` itself stays hidden, since its settings are about mindsets.
 

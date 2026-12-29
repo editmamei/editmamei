@@ -41,6 +41,45 @@ const FOUND: Raw = {
   }
 };
 
+describe('the mindset the person set to be tried first', () => {
+  const OPEN: Raw = { ...FOUND, structuredContent: { ...(FOUND.structuredContent as object), basis: 'default' } };
+  const PLAN: Raw = { content: text('PLAN') };
+  const planned = (e: ReturnType<typeof engine>) => e.calls.filter((c) => c.args.op === 'plan').map((c) => c.args);
+  const ask = (e: ReturnType<typeof engine>, first: string, args = {}) =>
+    planWithMindset({ request: 'make it better', ...args }, 'plan_edit', e.call, new LastPlan(), false, first);
+
+  it('plans when the words ask for none, a built-in one or their own', async () => {
+    const e = engine({ find: OPEN, plan: PLAN });
+    await ask(e, 'romantic');
+    await ask(e, 'mine-golden-hour');
+    expect(planned(e)).toEqual([
+      { op: 'plan', mindset: 'romantic' },
+      { op: 'plan', my_mindset: 'golden-hour' }
+    ]);
+  });
+
+  it('gives way to the words, and stays out of a design', async () => {
+    const words = engine({ find: FOUND, plan: PLAN });
+    await ask(words, 'romantic');
+    expect(planned(words)[0]!.mindset).toBe('landscape_purist');
+    const design = engine({ find: OPEN, plan: PLAN });
+    await ask(design, 'romantic', { design: true });
+    expect(planned(design)[0]!.mindset).toBe('art_director');
+  });
+
+  it('is replaced by the one the engine found when it is gone', async () => {
+    const calls: Record<string, unknown>[] = [];
+    const call = async (_: string, args: Record<string, unknown>): Promise<Raw> => {
+      calls.push(args);
+      if (args.op === 'find') return OPEN;
+      return args.my_mindset ? { content: text('no such mindset'), isError: true } : PLAN;
+    };
+    const out = await planWithMindset({ request: 'make it better' }, 'plan_edit', call, new LastPlan(), false, 'mine-gone');
+    expect(out.isError).toBe(false);
+    expect(calls.at(-1)!.mindset).toBe('landscape_purist');
+  });
+});
+
 describe('app-side mindset planning', () => {
   it('finds the mindset from the words, then plans the open photo with its style and job', async () => {
     const e = engine({ find: FOUND, plan: { content: text('PLAN: lift the shadows, then ...') } });

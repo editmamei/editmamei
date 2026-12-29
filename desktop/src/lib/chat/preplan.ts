@@ -179,6 +179,8 @@ interface Pick {
   name: string;
   style?: string;
   job?: string;
+  /** The name of a mindset the person built. */
+  own?: string;
 }
 
 /** The conversation's last plan, so that marking a subject keeps its mindset and doesn't repeat the whole plan. */
@@ -224,6 +226,12 @@ export function firstSuggestion(structured: unknown): Pick | undefined {
   return { mindset, name: str(first.name) ?? mindset, style: str(first.style), job: str(first.job) ?? str(s.job) };
 }
 
+/** The mindset the person wants tried first (the Director's setting: a built-in one's id, or `mine-<name>`). */
+function firstPick(setting: string): Pick {
+  const own = /^mine-(.+)$/.exec(setting)?.[1];
+  return own ? { mindset: setting, name: `your own mindset "${own}"`, own } : { mindset: setting, name: 'your first choice' };
+}
+
 /** Whether the request chooses this mindset ("by the Headliner", "Brand Keeper style"). A name alone can be who the design is for ("a flyer for a family photographer"). */
 function isNamed(pick: Pick, request: string): boolean {
   const name = pick.name.replace(/^The /, '').replace(/[^\p{L}\p{N} ]/gu, '\\$&');
@@ -252,6 +260,7 @@ export function callPlanner(planner: string, given: Record<string, unknown>, cal
  * Runs the app-side tool: find the mindset for the user's words, then plan the open photo with it. With `subject` or
  * `story` on a photo `lastPlan` already planned for the same request, it only marks them. op=review reviews the edit.
  * A design is planned without a photo unless one is named: then that document is the design, already open.
+ * Where a photo's words ask for no mindset, `first` is the one that plans, if the person set one.
  * With `goAhead` (Edit mode: the person asked for the edit) the plan carries on where it would first wait for a yes.
  */
 export async function planWithMindset(
@@ -259,7 +268,8 @@ export async function planWithMindset(
   planner: string,
   call: Call,
   lastPlan: LastPlan,
-  goAhead = false
+  goAhead = false,
+  first?: string
 ): Promise<Outcome> {
   const args = Object.fromEntries(Object.entries(given).filter(([, v]) => !isEmpty(v)));
   const verb = planner === PLAN_VERB;
@@ -322,6 +332,11 @@ export async function planWithMindset(
     const found = await call(planner, findArgs);
     if (found.isError) return outcomeFromResult(found);
     pick = firstSuggestion(found.structuredContent) ?? DEFAULT_MINDSET;
+    const openWords = (found.structuredContent as { basis?: unknown } | undefined)?.basis === 'default';
+    if (first && openWords && !design && pick.job !== DESIGN_JOB) {
+      second = pick;
+      pick = firstPick(first);
+    }
     // Words that ask for a design name it as the job. Where only the model says it is one, a mindset found for a photo is used only when the person chose it.
     if (design && pick.job !== DESIGN_JOB) pick = isNamed(pick, request) ? { mindset: pick.mindset, name: pick.name, job: DESIGN_JOB } : DEFAULT_DESIGNER;
     const byKind = design && typeof args.design_kind === 'string' && Object.hasOwn(DESIGNERS, args.design_kind) ? DESIGNERS[args.design_kind] : undefined;
@@ -332,15 +347,17 @@ export async function planWithMindset(
     }
   }
 
-  const planWith = ({ mindset, style, job }: Pick): Promise<Raw> => {
-    const planArgs: Record<string, unknown> = { op: 'plan', mindset, ...photoArgs, ...marks };
+  const planWith = ({ mindset, style, job, own }: Pick): Promise<Raw> => {
+    const planArgs: Record<string, unknown> = { op: 'plan', ...(own ? { my_mindset: own } : { mindset }), ...photoArgs, ...marks };
     if (style) planArgs.style = style;
     if (job) planArgs.job = job;
     return goAhead ? planGoingAhead(planner, planArgs, call) : call(planner, planArgs);
   };
   let raw = await planWith(pick);
   // An Editmamei Pro from before the design mindsets doesn't know the one this app chose: the one it found itself plans then.
-  if (second && raw.isError && outcomeFromResult(raw).text.includes('"mindset" must be one of')) {
+  // The one the person set to be first may be gone, too.
+  const setFirst = first !== undefined && pick.mindset === first;
+  if (second && raw.isError && (setFirst || outcomeFromResult(raw).text.includes('"mindset" must be one of'))) {
     pick = second;
     raw = await planWith(pick);
   }

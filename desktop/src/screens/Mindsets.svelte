@@ -1,9 +1,10 @@
 <script lang="ts">
+  // The mindsets, on the Director's page: the built-in ones, the person's own, and the builder.
   import { errorText } from '../lib/errors';
   import { onMount } from 'svelte';
   import { engine } from '../lib/engine.svelte';
   import { mindsetTool } from '../lib/tool-names';
-  import { openSettings } from '../lib/nav.svelte';
+  import { guardLeaving, openSettings } from '../lib/nav.svelte';
   import { edition } from '../lib/edition.svelte';
   import ProBadge from '../lib/ProBadge.svelte';
   import MindsetPreview from '../lib/MindsetPreview.svelte';
@@ -47,6 +48,13 @@
     /** Set for a built-in mindset: the card offers Tune it. */
     builtIn?: string;
   }
+
+  let {
+    onlist
+  }: {
+    /** Told which mindsets there are, each time that changes: the built-in ones, then the person's own. */
+    onlist?: (mindsets: { id: string; name: string; isDefault?: boolean }[]) => void;
+  } = $props();
 
   const tool = $derived(mindsetTool((n) => engine.hasTool(n)));
 
@@ -93,6 +101,19 @@
     else action();
   }
 
+  // The question stands under a long form, and the step that asked it can be far from there.
+  let question = $state<HTMLElement | null>(null);
+  $effect(() => {
+    if (!pendingDiscard || !question) return;
+    question.scrollIntoView({ block: 'nearest' });
+    question.focus({ preventScroll: true });
+  });
+
+  onMount(() => {
+    guardLeaving(unlessDirty);
+    return () => guardLeaving(null);
+  });
+
   function discardNow() {
     const action = pendingDiscard;
     pendingDiscard = null;
@@ -123,6 +144,10 @@
     mine = (out.data?.mindsets ?? []) as Mine[];
     skipped = (out.data?.skipped ?? []) as { file: string; problem: string }[];
     if (typeof out.data?.folder === 'string') folder = out.data.folder;
+    onlist?.([
+      ...cast.map((c) => ({ id: c.id, name: c.name })),
+      ...mine.map((m) => ({ id: `mine-${m.slug}`, name: m.slug, isDefault: m.is_default }))
+    ]);
   }
 
   async function load() {
@@ -266,9 +291,12 @@
       const out = await call(saveArgs(form, questions, base));
       const slug = String(out.data?.saved ?? slug0);
       notice = out.data?.replaced ? `Replaced "${slug}".` : `Saved "${slug}".`;
+      const first = form.isDefault;
       form = null;
       await loadList();
       await show(slug);
+      // The Director's setting comes before the mark in a mindset, so the newer choice is kept there too.
+      if (first && engine.team) await engine.setTeam('mindset', `mine-${slug}`);
     } catch (e) {
       error = errorText(e);
     } finally {
@@ -309,6 +337,7 @@
       if (shown?.name === slug) shown = null;
       notice = `Deleted "${slug}".`;
       await loadList();
+      if (engine.team?.mindset === `mine-${slug}`) await engine.setTeam('mindset', 'auto');
     } catch (e) {
       error = errorText(e);
     } finally {
@@ -326,7 +355,7 @@
 <svelte:window onkeydown={onKey} />
 
 <div class="flex items-center justify-between" bind:this={top}>
-  <h1 class="flex items-center gap-3 text-3xl font-bold tracking-tight">Mindsets{#if edition.isFree}<ProBadge />{/if}</h1>
+  <h2 class="flex items-center gap-3 text-2xl font-bold tracking-tight">Mindsets{#if edition.isFree}<ProBadge />{/if}</h2>
   {#if tool && !form && !edition.isFree}
     <div class="flex gap-2">
       <button
@@ -676,7 +705,14 @@
             >
           </div>
           {#if pendingDiscard}
-            <div class="mt-4 rounded-lg border border-ochre bg-cream p-3 text-sm" data-testid="builder-discard">
+            <div
+              bind:this={question}
+              tabindex="-1"
+              role="group"
+              aria-label="Unsaved mindset"
+              class="mt-4 rounded-lg border border-ochre bg-cream p-3 text-sm outline-none"
+              data-testid="builder-discard"
+            >
               <p>Discard this mindset? What you entered has not been saved.</p>
               <div class="mt-2 flex gap-2">
                 <button

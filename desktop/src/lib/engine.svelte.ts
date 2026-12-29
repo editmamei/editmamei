@@ -11,6 +11,7 @@ import { isVerbSurface } from './chat/verbs';
 import type { ToolInfo } from './chat/types';
 import { EDITOR_ID, drivenEditor, editorAwaitingRestart, openChoices, openTool, pingFromStatus, pingTool, type EditorName, type OpenChoice } from './tool-names';
 import { moduleUpdateIn } from './module-update';
+import type { TeamKey, TeamSettings } from '../../../src/core/team-settings';
 
 /** What the chat needs to know about one engine tool; defined with the chat's shared core, which runs outside the app too. */
 export type { ToolInfo };
@@ -68,6 +69,10 @@ class EngineSession {
   private pinnedEditor = $state<SettingsFile['editor']>('auto');
   /** The saved `default_editor` setting: which loaded editor a verb call goes to when nothing else decides it. */
   defaultEditor = $state<DefaultEditorSetting>('auto');
+  /** What the person set for their team; null while it is not known, and on an engine without those settings. */
+  team = $state<TeamSettings | null>(null);
+  /** The team settings that the Pro module follows itself, as `status` lists them. */
+  teamFollowed = $state<readonly string[]>([]);
   /** The Pro module version this engine downloaded for its next start, or null. A new start loads it and clears this. */
   moduleReady = $state<string | null>(null);
 
@@ -92,6 +97,7 @@ class EngineSession {
     this.moduleReady = null;
     this.loadedEditors = [];
     this.absentEditors = [];
+    this.teamFollowed = [];
     try {
       this.logUnsub ??= await onEngineLog((l) => {
         this.logs = [...this.logs.slice(-499), l];
@@ -208,6 +214,13 @@ class EngineSession {
     this.defaultEditor = value;
   }
 
+  /** Saves one setting of the team; 'auto' takes it away. The engine reads it at its next call. */
+  async setTeam(key: TeamKey, value: string): Promise<void> {
+    await setConfig(`team.${key}`, value);
+    const { [key]: _was, ...rest } = this.team ?? {};
+    this.team = value === 'auto' ? rest : { ...rest, [key]: value };
+  }
+
   private editorsCheck: Promise<void> | null = null;
 
   /**
@@ -224,6 +237,7 @@ class EngineSession {
         const settings = await getSettings().catch(() => null);
         this.defaultEditor = settings?.default_editor ?? 'auto';
         this.pinnedEditor = settings?.editor ?? 'auto';
+        this.team = settings?.team ?? null;
       },
       () => {
         this.photoshopFound = null;
@@ -330,6 +344,8 @@ class EngineSession {
       }
       if (tool === 'status') {
         // The verb surface has no per-editor ping: the status verb says which editors are loaded and answering.
+        const followed = (res.structuredContent as { team_settings_followed?: unknown } | undefined)?.team_settings_followed;
+        this.teamFollowed = Array.isArray(followed) ? followed.map(String) : [];
         const editors = (res.structuredContent as { editors?: { editor: string; loaded: boolean; not_running?: string }[] } | undefined)?.editors;
         // First: which editor the ping is about depends on what is loaded.
         if (editors) {

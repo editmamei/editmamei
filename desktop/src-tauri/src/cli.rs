@@ -366,7 +366,64 @@ const TOGGLE_KEYS: [&str; 8] = [
 const EDITORS: [&str; 3] = ["auto", "photoshop", "gimp"];
 const DEFAULT_EDITORS: [&str; 4] = ["auto", "photoshop", "gimp", "photocraft"];
 
-/// `config set` arguments for an allowlisted key: booleans for the toggles, one of three words for `editor`.
+/// The team's settings that take one of a few words, besides `auto`, which unsets one. The engine has the same list
+/// (`src/core/team-settings.ts`; a test compares them).
+const TEAM_CHOICES: [(&str, &[&str]); 10] = [
+    ("removal", &["never", "distractions", "anything"]),
+    ("strength", &["light", "strong"]),
+    ("photo_critic", &["relaxed", "strict"]),
+    ("design_critic", &["relaxed", "strict"]),
+    ("set_match", &["loose"]),
+    ("design_editor", &["photoshop", "gimp", "photocraft"]),
+    ("video_shape", &["reel", "portrait", "square", "wide"]),
+    ("video_length", &["short", "medium", "long"]),
+    (
+        "music_style",
+        &[
+            "cinematic",
+            "piano",
+            "orchestral",
+            "warm",
+            "pop",
+            "lofi",
+            "ambient",
+            "tech",
+            "synthwave",
+        ],
+    ),
+    ("sound_level", &["quiet", "loud"]),
+];
+const TEAM_WORDS_MAX: usize = 80;
+
+/// Whether a setting of the team may hold `v`. The first character of free text is never a dash, so none is read as an option.
+fn is_team_value(key: &str, v: &str) -> bool {
+    if v == "auto" {
+        return key == "mindset"
+            || key == "fonts"
+            || key == "colors"
+            || TEAM_CHOICES.iter().any(|(k, _)| *k == key);
+    }
+    match key {
+        "mindset" => {
+            v.len() <= 45
+                && v.starts_with(|c: char| c.is_ascii_lowercase())
+                && v.chars()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-')
+        }
+        "fonts" | "colors" => {
+            v.encode_utf16().count() <= TEAM_WORDS_MAX
+                && v.starts_with(|c: char| c.is_alphanumeric() || c == '#')
+                && v.chars()
+                    .all(|c| c.is_alphanumeric() || " ,.#-".contains(c))
+        }
+        _ => TEAM_CHOICES
+            .iter()
+            .any(|(k, values)| *k == key && values.contains(&v)),
+    }
+}
+
+/// `config set` arguments for an allowlisted key: booleans for the toggles, one of a few words for the editors and the
+/// team's settings.
 pub fn config_set_args(key: &str, value: &serde_json::Value) -> Result<Vec<String>, String> {
     let text = if TOGGLE_KEYS.contains(&key) {
         match value.as_bool() {
@@ -382,6 +439,11 @@ pub fn config_set_args(key: &str, value: &serde_json::Value) -> Result<Vec<Strin
         match value.as_str() {
             Some(v) if DEFAULT_EDITORS.contains(&v) => v.to_string(),
             _ => return Err("default_editor must be auto, photoshop, gimp or photocraft".into()),
+        }
+    } else if let Some(team) = key.strip_prefix("team.") {
+        match value.as_str() {
+            Some(v) if is_team_value(team, v) => v.to_string(),
+            _ => return Err(format!("{key} can't be set to that")),
         }
     } else {
         return Err(format!("{key} is not a setting the app changes"));
@@ -860,6 +922,38 @@ mod tests {
         assert!(config_set_args("default_editor", &json!("lightroom")).is_err());
         assert!(config_set_args("default_editor", &json!(true)).is_err());
         assert!(config_set_args("install_choice", &json!("engine")).is_err());
+        assert_eq!(
+            config_set_args("team.strength", &json!("light")).unwrap(),
+            vec!["config", "set", "team.strength", "light"]
+        );
+        for (key, value) in [
+            ("team.strength", "auto"),
+            ("team.mindset", "mine-golden-hour"),
+            ("team.mindset", "family_photographer"),
+            ("team.fonts", "Futura, Garamond"),
+            ("team.colors", "#1A2B3C, Grün"),
+        ] {
+            assert!(config_set_args(key, &json!(value)).is_ok(), "{key} {value}");
+        }
+        for (key, value) in [
+            ("team.strength", "huge"),
+            ("team.other", "auto"),
+            ("team.", "auto"),
+            ("team.mindset", "--help"),
+            ("team.mindset", "../mine"),
+            ("team.fonts", "--help"),
+            ("team.fonts", ""),
+            ("team.colors", "red\" & calc"),
+            ("team.colors", "red\nblue"),
+        ] {
+            assert!(
+                config_set_args(key, &json!(value)).is_err(),
+                "{key} {value}"
+            );
+        }
+        assert!(config_set_args("team.fonts", &json!("a".repeat(80))).is_ok());
+        assert!(config_set_args("team.fonts", &json!("a".repeat(81))).is_err());
+        assert!(config_set_args("team.strength", &json!(true)).is_err());
         assert!(config_set_args("--help", &json!(true)).is_err());
     }
 

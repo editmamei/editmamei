@@ -4,7 +4,6 @@
   import Home from './screens/Home.svelte';
   import Expert from './screens/Expert.svelte';
   import Settings from './screens/Settings.svelte';
-  import Mindsets from './screens/Mindsets.svelte';
   import Chat from './screens/Chat.svelte';
   import FromConnect from './screens/FromConnect.svelte';
   import Remote from './screens/Remote.svelte';
@@ -70,7 +69,7 @@
     main?.scrollTo(0, 0);
   });
 
-  // One visit counted each time a screen is shown (Rust keeps only the five screens it lists).
+  // One visit counted each time a screen is shown (Rust keeps only the screens it lists).
   $effect(() => {
     screenVisit(nav.current);
   });
@@ -154,8 +153,6 @@
           {/if}
         {:else if nav.current === 'settings'}
           <Settings />
-        {:else if nav.current === 'mindsets'}
-          <Mindsets />
         {:else if nav.current === 'connect'}
           <FromConnect />
         {:else if nav.current === 'remote'}

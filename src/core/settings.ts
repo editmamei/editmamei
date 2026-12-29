@@ -21,6 +21,7 @@ import { randomBytes } from 'node:crypto';
 import { Logger } from '../utils/logger.js';
 import { requireAbsoluteGimpPath } from '../utils/gimp-path.js';
 import { FEATURES_QUESTION, type ConsentQuestionId } from './consent-questions.js';
+import { coerceTeam, type TeamSettings } from './team-settings.js';
 
 const logger = new Logger('Settings');
 
@@ -130,6 +131,8 @@ export interface Settings {
    * uses. `EDITMAMEI_DEFAULT_EDITOR` wins for the current process. Absent = automatic.
    */
   default_editor?: DefaultEditor;
+  /** What the person set for their team (src/core/team-settings.ts); empty when nothing is set. */
+  team?: TeamSettings;
   /** Absent until the first launch from Claude Desktop. */
   desktop_toggles?: DesktopTogglesSeen;
   /** Absent until a question has an answer. */
@@ -195,6 +198,17 @@ export function readDefaultEditor(opts: LoadSettingsOptions = {}): DefaultEditor
     return undefined;
   }
 }
+
+/** The saved team settings, read like `readDefaultEditor`: fresh, and without side effects. */
+export function readTeam(opts: LoadSettingsOptions = {}): TeamSettings {
+  try {
+    const raw = JSON.parse(readFileSync(settingsPath(opts), 'utf8')) as unknown;
+    return isPlainObject(raw) ? coerceTeam(raw.team) : {};
+  } catch {
+    return {};
+  }
+}
+
 const CONSENT_ANSWERS: readonly string[] = ['accepted', 'declined', 'install_default'];
 const CONSENT_VIAS: readonly string[] = ['elicitation', 'install', 'cli', 'desktop'];
 
@@ -323,6 +337,7 @@ function defaults(installId: string): Settings {
     update_check: true,
     editor: 'auto',
     gimp_path: null,
+    team: {},
   };
 }
 
@@ -422,6 +437,7 @@ function coerce(raw: unknown, installId: string): Settings {
     ...(coerceDefaultEditor(r.default_editor)
       ? { default_editor: coerceDefaultEditor(r.default_editor) }
       : {}),
+    team: coerceTeam(r.team),
     ...(desktopToggles ? { desktop_toggles: desktopToggles } : {}),
     ...(consent ? { consent } : {}),
     ...(dismissals ? { consent_dismissals: dismissals } : {}),

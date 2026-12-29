@@ -109,6 +109,8 @@ export interface VerbEngineDeps {
   sessionKey?(): string | undefined;
   /** Whether pictures may go to the AI. Absent: they may. */
   previewsAllowed?(): boolean;
+  /** Whether the person wants smaller faults told too (their critic is strict). Read on each use. */
+  strictCritic?(): boolean;
 }
 
 /** An editor that stopped answering may have done the work all the same: never run it again. */
@@ -481,7 +483,9 @@ export class VerbEngine {
     // A part of the photo says nothing of the whole.
     const now = part || shown === result || photo === undefined ? undefined : toneIn(seen);
     const all = together(did);
-    return now && all ? withTone(shown, this.tones.after(photo!, now, all)) : unmeasured(shown);
+    return now && all
+      ? withTone(shown, this.tones.after(photo!, now, all, this.deps.strictCritic?.() === true))
+      : unmeasured(shown);
   }
 
   async call(verb: VerbSpec, args: Record<string, unknown>): Promise<ToolResult> {

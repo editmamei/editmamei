@@ -40,7 +40,14 @@ import {
   computeResultBytes,
   NO_ERROR_TEXT_CLASS,
 } from '../utils/session-log.js';
-import { loadSettings, applyDesktopToggles, readOffline, type Settings } from './settings.js';
+import {
+  loadSettings,
+  applyDesktopToggles,
+  readOffline,
+  readTeam,
+  type DefaultEditor,
+  type Settings,
+} from './settings.js';
 import { takeDesktopOffer } from '../desktop/offer.js';
 import {
   failedCallClass,
@@ -92,6 +99,8 @@ import {
   type SurfaceMode,
   type VerbsModule,
 } from '../verbs/module.js';
+import { defaultEditorFromEnv, defaultEditorSetting } from '../verbs/router.js';
+import { createTeamModule } from '../team/module.js';
 import { coveringVerb, oldCall } from '../verbs/legacy.js';
 import { FAMILIES, RENAMED_TOOLS, TOOL_FAMILIES } from '../verbs/catalog.js';
 import { photoCraftConfigFromEnv, type PhotoCraftBackend } from '../backends/photocraft/backend.js';
@@ -1055,6 +1064,7 @@ export class EditmameiServer {
       verbAvailable: (editor, verb, op) =>
         (this.remoteGuard?.runs(verb, op) ?? true) &&
         (this.verbsModule?.available(editor, verb, op) ?? false),
+      teamSettings: () => readTeam(),
     });
     this.moduleLifecycle.setKernel(this.kernel);
     // The registration matrix (see resolveEditorRegistration): ceModule loads
@@ -1062,7 +1072,19 @@ export class EditmameiServer {
     // both, or (the "neither detected" fallback) ceModule alone. Never
     // neither: a totally empty built-in surface would be strictly worse than
     // ps_*'s own clear "Photoshop not running" failure mode.
-    const builtins: EditmameiModule[] = [];
+    const builtins: EditmameiModule[] = [
+      // First, so what the person set comes last in an answer.
+      createTeamModule({
+        read: () => readTeam(),
+        usable: (editor) =>
+          this.verbsModule
+            ?.engine()
+            ?.router.here()
+            .includes(editor as DefaultEditor) ?? false,
+        photoEditor: () => defaultEditorSetting(),
+        editorFixed: () => defaultEditorFromEnv() !== undefined || this.remoteGuard !== undefined,
+      }),
+    ];
     if (this.editorOpts.registerPhotoshop) builtins.push(ceModule);
     if (this.editorOpts.registerGimp) builtins.push(gimpModule);
     // PhotoCraft: loaded when it is installed (or EDITMAMEI_PHOTOCRAFT switches it on), beside
@@ -1085,6 +1107,8 @@ export class EditmameiServer {
         missing: (editor) => this.isEditorMissing(editor),
         lookedForEditors: () => this.lookedForEditors(),
         previewsAllowed: () => this.previewsAllowed(),
+        strictCritic: () => readTeam().photo_critic === 'strict',
+        teamSettingsFollowed: () => this.kernel.teamSettingsFollowed(),
         // Only what tools/list shows, so the guide never describes a tool the surface hides.
         served: (name) => this.advertisedTools().find((t) => t.name === name),
       });

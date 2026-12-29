@@ -67,6 +67,17 @@ describe('what an edit did to them', () => {
     expect(foggy.after('a', toneOf(hazy)!, 'tones')).toBeUndefined();
   });
 
+  it('says less of it to a strict critic, and only to one', () => {
+    const paler = toneOf(jpeg(5, 7))!;
+    const lifted = toneOf(jpeg(40, 0))!;
+    expect(watch().after('a', paler, 'tones')).toBeUndefined();
+    expect(watch().after('a', lifted, 'tones')).toBeUndefined();
+    expect(watch().after('a', paler, 'tones', true)).toContain('near white now');
+    expect(watch().after('a', lifted, 'tones', true)).toContain('blacks have turned gray');
+    // An edit that harms nothing stays quiet for a strict one too.
+    expect(watch().after('a', toneOf(good)!, 'tones', true)).toBeUndefined();
+  });
+
   it('counts a white page as new content, and an edit after it from there', () => {
     const w = watch();
     expect(w.after('a', toneOf(washed)!, 'content')).toBeUndefined();

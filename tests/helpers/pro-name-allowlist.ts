@@ -32,6 +32,8 @@
  *    whether the installed module knows designs.
  *  - `verbs/instructions.js` — the server instructions point a new design to `make_graphic`, where
  *    it is listed: an AI picks tools by name before it reads any description.
+ *  - `team/module.js` — a person's settings for their team fill in what a call to these verbs leaves
+ *    open. The module may register them: rules about a call, no implementation.
  *  - `tools/scene-tools.js` — the CE Scene tools (ps_read_scene / select_by_reference)
  *    reference the Pro tool names `ps_select_subject_instance` and `ps_select_face_feature` as
  *    host.invokeTool DELEGATION targets: the CE Scene flow routes through those tools when they
@@ -75,6 +77,8 @@ const ALLOWED_PRO_NAMES: Record<string, string[]> = {
   'core/remote-guard.js': ['make_graphic', 'ps_plan_edit'],
   // The server instructions name the tool for a new design "if listed": a pointer, no implementation.
   'verbs/instructions.js': ['make_graphic'],
+  // The team's settings: what a call of these verbs gets when it leaves a value open.
+  'team/module.js': ['make_graphic', 'make_video', 'make_sound'],
   'tools/scene-tools.js': ['ps_select_subject_instance', 'ps_select_face_feature'],
   // Engine 2: migration rewrites an old call to the verb that replaced it, the Pro selection tools
   // included (select mode=named_object); a name-to-verb mapping, no implementation.

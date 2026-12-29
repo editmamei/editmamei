@@ -74,6 +74,35 @@ const tagged = (id: string, log: string[]): Interceptor => ({
   },
 });
 
+it('hands a module the team settings, and says which ones a downloaded one follows', async () => {
+  const kernel = new Kernel({
+    registry: new ToolRegistry(),
+    connection: makeConnection().asConnection(),
+    snippet: makeSnippetClient(),
+    detection: makeFakeDetection(),
+    sessionId: 'test-session',
+    logger: new Logger('test-kernel'),
+    teamSettings: () => ({ strength: 'light' }),
+  });
+  let host!: HostApi;
+  const module = (teamSettings?: string[]) => ({
+    default: {
+      manifest: {
+        id: 'dl',
+        name: 'Downloaded',
+        abi: KERNEL_ABI,
+        ...(teamSettings ? { teamSettings } : {}),
+      },
+      register: (h: HostApi) => void (host = h),
+    },
+  });
+  await kernel.loadDownloaded(async () => module());
+  expect(kernel.teamSettingsFollowed()).toEqual([]);
+  await kernel.loadDownloaded(async () => module(['strength', 'photo_critic']));
+  expect(kernel.teamSettingsFollowed()).toEqual(['strength', 'photo_critic']);
+  expect(host.teamSettings!()).toEqual({ strength: 'light' });
+});
+
 describe('HostApi.interceptTools', () => {
   it('wraps only tools it applies to', async () => {
     const { kernel, host } = setup([

@@ -9,6 +9,7 @@
  *   editmamei config set offline true
  *   editmamei config set editor gimp
  *   editmamei config set default_editor photoshop   (auto to unset)
+ *   editmamei config set team.strength light   (one setting of the team; auto to unset)
  *   editmamei config reset   (an unreadable file only; sending stays off)
  *   editmamei config set gimp_path "C:/Program Files/GIMP 3/bin/gimp-console-3.2.exe"
  */
@@ -28,6 +29,7 @@ import {
   type Settings,
   type LoadSettingsOptions,
 } from '../core/settings.js';
+import { isTeamValue, TEAM_KEYS, teamValues, type TeamKey } from '../core/team-settings.js';
 import { requireAbsoluteGimpPath } from '../utils/tool-helpers.js';
 
 export interface ConfigIo {
@@ -83,6 +85,23 @@ function coerceDefaultEditor(raw: string): string | null {
   if (v === '' || v === 'null' || v === 'auto' || v === 'automatic') return null;
   if (DEFAULT_EDITORS.includes(v as DefaultEditor)) return v;
   throw new Error(`expected one of auto|photoshop|gimp|photocraft, got "${raw}"`);
+}
+
+/** One of the team's settings: `team.<key>`, unset with auto. */
+function teamKey(key: TeamKey): KeySpec {
+  return {
+    get: (s) => s.team?.[key] ?? null,
+    set: (s, v) => {
+      const { [key]: _was, ...rest } = s.team ?? {};
+      s.team = v === null ? rest : { ...rest, [key]: v };
+    },
+    coerce: (raw) => {
+      const v = raw.trim();
+      if (['', 'null', 'auto'].includes(v.toLowerCase())) return null;
+      if (isTeamValue(key, v)) return v;
+      throw new Error(`expected ${teamValues(key)}, got "${raw.slice(0, 100)}"`);
+    },
+  };
 }
 
 /** The settable / readable surface. Dotted keys map to the nested settings shape. */
@@ -192,6 +211,7 @@ const KEYS: Record<string, KeySpec> = {
     },
     coerce: coerceGimpPath,
   },
+  ...Object.fromEntries(TEAM_KEYS.map((k) => [`team.${k}`, teamKey(k)])),
 };
 
 function knownKeysHint(): string {

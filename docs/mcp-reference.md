@@ -75,6 +75,7 @@ editmamei config list
 editmamei config set telemetry.usage false
 editmamei config set privacy.send_previews_to_llm false
 editmamei config set editor photoshop
+editmamei config set team.strength light
 ```
 
 | Setting | Default | What it does |

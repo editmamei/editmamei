@@ -79,6 +79,8 @@ export interface KernelDeps {
   verbHistorySpan?: HostApi['verbHistorySpan'];
   /** HostApi.verbAvailable: whether an editor runs a verb's op here (the verbs module). */
   verbAvailable?: HostApi['verbAvailable'];
+  /** Handed to modules as `HostApi.teamSettings`. */
+  teamSettings?: HostApi['teamSettings'];
   sessionId: string;
   logger: Logger;
 }
@@ -97,6 +99,7 @@ export class Kernel {
   private readonly verbTarget?: HostApi['verbTarget'];
   private readonly verbHistorySpan?: HostApi['verbHistorySpan'];
   private readonly verbAvailable?: HostApi['verbAvailable'];
+  private readonly teamSettings?: HostApi['teamSettings'];
   private readonly sessionId: string;
   private readonly logger: Logger;
 
@@ -123,6 +126,8 @@ export class Kernel {
   private readonly settledModules = new Set<string>();
   /** Ops modules supplied for the engine's verbs (ABI 3); the verbs module reads them. */
   readonly ops = new OpRegistry();
+  /** The team settings the loaded modules follow themselves (their manifests say which). */
+  private readonly followed = new Set<string>();
 
   constructor(deps: KernelDeps) {
     this.registry = deps.registry;
@@ -138,6 +143,7 @@ export class Kernel {
     this.verbTarget = deps.verbTarget;
     this.verbHistorySpan = deps.verbHistorySpan;
     this.verbAvailable = deps.verbAvailable;
+    this.teamSettings = deps.teamSettings;
     this.sessionId = deps.sessionId;
     this.logger = deps.logger;
   }
@@ -194,6 +200,7 @@ export class Kernel {
       ...(this.verbTarget ? { verbTarget: this.verbTarget } : {}),
       ...(this.verbHistorySpan ? { verbHistorySpan: this.verbHistorySpan } : {}),
       ...(this.verbAvailable ? { verbAvailable: this.verbAvailable } : {}),
+      ...(this.teamSettings ? { teamSettings: this.teamSettings } : {}),
       connection: this.connection,
       executeScript: (innerBody, timeoutMs) => runScript(this.connection, innerBody, timeoutMs),
       snippet: this.snippetFor(manifest),
@@ -386,6 +393,11 @@ export class Kernel {
     return run(0, args);
   }
 
+  /** See `followed`. */
+  teamSettingsFollowed(): string[] {
+    return [...this.followed];
+  }
+
   /** Whether the code running now is inside a dispatch made through `invokeTool`. */
   isNestedCall(): boolean {
     return (this.invokeDepth.getStore() ?? 0) > 0;
@@ -458,6 +470,7 @@ export class Kernel {
     } finally {
       this.settledModules.add(mod.manifest.id);
     }
+    for (const key of mod.manifest.teamSettings ?? []) this.followed.add(String(key));
     this.logger.info(
       `Loaded downloaded module '${mod.manifest.id}' (${mod.manifest.name}) — ${this.registry.count() - before} tools.`
     );

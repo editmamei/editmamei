@@ -167,6 +167,10 @@ export interface VerbsModuleOptions {
   lookedForEditors?(): Promise<void>;
   /** See VerbEngineDeps.previewsAllowed. */
   previewsAllowed?(): boolean;
+  /** See VerbEngineDeps.strictCritic. */
+  strictCritic?(): boolean;
+  /** The team settings the loaded modules follow, for status. */
+  teamSettingsFollowed?(): string[];
   /** A tool tools/list shows that isn't a verb, so tool_guide can answer for it. */
   served?(name: string): PlainTool | undefined;
   /**
@@ -924,6 +928,7 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
         ? [`${editorSet.label(e.editor)}: ${e.notes.join(' ')}`]
         : []),
     ]);
+    const followed = opts.teamSettingsFollowed?.() ?? [];
     // One update notice per server: the first ping carries it.
     const notice = editors.find((e) => e.update_notice)?.update_notice;
     // The machine's raw developers are a built-in editor's: a host's own editor develops its own way.
@@ -955,6 +960,7 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
         documents: (docs.structuredContent as { documents: unknown }).documents,
         unreachable: (docs.structuredContent as { unreachable: string[] }).unreachable,
         raw_developers: raw,
+        ...(followed.length ? { team_settings_followed: followed } : {}),
       },
     };
   }
@@ -1142,6 +1148,7 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
         ...(opts.lookedForEditors ? { lookedForEditors: opts.lookedForEditors } : {}),
         ...(opts.sessionKey ? { sessionKey: opts.sessionKey } : {}),
         ...(opts.previewsAllowed ? { previewsAllowed: opts.previewsAllowed } : {}),
+        ...(opts.strictCritic ? { strictCritic: opts.strictCritic } : {}),
       });
       for (const base of CORE_VERBS) {
         if (!isToolAllowedInEdition(base.name, EDITION)) continue;
