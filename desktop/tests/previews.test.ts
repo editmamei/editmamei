@@ -30,7 +30,10 @@ const status = (over: Partial<RemoteStatus> = {}): RemoteStatus => ({
   trying: false,
   kept: null,
   computer: 'STUDIO-PC',
+  added: null,
   linked: false,
+  has_key: over.linked ?? false,
+  remote: over.linked ?? false,
   folders: ['C:\\Photos'],
   output: 'C:\\Done',
   whole_home: null,
@@ -400,6 +403,18 @@ describe('the question before signing out', () => {
       if (cmd === 'connect_unlink') return { linked: false, message: null, pro: null };
       return cmd === 'providers_list' || cmd === 'ollama_list' ? [] : null;
     });
+  });
+
+  it('offers to delete the key of a computer that is not in the account any more', async () => {
+    remote.status = status({ has_key: true });
+    await signingOut.start();
+    const html = page(Account);
+    expect(html).toContain('Also delete this computer');
+    expect(html).toContain('Its key is still kept here');
+    expect(ran()).toEqual([]);
+    await signingOut.confirm();
+    expect(ran()).toEqual(['remote_forget', 'connect_unlink']);
+    expect(link.linked).toBe(false);
   });
 
   it('comes up for a computer in an account, with the box ticked, and does nothing by itself', async () => {

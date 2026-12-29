@@ -98,6 +98,8 @@ const APP_COMMANDS: &[&str] = &[
     "remote_cancel",
     "remote_forget",
     "remote_folder_on",
+    "remote_folder_sign_in",
+    "remote_folder_sign_in_cancel",
     "remote_folder_off",
     "remote_folder_choose",
     "remote_folder_merge",

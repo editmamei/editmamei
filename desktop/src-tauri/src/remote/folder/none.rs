@@ -49,6 +49,10 @@ pub fn on_now(_: &AppHandle) -> (bool, bool) {
     (false, false)
 }
 
+pub fn is_on(_: &AppHandle) -> bool {
+    false
+}
+
 pub fn stop(_: &AppHandle) -> bool {
     true
 }
@@ -74,6 +78,8 @@ pub fn choose(_: &AppHandle, _: &Path) -> Result<(), String> {
 pub fn answer(_: &AppHandle, _: bool, _: Question) {}
 
 pub fn again(_: &AppHandle) {}
+
+pub fn anew(_: &AppHandle) {}
 
 pub fn show_in_explorer(_: &AppHandle) -> Result<(), String> {
     Err(NO.into())
