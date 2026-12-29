@@ -116,7 +116,12 @@ pub(in crate::remote) async fn trickle(
         }
         std::future::pending::<()>().await
     });
-    let endpoints = Endpoints::new(&base).unwrap();
+    to(&base)
+}
+
+/// The service at this address.
+pub(in crate::remote) fn to(base: &str) -> ConnectState {
+    let endpoints = Endpoints::new(base).unwrap();
     let store = Arc::new(KeyringStore::for_endpoints(&endpoints));
     ConnectState::new(endpoints, store)
 }
@@ -365,6 +370,20 @@ async fn a_finished_photo_is_sent_whole_under_its_name() {
     assert_eq!(seen[0].from, ID);
     assert_eq!(seen[0].body, JPEG);
     assert_eq!(claims(&seen[0].proof)["htm"], "PUT");
+}
+
+#[tokio::test]
+async fn a_photo_of_any_size_arrives_as_it_is() {
+    let a = account("pieces", vec![answer(201, "", 0, b"")]).await;
+    for size in [0, 1, PIECE - 1, PIECE, PIECE + 1, 3 * PIECE + 7] {
+        // No two pieces of it are the same.
+        let bytes: Vec<u8> = (0..size).map(|i| (i % 251) as u8).collect();
+        let file = a.out.join("a.jpg");
+        std::fs::write(&file, &bytes).unwrap();
+        assert_eq!(a.me().put(ID, &file, None).await, Ok(Kept::There));
+        let seen = a.seen.lock().unwrap().pop().unwrap();
+        assert!(seen.body == bytes, "{size}");
+    }
 }
 
 #[tokio::test]
