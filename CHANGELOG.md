@@ -116,7 +116,9 @@ earlier versions are preserved in the archived wiki repository's
   the end of the notice and you had to scroll down to type.
 - **Before and after pictures show in the Desktop chat.** Ask to compare in GIMP or PhotoCraft, and both pictures are there side by
   side. They used to be only in the list of steps, while the answer said "[image]". The pair shows what adjustments and live
-  filters did; a crop or a retouch is in both. In GIMP, the answer now also says when a filter could not be drawn.
+  filters did; a crop or a retouch is in both.
+- **A comparison in GIMP says what its pictures don't show.** `compare` now tells when a filter could not be drawn, and when there
+  are no pictures because previews are turned off.
 - **The dropdowns in Desktop's mindset builder stay inside the window.** Long choices wrap onto more lines, where they used to run
   past the edge.
 - **Desktop says why it is not let in.** When another computer has taken Remote control over, or this one was taken out of your

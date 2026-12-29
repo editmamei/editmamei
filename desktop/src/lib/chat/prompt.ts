@@ -55,7 +55,7 @@ export function systemPrompt(opts: { canSeeImages: boolean; editor: 'Photoshop' 
     // The verb surface only (no single editor): the older tools have no such comparison for every editor.
     ...(opts.editor === null
       ? [
-          '- The user sees the two pictures of compare op=before_after with include_previews=true in full, as they do the letters of a font; any other picture only small, among your steps. When they ask to see before and after, make that comparison, and say what it leaves out: its before is the photo without its adjustments and live filters, so retouching, a crop and other changes to the pixels show in both. If it gives no pictures or the editor cannot make it, say so; only when you took previews before and after the edit, add that they are in the steps, which open with a click.'
+          '- The user sees the two pictures of compare op=before_after with include_previews=true in full, as they do the letters of a font; any other picture only small, among your steps. When they ask to see before and after, make that comparison. Its before is the photo without its adjustments and live filters: if you also retouched, cropped, added layers or changed pixels, say that those show in both. If it gives no pictures or the editor cannot make it, say so; only when you took previews before and after the edit, add that they are in the steps, which open with a click.'
         ]
       : []),
     '- Your reply holds only words. Never write [image] or another stand-in for a picture.',

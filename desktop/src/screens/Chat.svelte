@@ -106,6 +106,7 @@
     if (chat.messages !== shown) {
       shown = chat.messages;
       following = true;
+      lastTop = 0;
     }
     if (following) void tick().then(() => list?.scrollTo({ top: list.scrollHeight }));
   });

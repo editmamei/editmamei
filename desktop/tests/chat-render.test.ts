@@ -107,6 +107,7 @@ describe('the chat screen', () => {
     expect(root).not.toContain('-m-8');
     expect(root.filter((c) => /^h-/.test(c))).toEqual([]);
     expect(read('screens/Chat.svelte')).toContain('onloadcapture={onPicture}');
+    expect(read('screens/Chat.svelte')).toContain('follows(lastTop, list, following)');
     expect(read('App.svelte')).toMatch(/<main [^>]*nav\.current === 'chat' \? 'flex flex-col'/);
   });
 
