@@ -126,6 +126,8 @@ export interface Binding {
   unsupportedFields?: string[];
   /** The same for single values of a field that has a list of them. */
   unsupportedValues?: Record<string, readonly unknown[]>;
+  /** A save that writes the document at its own size, never a smaller copy. */
+  fullSizeOnly?: true;
   /**
    * For a host's editor whose binding runs a built-in one: the editor whose limits hold for the op,
    * so a call is corrected and listed as it is there (correct/index.ts, rulesEditor).

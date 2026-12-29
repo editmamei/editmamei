@@ -177,6 +177,7 @@ export const NO_LAYOUTS =
 export const NEW_DESIGN_FIELDS: ReadonlySet<string> = new Set([
   'op',
   'job',
+  'checklist',
   'mindset',
   'my_mindset',
   'style',

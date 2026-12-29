@@ -89,16 +89,16 @@ const CORE: VerbSpec[] = [
     family: 'mindsets',
     title: 'Plan an edit',
     description:
-      "⟦desktop|Mindsets need Editmamei Pro; without it this gives a general plan and critique. ⟧Plan and review a photo edit with a mindset: an editor's way of " +
-      'working (goals, method, ethics, voice), not a filter. Use it when the user asks ' +
-      "for a photographer's eye or a style, just wants a better photo, " +
-      'or names a job with its own look (a headshot, a photo for an ad).\n' +
-      "op=find: which mindset fits the user's own words.\n" +
-      'op=plan: take on a mindset for the document; without one, the cast and what each ' +
-      'suits. Later edits return its notes. A new design (poster, menu, book cover), also around a photo: job=design.\n' +
-      'op=review: critique the document through its mindset, or compare 2 to 4 versions. Call it ' +
+      'Start every edit here, also a small one: op=plan with checklist, one point for each thing the ' +
+      'person asked. Saving checks it.\n' +
+      "op=plan: add a mindset (an editor's way of working, not a filter) when taste is left open or " +
+      'the job has its own look (a headshot, an ad). With neither list nor mindset: what each ' +
+      'suits. A new design (poster, menu, book cover), also around a photo: job=design.\n' +
+      "op=find: which mindset fits the user's words.\n" +
+      'op=review: check the list, critique through the mindset, or compare 2 to 4 versions. Call it ' +
       'before you finish.\n' +
-      'Changes nothing in the photo.' +
+      'Changes nothing in the photo.⟦desktop| Mindsets need Editmamei Pro; without it this gives a ' +
+      'general plan and critique.⟧' +
       guidePointer('plan_edit'),
     guide: { notes: [PLAN_EDIT_DESCRIPTION] },
     opField: 'op',

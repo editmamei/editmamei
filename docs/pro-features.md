@@ -82,11 +82,15 @@ Scope note, honestly: HEIC is not included. Photoshop opens HEIC by a route that
 
 Pro adds mindsets, photo sets edited as one, folder batch, graphics, videos and sound, mark up, warp and scripting.
 
+### The checklist, for everyone
+
+Every edit starts with a plan, with or without Pro. Your AI writes down what you asked for as a short checklist and hands it to `plan_edit`. At a review, and each time it saves, Editmamei checks the edit against that list: is the cup white now, is the photo brighter, does it have the shape you asked for, is every word on the poster. What can be measured is measured. The rest it gives your AI to look at. It also says when an edit gave the photo a new color cast, washed out its bright parts or turned its blacks gray, and when text on a design runs off the page or over other text. It only reports: it never stops a save and never changes the photo.
+
 ### Mindsets
 
 Ask for something open, like "make it better," and your AI edits the way a particular kind of photographer would: how they would crop the photo, light it and color it. Twelve mindsets for photos are built in, from the Family Photographer and the Darkroom Printer to the Street Photographer and the Portraitist. Your AI picks the one that fits the photo, or you name one, and it tells you which it chose and what it plans to change before it starts.
 
-- `plan_edit`: find the mindset that fits the photo or your words (`op=find`), plan the edit (`op=plan`), and review the result against the plan (`op=review`). For a poster, a flyer, a menu, an ad, a schedule or a book cover, `job=design` plans the page: its words, type and layout. Four mindsets make only designs: the Headliner (posters and events), the Typographer (covers and invitations), the Brand Keeper (ads and brand) and the Wayfinder (menus and information). The Art Director makes any other. A new one needs nothing open, and can be made around a photo. Without Pro, it gives your AI a general plan for a good edit or design instead, with a critique to run and what to check it by.
+- `plan_edit`: find the mindset that fits the photo or your words (`op=find`), plan the edit (`op=plan`), and review the result against the plan (`op=review`). For a poster, a flyer, a menu, an ad, a schedule or a book cover, `job=design` plans the page: its words, type and layout. Four mindsets make only designs: the Headliner (posters and events), the Typographer (covers and invitations), the Brand Keeper (ads and brand) and the Wayfinder (menus and information). The Art Director makes any other. A new one needs nothing open, and can be made around a photo. Without Pro, it keeps the checklist, and gives your AI a general plan for a good edit or design instead, with a critique to run and what to check it by.
 - `my_mindset`: make a mindset of your own by answering a few questions, in a panel when your AI app shows one. Each is kept as a `.mindset` file in `~/.editmamei/mindsets`; copy the file to share it, or copy one in to use it.
 
 Mindsets work in Photoshop, GIMP and PhotoCraft.
