@@ -1,0 +1,40 @@
+# Runs every check that needs an Apple Silicon runner, once a night on `dev`: the engine's tests,
+# and the Apple Silicon jobs of the Desktop, GIMP and PhotoCraft workflows.
+#
+# GitHub often has none free. It then cancels the job after about 15 minutes and marks its run as
+# failed. scripts/apple-silicon-nightly.mjs starts the runs, tells a job that never got a runner
+# from one that failed, and asks again for the first kind for some hours. This run is the one to
+# watch: red means a check failed, or no runner came all night.
+
+name: Apple Silicon nightly
+
+on:
+  schedule:
+    - cron: '11 7 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: apple-silicon-nightly-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  actions: write # start the runs, and run their jobs again
+  contents: read
+
+jobs:
+  night:
+    name: every Apple Silicon check
+    runs-on: ubuntu-latest
+    # Later than END_MIN in the script, so the script always gets to report.
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+
+      - run: node scripts/apple-silicon-nightly.mjs
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          REF: ${{ github.ref_name }}
