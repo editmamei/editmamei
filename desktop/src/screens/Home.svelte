@@ -15,7 +15,7 @@
 
   /** The button goes once its work begins, so the keyboard moves to the line that says how it goes. */
   function fix(id: StepActionId) {
-    status?.focus();
+    if (id !== 'gimp') status?.focus();
     setup.act(id);
   }
 

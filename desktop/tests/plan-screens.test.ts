@@ -158,7 +158,11 @@ describe('the general plan in the chat', () => {
   it('runs without asking, in Plan mode too, as the call that only plans', async () => {
     be('none');
     const proxy = vi.spyOn(engine, 'proxyCall').mockResolvedValue({ content: [{ type: 'text', text: 'THE PLAN' }] } as never);
+    aiSettings.approvals = 'risky';
+    // Where a call like it is asked about.
+    expect(await inside.needsApproval({ ...call, name: 'warp_layer' })).not.toBeNull();
     expect(await inside.needsApproval(call)).toBeNull();
+    aiSettings.approvals = 'all';
     for (const mode of ['edit', 'plan']) expect((await run(mode)).text).toBe('THE PLAN');
     expect(proxy.mock.calls.map(([c]) => c)).toEqual(Array(2).fill({ name: 'plan_edit', arguments: { op: 'plan' } }));
     vi.restoreAllMocks();
