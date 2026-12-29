@@ -8,7 +8,7 @@
       await navigator.clipboard.writeText(text);
       note = 'Copied.';
     } catch {
-      note = 'Select the text and press Ctrl+C.';
+      note = 'Select the text and copy it.';
     }
   }
 </script>

@@ -6,6 +6,7 @@ import { render } from 'svelte/server';
 const invoke = vi.fn(async (_cmd: string, _args?: unknown): Promise<unknown> => null);
 vi.mock('@tauri-apps/api/core', () => ({ invoke: (cmd: string, args?: unknown) => invoke(cmd, args) }));
 
+import { askInChat, takeAsk } from '../src/lib/chat/ask';
 import { chat } from '../src/lib/chat/chat.svelte';
 import { aiSettings } from '../src/lib/chat/settings.svelte';
 import { connectLinkState as link } from '../src/lib/connect-state.svelte';
@@ -13,9 +14,11 @@ import { edition } from '../src/lib/edition.svelte';
 import { engine } from '../src/lib/engine.svelte';
 import { gettingStarted, isSetUp, readyLine, type StartInput } from '../src/lib/guidance';
 import { settingsSections } from '../src/lib/nav';
-import { closeExpert, nav, openExpert, openScreen, takeCameFrom } from '../src/lib/nav.svelte';
+import { closeExpert, guardLeaving, nav, openExpert, openScreen, takeCameFrom } from '../src/lib/nav.svelte';
 import { setup, SetupChecks } from '../src/lib/setup.svelte';
+import { asksFor } from '../src/lib/team/asks';
 import { doesNow, TEAM, type TeamContext } from '../src/lib/team/team';
+import Chat from '../src/screens/Chat.svelte';
 import Expert from '../src/screens/Expert.svelte';
 import Health from '../src/screens/Health.svelte';
 import Home from '../src/screens/Home.svelte';
@@ -139,6 +142,41 @@ describe('what each expert does now', () => {
   });
 });
 
+describe('what to ask for', () => {
+  const asks = (over: Partial<TeamContext>) => asksFor(ctx(over));
+  const who = (over: Partial<TeamContext>) => asks(over).flatMap((a) => a.who);
+
+  it('offers only what this plan and this editor can do', () => {
+    for (const editor of ['Photoshop', 'GIMP', 'PhotoCraft'] as const) {
+      // The Pro module's tools count for nothing on Free.
+      const free = asks({ editor, has: () => true });
+      expect(free.length).toBeGreaterThan(2);
+      expect(JSON.stringify(free)).not.toMatch(/poster|reel|music|one look/);
+      expect(who({ editor }).includes('retoucher')).toBe(editor !== 'GIMP');
+    }
+    expect(asks({ editor: null })).toEqual([]);
+    expect(who({ plan: 'pro', editor: null, has: () => true })).toEqual(['designer', 'director', 'filmmaker', 'composer']);
+    expect(new Set(who({ plan: 'pro', has: () => true })).size).toBe(8);
+  });
+
+  it('leaves out a tool that this Pro does not have, and everything while the engine does not run', () => {
+    expect(who({ plan: 'pro', has: (t) => t === 'make_video' })).not.toContain('filmmaker');
+    expect(who({ plan: 'pro', has: (t) => t === 'make_graphic' })).toContain('designer');
+    expect(JSON.stringify(asks({ plan: 'pro' }))).not.toContain('one look');
+    expect(asks({ plan: null, has: () => true })).toEqual([]);
+  });
+
+  it('puts the words in the box of the chat, once, and sends nothing', () => {
+    askInChat('Make this photo better');
+    expect(nav.current).toBe('chat');
+    const box = () => /<textarea[^>]*data-testid="chat-input"[^>]*>([^<]*)</.exec(html(Chat))?.[1];
+    expect(box()).toBe('Make this photo better');
+    expect(chat.messages).toEqual([]);
+    expect(box()).toBe('');
+    expect(takeAsk()).toBe('');
+  });
+});
+
 const html = (c: unknown, props = {}) => render(c as typeof Home, { props: props as never }).body;
 const cli = (name: string) => ({ name, family: 'photos', description: name, inputSchema: { type: 'object' } });
 const report = (over: object = {}) =>
@@ -206,6 +244,42 @@ describe('Home', () => {
     signOut();
     expect([fresh.firstTime, opened().firstTime]).toEqual([false, false]);
     vi.unstubAllGlobals();
+  });
+
+  it('says how to start: the photo, the words and where to say them, and saving', () => {
+    const page = html(Home);
+    expect(page.match(/data-testid="how-to-start"/g)).toHaveLength(1);
+    expect(page).toContain('Open it in Photoshop');
+    for (const id of ['start-chat', 'start-apps', 'asks']) expect(page).toContain(`data-testid="${id}"`);
+    expect(page).toContain('Nothing is sent until you press Send.');
+    expect(page.indexOf('ready-line')).toBeLessThan(page.indexOf('how-to-start'));
+    expect(page.indexOf('data-testid="asks"')).toBeLessThan(page.indexOf('data-testid="team"'));
+  });
+
+  it('leads nobody into a chat that can not answer', () => {
+    expect(html(Home)).toContain('data-testid="ask"');
+    link.status = { linked: false, message: null } as never;
+    vi.spyOn(setup, 'firstTime', 'get').mockReturnValue(false);
+    const page = html(Home);
+    vi.restoreAllMocks();
+    expect(page).toContain('Make this photo better');
+    expect(page).toContain('Say one of these in your AI app, or in the chat once it is ready.');
+    expect(page).not.toContain('data-testid="ask"');
+  });
+
+  it('leaves no words behind when the person stays on a page with unsaved work', () => {
+    guardLeaving(() => {});
+    askInChat('Make this photo better');
+    guardLeaving(null);
+    expect([nav.current, takeAsk()]).toEqual(['home', '']);
+  });
+
+  it('puts the setup first on a new install, and nothing to ask before it is done', () => {
+    link.status = { linked: false, message: null } as never;
+    const page = html(Home);
+    expect(page.indexOf('getting-started')).toBeLessThan(page.indexOf('how-to-start'));
+    expect(page).toContain('data-testid="how-to-start"');
+    expect(page).not.toContain('data-testid="asks"');
   });
 
   it('leads to Setup and repair and to a report', () => {
