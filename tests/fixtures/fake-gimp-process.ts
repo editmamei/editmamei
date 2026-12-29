@@ -22,8 +22,9 @@ export interface FakeGimpSpawnOptions {
   responder: (op: string, args: Record<string, unknown>) => unknown;
   /** Ops that are never answered (to force a timeout). */
   hangOps?: ReadonlySet<string>;
-  /** Ops answered only this many ms after they are first seen; nothing behind one is answered first, like the real bridge. */
-  delayOps?: ReadonlyMap<string, number>;
+  /** Ops whose answer waits until the test takes them out of this set; like the real bridge, nothing behind one is
+   * answered first. A test that needs a call to give up first holds the answer: a delay races the call's own timer. */
+  heldOps?: ReadonlySet<string>;
 }
 
 export interface FakeGimpSpawn {
@@ -59,7 +60,6 @@ export function fakeGimpSpawn(opts: FakeGimpSpawnOptions): FakeGimpSpawn {
   let stopped = false;
 
   async function serve(rpcDir: string, child: ChildProcess): Promise<void> {
-    const firstSeen = new Map<string, number>();
     while (!stopped) {
       if (existsSync(join(rpcDir, 'shutdown'))) {
         (child as unknown as { exitCode: number }).exitCode = 0;
@@ -84,9 +84,7 @@ export function fakeGimpSpawn(opts: FakeGimpSpawnOptions): FakeGimpSpawn {
           continue;
         }
         if (opts.hangOps?.has(req.op)) continue;
-        if (!firstSeen.has(name)) firstSeen.set(name, Date.now());
-        const delay = opts.delayOps?.get(req.op);
-        if (delay !== undefined && Date.now() - firstSeen.get(name)! < delay) break;
+        if (opts.heldOps?.has(req.op)) break;
         let resp: Record<string, unknown>;
         try {
           resp = { id: req.id, ok: true, result: opts.responder(req.op, req.args ?? {}) };

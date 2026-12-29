@@ -41,13 +41,20 @@ on:
       - 'tests/fixtures/language*.ts'
       - '.github/workflows/photocraft.yml'
   workflow_dispatch:
+    inputs:
+      only:
+        description: 'Which jobs to run'
+        type: choice
+        options: [all, apple-silicon]
+        default: all
   # The downloads are pinned (URL and checksum below), so this does not follow new PhotoCraft
   # releases: it re-runs the suite against the pinned build, independent of any pull request.
   schedule:
     - cron: '41 6 * * *'
 
 concurrency:
-  group: photocraft-${{ github.workflow }}-${{ github.ref }}
+  # The Apple Silicon run has its own group, so it and the other jobs never cancel each other.
+  group: photocraft-${{ github.workflow }}-${{ github.ref }}-${{ inputs.only || 'all' }}
   cancel-in-progress: true
 
 permissions:
@@ -81,6 +88,7 @@ jobs:
     # that setting: this workflow is path-filtered, so it does not run at all on a pull request
     # outside those paths, and a required check that never reports can hold such a PR open.
     name: photocraft-live (windows)
+    if: inputs.only != 'apple-silicon'
     runs-on: windows-latest
     timeout-minutes: 20
     env:
@@ -165,10 +173,11 @@ jobs:
           retention-days: 7
 
   photocraft-macos:
-    # Advisory, not a required check. Nightly and by hand only, not on pull requests: it never
-    # gates a merge, and it holds a scarce macOS runner.
+    # Advisory, not a required check. By hand only; apple-silicon-nightly.yml starts it every
+    # night. Not on pull requests or this workflow's own schedule: GitHub often has no Apple
+    # Silicon runner free, and then marks the whole run as failed.
     name: photocraft-live (macos, advisory)
-    if: github.event_name != 'pull_request'
+    if: github.event_name == 'workflow_dispatch'
     runs-on: macos-latest
     timeout-minutes: 30
     env:
@@ -256,6 +265,7 @@ jobs:
     # Advisory, not a required check: a separate job, never `continue-on-error` inside a required
     # one (that reports a failed run as a green check). Promote once green across a run of builds.
     name: photocraft-live (linux ${{ matrix.package }}, advisory)
+    if: inputs.only != 'apple-silicon'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:

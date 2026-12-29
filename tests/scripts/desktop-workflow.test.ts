@@ -13,6 +13,7 @@ const ALL_THREE =
 /** A pull request's macOS panel leg runs on Intel. */
 const PR_THREE =
   '[{"name":"windows","os":"windows-latest"},{"name":"macos-x64","os":"macos-15-intel"},{"name":"linux-x64","os":"ubuntu-22.04"}]';
+const APPLE_SILICON = '[{"name":"macos-arm64","os":"macos-15"}]';
 const NO_MAC =
   '[{"name":"windows","os":"windows-latest"},{"name":"linux-x64","os":"ubuntu-22.04"}]';
 
@@ -35,6 +36,10 @@ interface Case {
   /** The PR head the API reports (defaults to the event's head). */
   apiHead?: string;
   before?: string;
+  /** Defaults to a `feat/desktop-*` branch, or `dev` for the weekly run. */
+  ref?: string;
+  /** The `only` input of a run by hand. */
+  only?: string;
   /** Every gh call fails, as when the API is down. */
   ghFails?: boolean;
 }
@@ -82,6 +87,8 @@ function runStep(c: Case): {
         HEAD_SHA: 'head',
         BEFORE: c.before ?? '1111111111111111111111111111111111111111',
         AFTER: '2222222222222222222222222222222222222222',
+        REF: c.ref ?? (c.event === 'schedule' ? 'refs/heads/dev' : 'refs/heads/feat/desktop-x'),
+        ONLY: c.only ?? '',
       },
     });
     const outputs = Object.fromEntries(
@@ -146,9 +153,21 @@ describe('desktop workflow: which platform-bound jobs a change runs', () => {
     expect(o).toEqual({ render_helper: 'true', panel: PR_THREE });
   });
 
-  it('a push runs the macOS panel leg on Apple Silicon', () => {
+  it('a push to a desktop branch runs the macOS panel leg on Apple Silicon', () => {
     const o = run({ event: 'push', files: [['desktop/src/lib/cli.ts']] });
     expect(o).toEqual({ render_helper: 'false', panel: ALL_THREE });
+  });
+
+  it('a push to dev asks for no Mac, whatever it changes: the nightly run has them', () => {
+    for (const f of ['desktop/src/lib/cli.ts', '.github/workflows/desktop.yml']) {
+      const o = run({ event: 'push', ref: 'refs/heads/dev', files: [[f]] });
+      expect(o.panel, f).toBe(NO_MAC);
+    }
+  });
+
+  it('the nightly part runs the Apple Silicon jobs and nothing else', () => {
+    const o = run({ event: 'workflow_dispatch', ref: 'refs/heads/dev', only: 'apple-silicon' });
+    expect(o).toEqual({ render_helper: 'true', panel: APPLE_SILICON });
   });
 
   it('an engine-only push skips them too', () => {
@@ -197,12 +216,12 @@ describe('desktop workflow: which platform-bound jobs a change runs', () => {
     expect(o).toEqual({ render_helper: 'false', panel: NO_MAC });
   });
 
-  it('the weekly run runs everything', () => {
-    expect(run({ event: 'schedule' })).toEqual({ render_helper: 'true', panel: ALL_THREE });
+  it('the weekly run runs everything but Apple Silicon, which has a run of its own every night', () => {
+    expect(run({ event: 'schedule' })).toEqual({ render_helper: 'true', panel: NO_MAC });
   });
 
-  it('a run by hand runs everything', () => {
-    const o = run({ event: 'workflow_dispatch' });
+  it('a run by hand runs everything, on dev too', () => {
+    const o = run({ event: 'workflow_dispatch', ref: 'refs/heads/dev' });
     expect(o).toEqual({ render_helper: 'true', panel: ALL_THREE });
   });
 });
@@ -233,14 +252,15 @@ describe('desktop workflow: the jobs follow the changes job, and run in full wit
     );
   });
 
-  it('the render helper leaves out only Apple Silicon on a pull request', () => {
+  it('the render helper leaves out only Apple Silicon on a pull request, on dev and weekly', () => {
     const m = workflow.match(
-      /include: \$\{\{ fromJSON\(github\.event_name == 'pull_request' && '(\[.*?\])' \|\| '(\[.*?\])'\) \}\}\n/
+      /include: \$\{\{ fromJSON\(inputs\.only == 'apple-silicon' && '(\[.*?\])' \|\| \(github\.event_name == 'pull_request' \|\| github\.event_name == 'schedule' \|\| \(github\.event_name == 'push' && github\.ref == 'refs\/heads\/dev'\)\) && '(\[.*?\])' \|\| '(\[.*?\])'\) \}\}\n/
     );
     expect(m, 'the render helper matrix picks its list by event').not.toBeNull();
     type Leg = { name: string; os: string; skip?: string };
-    const pr = JSON.parse(m![1]) as Leg[];
-    const other = JSON.parse(m![2]) as Leg[];
+    expect(m![1]).toBe(APPLE_SILICON);
+    const pr = JSON.parse(m![2]) as Leg[];
+    const other = JSON.parse(m![3]) as Leg[];
     expect(pr.map((l) => l.os)).not.toContain('macos-15');
     expect(pr.map((l) => l.name)).toContain('macos-x64');
     expect(other.filter((l) => l.name !== 'macos-arm64')).toEqual(pr);
@@ -248,6 +268,19 @@ describe('desktop workflow: the jobs follow the changes job, and run in full wit
       name: 'macos-arm64',
       os: 'macos-15',
     });
+  });
+
+  it('a run of the Apple Silicon part starts no job for another platform', () => {
+    for (const name of ['checks (windows)', 'clippy (linux)', 'build (${{ matrix.name }})']) {
+      const job = workflow.slice(workflow.indexOf(`\n    name: ${name}\n`));
+      expect(job.match(/\n {4}if: (.*)\n/)![1], name).toContain("inputs.only != 'apple-silicon'");
+    }
+  });
+
+  it('remote control on a Mac runs exactly when the macOS panel leg does', () => {
+    expect(workflow).toMatch(
+      /\n {4}name: remote control \(macos\)\n {4}needs: changes\n {4}if: .*contains\(needs\.changes\.outputs\.panel \|\| 'macos', 'macos'\) \}\}\n/
+    );
   });
 
   it('the panel matrix falls back to all three platforms', () => {

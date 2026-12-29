@@ -3,8 +3,8 @@ import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
 // A pull request waits on `test (macos)`, a required check, so that job must run on every pull
-// request on a runner that gets assigned. The Apple Silicon run of the same suite must never be
-// one a pull request waits on.
+// request on a runner that gets assigned. Apple Silicon runners often are not, which fails the
+// whole run, so ci.yml asks for none.
 
 const REPO_ROOT = resolve(__dirname, '..', '..');
 const ci = readFileSync(join(REPO_ROOT, '.github', 'workflows', 'ci.yml'), 'utf8').replace(
@@ -29,12 +29,9 @@ describe('ci.yml: the macOS test jobs', () => {
     expect(j).not.toMatch(/\n\s+continue-on-error:/);
   });
 
-  it('test (macos-arm64) runs on Apple Silicon, never on a pull request', () => {
-    const j = job('macos-arm64');
-    expect(j).toMatch(/\n {4}name: test \(macos-arm64\)\n/);
-    expect(j).toMatch(/\n {4}runs-on: macos-15\n/);
-    expect(j).toMatch(/\n {4}if: github\.event_name != 'pull_request'\n/);
-    expect(j).not.toMatch(/\n\s+continue-on-error:/);
+  it('asks for no Apple Silicon runner', () => {
+    const macs = ci.match(/runs-on: macos\S*/g);
+    expect(macs).toEqual(['runs-on: macos-15-intel']);
   });
 
   it('pushes to dev and main run the workflow', () => {
