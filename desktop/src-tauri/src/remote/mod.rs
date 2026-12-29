@@ -53,6 +53,12 @@ use place::{Role, Standing};
 use policy::{Allow, EditorApp, Shared};
 use session::{Call, ENDING, Editor, Host, KEEPING, Photos, Session};
 
+/// Whether this has the extension of a photo that an account may have.
+pub(crate) fn is_photo(at: &Path) -> bool {
+    let ext = at.extension().map(|e| e.to_string_lossy().to_lowercase());
+    ext.is_some_and(|e| policy::is_photo(&e))
+}
+
 /// The Connect this build signs in to. Only a build with the feature has one.
 #[cfg(feature = "remote")]
 const CONNECT: Option<&str> = Some(env!("EDITMAMEI_REMOTE_CONNECT"));

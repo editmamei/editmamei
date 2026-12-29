@@ -90,9 +90,9 @@ launcher binary itself sets neither, so `editmamei-engine` run by Claude Desktop
 ## Engine CLI used by the app
 
 The app never reads AI-app configs itself. The webview cannot pass arguments: each Rust command below runs one fixed
-`editmamei-engine.exe` call. `config_set` accepts only six boolean settings and `editor` (`auto|photoshop|gimp`),
-`use_desktop` only the four known client ids (the launcher path is computed in Rust), and `activate` only a key made of
-letters, digits, `-` and `_`.
+`editmamei-engine.exe` call. (`open_in_window` also starts an editor: see "Open in" under the photos of the account.)
+`config_set` accepts only six boolean settings and `editor` (`auto|photoshop|gimp`), `use_desktop` only the four known
+client ids (the launcher path is computed in Rust), and `activate` only a key made of letters, digits, `-` and `_`.
 
 Security shape: `capabilities/default.json` (main window) lists `allow-<command>` permissions from the app manifest in `build.rs`; no plugin permissions are
 granted (the updater is reached through `update_check`, `update_check_at_launch` and `update_install`). The CSP in `tauri.conf.json` allows
@@ -431,8 +431,11 @@ identifier `com.editmamei.desktop`. A trial needs an identifier of its own (as i
 - **The photos of the account in the window** (`stored.rs`, `src/lib/StoredPhotos.svelte`): the list and the small pictures, asked for by
   this computer with its key, on Windows and a Mac, with a photo folder or without. The window names a photo by its id and gets text
   and pictures, never an address or a token.
-  - "Open in" asks which editor when there is more than one (`OpenIn.svelte`). It opens the file in the photo folder, so what is saved over it goes to the
-    account. Without a photo folder it opens a copy in `~/.editmamei/connect`, and the page says that an edit of it is not in the account.
+  - "Open in" asks which editor when there is more than one (`OpenIn.svelte`). GIMP and PhotoCraft open it in their own window, as a
+    double-click would (`editor_window.rs`), because the engine works in copies of them that may have none. The webview names the
+    editor and the photo, and the program comes from the engine's status report. Photoshop opens it through the engine.
+    With a photo folder, the editor opens the file in it, so what is saved over it goes to the account. Without one it opens a copy
+    in `~/.editmamei/connect`, and the page says that an edit of it is not in the account.
   - "Download" saves the photo where the person says. The app shows the system's dialog itself, so the window never names a place to
     write to. The bytes go to a file beside it first, which takes the name only once it is whole.
   - "Add photos", or a drop on the page, adds files one at a time (`adding.svelte.ts`), up to 100 MB each. Only a file that is a photo

@@ -22,7 +22,8 @@ earlier versions are preserved in the archived wiki repository's
   folder for it. Add photos with the button or drop them on the page, up to 100 MB each, and download any photo to a place you
   choose.
 - **Desktop asks which editor opens a cloud photo.** "Open in..." lists the ones on your computer, out of Photoshop, PhotoCraft
-  and GIMP, when there is more than one. It used to open every photo in your default editor.
+  and GIMP, when there is more than one, and the photo opens in that editor's own window. It used to open every photo in your
+  default editor, and GIMP or PhotoCraft could have it open with no window to see.
 - **Cloud photos work on several computers of one account in Editmamei Desktop.** Adding a second computer used to end them on
   the first, with advice to check its clock. Now each keeps its photos. Remote control is on one computer at a time: turn it
   on where you want it, and Desktop names the computer it leaves and asks first.
@@ -106,6 +107,8 @@ earlier versions are preserved in the archived wiki repository's
   instead.
 - **The usage statistics count edits made in PhotoCraft.** The totals a session reports (edits made, files saved) left them
   out. Nothing new is sent; [the privacy page](docs/privacy.md) lists every field.
+- **Desktop finds the GIMP you chose.** With a GIMP path in your settings, the app could say that GIMP is not on your computer
+  while your AI was editing in it.
 
 ## [Editmamei Desktop 0.12.5] — 2026-12-27
 

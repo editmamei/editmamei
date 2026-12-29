@@ -111,6 +111,7 @@ const APP_COMMANDS: &[&str] = &[
     "remote_stored",
     "remote_stored_small",
     "remote_stored_file",
+    "open_in_window",
     "remote_stored_save",
     "remote_stored_pick",
     "remote_stored_add",
