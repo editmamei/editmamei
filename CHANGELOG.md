@@ -78,8 +78,8 @@ earlier versions are preserved in the archived wiki repository's
 
 ### Fixed
 
-- **Desktop finds the GIMP you chose.** With a GIMP path in your settings, the app could say that GIMP is not on your computer
-  while your AI was editing in it.
+- **The dropdowns in Desktop's mindset builder stay inside the window.** Long choices wrap onto more lines, where they used to run
+  past the edge.
 - **Desktop says why it is not let in.** When another computer has taken Remote control over, or this one was taken out of your
   account, the page says so and has a button to go on. You don't have to forget the computer first any more.
 - **What a photo cuts off at its edge is selected right up to that edge in PhotoCraft.** A strip a few pixels wide was left
@@ -92,6 +92,8 @@ earlier versions are preserved in the archived wiki repository's
   instead.
 - **The usage statistics count edits made in PhotoCraft.** The totals a session reports (edits made, files saved) left them
   out. Nothing new is sent; [the privacy page](docs/privacy.md) lists every field.
+- **Desktop finds the GIMP you chose.** With a GIMP path in your settings, the app could say that GIMP is not on your computer
+  while your AI was editing in it.
 
 ## [Editmamei Desktop 0.12.5] — 2026-12-27
 
