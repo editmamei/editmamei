@@ -92,6 +92,12 @@
       {/if}
     </p>
     {#if s.message}<p class="mt-2 text-sm text-terracotta-ink" data-testid="remote-message">{s.message}</p>{/if}
+    {#if s.trying}
+      <p class="mt-2 flex items-center gap-3 text-sm" data-testid="remote-trying">
+        It tries again in a moment.
+        <button type="button" data-testid="remote-leave-off" onclick={() => void remote.call('remote_turn_off')} class={quiet}>Leave it off</button>
+      </p>
+    {/if}
     {#if s.kept}<p class="mt-2 text-sm" data-testid="remote-kept">{s.kept}</p>{/if}
     {#if remote.error}<p class="mt-2 text-sm text-terracotta-ink" role="alert" data-testid="remote-error">{remote.error}</p>{/if}
     {#if s.current}

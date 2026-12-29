@@ -17,12 +17,21 @@ pub struct Look {
     working: bool,
     can_turn_off: bool,
     folder: bool,
+    newer: bool,
 }
 
 /// None: no icon.
 ///
-/// `folder`: the photo folder is on. `asks`: it needs an answer, which it can also do while it is off.
-fn look(phase: Phase, working: bool, folder: bool, asks: bool, window_open: bool) -> Option<Look> {
+/// `folder`: the photo folder is on. `asks`: it needs an answer, which it can also do while it is off. `newer`: a newer
+/// version of the app was found. An open window says that itself.
+fn look(
+    phase: Phase,
+    working: bool,
+    folder: bool,
+    asks: bool,
+    newer: bool,
+    window_open: bool,
+) -> Option<Look> {
     if phase == Phase::Off && !folder && window_open {
         return None;
     }
@@ -41,6 +50,7 @@ fn look(phase: Phase, working: bool, folder: bool, asks: bool, window_open: bool
         working,
         can_turn_off: !matches!(phase, Phase::Off | Phase::Stopping),
         folder,
+        newer: newer && !window_open,
     })
 }
 
@@ -52,15 +62,15 @@ pub fn refresh(app: &AppHandle) {
 
 fn draw(app: &AppHandle) {
     let state = app.state::<RemoteState>();
-    let (phase, working) = {
+    let (phase, working, newer) = {
         let now = state.now.lock().unwrap();
-        (now.phase, now.current.is_some())
+        (now.phase, now.current.is_some(), now.newer)
     };
     let open = app
         .get_webview_window("main")
         .is_some_and(|w| w.is_visible().unwrap_or(true));
     let (folder, asks) = super::folder::on_now(app);
-    let new = look(phase, working, folder, asks, open);
+    let new = look(phase, working, folder, asks, newer, open);
     let mut drawn = state.drawn.lock().unwrap();
     if *drawn == new {
         return;
@@ -82,19 +92,28 @@ fn put(app: &AppHandle, l: &Look) -> tauri::Result<()> {
     let item = |id: &str, text: &str, on: bool| MenuItem::with_id(app, id, text, on, None::<&str>);
     let line = item("line", l.line, false)?;
     let open = item("open", &format!("Open {NAME}"), true)?;
+    let update = item("update", "A new version is ready. Open the app", true)?;
     let folder = item("folder", "Open the photo folder", l.folder)?;
     let stop = item("stop", "Stop this edit", l.working)?;
     let off = item("off", "Turn off Remote control", l.can_turn_off)?;
     let quit = item("quit", "Quit", true)?;
     let rule = PredefinedMenuItem::separator(app)?;
     let mut items: Vec<&dyn IsMenuItem<_>> = vec![&line, &rule, &open];
+    if l.newer {
+        items.push(&update);
+    }
     if super::folder::HERE {
         items.push(&folder);
     }
     let rule = PredefinedMenuItem::separator(app)?;
     items.extend([&stop as &dyn IsMenuItem<_>, &off, &rule, &quit]);
     let menu = Menu::with_items(app, &items)?;
-    let tip = format!("{NAME}: {}", l.line);
+    let more = if l.newer {
+        ". A new version is ready"
+    } else {
+        ""
+    };
+    let tip = format!("{NAME}: {}{more}", l.line);
     if let Some(t) = app.tray_by_id(TRAY) {
         t.set_menu(Some(menu))?;
         return t.set_tooltip(Some(tip));
@@ -127,7 +146,7 @@ fn put(app: &AppHandle, l: &Look) -> tauri::Result<()> {
 
 fn chosen(app: &AppHandle, id: &str) {
     match id {
-        "open" => crate::show_main(app),
+        "open" | "update" => crate::show_main(app),
         "folder" => drop(super::folder::show_in_explorer(app)),
         "stop" => super::stop_edit(app),
         "off" => {
@@ -174,16 +193,18 @@ mod tests {
     #[test]
     fn the_icon_is_there_whenever_the_app_could_run_unseen() {
         use Phase::*;
-        assert_eq!(look(Off, false, false, false, true), None);
-        assert!(look(Off, false, true, false, true).is_some());
+        assert_eq!(look(Off, false, false, false, false, true), None);
+        // The open window has the news itself.
+        assert_eq!(look(Off, false, false, false, true, true), None);
+        assert!(look(Off, false, true, false, false, true).is_some());
         for phase in [Off, SignIn, Starting, On, Waiting, Stopping] {
             assert!(
-                look(phase, false, false, false, false).is_some(),
+                look(phase, false, false, false, false, false).is_some(),
                 "{phase:?}"
             );
             if phase != Off {
                 assert!(
-                    look(phase, false, false, false, true).is_some(),
+                    look(phase, false, false, false, false, true).is_some(),
                     "{phase:?}"
                 );
             }
@@ -192,16 +213,16 @@ mod tests {
 
     #[test]
     fn it_offers_only_what_can_be_done_now() {
-        let l = |p, w| look(p, w, false, false, false).unwrap();
+        let l = |p, w| look(p, w, false, false, false, false).unwrap();
         // The folder's question is not said over an edit, nor over a lost connection.
         let asks = |p, w| {
-            look(p, w, true, true, false)
+            look(p, w, true, true, false, false)
                 .unwrap()
                 .line
                 .contains("question")
         };
         assert!(asks(Phase::Off, false) && asks(Phase::On, false));
-        let off = look(Phase::Off, false, false, true, false).unwrap();
+        let off = look(Phase::Off, false, false, true, false, false).unwrap();
         assert!(off.line.contains("question") && !off.folder);
         assert!(!asks(Phase::On, true) && !asks(Phase::Waiting, false));
         assert!(l(Phase::On, true).working && l(Phase::On, true).can_turn_off);
@@ -209,6 +230,10 @@ mod tests {
         assert!(l(Phase::Waiting, false).can_turn_off);
         assert!(!l(Phase::Stopping, false).can_turn_off);
         assert!(!l(Phase::Off, false).can_turn_off);
+        // A new version is offered beside what goes on, not in its place, and only where no window offers it.
+        let newer = |open| look(Phase::On, false, false, false, true, open).unwrap();
+        assert!(newer(false).newer && newer(false).line == l(Phase::On, false).line);
+        assert!(!newer(true).newer && !l(Phase::On, false).newer);
         // A lost connection is never called on.
         assert!(l(Phase::Waiting, false).line.contains("reconnecting"));
     }

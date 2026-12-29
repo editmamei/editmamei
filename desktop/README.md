@@ -128,6 +128,11 @@ reports a failure as no update. The answer is in `update-check.json` in the app'
 `settings.json`, because an older engine drops keys it does not know when it saves that file. The first
 launch writes the file: yes for a new install, and no answer yet (`null`) for one that ran before or could not check then,
 which is asked at each launch (`update_prefs.rs` says how it tells them apart). A Nix copy writes no file.
+A start without a window looks too, under the same setting (`check_unseen`, a few tries while there is no network), and the icon beside
+the clock offers what it found. Nothing looks again while the app runs.
+
+An install asks first when it would close a chat, or stop an AI app that works here through remote control. What was on before it is on
+after it, remote control and the photo folder both, also when the install fails (`remote::before_update` and `remote::resume`).
 
 `EDITMAMEI_DESKTOP_UPDATE_URL` replaces the configured
 endpoint at runtime (https, or http to a loopback address only). `dangerousInsecureTransportProtocol` is not in
@@ -317,8 +322,9 @@ identifier `com.editmamei.desktop`. A trial needs an identifier of its own (as i
   runs without a window (in the menu bar of a Mac it is `menu-bar-icon.png`, the shape of `app-icon-small.png` that macOS colors, made by hand); where it may not be drawn (Linux, or the system refused it), the window is minimized instead. "Start with Windows" is a switch that is off until the person sets it: an entry in their own list of
   startup programs, gone after an uninstall. On a Mac the entry is `<identifier>.background.plist` in their LaunchAgents folder, which
   macOS shows under Login Items; it stays when the app is dragged to the Trash, and then starts nothing. A start by the system opens no
-  window and no browser. A restart after an update is not one: the window is back then, and remote control is off. On Windows the first start of
-  each version counts as that. On Linux the page has no such switch. While an edit runs, Windows and macOS do not go to sleep by
+  window and no browser. A restart after an update is not one: the window is back then. On Windows the first start of
+  each version counts as that. Remote control is as it was before the update: `remote-was-on.json` says so to the next start, once and for an
+  hour at most. Turning it off, quitting the app or taking the computer out of the account removes that file (`by_itself.rs`). On Linux the page has no such switch. While an edit runs, Windows and macOS do not go to sleep by
   themselves, and while remote control is on, macOS does not slow the app down for having no window (App Nap).
 - **Who may ask** (`jws.rs`, `policy.rs`): each call carries a short-lived grant signed for this computer, this verb and these
   arguments, and is used once, also after the app was started again. The computer proves itself with a key that stays in the OS keychain,

@@ -64,6 +64,13 @@ earlier versions are preserved in the archived wiki repository's
   So does one made around a photo, such as a book cover, or one you describe in full. The description of
   `new_canvas` says so too, and the `document` field of `plan_edit` says that a new design has none yet.
 - **Curves, levels and exposure say what each does to dark areas,** so your AI opens shadows without turning blacks gray.
+- **Remote control in Desktop is as you left it after an app update.** If it was on, it turns on again when the app is back.
+  If it was off, it stays off. An update that was not installed changes nothing either. This starts with the update after
+  this one, so turn it on yourself this time.
+- **If an AI app is working on your computer when you install an update, Desktop says so first,** and what becomes of its
+  photos.
+- **Desktop looks for an update also when Windows or macOS starts it without a window,** if you let it check when it opens.
+  The menu of its icon then says that there is a new version.
 
 ### Fixed
 

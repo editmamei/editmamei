@@ -4,6 +4,9 @@ import { invoke } from '@tauri-apps/api/core';
 
 export type RemotePhase = 'off' | 'sign_in' | 'starting' | 'on' | 'waiting' | 'stopping';
 
+/** Who did what the app itself did, on the list. */
+export const OWN_NAME = 'Editmamei Desktop';
+
 export interface RemoteEntry {
   /** Seconds since the Unix epoch. */
   at: number;
@@ -79,6 +82,8 @@ export interface RemoteStatus {
   available: boolean;
   phase: RemotePhase;
   message: string | null;
+  /** It is off, and tries to turn itself on again in a moment. */
+  trying: boolean;
   /** What became of the photos that were open when it was last turned off. */
   kept: string | null;
   computer: string;

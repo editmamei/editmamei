@@ -1,11 +1,13 @@
+import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { render } from 'svelte/server';
 import UpdateBanner from '../src/lib/UpdateBanner.svelte';
 import InstallUpdate from '../src/lib/InstallUpdate.svelte';
 import { chat } from '../src/lib/chat/chat.svelte';
 import type { UpdateInfo, UpdateSettings } from '../src/lib/cli';
+import { OWN_NAME, type RemoteStatus } from '../src/lib/remote';
 import { launchCheckLock } from '../src/lib/settings/launch-check';
-import { needsConfirm, restartWarning, Updates, updates, type UpdateCalls } from '../src/lib/updates.svelte';
+import { needsConfirm, restartWarning, Updates, updates, workingHere, type UpdateCalls } from '../src/lib/updates.svelte';
 
 const V2: UpdateInfo = { current: '0.1.0', version: '0.2.0', notes: 'Faster exports.', date: null };
 const V3: UpdateInfo = { ...V2, version: '0.3.0' };
@@ -208,6 +210,63 @@ describe('installing', () => {
     expect(restartWarning({ keep: true, savedId: 'a' })).toContain('This chat is saved');
     for (const c of [{ keep: false, savedId: 'a' }, { keep: true, savedId: null }, { keep: false, savedId: null }]) {
       expect(restartWarning(c)).toContain('not saved');
+    }
+  });
+});
+
+describe('an AI app at work here through remote control', () => {
+  const NOW = 1_800_000_000_000;
+  const step = { app: 'Sample Chat', verb: 'crop', about: '' };
+  const status = (over: Partial<RemoteStatus>) =>
+    ({ phase: 'on', current: null, activity: [], editor: 'photocraft', allow: { save: true }, ...over }) as RemoteStatus;
+  /** A step that took 10 seconds and ended this long ago. */
+  const ended = (ms: number) => [{ ...step, at: (NOW - ms) / 1000 - 10, outcome: 'done' as const, ms: 10_000 }];
+
+  it('is named while a step runs, and between two steps', () => {
+    expect(workingHere(status({ current: { ...step, since: 0 } }), NOW)).toBe('Sample Chat');
+    expect(workingHere(status({ activity: ended(60_000) }), NOW)).toBe('Sample Chat');
+    expect(workingHere(status({ phase: 'waiting', activity: ended(60_000) }), NOW)).toBe('Sample Chat');
+  });
+
+  it('is not named once its last step is five minutes old', () => {
+    expect(workingHere(status({ activity: ended(299_000) }), NOW)).toBe('Sample Chat');
+    expect(workingHere(status({ activity: ended(300_000) }), NOW)).toBeNull();
+    expect(workingHere(status({ activity: ended(301_000) }), NOW)).toBeNull();
+  });
+
+  it('is never the app itself, which copies photos after an AI app saved them', () => {
+    const own = { ...ended(1000)[0], app: OWN_NAME, verb: 'send_photo' };
+    expect(workingHere(status({ activity: [own, ...ended(60_000)] }), NOW)).toBe('Sample Chat');
+    expect(workingHere(status({ activity: [own, ...ended(301_000)] }), NOW)).toBeNull();
+    const rust = readFileSync(new URL('../src-tauri/src/remote/mod.rs', import.meta.url), 'utf8');
+    expect(rust).toContain(`const OWN_NAME: &str = "${OWN_NAME}";`);
+  });
+
+  it('is nobody when remote control is off or not on yet, unused or not there', () => {
+    for (const phase of ['off', 'sign_in', 'stopping'] as const) {
+      expect(workingHere(status({ phase, activity: ended(1000) }), NOW)).toBeNull();
+    }
+    expect(workingHere(status({}), NOW)).toBeNull();
+    expect(workingHere(null, NOW)).toBeNull();
+  });
+
+  it('is asked about before an install, with or without a chat', () => {
+    expect(needsConfirm([], 'Sample Chat')).toBe(true);
+    const alone = restartWarning(null, 'Sample Chat', status({}));
+    expect(alone).toContain('Sample Chat is working on this computer');
+    expect(alone).toContain('turns on again');
+    expect(alone).not.toContain('chat is saved');
+    const both = restartWarning({ keep: false, savedId: null }, 'Sample Chat', status({}));
+    expect(both).toContain('Sample Chat is working');
+    expect(both).toContain('The conversation is not saved.');
+  });
+
+  it('says what really becomes of its photos', () => {
+    const says = (over: Partial<RemoteStatus>) => restartWarning(null, 'Sample Chat', status(over));
+    expect(says({})).toContain('tries to keep');
+    expect(says({ allow: { save: false } as RemoteStatus['allow'] })).toContain('without being kept');
+    for (const save of [true, false]) {
+      expect(says({ editor: 'photoshop', allow: { save } as RemoteStatus['allow'] })).toContain('stay open in Photoshop');
     }
   });
 });

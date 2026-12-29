@@ -1,15 +1,26 @@
 <script lang="ts">
   // The install button, shared by the banner and Settings. It waits for a chat reply to finish, and asks first when a
-  // chat would be closed.
+  // chat would be closed or an AI app is at work here.
   import { chat } from './chat/chat.svelte';
   import { historyPrefs } from './chat/history.svelte';
-  import { needsConfirm, restartWarning, updates } from './updates.svelte';
+  import { remote } from './remote-state.svelte';
+  import { needsConfirm, restartWarning, updates, workingHere } from './updates.svelte';
 
   let { onlater }: { onlater?: () => void } = $props();
   let confirming = $state(false);
+  /** When the question was asked: whoever worked here a moment before is named until it is answered. */
+  let asked = $state(Date.now());
+  const warning = $derived(
+    restartWarning(
+      chat.messages.length ? { keep: historyPrefs.keep, savedId: chat.historyError ? null : chat.savedId } : null,
+      workingHere(remote.status, asked),
+      remote.status
+    )
+  );
 
   function ask() {
-    if (needsConfirm(chat.messages)) confirming = true;
+    asked = Date.now();
+    if (needsConfirm(chat.messages, workingHere(remote.status, asked))) confirming = true;
     else void updates.install();
   }
 
@@ -23,7 +34,7 @@
 
 {#if confirming && !updates.installing}
   <div class="w-full rounded-lg border border-ochre bg-cream p-3 text-sm" data-testid="update-confirm">
-    <p>{restartWarning({ keep: historyPrefs.keep, savedId: chat.historyError ? null : chat.savedId })}</p>
+    <p>{warning}</p>
     <div class="mt-2 flex gap-2">
       <button
         type="button"
