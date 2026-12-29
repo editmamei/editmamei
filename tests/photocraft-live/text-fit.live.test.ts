@@ -122,6 +122,34 @@ describe('PhotoCraft text fit', () => {
   );
 
   it(
+    'shows all of a line given a width and larger letters, and takes it back in one undo',
+    () =>
+      withBlank(async (document) => {
+        await engine.ok('text', {
+          document,
+          op: 'create',
+          text: 'YARD SALE today',
+          at: [BOX.x, BOX.y],
+          size_px: 40,
+        });
+        const before = await picture(document, 'small');
+        const r = (
+          await engine.ok('text', { document, op: 'set', size_px: 110, box: { width: 500 } })
+        ).structuredContent as { bounds: { x: number; width: number; height: number } };
+        expect(r).not.toHaveProperty('warning');
+        const at = ink(await picture(document, 'large'));
+        // Two lines, both drawn, where the answer says they are.
+        expect(at.bottom - at.top).toBeGreaterThan(150);
+        expect(Math.abs(at.left - r.bounds.x)).toBeLessThanOrEqual(3);
+        expect(Math.abs(at.bottom - at.top - r.bounds.height)).toBeLessThanOrEqual(4);
+        await engine.ok('history', { document, op: 'undo' });
+        const after = await picture(document, 'undone');
+        expect(Buffer.compare(Buffer.from(after.data), Buffer.from(before.data))).toBe(0);
+      }),
+    CALL_TIMEOUT_MS
+  );
+
+  it(
     'is one undo, and leaves no other document open',
     () =>
       withBlank(async (document) => {

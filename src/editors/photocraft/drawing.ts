@@ -4,7 +4,7 @@
  * saved paths.
  */
 import { PhotoCraftError, type PhotoCraftBackend } from '../../backends/photocraft/backend.js';
-import { boxOf, requireFittable } from './fit-text.js';
+import { boxOf, makeRoom, requireFittable } from './fit-text.js';
 import { readActive } from './inspect.js';
 import { findLayer, layerState, pick } from './layers.js';
 import { layers, step, transform, type Point, type Step } from './steps.js';
@@ -274,7 +274,15 @@ export async function setText(
     /** The text will be shrunk to its box: refuse, before any change, text that can't be. */
     fit?: boolean;
   }
-): Promise<{ id: number; name: string; bounds: number[] | null }> {
+): Promise<{
+  id: number;
+  name: string;
+  bounds: number[] | null;
+  /** What was done so that all of the text shows. */
+  grew?: string;
+  /** Said when part of the text doesn't show, or none of it. */
+  cutOff?: string;
+}> {
   const l = await findLayer(pc, index, layerName);
   if (l.kind !== 'Type') {
     throw new PhotoCraftError(`${l.name} is not a text layer.`, 'bad_input');
@@ -311,8 +319,29 @@ export async function setText(
   if (!steps.length)
     throw new PhotoCraftError('Nothing to change: give text, a style, box or warp.', 'bad_input');
   await pc.run('Edit text', steps);
+  const { font, sizePx } = change.style;
+  const mayOverflow = [change.text, change.box, font, sizePx].some((v) => v !== undefined);
+  const room =
+    change.fit || !mayOverflow
+      ? undefined
+      : await makeRoom(pc, l.id, change.box?.height === undefined, async () =>
+          Number((await readActive(pc)).height)
+        );
   const after = (await layerState(pc)).all.find((x) => x.id === l.id);
-  return { id: l.id, name: after?.name ?? l.name, bounds: after?.bounds ?? null };
+  return {
+    id: l.id,
+    name: after?.name ?? l.name,
+    bounds: after?.bounds ?? null,
+    ...(room === 'grown'
+      ? { grew: 'Its box was too low for the text, so the box is taller now.' }
+      : {}),
+    ...(room === 'cut off'
+      ? {
+          cutOff:
+            'The text does NOT fit its box, so some or all of it does not show: give a larger box, a smaller size_px, or fit true.',
+        }
+      : {}),
+  };
 }
 
 // ── shape ───────────────────────────────────────────────────────────────────

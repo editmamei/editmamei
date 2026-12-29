@@ -61,6 +61,7 @@ import {
   changesSelection,
   withLayersListed,
   withPhotoSeen,
+  withRegionSeen,
   withSelectionSeen,
 } from './correct/seen.js';
 import { formatDoc, parseDoc } from './documents.js';
@@ -414,6 +415,11 @@ export class VerbEngine {
         if (now) this.tones.looked(photo, now);
       }
       return result;
+    }
+    if (verb.name === 'get_histogram' && args.region !== undefined && this.measuring()) {
+      const ctx = await this.lookingAt(doc);
+      const look = this.router.available(doc.editor, 'preview', 'default');
+      return ctx && look ? withRegionSeen(result, (a) => look.run(a, ctx), args.region) : result;
     }
     let told = result;
     if (verb.name === 'history' && (op === 'undo' || op === 'redo')) {

@@ -3,7 +3,14 @@
  */
 import type { ToolResult } from '../../../core/tool-registry.js';
 import { ok } from '../../adapters/util.js';
-import { difference, statsLine, type ChannelStats, type LuminanceWeights } from './stats.js';
+import {
+  averageColor,
+  difference,
+  inSteps,
+  statsLine,
+  type ChannelStats,
+  type LuminanceWeights,
+} from './stats.js';
 
 type Region = { x: number; y: number; width: number; height: number };
 
@@ -11,19 +18,24 @@ export function histogramResult(
   stats: Record<string, ChannelStats>,
   bins: Record<string, number[]>,
   weights: LuminanceWeights,
-  region: unknown
+  region: unknown,
+  steps?: unknown
 ): ToolResult {
+  const count = steps === 256 ? 256 : 32;
   const channels: Record<string, unknown> = {};
   for (const [ch, s] of Object.entries(stats)) {
     const { pixels: _pixels, ...rest } = s;
-    channels[ch] = { ...rest, bins: bins[ch] };
+    channels[ch] = { ...rest, bins: inSteps(bins[ch] ?? [], count) };
   }
   const pixels = Object.values(stats)[0]?.pixels ?? 0;
+  const color = averageColor(stats);
   return ok(
-    `Histogram of ${pixels} pixels${region ? ' in the region' : ''}. ${statsLine(stats)}.`,
+    `Histogram of ${pixels} pixels${region ? ' in the region' : ''}. ${statsLine(stats)}.${color ? ` Average color ${color}.` : ''}`,
     {
       pixels,
       ...(region ? { region } : {}),
+      ...(color ? { average_color: color } : {}),
+      bin_levels: 256 / count,
       luminance_weights: weights,
       channels,
     }

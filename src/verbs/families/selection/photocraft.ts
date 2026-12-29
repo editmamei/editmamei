@@ -18,6 +18,7 @@ import {
 import { select, type Combine, type Step } from '../../../editors/photocraft/steps.js';
 import {
   inWords,
+  namedBox,
   direct,
   docIndex,
   refuseUnsupported,
@@ -127,7 +128,7 @@ const modify = (op: Op): Binding =>
         `${r.savedAs !== undefined ? `Saved the refined edge as "${r.savedAs}".` : 'Refined the edge of the selection.'} The cut-out without the background's color along its edge is on a new masked layer, "${r.clean}": hide "${r.from}" to see it alone, or delete it if only the selection was wanted.`,
         {
           has_selection: r.hasSelection,
-          selection_bounds: r.bounds,
+          selection_bounds: namedBox(r.bounds),
           clean_layer: r.clean,
           from_layer: r.from,
           ...(r.savedAs !== undefined ? { saved_selection: r.savedAs } : {}),
@@ -141,7 +142,7 @@ const modify = (op: Op): Binding =>
         : `Selection changed (${op.replace('_', ' ')}). Its box: ${inWords(s.bounds)}.`,
       {
         has_selection: s.hasSelection,
-        selection_bounds: s.bounds,
+        selection_bounds: namedBox(s.bounds),
         ...(s.savedAs !== undefined ? { saved_selection: s.savedAs } : {}),
       }
     );
@@ -179,7 +180,7 @@ export const photocraftSelection: AdapterBindings = {
       );
       return result(`Loaded "${String(a.name)}". Its box: ${inWords(s.bounds)}.`, {
         has_selection: s.hasSelection,
-        selection_bounds: s.bounds,
+        selection_bounds: namedBox(s.bounds),
       });
     }),
     duplicate: direct(async (a, ctx) => {

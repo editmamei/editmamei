@@ -114,7 +114,10 @@ describe('PhotoCraft transform_layer', () => {
       anchor: 'bottom_right',
     });
     expect(sent('layer.translate')[0]).toMatchObject({ dx: 200, dy: 120 });
-    expect(r.structuredContent).toEqual({ layer: 'Logo', bounds: [200, 120, 100, 80] });
+    expect(r.structuredContent).toEqual({
+      layer: 'Logo',
+      bounds: { x: 200, y: 120, width: 100, height: 80 },
+    });
     expect(await refusal(verb('transform_layer', 'move', { to: [0, 0], by: [1, 1] }))).toMatch(
       /not both/
     );

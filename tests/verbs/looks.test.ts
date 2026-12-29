@@ -79,6 +79,36 @@ describe('which calls show the photo', () => {
   });
 });
 
+const LEVELS = Array.from({ length: 256 }, (_, i) => (i === 100 ? 9 : 0));
+
+describe('a histogram of a region', () => {
+  const region = { x: 10, y: 20, width: 30, height: 40 };
+  const reads = [Object.fromEntries(['luminance', 'red', 'green', 'blue'].map((c) => [c, LEVELS]))];
+
+  it('comes with a small picture of that region alone', async () => {
+    const r = await engineCall(
+      photoshop,
+      'get_histogram',
+      { region },
+      { main: () => ({ reads }), picture }
+    );
+    expect(r.seen).toEqual([{ max_px: 256, region }]);
+    expect(r.kinds.at(-1)).toBe('image');
+    expect(r.text).toContain('The picture shows what was measured');
+  });
+
+  it('comes without one for the whole photo', async () => {
+    const r = await engineCall(
+      photoshop,
+      'get_histogram',
+      {},
+      { main: () => ({ reads }), picture }
+    );
+    expect(r.seen).toEqual([]);
+    expect(r.kinds).not.toContain('image');
+  });
+});
+
 describe('a call that changes how the photo looks', () => {
   it.each([
     ['photoshop', photoshop],

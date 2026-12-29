@@ -225,6 +225,51 @@ describe('text fit on PhotoCraft', () => {
     }
   });
 
+  it('makes the box taller for text that outgrew it, and says so', async () => {
+    const { text, fake } = setup();
+    await text('create', {
+      text: 'ab cd',
+      at: [5, 5],
+      size_px: 10,
+      box: { width: 90, height: 12 },
+    });
+    const r = await text('set', { size_px: 30, box: { width: 60 } });
+    // Two lines, 36 px apart and 30 px tall: all of it shows, and the box ends with it.
+    expect(fake.state.layers[0]!.type!.box).toEqual([5, 5, 60, 67]);
+    expect(r.content[0]!.text).toContain('the box is taller now');
+    expect(r.structuredContent).not.toHaveProperty('warning');
+    const calls = fake.sent.length;
+    await text('set', { color: '#ff0000' });
+    expect(fake.sent.slice(calls).filter((c) => c.id === 'type.edit')).toEqual([]);
+  });
+
+  it('says so when not even a box as tall as the page shows all of it', async () => {
+    const { text, fake } = setup();
+    await text('create', {
+      text: 'ab cd',
+      at: [5, 5],
+      size_px: 10,
+      box: { width: 90, height: 12 },
+    });
+    const r = await text('set', { size_px: 60 });
+    expect(fake.state.layers[0]!.type!.box).toEqual([5, 5, 90, 80]);
+    expect(r.structuredContent.warning).toContain('does NOT fit its box');
+  });
+
+  it('keeps a height that was given, and says what does not show', async () => {
+    const { text, fake } = setup();
+    await text('create', {
+      text: 'ab cd',
+      at: [5, 5],
+      size_px: 10,
+      box: { width: 90, height: 12 },
+    });
+    const r = await text('set', { size_px: 40, box: { width: 90, height: 20 } });
+    expect(fake.state.layers[0]!.type!.box).toEqual([5, 5, 90, 20]);
+    expect(r.structuredContent!.warning).toContain('does NOT fit its box');
+    expect(r.content[0]!.text).toContain('does NOT fit its box');
+  });
+
   it('keeps the corner of the box through every set, not the corner of the ink', async () => {
     const { fake, text } = setup();
     await text('create', { text: 'ab', at: [30, 40], align: 'center', box: BOX });

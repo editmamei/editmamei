@@ -113,7 +113,19 @@ describe('get_histogram', () => {
     expect(sc(r).luminance_weights).toEqual(PHOTOSHOP_LUMINANCE);
     expect(Object.keys(sc(r).channels)).toEqual(['luminance', 'red']);
     expect(sc(r).channels.luminance).toMatchObject({ mean: 125, median: 10, p99: 240 });
-    expect(sc(r).channels.luminance.bins).toHaveLength(256);
+    expect(sc(r).bin_levels).toBe(8);
+    expect(sc(r).channels.luminance.bins).toHaveLength(32);
+    expect(sc(r).channels.luminance.bins[1]).toBe(5);
+    expect(sc(r).channels.luminance.bins[30]).toBe(5);
+    expect(sc(r).average_color).toBeUndefined();
+  });
+
+  it('gives every level when asked, and the average color of all three channels', async () => {
+    const { ctx } = harness('photoshop', '1', undefined, [{ width: 10, height: 1, reads: [READ] }]);
+    const r = await photoshopLook.get_histogram!.default!.run({ bins: 256 }, ctx);
+    expect(sc(r).channels.luminance.bins).toEqual(READ.luminance);
+    expect(sc(r).bin_levels).toBe(1);
+    expect(sc(r).average_color).toBe('#141e28');
   });
 
   it('gives the same keys in GIMP, read at full resolution, naming its own weights', async () => {

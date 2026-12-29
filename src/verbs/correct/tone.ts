@@ -20,8 +20,8 @@ const NEAR_WHITE = 240;
 const WASHED = 10;
 /** A photo whose darkest tones were under this had true blacks. */
 const HAD_BLACK = 30;
-/** Darkest tones at this level or over look gray. */
-const GRAY_BLACK = 45;
+/** Darkest tones at this level or over look gray. A dark photo that looks right ends in the 20s. */
+const GRAY_BLACK = 36;
 /** The pictures measured are small; a larger one is not worth the time. */
 const MAX_PIXELS = 3_000_000;
 

@@ -199,7 +199,7 @@ export const text = defineVerb({
       box: {
         type: 'object',
         description:
-          'Only for a paragraph: the text wraps at width, from the top. Leave it out for a headline or a caption. GIMP and PhotoCraft: height is optional. Photoshop: height is required, and text taller than the box is cut off, as it is in PhotoCraft.',
+          'Only for a paragraph: the text wraps at width, from the top. Leave it out for a headline or a caption. GIMP and PhotoCraft: height is optional, and without it the box is as tall as the text needs. Photoshop: height is required. Text taller than a height you give is cut off.',
         properties: {
           width: { type: 'integer', minimum: 1, maximum: 30000, description: 'Width in pixels.' },
           height: { type: 'integer', minimum: 1, maximum: 30000, description: 'Height in pixels.' },

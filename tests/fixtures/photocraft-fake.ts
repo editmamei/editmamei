@@ -860,7 +860,9 @@ export function fakePhotoCraft(opts: FakeOptions = {}) {
         return null;
       }
       case 'type.info': {
-        const t = layerOf(Number(params.layer))?.type;
+        const l = layerOf(Number(params.layer));
+        if (l?.kind === 'Type') l.type ??= { text: l.name, size: 12 };
+        const t = l?.type;
         if (!t) throw new Error('not a type layer');
         return {
           text: t.text,

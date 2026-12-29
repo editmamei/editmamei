@@ -128,6 +128,26 @@ export async function withPhotoSeen(
   };
 }
 
+/** The long edge of the picture of a measured region: enough to tell what it is. */
+const MEASURED_PX = 256;
+
+/** The result of measuring `region` with a picture of it: numbers alone don't say what was hit. */
+export async function withRegionSeen(
+  result: ToolResult,
+  look: Look,
+  region: unknown
+): Promise<ToolResult> {
+  if (hasImage(result)) return result;
+  const seen = await seenBy(look, { max_px: MEASURED_PX, region });
+  const images = (seen?.content ?? []).filter((c) => c.type === 'image');
+  if (!images.length) return result;
+  const told = 'The picture shows what was measured, and nothing around it.';
+  return {
+    ...result,
+    content: [...(result.content ?? []), { type: 'text', text: told }, ...images],
+  };
+}
+
 /** The most layers an answer lists. */
 const MOST_LAYERS = 20;
 

@@ -108,6 +108,34 @@ export async function boxOf(
   return { corner: [a! * x + c! * y + e!, b! * x + d! * y + f!], height: box.height };
 }
 
+/**
+ * Make the box of text that outgrew it as tall as its lines: PhotoCraft draws no line past the box,
+ * so bigger letters in a box one line tall vanish. A height the caller gave stays (`mayGrow`
+ * false). `reach` gives the tallest box tried, in pixels.
+ */
+export async function makeRoom(
+  pc: PhotoCraftBackend,
+  layer: number,
+  mayGrow: boolean,
+  reach: () => Promise<number>
+): Promise<'fits' | 'grown' | 'cut off'> {
+  const info = await infoOf(pc, layer);
+  const box = typeof info.shape === 'object' ? info.shape.Box : undefined;
+  if (!box || /^vertical/i.test(info.orientation ?? '') || fitOf(info) !== 'no') return 'fits';
+  const at = mayGrow ? await boxOf(pc, layer) : undefined;
+  if (!at) return 'cut off';
+  const tall = async (height: number) => {
+    const s = step('type.edit', { layer, box: [...at.corner, box.width, height] });
+    await pc.run('Make room for the text', [s]);
+    return infoOf(pc, layer);
+  };
+  const tried = await tall(Math.max(await reach(), box.height * 2));
+  const last = tried.lines?.at(-1);
+  if (!last || fitOf(tried) === 'no') return 'cut off';
+  await tall(Math.ceil(last.baseline + last.descent) + 1);
+  return 'grown';
+}
+
 /** The different sizes in the text, in document pixels, largest first. */
 function sizesOf(info: TypeInfo): number[] {
   if (!(Number(info.pxPerPt) > 0)) {

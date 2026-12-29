@@ -53,6 +53,9 @@ earlier versions are preserved in the archived wiki repository's
 
 ### Changed
 
+- **A histogram shows what it measured, in a shorter answer.** `get_histogram` with a region now comes with a small picture of
+  that region and its average color, so your AI can see that it measured the plate and not the table. The histogram has 32
+  counts; `bins` 256 gives one per level. In Photoshop, PhotoCraft and GIMP.
 - **Edits in the Desktop chat look natural.** "Make it better" or "warmer" is now a small step, without the hard contrast,
   halos and neon color it could bring. Ask for a strong look and you still get one.
 - **`select` with `mode=subject` takes the whole subject in PhotoCraft.** It used to be found by color and contrast, which
@@ -79,6 +82,12 @@ earlier versions are preserved in the archived wiki repository's
 
 - **Desktop says why it is not let in.** When another computer has taken Remote control over, or this one was taken out of your
   account, the page says so and has a button to go on. You don't have to forget the computer first any more.
+- **Text in PhotoCraft no longer disappears when its letters get bigger.** A text box without a height of its own now grows with
+  the text. When you give a height and the text does not fit it, the answer says so. In Photoshop, the answer says when none of
+  the text shows.
+- **PhotoCraft names the sides of a box.** Where a layer or a selection is came back as four bare numbers, which an AI could read
+  as two corners. It now says x, y, width and height, as in Photoshop.
+- **A hazy edit is noticed sooner.** The note that an edit turned the blacks gray stayed silent for some edits that looked hazy.
 - **What a photo cuts off at its edge is selected right up to that edge in PhotoCraft.** A strip a few pixels wide was left
   out.
 - **`replace_last` no longer takes back the wrong step.** After an edit that failed half way it could undo what that edit had

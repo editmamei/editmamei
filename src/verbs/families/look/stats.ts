@@ -128,6 +128,21 @@ export function statsOf(reply: unknown, channels: readonly string[]): Record<str
   return out;
 }
 
+/** 256 counts as `count` steps of the same width: 32 show the shape and are short enough to send. */
+export const inSteps = (bins: readonly number[], count: number): number[] => {
+  const wide = 256 / count;
+  return Array.from({ length: count }, (_, i) =>
+    bins.slice(i * wide, (i + 1) * wide).reduce((s, c) => s + c, 0)
+  );
+};
+
+/** The average color as "#rrggbb", when red, green and blue were all measured. */
+export function averageColor(stats: Record<string, ChannelStats>): string | undefined {
+  const rgb = [stats.red, stats.green, stats.blue].map((s) => s?.mean);
+  if (rgb.some((v) => v === undefined)) return undefined;
+  return `#${rgb.map((v) => Math.round(v!).toString(16).padStart(2, '0')).join('')}`;
+}
+
 /** The 256 counts of each channel, for get_histogram's result. */
 export function binsOf(reply: unknown, channels: readonly string[]): Record<string, number[]> {
   const r = (reply ?? {}) as Record<string, { bins?: number[] } | number[] | undefined>;

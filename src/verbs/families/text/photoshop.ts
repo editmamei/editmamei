@@ -141,6 +141,7 @@ ${create ? 'T.position=[x,y];' : ''}
 ${fit ? `${fitLines}var b=L.bounds;` : `${warpLines}${box ? 'var b=L.bounds;' : "var b=L.bounds;L.translate(x-b[0].as('px'),y-b[1].as('px'));b=L.bounds;"}`}
 var out={layer:L.name,font:T.font,size_px:Math.round(T.size.as('pt')*res/72*100)/100,bounds:{x:b[0].as('px'),y:b[1].as('px'),width:b[2].as('px')-b[0].as('px'),height:b[3].as('px')-b[1].as('px')}};
 if(T.kind==TextType.PARAGRAPHTEXT)out.box={width:Math.round(T.width.as('px')),height:Math.round(T.height.as('px'))};
+if(T.kind==TextType.PARAGRAPHTEXT&&out.bounds.width<=0&&T.contents.replace(/\\s/g,'')!=='')out.warning='None of the text shows: its box is too small for letters of this size. Give box a larger height, or a smaller size_px.';
 return out;`;
 }
 
@@ -222,7 +223,10 @@ const textOps: Record<string, Binding> = {
     // layer, even by zero, so it fails with the text already changed.
     await showHiddenActiveLayer(ctx, a);
     const r = (await script(ctx, textScript(a, false))) as Args;
-    return ok(`Changed the text layer "${String(r?.layer ?? '')}".`, r ?? {});
+    return ok(
+      [`Changed the text layer "${String(r?.layer ?? '')}".`, r?.warning].filter(Boolean).join(' '),
+      r ?? {}
+    );
   }),
 };
 

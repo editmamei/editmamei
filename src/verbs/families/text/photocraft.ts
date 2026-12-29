@@ -26,6 +26,7 @@ import { guides } from '../../../editors/photocraft/steps.js';
 import { changeGuides } from '../../../editors/photocraft/transform.js';
 import {
   inWords,
+  namedBox,
   direct,
   docIndex,
   refuseUnsupported,
@@ -117,9 +118,10 @@ async function fittedResult(
   a: Args,
   index: number,
   did: string,
-  r: { id: number; name: string; bounds: number[] | null }
+  r: { id: number; name: string; bounds: number[] | null },
+  more: Args = {}
 ) {
-  if (a.fit !== true) return result(did, { layer: r.name, bounds: r.bounds });
+  if (a.fit !== true) return result(did, { layer: r.name, bounds: namedBox(r.bounds), ...more });
   const pc = photoCraft();
   const f = await fitText(pc, index, r.id, {
     ...(a.size_px !== undefined ? { maxPx: Number(a.size_px) } : {}),
@@ -133,7 +135,13 @@ async function fittedResult(
         ? `It does NOT fit: even at ${size} px the text overflows the box and is cut off.`
         : `Fitted to the box at ${size} px.` +
           (f.splitsWord ? ' A word is split across lines: a wider box would keep it whole.' : '')),
-    { layer: r.name, bounds, size_px: size, fitted: f.fitted, word_split: f.splitsWord }
+    {
+      layer: r.name,
+      bounds: namedBox(bounds),
+      size_px: size,
+      fitted: f.fitted,
+      word_split: f.splitsWord,
+    }
   );
 }
 
@@ -155,7 +163,7 @@ function regionRect(a: Args): number[] {
 const shaped = (r: { name: string; bounds: number[] | null }) =>
   result(`Added the shape layer "${r.name}". Its box: ${inWords(r.bounds)}.`, {
     layer: r.name,
-    bounds: r.bounds,
+    bounds: namedBox(r.bounds),
   });
 
 const COMBINE: Record<string, string> = {
@@ -195,7 +203,13 @@ export const photocraftText: AdapterBindings = {
         ...(warpOf(a) ? { warp: warpOf(a) } : {}),
         fit: a.fit === true,
       });
-      return fittedResult(a, docIndex(ctx), `Changed the text layer "${r.name}".`, r);
+      return fittedResult(
+        a,
+        docIndex(ctx),
+        [`Changed the text layer "${r.name}".`, r.grew, r.cutOff].filter(Boolean).join(' '),
+        r,
+        r.cutOff ? { warning: r.cutOff } : {}
+      );
     }),
   },
   shape: {
