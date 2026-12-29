@@ -165,8 +165,8 @@ class FakeGimpServer {
   readonly seen: string[] = [];
   /** Highest number of req-*.json files this loop ever saw at once — the serial-queue proof. */
   maxConcurrentRequests = 0;
-  /** When each delayed request (by file name) was first seen. */
-  private readonly firstSeen = new Map<string, number>();
+  /** Request files this loop has read. */
+  private readonly read = new Set<string>();
   /** How long the loop sleeps between scans; fake-time tests set FAKE_TIME_POLL_MS. */
   pollMs = 2;
 
@@ -176,8 +176,8 @@ class FakeGimpServer {
     private readonly hangOps: ReadonlySet<string> = new Set(),
     /** Mirrors real GIMP exiting once it sees rpc/shutdown, so shutdown() doesn't have to wait out its grace window in every test. */
     private readonly onShutdown?: () => void,
-    /** Ops answered only this many ms after they are first seen; like the real bridge, nothing behind one is answered first. */
-    private readonly delayOps: ReadonlyMap<string, number> = new Map()
+    /** Ops whose answer waits until the test takes them out of this set; like the real bridge, nothing behind one is answered first. */
+    private readonly heldOps: ReadonlySet<string> = new Set()
   ) {
     void this.loop();
   }
@@ -210,13 +210,12 @@ class FakeGimpServer {
         } catch {
           continue;
         }
-        if (!this.firstSeen.has(name)) {
-          this.firstSeen.set(name, Date.now());
+        if (!this.read.has(name)) {
+          this.read.add(name);
           this.seen.push(req.op);
         }
         if (this.hangOps.has(req.op)) continue; // deliberately never answered
-        const delay = this.delayOps.get(req.op);
-        if (delay !== undefined && Date.now() - this.firstSeen.get(name)! < delay) break; // still "running"
+        if (this.heldOps.has(req.op)) break; // still "running"
         this.calls.push({ op: req.op, args: req.args });
         let resp: Record<string, unknown>;
         try {
@@ -274,8 +273,11 @@ function harness(
   opts: {
     responder?: (op: string, args: unknown) => unknown;
     hangOps?: ReadonlySet<string>;
-    /** Ops the fake GIMP answers only after this many ms (see FakeGimpServer). */
-    delayOps?: ReadonlyMap<string, number>;
+    /**
+     * Ops the fake GIMP is still working on until the test deletes them from the set. A test that needs a call to give up
+     * first holds the answer: a delay races the call's own timer, and loses on a slow machine.
+     */
+    heldOps?: ReadonlySet<string>;
     autoReady?: boolean;
     respondToShutdown?: boolean;
     /** Extra GimpSessionOptions merged into the constructor call (e.g. `readRespFile`). Never overrides `killTree` unless it sets one itself. */
@@ -306,7 +308,7 @@ function harness(
           responder,
           opts.hangOps,
           respondToShutdown ? () => emitExit(0, null) : undefined,
-          opts.delayOps
+          opts.heldOps
         )
       );
     }
@@ -608,7 +610,8 @@ describe('GimpSession', () => {
 
   describe('a call that outlasts its own timeout (the work is never thrown away)', () => {
     it('ends the wait with gimp_still_working and leaves GIMP running', async () => {
-      const h = harness({ delayOps: new Map([['resize', 150]]) });
+      const heldOps = new Set(['resize']);
+      const h = harness({ heldOps });
       await h.session.call('open', {});
       await expect(h.session.call('resize', {}, { timeoutMs: 20 })).rejects.toMatchObject({
         code: 'gimp_still_working',
@@ -623,11 +626,13 @@ describe('GimpSession', () => {
     });
 
     it('the next call waits for it, runs after it, and its late result is reported once', async () => {
-      const h = harness({ delayOps: new Map([['resize', 80]]) });
+      const heldOps = new Set(['resize']);
+      const h = harness({ heldOps });
       await h.session.call('open', {});
       await expect(h.session.call('resize', {}, { timeoutMs: 10 })).rejects.toMatchObject({
         code: 'gimp_still_working',
       });
+      heldOps.clear();
       await expect(
         h.session.call<{ op: string }>('export', {}, { timeoutMs: 5_000 })
       ).resolves.toEqual({ op: 'export' });
@@ -647,7 +652,8 @@ describe('GimpSession', () => {
         const idle = join(dir, 'idle.partial');
         writeFileSync(late, 'x');
         writeFileSync(idle, 'x');
-        const h = harness({ delayOps: new Map([['export', 60]]) });
+        const heldOps = new Set(['export']);
+        const h = harness({ heldOps });
         await h.session.call('open', {});
         h.session.discardWhenDone(idle);
         expect(existsSync(idle)).toBe(false);
@@ -657,6 +663,7 @@ describe('GimpSession', () => {
           code: 'gimp_still_working',
         });
         expect(existsSync(late)).toBe(true);
+        heldOps.clear();
         await h.session.call('ping', {}, { timeoutMs: 5_000 });
         expect(existsSync(late)).toBe(false);
         expect(h.session.takeLateResults()).toEqual([
@@ -672,7 +679,8 @@ describe('GimpSession', () => {
       try {
         const partial = join(dir, 'p.partial');
         writeFileSync(partial, 'x');
-        const h = harness({ delayOps: new Map([['curves', 80]]) });
+        const heldOps = new Set(['curves']);
+        const h = harness({ heldOps });
         await h.session.call('open', {});
         await expect(h.session.call('curves', {}, { timeoutMs: 10 })).rejects.toMatchObject({
           code: 'gimp_still_working',
@@ -680,6 +688,7 @@ describe('GimpSession', () => {
         await expect(
           h.session.call('export', {}, { timeoutMs: 10, discardIfAbandoned: partial })
         ).rejects.toMatchObject({ code: 'gimp_still_working' });
+        heldOps.clear();
         await h.session.call('ping', {}, { timeoutMs: 5_000 });
         const late = h.session.takeLateResults();
         expect(late).toEqual([expect.objectContaining({ op: 'curves', ok: true })]);
@@ -699,10 +708,12 @@ describe('GimpSession', () => {
           throw Object.assign(new Error('out of memory'), { code: 'gimp_op_failed' });
         return { op };
       };
-      const h = harness({ responder, delayOps: new Map([['resize', 60]]) });
+      const heldOps = new Set(['resize']);
+      const h = harness({ responder, heldOps });
       await expect(h.session.call('resize', {}, { timeoutMs: 10 })).rejects.toMatchObject({
         code: 'gimp_still_working',
       });
+      heldOps.clear();
       await h.session.call('export', {}, { timeoutMs: 5_000 });
       expect(h.session.takeLateResults()).toEqual([
         expect.objectContaining({
@@ -714,7 +725,8 @@ describe('GimpSession', () => {
     });
 
     it('a next call that gives up while the earlier one still runs was never sent, so repeating it is safe', async () => {
-      const h = harness({ delayOps: new Map([['resize', 200]]) });
+      const heldOps = new Set(['resize']);
+      const h = harness({ heldOps });
       await expect(h.session.call('resize', {}, { timeoutMs: 10 })).rejects.toMatchObject({
         code: 'gimp_still_working',
       });
@@ -726,6 +738,7 @@ describe('GimpSession', () => {
       });
       // The export request never reached GIMP.
       expect(h.servers[0]!.seen).not.toContain('export');
+      heldOps.clear();
       await expect(h.session.call('export', {}, { timeoutMs: 5_000 })).resolves.toEqual({
         op: 'export',
       });
@@ -733,7 +746,7 @@ describe('GimpSession', () => {
     });
 
     it('a still-running request that passes the hung limit is stopped by the next call', async () => {
-      const h = harness({ hangOps: new Set(['resize']), extra: { hungAfterMs: 60 } });
+      const h = harness({ hangOps: new Set(['resize']), extra: { hungAfterMs: 1_000 } });
       await expect(h.session.call('resize', {}, { timeoutMs: 10 })).rejects.toMatchObject({
         code: 'gimp_still_working',
       });
@@ -749,14 +762,16 @@ describe('GimpSession', () => {
     });
 
     it('a late result is dropped when GIMP then dies: "its change is in the image" would no longer be true', async () => {
+      const heldOps = new Set(['resize']);
       const h = harness({
-        delayOps: new Map([['resize', 60]]),
+        heldOps,
         hangOps: new Set(['export']),
-        extra: { hungAfterMs: 250 },
+        extra: { hungAfterMs: 1_000 },
       });
       await expect(h.session.call('resize', {}, { timeoutMs: 10 })).rejects.toMatchObject({
         code: 'gimp_still_working',
       });
+      heldOps.clear();
       // export waits out the resize (a late result is recorded), then hangs past the hung limit and GIMP is stopped.
       await expect(h.session.call('export', {}, { timeoutMs: 5_000 })).rejects.toMatchObject({
         code: 'gimp_timeout',
@@ -766,8 +781,9 @@ describe('GimpSession', () => {
 
     it("an earlier answer that can't be read is that operation's late failure, not the next call's", async () => {
       // The resize's answer (the responder echoes the op) arrives garbled; every other answer reads fine.
+      const heldOps = new Set(['resize']);
       const h = harness({
-        delayOps: new Map([['resize', 60]]),
+        heldOps,
         extra: {
           readRespFile: (path: string) => {
             const real = readFileSync(path, 'utf8');
@@ -778,6 +794,7 @@ describe('GimpSession', () => {
       await expect(h.session.call('resize', {}, { timeoutMs: 10 })).rejects.toMatchObject({
         code: 'gimp_still_working',
       });
+      heldOps.clear();
       await expect(
         h.session.call<{ op: string }>('export', {}, { timeoutMs: 5_000 })
       ).resolves.toEqual({ op: 'export' });

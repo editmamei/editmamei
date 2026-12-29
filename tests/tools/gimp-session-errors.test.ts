@@ -36,8 +36,9 @@ const RECOVERY =
 describe('a slow op, then the next call, as the model sees them', () => {
   it('the slow call says it is still running; the next one runs after it and says how it ended', async () => {
     const rootDir = mkdtempSync(join(tmpdir(), 'em-gimp-tool-errors-'));
+    const heldOps = new Set(['export']);
     const fake = fakeGimpSpawn({
-      delayOps: new Map([['export', 150]]),
+      heldOps,
       responder: (op) => {
         if (op === 'ping') return { major: 3, minor: 2, micro: 6, images: [] };
         if (op === 'histogram') return { channels: {} };
@@ -62,7 +63,8 @@ describe('a slow op, then the next call, as the model sees them', () => {
     await backend.call('ping', {});
 
     const saveResult = await runWithToolBudget(
-      { toolName: 'gimp_save_xcf', budgetMs: 40, deadline: Date.now() + 40 },
+      // Long enough for a slow machine to send the request before the budget is gone.
+      { toolName: 'gimp_save_xcf', budgetMs: 1_000, deadline: Date.now() + 1_000 },
       () => callTool(tools, 'gimp_save_xcf', { image: 1, file_path: join(rootDir, 'later.xcf') })
     );
     expect(saveResult.isError).toBe(true);
@@ -73,6 +75,7 @@ describe('a slow op, then the next call, as the model sees them', () => {
     expect(saveText).not.toContain(RECOVERY);
     expect(killTree).not.toHaveBeenCalled();
 
+    heldOps.clear();
     const histogramResult = await registry.execute('gimp_get_histogram', { image: 1 });
     const histogramText = (histogramResult.content?.[0] as { text: string }).text;
     expect(histogramText).toMatch(
