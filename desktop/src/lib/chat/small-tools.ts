@@ -15,6 +15,8 @@ export interface SmallTool {
   verb: string;
   /** The verb's arguments, from the small tool's. */
   to: (a: Args) => Args;
+  /** What a call still lacks though each setting is filled in, in the tool's own words; undefined for nothing. */
+  missing?: (a: Args) => string | undefined;
   /**
    * Offered only where adjustments are live filters on a layer, with no step-by-step undo (GIMP): true; only where they are layers of their own: false; left out: everywhere.
    */
@@ -408,6 +410,8 @@ export const SMALL_TOOLS: Readonly<Record<string, SmallTool>> = {
       )
     },
     verb: 'make_font',
+    missing: (a) =>
+      (a.changes as unknown[]).length || (a.letters as unknown[]).length ? undefined : 'change_font needs something in changes or in letters.',
     to: (a) => ({
       op: 'change',
       font: a.font,
@@ -477,6 +481,25 @@ export const smallToolNames = (specs: readonly ToolSpec[]): string[] => specs.ma
 const valueFor = (v: unknown, s: Schema): unknown =>
   (s.type === 'number' || s.type === 'integer') && typeof v === 'string' && /^-?\d+(\.\d+)?$/.test(v.trim()) ? Number(v) : v;
 
+/** An entry of a list of settings, with what each of them takes. */
+const entryOf = (s: Schema): Args =>
+  Object.fromEntries(
+    Object.entries((s.properties ?? {}) as Record<string, Schema>).map(([k, p]) => [
+      k,
+      Array.isArray(p.enum) ? p.enum.join('|') : p.type === 'number' ? 'a number' : 'text'
+    ])
+  );
+
+/** Whether a value is an entry of such a list, with each of its settings there. An empty one is left to the verb. */
+function isEntry(v: unknown, s: Schema): boolean {
+  const properties = (s.properties ?? {}) as Record<string, Schema>;
+  if (typeof v !== 'object' || v === null || Array.isArray(v)) return false;
+  return ((s.required ?? []) as string[]).every((k) => {
+    const its = Object.prototype.hasOwnProperty.call(v, k) ? (v as Args)[k] : undefined;
+    return its === null || (its !== undefined && !misfit(valueFor(its, properties[k]!), properties[k]!));
+  });
+}
+
 /** What a value must be to fit its setting, or undefined when it fits. Ranges are left to the verb. */
 function misfit(v: unknown, s: Schema): string | undefined {
   if (s.type === 'number' || s.type === 'integer') {
@@ -487,7 +510,12 @@ function misfit(v: unknown, s: Schema): string | undefined {
     if (typeof v !== 'string') return 'text';
     return Array.isArray(s.enum) && !s.enum.includes(v) ? `one of ${s.enum.join(', ')}` : undefined;
   }
-  if (s.type === 'array') return Array.isArray(v) ? undefined : 'a list';
+  if (s.type === 'array') {
+    if (!Array.isArray(v)) return 'a list';
+    const items = s.items as Schema | undefined;
+    if (items?.type !== 'object' || v.every((x) => isEntry(x, items))) return undefined;
+    return `a list of ${JSON.stringify(entryOf(items))}`;
+  }
   return undefined;
 }
 
@@ -526,6 +554,8 @@ export function asVerbCall(tool: SmallTool, call: ToolCall): ToolCall {
         .filter(Boolean)
         .join(' ')} Nothing was changed. Send the call again with every setting filled in.`
     };
+  const missing = tool.missing?.(args);
+  if (missing) return { ...call, invalid: `${missing} Nothing was changed.` };
   return { ...call, name: tool.verb, args: tool.to(args) };
 }
 

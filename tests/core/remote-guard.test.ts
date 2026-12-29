@@ -479,6 +479,43 @@ describe('the server under the guard', () => {
     expect(r.structuredContent).toEqual({ folder: 'mindsets' });
   });
 
+  it('names a saved font’s file, and not the folder it is in, in PhotoCraft either', async () => {
+    const { s } = started('look,edit,save');
+    const file = 'C:\\Users\\Ann Lee\\.editmamei\\fonts\\mine\\Paper Moon-Regular.ttf';
+    let fails = false;
+    s.toolRegistry.register('make_font', {
+      ...tool('make_font', []),
+      handler: async () => {
+        if (fails) throw new Error(`could not write ${file}`);
+        return {
+          content: [
+            { type: 'text' as const, text: `Saved "Paper Moon". The font file is ${file}.` },
+          ],
+          structuredContent: { file, fonts: [{ name: 'Paper Moon', file }] },
+        };
+      },
+    });
+    const save = { op: 'save', font: 'f1:B', name: 'Paper Moon' };
+    for (const args of [save, { op: 'list' }]) {
+      const r = await s.handleToolCall('make_font', args);
+      expect(r.content).toEqual([
+        {
+          type: 'text',
+          text: 'Saved "Paper Moon". The font file is Paper Moon-Regular.ttf.',
+        },
+      ]);
+      expect(r.structuredContent).toEqual({
+        file: 'Paper Moon-Regular.ttf',
+        fonts: [{ name: 'Paper Moon', file: 'Paper Moon-Regular.ttf' }],
+      });
+    }
+    fails = true;
+    const r = await s.handleToolCall('make_font', save);
+    expect(r.isError).toBe(true);
+    expect(JSON.stringify(r)).toContain('Paper Moon-Regular.ttf');
+    expect(JSON.stringify(r)).not.toMatch(/Ann|Users/);
+  });
+
   it('changes nothing in an ordinary engine', async () => {
     const { s, ran } = started(undefined);
     await s.handleToolCall('run_steps', {});
@@ -601,6 +638,10 @@ describe('the server under the guard', () => {
         before: false,
         after: true,
       });
+      expect(await stops('preview,edit,save', 'make_font', 7)).toEqual({
+        before: false,
+        after: true,
+      });
       // One that ends by itself soon enough has nothing to ask.
       expect(await stops('preview,edit,save', 'my_mindset', 7)).toEqual({});
       expect(await stops(undefined, 'batch', 7)).toEqual({});
@@ -656,6 +697,23 @@ describe('the server under the guard', () => {
         new RemoteGuard('look,preview', [], undefined, docs).problem('make_graphic', page)
       ).toBeDefined();
       expect(guard().problem('layer', { op: 'set', photos: {} })).toBeDefined();
+    });
+
+    it('gives a font no longer than a call from another device has', async () => {
+      const s = inPhotoshop(new RemoteDocuments(false, [3], '77'));
+      let left = 0;
+      answers(
+        s,
+        'make_font',
+        async () => {
+          left = (currentToolBudget()?.deadline ?? Infinity) - Date.now();
+          return { content: [] };
+        },
+        300_000
+      );
+      await s.handleToolCall('make_font', { op: 'draw', document: 'ps:3', whose: 'mine' });
+      expect(left).toBeGreaterThan(100_000);
+      expect(left).toBeLessThanOrEqual(105_000);
     });
 
     it('reads the lettering of a photo it may reach, and draws from words with none', () => {

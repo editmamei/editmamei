@@ -460,6 +460,8 @@ describe('small tools', () => {
     Object.fromEntries(
       Object.entries(settings).map(([k, s]) => {
         if (Array.isArray(s.enum)) return [k, s.enum[0]];
+        const items = s.items as { type?: string; properties?: Record<string, Record<string, unknown>> } | undefined;
+        if (items?.type === 'object') return [k, [sample(items.properties ?? {})]];
         if (s.type === 'array') return [k, [[0, 0], [10, 0], [10, 10]]];
         if (s.type === 'string') return [k, '#3a7bd5'];
         return [k, typeof s.minimum === 'number' ? Math.max(s.minimum, 1) : 1];

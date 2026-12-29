@@ -125,6 +125,7 @@ export const REMOTE_VERBS: Readonly<Record<string, RemoteRule>> = {
     ops: { save: 'save' },
     never: ['delete'],
     fields: { document: 'preview' },
+    ownFolder: true,
   },
   export_photo: { need: 'save', path: 'write' },
 };

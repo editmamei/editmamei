@@ -285,7 +285,8 @@ mode and are refused if the model asks for them (`CHAT_DENIED` in `tools.ts`). A
 only run a built-in recipe and may be offered where a server lists them; the app's own gate (`gate.rs`) still refuses them.
 A tool whose MCP annotations do not say `readOnlyHint: true`
 shows an Allow / Deny card in the conversation before it runs; Deny gives the model "The user declined this action."; "Allow for this chat"
-is offered for non-destructive tools only (`destructiveHint: true` always asks). By default (`approvals: 'all'`) tools run without a card,
+is offered for non-destructive tools only (`destructiveHint: true` always asks). A tool whose ops differ too much for one annotation is
+asked about by op (`OP_NEEDS`), and an op missing there goes by the annotations. By default (`approvals: 'all'`) tools run without a card,
 except the calls that `alwaysAsks` names: a file opened or saved outside the allowed places, a file replaced, the settings file (.xmp)
 that a raw photo has already (once per photo and chat), and Adobe credits. These read the arguments as the engine does, text values and
 `editor_options` included. A panel's `updateModelContext` is kept as context for the

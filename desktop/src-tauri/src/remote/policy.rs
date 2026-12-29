@@ -893,6 +893,18 @@ fn decide_by(
 
     let mut out = args.clone();
     let mut about = op.and_then(Value::as_str).unwrap_or("").to_string();
+    // A font that is saved is installed: the person sees which one it was.
+    if verb == "make_font"
+        && about == "save"
+        && let Some(called) = args.get("name").and_then(Value::as_str)
+    {
+        let seen: String = called
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(40)
+            .collect();
+        about = format!("save {}", seen.trim());
+    }
     let text = |f: &str| match args.get(f) {
         None | Some(Value::Null) => Ok(None),
         Some(Value::String(s)) => Ok(Some(s.as_str())),
@@ -1288,6 +1300,10 @@ mod tests {
             font(no_save, save.clone())
                 .unwrap_err()
                 .starts_with("Saving")
+        );
+        // The person sees which font was put on the computer.
+        assert!(
+            matches!(font(all, save.clone()), Ok(Decision::Run { about, .. }) if about == "save Paper Moon")
         );
         assert!(font(no_save, change).is_ok() && font(no_save, words.clone()).is_ok());
         // The words read in a photo tell what is in it.
