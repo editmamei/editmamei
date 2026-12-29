@@ -13,12 +13,14 @@ import { engine } from '../src/lib/engine.svelte';
 import { screens } from '../src/lib/nav';
 import { closeExpert, guardLeaving, nav, openExpert, openScreen, openSettings } from '../src/lib/nav.svelte';
 import { setup } from '../src/lib/setup.svelte';
-import { orderLine, settingsOf, TEAM_SETTINGS, writtenValue, type SettingsContext } from '../src/lib/team/settings';
+import { TeamSaves } from '../src/lib/team/saves.svelte';
+import { orderLine, OWN_WORDS_RULE, settingsOf, TEAM_SETTINGS, writtenValue, type SettingsContext } from '../src/lib/team/settings';
 import TeamSettings from '../src/lib/team/TeamSettings.svelte';
 import { TEAM, type ExpertId } from '../src/lib/team/team';
+import { Unsaved } from '../src/lib/unsaved.svelte';
 import Expert from '../src/screens/Expert.svelte';
 
-const FOLLOWED = ['strength', 'photo_critic', 'design_critic', 'set_match'];
+const FOLLOWED = ['removal', 'strength', 'photo_critic', 'design_critic', 'set_match'];
 const PRO_TOOLS = ['make_graphic', 'make_video', 'make_sound'];
 const ctx = (over: Partial<SettingsContext> = {}): SettingsContext => ({
   plan: 'pro',
@@ -49,7 +51,7 @@ describe('which settings a page has', () => {
   });
 
   it('leaves out what this Pro module would work against, or has no tool for', () => {
-    expect(all(ctx({ followed: [] }))).toEqual(['removal', 'fonts', 'colors', 'video_shape', 'video_length', 'music_style', 'sound_level']);
+    expect(all(ctx({ followed: [] }))).toEqual(['fonts', 'colors', 'video_shape', 'video_length', 'music_style', 'sound_level']);
     expect(keys('filmmaker', ctx({ has: () => false }))).toEqual([]);
   });
 
@@ -68,7 +70,7 @@ describe('which settings a page has', () => {
 
 it('saves what someone wrote tidied, nothing as unset, and refuses what the engine would', () => {
   expect(writtenValue('fonts', '  Futura,   Garamond ')).toBe('Futura, Garamond');
-  expect(writtenValue('fonts', '   ')).toBe('auto');
+  for (const none of ['   ', 'Auto', 'null']) expect(writtenValue('fonts', none), none).toBe('auto');
   expect(writtenValue('colors', 'red; blue')).toBeNull();
 });
 
@@ -180,4 +182,82 @@ it('saves a setting through the engine’s command, and keeps the old one when t
   invoke.mockResolvedValue({ code: 0, stdout: '', stderr: '' });
   await engine.setTeam('strength', 'auto');
   expect(engine.team).toEqual({});
+});
+
+describe('saving', () => {
+  const OK = { code: 0, stdout: '', stderr: '' };
+  /** Each save as it reached the app, and the way to end it. */
+  function held() {
+    const open: { key: string; end: (out: typeof OK) => void }[] = [];
+    invoke.mockImplementation((_cmd: string, { key }: { key: string }) => new Promise((end) => open.push({ key, end })));
+    return open;
+  }
+  const settle = () => new Promise((r) => setTimeout(r));
+
+  it('goes one at a time, so two settings in a row are both kept', async () => {
+    const open = held();
+    const all = Promise.allSettled([engine.setTeam('fonts', 'Futura'), engine.setTeam('colors', 'navy'), engine.setDefaultEditor('gimp')]);
+    await settle();
+    expect(open.map((o) => o.key)).toEqual(['team.fonts']);
+    open[0].end(OK);
+    await settle();
+    expect(open.map((o) => o.key)).toEqual(['team.fonts', 'team.colors']);
+    // One that fails holds nothing up.
+    open[1].end({ ...OK, code: 1, stderr: 'no' });
+    await settle();
+    expect(open.map((o) => o.key)).toEqual(['team.fonts', 'team.colors', 'default_editor']);
+    open[2].end(OK);
+    expect((await all).map((r) => r.status)).toEqual(['fulfilled', 'rejected', 'fulfilled']);
+    expect(engine.team).toEqual({ fonts: 'Futura' });
+  });
+
+  it('says of each setting whether it is being saved, and what went wrong', async () => {
+    const open = held();
+    const saves = new TeamSaves();
+    const fonts = saves.save('fonts', 'Futura');
+    const colors = saves.save('colors', 'navy');
+    expect(saves.busy).toEqual({ fonts: true, colors: true });
+    await settle();
+    open[0].end(OK);
+    expect(await fonts).toBe(true);
+    expect(saves.busy).toEqual({ colors: true });
+    await settle();
+    open[1].end({ ...OK, code: 1, stderr: 'no room' });
+    expect(await colors).toBe(false);
+    expect(saves.busy).toEqual({});
+    expect(saves.failed).toEqual({ colors: 'no room' });
+    expect(await saves.save('fonts', null)).toBe(false);
+    expect(saves.failed.fonts).toBe(OWN_WORDS_RULE);
+    expect(open).toHaveLength(2);
+    void saves.save('colors', 'red');
+    expect(saves.failed.colors).toBeUndefined();
+    await settle();
+    open[2].end(OK);
+    await settle();
+  });
+});
+
+describe('unsaved work', () => {
+  it('holds the step until it is discarded or saved, and forgets it when the work is kept', () => {
+    const unsaved = new Unsaved();
+    const step = vi.fn();
+    unsaved.before(false, step);
+    expect(step).toHaveBeenCalledTimes(1);
+    unsaved.before(true, step);
+    expect([unsaved.asking, step.mock.calls.length]).toEqual([true, 1]);
+    unsaved.keep();
+    unsaved.go();
+    expect([unsaved.asking, step.mock.calls.length]).toEqual([false, 1]);
+    unsaved.before(true, step);
+    unsaved.go();
+    expect([unsaved.asking, step.mock.calls.length]).toEqual([false, 2]);
+  });
+
+  it('has its question on the page wherever the builder is not', () => {
+    // Loading, no Pro tools and the free edition each take the builder off the page; the question stands before them all.
+    const page = readFileSync(new URL('../src/screens/Mindsets.svelte', import.meta.url), 'utf8');
+    const outside = page.indexOf('{#if unsaved.asking && !building}{@render discardQuestion()}{/if}');
+    expect(outside).toBeGreaterThan(0);
+    expect(outside).toBeLessThan(page.indexOf('<MindsetPreview />'));
+  });
 });

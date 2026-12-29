@@ -5,11 +5,11 @@
   import { isMissing } from '../default-editor';
   import { editorChoices } from '../editor-choices.svelte';
   import { engine } from '../engine.svelte';
-  import { errorText } from '../errors';
   import DefaultEditor from '../settings/DefaultEditor.svelte';
   import EditorRow from '../settings/EditorRow.svelte';
   import { teamContext } from './context.svelte';
-  import { orderLine, OWN_WORDS_RULE, picksFirst, settingsOf, writtenValue, type TeamSetting } from './settings';
+  import { TeamSaves } from './saves.svelte';
+  import { orderLine, picksFirst, settingsOf, writtenValue, type TeamSetting } from './settings';
   import { expertOf, type ExpertId } from './team';
 
   let {
@@ -39,27 +39,14 @@
   const any = $derived(settings.length > 0 || showEditor || showFirst);
   const setsTeam = $derived(settings.length > 0 || showDesignEditor || showFirst);
 
-  let busy = $state<TeamKey | null>(null);
-  let failed = $state<{ key: TeamKey; text: string } | null>(null);
-
+  const saves = new TeamSaves();
   const saved = (key: TeamKey): string => engine.team?.[key] ?? '';
 
   async function save(key: TeamKey, field: HTMLSelectElement | HTMLInputElement, value: string | null) {
-    failed = null;
-    if (value === null) {
-      failed = { key, text: OWN_WORDS_RULE };
-      return;
-    }
-    busy = key;
-    try {
-      await engine.setTeam(key, value);
-      if (field instanceof HTMLInputElement) field.value = saved(key);
-    } catch (e) {
-      failed = { key, text: errorText(e) };
-      // What someone wrote stays, to be put right; a choice goes back to the one that counts.
-      if (field instanceof HTMLSelectElement) field.value = saved(key) || 'auto';
-    }
-    busy = null;
+    const ok = await saves.save(key, value);
+    // What someone wrote stays when it was not saved, to be put right; a choice goes back to the one that counts.
+    if (field instanceof HTMLSelectElement) field.value = saved(key) || 'auto';
+    else if (ok) field.value = saved(key);
   }
 </script>
 
@@ -73,7 +60,7 @@
       aria-label={label}
       data-testid="team-{key}"
       {value}
-      disabled={busy === key}
+      disabled={saves.busy[key]}
       onchange={(e) => save(key, e.currentTarget, e.currentTarget.value)}
       class="max-w-64 rounded-lg border border-prompt-border bg-white px-3 py-1.5 text-sm"
     >
@@ -94,7 +81,7 @@
       value={saved(s.key)}
       placeholder={s.example ? `For example: ${s.example}` : ''}
       maxlength="80"
-      disabled={busy === s.key}
+      disabled={saves.busy[s.key]}
       onchange={(e) => save(s.key, e.currentTarget, writtenValue(s.key, e.currentTarget.value))}
       class="w-64 rounded-lg border border-prompt-border bg-white px-3 py-1.5 text-sm"
     />
@@ -102,7 +89,7 @@
 {/snippet}
 
 {#snippet problem(key: TeamKey)}
-  {#if failed?.key === key}<p class="mt-2 text-sm text-terracotta-ink" role="alert">{failed.text}</p>{/if}
+  {#if saves.failed[key]}<p class="mt-2 text-sm text-terracotta-ink" role="alert">{saves.failed[key]}</p>{/if}
 {/snippet}
 
 {#if any}

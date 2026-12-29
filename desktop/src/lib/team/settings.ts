@@ -35,7 +35,8 @@ export const TEAM_SETTINGS: readonly TeamSetting[] = [
       ['never', 'Nothing'],
       ['distractions', 'Small distractions'],
       ['anything', 'Anything that weakens the photo']
-    ]
+    ],
+    followed: true
   },
   {
     key: 'strength',
@@ -192,7 +193,7 @@ export const OWN_WORDS_RULE = `Use up to ${TEAM_WORDS_MAX} letters, digits, spac
 /** What the person wrote, ready to save: 'auto' for nothing, null for text the setting can't hold. */
 export function writtenValue(key: TeamKey, text: string): string | null {
   const v = text.normalize('NFC').replace(/\s+/g, ' ').trim();
-  if (!v) return 'auto';
+  if (/^(?:auto|null)?$/i.test(v)) return 'auto';
   return isTeamValue(key, v) ? v : null;
 }
 

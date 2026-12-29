@@ -88,10 +88,19 @@ export const settingsUnreadable = () => invoke<boolean>('settings_unreadable');
 /** Sets the unreadable settings file aside and has the engine write fresh defaults. */
 export const resetSettings = () => invoke<void>('reset_settings');
 
-/** Toggles are booleans, the editors and most of the team's settings one of a few words; Rust refuses any other key or value. */
-export async function setConfig(key: string, value: boolean | string): Promise<void> {
-  const out = await invoke<CliOutput>('config_set', { key, value });
-  if (out.code !== 0) throw new Error(out.stderr.trim() || `config set ${key} failed`);
+let lastSave: Promise<unknown> = Promise.resolve();
+
+/**
+ * Toggles are booleans, the editors and most of the team's settings one of a few words; Rust refuses any other key or value.
+ * One save at a time: each is a process that reads and rewrites the whole settings file, and two at once would lose one.
+ */
+export function setConfig(key: string, value: boolean | string): Promise<void> {
+  const save = lastSave.then(async () => {
+    const out = await invoke<CliOutput>('config_set', { key, value });
+    if (out.code !== 0) throw new Error(out.stderr.trim() || `config set ${key} failed`);
+  });
+  lastSave = save.catch(() => undefined);
+  return save;
 }
 
 /** Points the given AI apps at this app's launcher (Rust computes the launcher path). */

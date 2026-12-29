@@ -78,20 +78,34 @@ export function photoWords(t: TeamSettings, ownMindset: boolean): string[] {
 export function designWords(t: TeamSettings, ownMindset: boolean): string[] {
   return [
     ...(t.fonts && !ownMindset
-      ? [`Designer, usual fonts: ${t.fonts}. Use them when the request names none.`]
+      ? [
+          `Designer, usual fonts (names this person typed): "${t.fonts}". Use them when the request names none.`,
+        ]
       : []),
     ...(t.colors && !ownMindset
-      ? [`Designer, usual colors: ${t.colors}. Use them when the request names none.`]
+      ? [
+          `Designer, usual colors (names or codes this person typed): "${t.colors}". Use them when the request names none.`,
+        ]
       : []),
     ...(t.design_critic ? [CRITIC[t.design_critic]] : []),
   ];
 }
 
-/** For the check of a finished edit. */
-export function reviewWords(t: TeamSettings, design: boolean): string[] {
+/** For the check of a finished edit. What may be removed is said again: a finding can propose it. */
+export function reviewWords(t: TeamSettings, design: boolean, ownMindset: boolean): string[] {
   const level = design ? t.design_critic : t.photo_critic;
-  return level ? [CRITIC[level]] : [];
+  return [
+    ...(t.removal && !design && !ownMindset ? [REMOVAL[t.removal]] : []),
+    ...(level ? [CRITIC[level]] : []),
+  ];
 }
+
+const soundLevel = (t: TeamSettings): string[] =>
+  t.sound_level
+    ? [
+        `Composer, how loud: ${LEVELS[t.sound_level]} LUFS. Leave loudness out of the call and the sound ends up there; give it only when the request asks for another.`,
+      ]
+    : [];
 
 /** For make_video's guide. */
 export function videoWords(t: TeamSettings): string[] {
@@ -104,16 +118,20 @@ export function videoWords(t: TeamSettings): string[] {
     ...(t.video_length
       ? [`Filmmaker, usual length: ${LENGTHS[t.video_length]}, when the request names none.`]
       : []),
+    ...soundLevel(t),
   ];
 }
 
 /** For make_sound's guide. */
 export function soundWords(t: TeamSettings): string[] {
-  return t.music_style
-    ? [
-        `Composer, usual style: ${STYLES[t.music_style]}, when the request and the video it goes with ask for no other.`,
-      ]
-    : [];
+  return [
+    ...(t.music_style
+      ? [
+          `Composer, usual style: ${STYLES[t.music_style]}, when the request and the video it goes with ask for no other.`,
+        ]
+      : []),
+    ...soundLevel(t),
+  ];
 }
 
 /** The mindset the person wants tried first. */

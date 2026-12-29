@@ -85,6 +85,7 @@ editmamei config set team.strength light
 | `privacy.send_previews_to_llm` | `true` | `false` strips preview images from every tool result |
 | `update_check` | `true` | Ask the npm registry for a newer version at startup |
 | `editor` | `auto` | `photoshop` or `gimp` registers one editor's tools only |
+| `team.<setting>` | `auto` | How the experts of your team work, the same as on their pages in Editmamei Desktop. `editmamei config list` names them, and `auto` takes one away |
 | `gimp_path` | detected | Absolute path to the `gimp-console` binary (for Photoshop, use `PHOTOSHOP_PATH` below) |
 | `automation.allow_execute_script` | `true` | `false` makes `actions` (`op=play`) and Pro's `execute_script` refuse |
 | `automation.allow_adobe_generative_credits` | `true` | `false` leaves out tools that spend Adobe generative AI credits, such as Relight |

@@ -413,8 +413,13 @@ fn is_team_value(key: &str, v: &str) -> bool {
         "fonts" | "colors" => {
             v.encode_utf16().count() <= TEAM_WORDS_MAX
                 && v.starts_with(|c: char| c.is_alphanumeric() || c == '#')
-                && v.chars()
-                    .all(|c| c.is_alphanumeric() || " ,.#-".contains(c))
+                && v.trim() == v
+                // The marks of some scripts are no letters to Rust; the engine has the exact rule.
+                && v.chars().all(|c| {
+                    c.is_alphanumeric()
+                        || " ,.#-".contains(c)
+                        || (!c.is_ascii() && !c.is_control() && !c.is_whitespace())
+                })
         }
         _ => TEAM_CHOICES
             .iter()
@@ -932,6 +937,7 @@ mod tests {
             ("team.mindset", "family_photographer"),
             ("team.fonts", "Futura, Garamond"),
             ("team.colors", "#1A2B3C, Grün"),
+            ("team.fonts", "ภาษาที่, देवनागरी"),
         ] {
             assert!(config_set_args(key, &json!(value)).is_ok(), "{key} {value}");
         }
@@ -945,6 +951,7 @@ mod tests {
             ("team.fonts", ""),
             ("team.colors", "red\" & calc"),
             ("team.colors", "red\nblue"),
+            ("team.colors", "red "),
         ] {
             assert!(
                 config_set_args(key, &json!(value)).is_err(),

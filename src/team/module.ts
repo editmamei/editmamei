@@ -25,8 +25,8 @@ type Args = Record<string, unknown>;
 export interface TeamDeps {
   /** The saved settings, read now. */
   read(): TeamSettings;
-  /** Whether a call may be sent to this editor: it is loaded, and not known to be missing. */
-  usable(editor: string): boolean;
+  /** Whether this call may be sent to this editor: it is here, and it can run the tool (and the op) now. */
+  usable(editor: string, tool: string, op?: string): boolean;
   /** The editor photos open in, where the person chose one. */
   photoEditor(): string | undefined;
   /** This engine was started for one editor (remote control does it): it keeps that one. */
@@ -36,7 +36,14 @@ export interface TeamDeps {
 /** The field the lines go in, beside the text. */
 export const TEAM_FIELD = 'team_settings';
 
-const TOOLS = new Set(['plan_edit', 'make_graphic', 'new_canvas', 'make_video', 'make_sound']);
+const TOOLS = new Set([
+  'plan_edit',
+  'edit_set',
+  'make_graphic',
+  'new_canvas',
+  'make_video',
+  'make_sound',
+]);
 
 const given = (v: unknown): boolean =>
   v !== undefined &&
@@ -58,19 +65,26 @@ function withLines(result: ToolResult, lines: readonly string[]): ToolResult {
 }
 
 /** The editor a new design starts in: the Designer's own, else (`orPhoto`) the one photos open in. */
-function designEditor(t: TeamSettings, deps: TeamDeps, orPhoto: boolean): string | undefined {
+function designEditor(
+  t: TeamSettings,
+  deps: TeamDeps,
+  call: { tool: string; op?: string; orPhoto?: boolean }
+): string | undefined {
   if (deps.editorFixed()) return undefined;
-  const editors = [t.design_editor, ...(orPhoto ? [deps.photoEditor()] : [])];
-  return editors.find((e) => e !== undefined && deps.usable(e));
+  const editors = [t.design_editor, ...(call.orPhoto ? [deps.photoEditor()] : [])];
+  return editors.find((e) => e !== undefined && deps.usable(e, call.tool, call.op));
 }
 
 /** The arguments with what the person set where the call says nothing. */
 export function filledIn(name: string, args: Args, t: TeamSettings, deps: TeamDeps): Args {
   const inEditor = (editor: string | undefined): Args => (editor ? { ...args, editor } : args);
-  if (name === 'new_canvas' && !given(args.editor)) return inEditor(designEditor(t, deps, false));
+  if (name === 'new_canvas' && !given(args.editor))
+    return inEditor(designEditor(t, deps, { tool: name }));
   if (name === 'plan_edit') {
     const fresh = plansDesign(args) && !given(args.document) && !given(args.editor);
-    return fresh && (args.op ?? 'plan') === 'plan' ? inEditor(designEditor(t, deps, false)) : args;
+    return fresh && (args.op ?? 'plan') === 'plan'
+      ? inEditor(designEditor(t, deps, { tool: name, op: 'plan' }))
+      : args;
   }
   // The photos of a page are open in an editor already, and that one builds it.
   if (
@@ -79,9 +93,9 @@ export function filledIn(name: string, args: Args, t: TeamSettings, deps: TeamDe
     !given(args.editor) &&
     !given(args.photos)
   ) {
-    const editor = designEditor(t, deps, true);
+    const editor = designEditor(t, deps, { tool: name, op: 'build', orPhoto: true });
     // GIMP takes no picture files.
-    return editor === 'gimp' && given(args.slots) ? args : inEditor(editor);
+    return editor === 'gimp' && args.slots !== undefined ? args : inEditor(editor);
   }
   if (t.sound_level && !given(args.loudness)) {
     const sounds =
@@ -102,9 +116,12 @@ export function linesFor(
   const op = args.op;
   if (name === 'make_video') return op === 'guide' ? videoWords(t) : [];
   if (name === 'make_sound') return op === 'guide' || op === undefined ? soundWords(t) : [];
+  const own = typeof sc?.mindset === 'string' && sc.mindset.startsWith('mine-');
+  // The start of a set is the plan of its first photo; the others take their look from that one.
+  if (name === 'edit_set') return op === 'start' ? photoWords(t, own) : [];
   if (name !== 'plan_edit') return [];
   const design = plansDesign(args) || sc?.job === 'design';
-  if (op === 'review') return reviewWords(t, design);
+  if (op === 'review') return reviewWords(t, design, own);
   // The list to choose a mindset from, or the ones that fit some words: no plan yet.
   if (Array.isArray(sc?.mindsets) || op === 'find') {
     const first = t.mindset;
@@ -115,7 +132,6 @@ export function linesFor(
     }
     return [firstWords(first)];
   }
-  const own = typeof sc?.mindset === 'string' && sc.mindset.startsWith('mine-');
   return design ? designWords(t, own) : photoWords(t, own);
 }
 

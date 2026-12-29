@@ -1,6 +1,7 @@
 <script lang="ts">
   // The mindsets, on the Director's page: the built-in ones, the person's own, and the builder.
   import { errorText } from '../lib/errors';
+  import { Unsaved } from '../lib/unsaved.svelte';
   import { onMount } from 'svelte';
   import { engine } from '../lib/engine.svelte';
   import { mindsetTool } from '../lib/tool-names';
@@ -77,34 +78,32 @@
 
   /** The form as it was when it opened, to tell whether the person changed anything. */
   let formStart = '';
-  /** What the person asked for while a form with changes was open: it runs if they agree to discard. */
-  let pendingDiscard = $state<(() => void) | null>(null);
   const dirty = $derived(form !== null && JSON.stringify($state.snapshot(form)) !== formStart);
+  const unsaved = new Unsaved();
+  /** The builder is on the page. A restart of the engine or a change of plan takes it off with what was entered still in it. */
+  const building = $derived(form !== null && !!tool && !loading && !edition.checking && !(edition.isFree && engine.status === 'ready'));
 
   function openForm(next: Form) {
     form = next;
     formStart = JSON.stringify($state.snapshot(next));
   }
 
-  /** Runs `action`, after asking first when it would throw away an unsaved form. */
   /** Escape backs out one step: the discard or replace question, then the builder (asking first if it has changes). */
   function onKey(e: KeyboardEvent) {
     if (e.key !== 'Escape' || e.defaultPrevented || !form) return;
     e.preventDefault();
-    if (pendingDiscard) pendingDiscard = null;
+    if (unsaved.asking) unsaved.keep();
     else if (replacing) replacing = null;
     else unlessDirty(() => (form = null));
   }
 
-  function unlessDirty(action: () => void) {
-    if (dirty) pendingDiscard = action;
-    else action();
-  }
+  /** Runs `action`, after asking first when it would throw away an unsaved form. */
+  const unlessDirty = (action: () => void) => unsaved.before(dirty, action);
 
   // The question stands under a long form, and the step that asked it can be far from there.
   let question = $state<HTMLElement | null>(null);
   $effect(() => {
-    if (!pendingDiscard || !question) return;
+    if (!unsaved.asking || !question) return;
     question.scrollIntoView({ block: 'nearest' });
     question.focus({ preventScroll: true });
   });
@@ -115,10 +114,8 @@
   });
 
   function discardNow() {
-    const action = pendingDiscard;
-    pendingDiscard = null;
     form = null;
-    action?.();
+    unsaved.go();
   }
 
   /** The heading, scrolled to when a builder or a mindset opens from far down the gallery. */
@@ -287,12 +284,14 @@
     replacing = null;
     busy = true;
     error = '';
+    let saved = false;
     try {
       const out = await call(saveArgs(form, questions, base));
       const slug = String(out.data?.saved ?? slug0);
       notice = out.data?.replaced ? `Replaced "${slug}".` : `Saved "${slug}".`;
       const first = form.isDefault;
       form = null;
+      saved = true;
       await loadList();
       await show(slug);
       // The Director's setting comes before the mark in a mindset, so the newer choice is kept there too.
@@ -301,6 +300,8 @@
       error = errorText(e);
     } finally {
       busy = false;
+      // Nothing is unsaved any more, so a step taken while this was saving goes on.
+      if (saved) unsaved.go();
     }
   }
 
@@ -354,6 +355,33 @@
 
 <svelte:window onkeydown={onKey} />
 
+{#snippet discardQuestion()}
+  <div
+    bind:this={question}
+    tabindex="-1"
+    role="group"
+    aria-label="Unsaved mindset"
+    class="mt-4 rounded-lg border border-ochre bg-cream p-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-brand"
+    data-testid="builder-discard"
+  >
+    <p>Discard this mindset? What you entered has not been saved.</p>
+    <div class="mt-2 flex gap-2">
+      <button
+        type="button"
+        data-testid="builder-discard-yes"
+        onclick={discardNow}
+        class="rounded-lg bg-terracotta-ink px-3 py-1.5 text-xs font-semibold text-white">Discard it</button
+      >
+      <button
+        type="button"
+        data-testid="builder-discard-no"
+        onclick={() => unsaved.keep()}
+        class="rounded-lg border border-prompt-border bg-white px-3 py-1.5 text-xs font-semibold">Keep it</button
+      >
+    </div>
+  </div>
+{/snippet}
+
 <div class="flex items-center justify-between" bind:this={top}>
   <h2 class="flex items-center gap-3 text-2xl font-bold tracking-tight">Mindsets{#if edition.isFree}<ProBadge />{/if}</h2>
   {#if tool && !form && !edition.isFree}
@@ -392,6 +420,8 @@
     <button type="button" class="font-semibold underline" data-testid="refresh-mindsets" disabled={busy || loading} onclick={refresh}>refresh</button>.
   </p>
 {/if}
+
+{#if unsaved.asking && !building}{@render discardQuestion()}{/if}
 
 {#if edition.isFree && engine.status === 'ready'}
   <MindsetPreview />
@@ -704,32 +734,7 @@
               >Cancel</button
             >
           </div>
-          {#if pendingDiscard}
-            <div
-              bind:this={question}
-              tabindex="-1"
-              role="group"
-              aria-label="Unsaved mindset"
-              class="mt-4 rounded-lg border border-ochre bg-cream p-3 text-sm outline-none"
-              data-testid="builder-discard"
-            >
-              <p>Discard this mindset? What you entered has not been saved.</p>
-              <div class="mt-2 flex gap-2">
-                <button
-                  type="button"
-                  data-testid="builder-discard-yes"
-                  onclick={discardNow}
-                  class="rounded-lg bg-terracotta-ink px-3 py-1.5 text-xs font-semibold text-white">Discard it</button
-                >
-                <button
-                  type="button"
-                  data-testid="builder-discard-no"
-                  onclick={() => (pendingDiscard = null)}
-                  class="rounded-lg border border-prompt-border bg-white px-3 py-1.5 text-xs font-semibold">Keep editing</button
-                >
-              </div>
-            </div>
-          {/if}
+          {#if unsaved.asking}{@render discardQuestion()}{/if}
         </section>
       {:else if shown}
         {#if shownExample}

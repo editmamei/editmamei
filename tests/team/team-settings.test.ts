@@ -124,8 +124,10 @@ describe('a value the call leaves open', () => {
     );
     expect(filledIn('make_graphic', build, {}, deps({}))).toBe(build);
     // GIMP takes no picture files.
-    const pictures = { op: 'build', slots: { hero: 'C:/a.jpg' } };
-    expect(filledIn('make_graphic', pictures, {}, deps({}, { photo: 'gimp' }))).toBe(pictures);
+    for (const slots of [{ hero: 'C:/a.jpg' }, {}]) {
+      const pictures = { op: 'build', slots };
+      expect(filledIn('make_graphic', pictures, {}, deps({}, { photo: 'gimp' }))).toBe(pictures);
+    }
   });
 
   it('skips an editor that is not here, and an engine started for one editor', () => {
@@ -133,6 +135,20 @@ describe('a value the call leaves open', () => {
     const args = { width: 10 };
     expect(filledIn('new_canvas', args, t, deps(t, { usable: ['photoshop'] }))).toBe(args);
     expect(filledIn('new_canvas', args, t, deps(t, { fixed: true }))).toBe(args);
+  });
+
+  it('asks whether that editor can run this very call', () => {
+    const t: TeamSettings = { design_editor: 'gimp' };
+    const usable = vi.fn(() => false);
+    const d = { ...deps(t), usable };
+    filledIn('new_canvas', {}, t, d);
+    filledIn('plan_edit', { job: 'design' }, t, d);
+    filledIn('make_graphic', { op: 'build' }, t, d);
+    expect(usable.mock.calls).toEqual([
+      ['gimp', 'new_canvas', undefined],
+      ['gimp', 'plan_edit', 'plan'],
+      ['gimp', 'make_graphic', 'build'],
+    ]);
   });
 
   it('sets how loud a sound ends up, unless the call says', () => {
@@ -164,6 +180,18 @@ describe('what an answer adds', () => {
       expect.stringContaining('Colorist, light'),
       expect.stringContaining('Retoucher, removes nothing'),
     ]);
+  });
+
+  it('says it of the first photo of a set too, when the set starts', () => {
+    const t: TeamSettings = { strength: 'light', removal: 'never' };
+    const start = { op: 'start' };
+    expect(linesFor('edit_set', start, { mindset: 'romantic' }, t)).toEqual([
+      expect.stringContaining('Colorist, light'),
+      expect.stringContaining('Retoucher, removes nothing'),
+    ]);
+    expect(linesFor('edit_set', start, { mindset: 'mine-dusk' }, t)).toEqual([]);
+    for (const op of ['refit', 'review', 'status'])
+      expect(linesFor('edit_set', { op }, { set: 's1' }, t), op).toEqual([]);
   });
 
   it('leaves every call and answer as it is when nothing is set', async () => {
@@ -206,16 +234,23 @@ describe('what an answer adds', () => {
 
   it('gives a design its fonts and colors, and its own critic', () => {
     const lines = linesFor('plan_edit', { job: 'design' }, {}, ALL).join('\n');
-    expect(lines).toContain('Futura');
-    expect(lines).toContain('navy');
+    // Quoted, so what someone typed reads as names.
+    expect(lines).toContain('"Futura"');
+    expect(lines).toContain('"navy"');
     expect(lines).toContain('Critic, relaxed');
     expect(lines).not.toContain('Colorist');
     expect(linesFor('plan_edit', { op: 'review' }, { job: 'design' }, ALL)).toEqual([
       expect.stringContaining('Critic, relaxed'),
     ]);
-    expect(linesFor('plan_edit', { op: 'review' }, {}, ALL)).toEqual([
+  });
+
+  it('says again at the check what may be removed, except of a design or in a mindset of their own', () => {
+    const review = (sc: Args) => linesFor('plan_edit', { op: 'review' }, sc, ALL);
+    expect(review({ mindset: 'romantic' })).toEqual([
+      expect.stringContaining('Retoucher, removes nothing'),
       expect.stringContaining('Critic, strict'),
     ]);
+    expect(review({ mindset: 'mine-dusk' })).toEqual([expect.stringContaining('Critic, strict')]);
   });
 
   it('never tells a critic to leave out a warning', () => {
@@ -247,6 +282,10 @@ describe('what an answer adds', () => {
       'emotional piano'
     );
     expect(linesFor('make_video', { op: 'render' }, undefined, ALL)).toEqual([]);
+    for (const tool of ['make_video', 'make_sound']) {
+      const level = linesFor(tool, { op: 'guide' }, undefined, { sound_level: 'loud' });
+      expect(level, tool).toEqual([expect.stringContaining(`${LEVELS.loud} LUFS`)]);
+    }
   });
 
   it('has words for every value', () => {

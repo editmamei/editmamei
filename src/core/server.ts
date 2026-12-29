@@ -45,7 +45,6 @@ import {
   applyDesktopToggles,
   readOffline,
   readTeam,
-  type DefaultEditor,
   type Settings,
 } from './settings.js';
 import { takeDesktopOffer } from '../desktop/offer.js';
@@ -833,6 +832,19 @@ export class EditmameiServer {
     return false;
   }
 
+  /** Whether a call to `tool` may be sent to this editor unasked: it is here, and it can run the tool (and the op) now. */
+  private canRunIn(editor: string, tool: string, op?: string): boolean {
+    const here = this.verbsModule?.engine()?.router.here();
+    if (!here?.some((e) => e === editor)) return false;
+    if (this.verbsModule!.available(editor, tool, op)) return true;
+    // A module's own tool says in its schema which editors it builds in.
+    const editors = this.toolRegistry.get(tool)?.tool.inputSchema.properties?.editor as
+      { enum?: unknown } | undefined;
+    return !this.verbsModule!.registered.has(tool) && Array.isArray(editors?.enum)
+      ? editors.enum.includes(editor)
+      : false;
+  }
+
   /** The search for the editors has ended, or has taken so long that a call should not wait for it. */
   private async lookedForEditors(): Promise<void> {
     if (this.editorSearchSlow) return;
@@ -1076,11 +1088,7 @@ export class EditmameiServer {
       // First, so what the person set comes last in an answer.
       createTeamModule({
         read: () => readTeam(),
-        usable: (editor) =>
-          this.verbsModule
-            ?.engine()
-            ?.router.here()
-            .includes(editor as DefaultEditor) ?? false,
+        usable: (editor, tool, op) => this.canRunIn(editor, tool, op),
         photoEditor: () => defaultEditorSetting(),
         editorFixed: () => defaultEditorFromEnv() !== undefined || this.remoteGuard !== undefined,
       }),
