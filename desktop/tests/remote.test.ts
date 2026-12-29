@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { render } from 'svelte/server';
@@ -12,7 +13,7 @@ import { connectLinkState as link } from '../src/lib/connect-state.svelte';
 import { remote, settle, settleOne } from '../src/lib/remote-state.svelte';
 import { stored } from '../src/lib/stored.svelte';
 import { CODE } from '../src/lib/ChatCode.svelte';
-import { allowText, CHAT_ADDRESS, entryText, folderText, foundText, LEFT, missing, phaseText, sharedText, sleepText, staysText, SWITCHES, when, type Included, type PhotoFolder, type RemoteStatus } from '../src/lib/remote';
+import { allowText, CHAT_ADDRESS, entryText, folderText, foundText, inSteps, LEFT, missing, phaseText, sharedText, sleepText, staysText, SWITCHES, when, type Included, type PhotoFolder, type RemoteStatus } from '../src/lib/remote';
 
 const plan = async (has: Included | null) => {
   vi.mocked(invoke).mockResolvedValueOnce(has);
@@ -71,7 +72,22 @@ describe('the Remote control page', () => {
       expect(page(ready).match(/\(done\)/g)).toHaveLength(2);
     });
 
-    it('stays where it is until it is on, so no button moves away from the person', () => {
+    it('keeps the steps until it is on, though this computer has remote control before that', () => {
+      const shown = (turns: [RemoteStatus['phase'], boolean][]) => {
+        let before = false;
+        return turns.map(([phase, has]) => (before = inSteps(before, phase, has)));
+      };
+      // The first time, with the browser and without it.
+      expect(shown([['off', false], ['starting', false], ['sign_in', false], ['sign_in', true], ['starting', true], ['on', true]])).toEqual([true, true, true, true, true, false]);
+      expect(shown([['off', false], ['starting', false], ['starting', true], ['on', true]])).toEqual([true, true, true, false]);
+      // It did not come on after all: it is in the account now. Later it turns on without the steps.
+      expect(shown([['starting', false], ['starting', true], ['off', true], ['starting', true], ['on', true]])).toEqual([true, true, false, false, false]);
+      expect(shown([['on', true], ['waiting', true], ['stopping', true], ['off', true]])).toEqual([false, false, false, false]);
+      // Another computer took it over.
+      expect(shown([['on', true], ['off', false]])).toEqual([false, true]);
+    });
+
+    it('shows the steps for a computer without remote control, and not for one that has it', () => {
       for (const phase of ['off', 'sign_in', 'starting'] as const) expect(page({ ...ready, phase }), phase).toContain('data-testid="remote-setup"');
       for (const over of [{ remote: true }, { phase: 'on' }, { phase: 'waiting' }, { phase: 'stopping' }] as const) {
         expect(page({ ...ready, ...over }), JSON.stringify(over)).not.toContain('data-testid="remote-setup"');
@@ -94,6 +110,44 @@ describe('the Remote control page', () => {
       }
     });
 
+    /** The text with every closed <details> taken out, as the person sees the page. */
+    const visible = (body: string) => body.replace(/<details(?![^>]*\sopen)[^]*?<\/details>/g, '');
+
+    it('never hides that the whole home folder is shared', () => {
+      const whole_home = 'C:\\Users\\sample';
+      for (const over of [{ ...ready }, { ...ready, remote: true }, { ...ready, remote: true, phase: 'on' as const }]) {
+        const body = visible(page({ ...over, whole_home }));
+        expect(body.match(/holds your whole home folder/g), JSON.stringify(over)).toHaveLength(1);
+      }
+    });
+
+    it('never hides what went wrong, what became of open photos, or a question', () => {
+      const said = { ...ready, message: 'It could not start.', kept: 'One photo was kept.', added: 'An old computer was taken out.', trying: true };
+      const steps = [{}, { has_key: true, linked: true }, { phase: 'sign_in' as const }];
+      const top = [{ remote: true, has_key: true }, { remote: true, has_key: true, phase: 'on' as const }];
+      for (const over of [...steps, ...top]) {
+        remote.error = 'The folder could not be added.';
+        const body = visible(page({ ...said, current: { app: 'Editmamei Chat', verb: 'crop', about: '', since: 0 }, ...over }));
+        remote.error = '';
+        for (const id of ['message', 'kept', 'added', 'error', 'trying', 'current']) {
+          expect(body.match(new RegExp(`data-testid="remote-${id}"`, 'g')), `${id} ${JSON.stringify(over)}`).toHaveLength(1);
+        }
+      }
+    });
+
+    it('says why it lost remote control before the steps to get it again', () => {
+      const body = page({ ...ready, has_key: true, linked: true, message: 'Another computer has it now.' });
+      expect(body.indexOf('Another computer has it now.')).toBeLessThan(body.indexOf('data-testid="remote-setup"'));
+    });
+
+    it('says what is missing where something is', () => {
+      const note = (over: Partial<RemoteStatus>) => /data-testid="remote-settings-note"[^>]*>(.*?)<\/p>/s.exec(page(over))?.[1];
+      expect(note({ ...ready, remote: true, output: null })).toContain('Something is missing');
+      expect(note({ ...ready, remote: true })).toContain('works without a change');
+      expect(note({ ...ready, remote: true, phase: 'on' })).toContain('the editor');
+      expect(note({ ...ready, remote: true, phase: 'on', has_photoshop: false })).not.toContain('the editor');
+    });
+
     it('always says what an AI app sees', () => {
       for (const body of [page(), page({ ...ready, remote: true, phase: 'on' })]) {
         expect(body.match(/The photo files stay on this computer unless you switch on\s+sending them/g)).toHaveLength(1);
@@ -107,6 +161,8 @@ describe('the Remote control page', () => {
       const corner = (x: number, y: number) => CODE.slice(y, y + 7).map((r) => r.slice(x, x + 7));
       const eye = ['#######', '#.....#', '#.###.#', '#.###.#', '#.###.#', '#.....#', '#######'];
       for (const [x, y] of [[0, 0], [18, 0], [0, 18]]) expect(corner(x, y)).toEqual(eye);
+      // This drawing was read back as the address. Read a new one with a camera before its sum goes here.
+      expect(createHash('sha256').update(CODE.join('')).digest('hex')).toBe('cdb5eb34b7ebdab160d1ab0ad3451aa2cf6351321841078276753cea10629181');
     });
 
     it('sums up the folders', () => {

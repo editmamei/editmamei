@@ -14,7 +14,7 @@ import { edition } from '../src/lib/edition.svelte';
 import { engine } from '../src/lib/engine.svelte';
 import { gettingStarted, isSetUp, readyLine, type StartInput } from '../src/lib/guidance';
 import { settingsSections } from '../src/lib/nav';
-import { closeExpert, nav, openExpert, openScreen, takeCameFrom } from '../src/lib/nav.svelte';
+import { closeExpert, guardLeaving, nav, openExpert, openScreen, takeCameFrom } from '../src/lib/nav.svelte';
 import { setup, SetupChecks } from '../src/lib/setup.svelte';
 import { asksFor } from '../src/lib/team/asks';
 import { doesNow, TEAM, type TeamContext } from '../src/lib/team/team';
@@ -159,10 +159,11 @@ describe('what to ask for', () => {
     expect(new Set(who({ plan: 'pro', has: () => true })).size).toBe(8);
   });
 
-  it('leaves out a tool that this Pro does not have, and every Pro one while the plan is not known', () => {
+  it('leaves out a tool that this Pro does not have, and everything while the engine does not run', () => {
     expect(who({ plan: 'pro', has: (t) => t === 'make_video' })).not.toContain('filmmaker');
     expect(who({ plan: 'pro', has: (t) => t === 'make_graphic' })).toContain('designer');
-    expect(asks({ plan: null, has: () => true })).toEqual(asks({ plan: 'free' }));
+    expect(JSON.stringify(asks({ plan: 'pro' }))).not.toContain('one look');
+    expect(asks({ plan: null, has: () => true })).toEqual([]);
   });
 
   it('puts the words in the box of the chat, once, and sends nothing', () => {
@@ -253,6 +254,24 @@ describe('Home', () => {
     expect(page).toContain('Nothing is sent until you press Send.');
     expect(page.indexOf('ready-line')).toBeLessThan(page.indexOf('how-to-start'));
     expect(page.indexOf('data-testid="asks"')).toBeLessThan(page.indexOf('data-testid="team"'));
+  });
+
+  it('leads nobody into a chat that can not answer', () => {
+    expect(html(Home)).toContain('data-testid="ask"');
+    link.status = { linked: false, message: null } as never;
+    vi.spyOn(setup, 'firstTime', 'get').mockReturnValue(false);
+    const page = html(Home);
+    vi.restoreAllMocks();
+    expect(page).toContain('Make this photo better');
+    expect(page).toContain('Say one of these in your AI app, or in the chat once it is ready.');
+    expect(page).not.toContain('data-testid="ask"');
+  });
+
+  it('leaves no words behind when the person stays on a page with unsaved work', () => {
+    guardLeaving(() => {});
+    askInChat('Make this photo better');
+    guardLeaving(null);
+    expect([nav.current, takeAsk()]).toEqual(['home', '']);
   });
 
   it('puts the setup first on a new install, and nothing to ask before it is done', () => {

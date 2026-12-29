@@ -244,7 +244,8 @@
   function onKey(e: KeyboardEvent) {
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
       e.preventDefault();
-      void submit();
+      // A key that is held down, also from the button that led here, sends nothing.
+      if (!e.repeat) void submit();
     }
   }
 

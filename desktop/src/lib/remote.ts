@@ -308,6 +308,16 @@ export function sharedText(s: Pick<RemoteStatus, 'folders' | 'output'>): string 
   return s.output ? `${shared}, finished photos go to ${s.output.split(/[\\/]/).filter(Boolean).at(-1) ?? s.output}` : `${shared}, no folder for finished photos`;
 }
 
+/**
+ * Whether the page goes through the setup steps. Turning it on the first time gives this computer remote control while it is
+ * still starting, and the steps stay until that has ended: `before` is what the page showed last.
+ */
+export function inSteps(before: boolean, phase: RemotePhase, has: boolean): boolean {
+  if (phase === 'off') return !has;
+  if (phase === 'sign_in' || phase === 'starting') return before || !has;
+  return false;
+}
+
 /** For someone who shares far more than photos. */
 export const homeText = (folder: string): string =>
   `${folder} holds your whole home folder. AI apps can see the names of all the files in it, and open any photo there. It is safer to choose only the folders your photos are in.`;

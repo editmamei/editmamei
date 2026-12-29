@@ -8,6 +8,8 @@ export interface Ask {
 }
 
 export function asksFor(c: TeamContext): Ask[] {
+  // The engine is not running, or not yet.
+  if (c.plan === null) return [];
   const pro = c.plan === 'pro';
   const edits = c.editor !== null;
   const all: (Ask & { can: boolean })[] = [
@@ -16,7 +18,7 @@ export function asksFor(c: TeamContext): Ask[] {
     { text: 'Take out the spots and scratches', who: ['retoucher'], can: edits && c.editor !== 'GIMP' },
     { text: 'Add a title in big white letters', who: ['designer'], can: edits },
     { text: 'Find the photos I took last week', who: ['producer'], can: edits && !pro },
-    { text: 'Give all the photos in this folder one look', who: ['producer', 'director'], can: edits && pro },
+    { text: 'Give the photos from my last trip one look', who: ['producer', 'director'], can: edits && pro && c.has('edit_set') },
     { text: 'Make a poster for a bake sale on Saturday', who: ['designer', 'director'], can: pro && c.has('make_graphic') },
     { text: 'Make a short reel with music from these photos', who: ['filmmaker', 'composer'], can: pro && c.has('make_video') && c.has('make_sound') }
   ];

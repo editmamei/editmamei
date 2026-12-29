@@ -1,12 +1,12 @@
 <script lang="ts">
-  import { tick } from 'svelte';
+  import { tick, untrack } from 'svelte';
   import { remote, settle, settleOne } from '../lib/remote-state.svelte';
   import PlanLink from '../lib/PlanLink.svelte';
   import Preview from '../lib/Preview.svelte';
   import SignIn from '../lib/SignIn.svelte';
   import ChatCode from '../lib/ChatCode.svelte';
   import CopyLine from '../lib/chat/CopyLine.svelte';
-  import { allowText, APP_ADDRESS, CHAT_ADDRESS, EDITORS, entryText, homeText, KEY_LEFT, missing, OPEN_TOO, OUTCOMES, phaseText, placeNames, sharedText, sleepText, staysText, SWITCHES, takeOverText, when, type RemoteStatus } from '../lib/remote';
+  import { allowText, APP_ADDRESS, CHAT_ADDRESS, EDITORS, entryText, homeText, inSteps, KEY_LEFT, missing, OPEN_TOO, OUTCOMES, phaseText, placeNames, sharedText, sleepText, staysText, SWITCHES, takeOverText, when, type RemoteStatus } from '../lib/remote';
 
   const s = $derived(remote.status);
   const off = $derived(s?.phase === 'off');
@@ -14,13 +14,22 @@
   const here = placeNames();
   const editor = $derived(s?.editor === 'photoshop' ? 'Photoshop' : 'PhotoCraft');
   /** Someone who sets it up goes through all the steps. Once this computer has remote control, what they came for is on top. */
-  const settingUp = $derived(!!s && !s.remote && ['off', 'sign_in', 'starting'].includes(s.phase));
+  let before = false;
+  const settingUp = $derived(s ? (before = inSteps(before, s.phase, s.remote)) : false);
+  /** It lost remote control: why, and what became of open photos, comes before the steps to get it again. */
+  const lost = $derived(!!s && settingUp && s.has_key && (!!s.message || !!s.kept));
+
+  // Opened for the person where something is missing, and never closed for them.
+  let sharedOpen = $state(untrack(() => !!need));
+  $effect(() => {
+    if (need) sharedOpen = true;
+  });
 
   let away = $state<HTMLElement>();
   let wasSettingUp = false;
-  // The button that turned it on is gone: the keyboard and a screen reader go on with what comes next.
+  // The button that turned it on is gone: the keyboard and a screen reader go on with what comes next, unless they went elsewhere.
   $effect(() => {
-    if (wasSettingUp && !settingUp && s?.phase === 'on') away?.focus();
+    if (wasSettingUp && !settingUp && s?.phase === 'on' && document.activeElement === document.body) away?.focus();
     wasSettingUp = settingUp;
   });
 
@@ -106,8 +115,11 @@
     <button type="button" data-testid="remote-add" disabled={!off || !!remote.busy} onclick={() => void remote.call('remote_add_folder')} class="{quiet} mt-3">
       Add a folder
     </button>
-    {#if s.whole_home}<p class="mt-3 text-sm text-terracotta-ink" role="status" data-testid="remote-whole-home">{homeText(s.whole_home)}</p>{/if}
   </div>
+{/snippet}
+
+{#snippet home(s: RemoteStatus)}
+  {#if s.whole_home}<p class="mt-3 max-w-2xl text-sm text-terracotta-ink" role="status" data-testid="remote-whole-home">{homeText(s.whole_home)}</p>{/if}
 {/snippet}
 
 {#snippet output(s: RemoteStatus)}
@@ -164,7 +176,7 @@
         Nothing more can come in. {s.editor === 'photoshop' ? 'Your photos stay open in Photoshop.' : 'Photos that are still open are being kept with their layers.'}
       {/if}
     </p>
-    {#if s.message}<p class="mt-2 text-sm text-terracotta-ink" data-testid="remote-message">{s.message}</p>{/if}
+    {#if s.message && !lost}<p class="mt-2 text-sm text-terracotta-ink" data-testid="remote-message">{s.message}</p>{/if}
     {#if off && remote.takesOver}
       <div class="mt-4 rounded-lg border border-ochre bg-cream p-3 text-sm" role="alert" data-testid="remote-take-over">
         <p>{takeOverText(remote.takesOver.from, s.computer)}</p>
@@ -180,7 +192,7 @@
         <button type="button" data-testid="remote-leave-off" onclick={() => void remote.call('remote_turn_off')} class={quiet}>Leave it off</button>
       </p>
     {/if}
-    {#if s.kept}<p class="mt-2 text-sm" data-testid="remote-kept">{s.kept}</p>{/if}
+    {#if s.kept && !lost}<p class="mt-2 text-sm" data-testid="remote-kept">{s.kept}</p>{/if}
     {#if s.added}<p class="mt-2 text-sm" role="status" data-testid="remote-added">{s.added}</p>{/if}
     {#if remote.error}<p class="mt-2 text-sm text-terracotta-ink" role="alert" data-testid="remote-error">{remote.error}</p>{/if}
     {#if s.current}
@@ -206,7 +218,7 @@
           <span class="px-3 py-1">Cloud</span><span class="rounded-full bg-brand px-3 py-1 font-semibold text-accent">My computer</span>
         </span>
       </li>
-      <li>Press <strong>Connect my computer</strong> and allow it. The chat then says &ldquo;Working on {s.computer}&rdquo;.</li>
+      <li>Press <strong>Connect my computer</strong> the first time, and allow it. The chat then says &ldquo;Working on {s.computer}&rdquo;.</li>
       <li>Say which photo, and what to do with it: &ldquo;Open my newest photo and warm up the light.&rdquo;</li>
     </ol>
     <ChatCode />
@@ -228,11 +240,16 @@
 {#snippet settings(s: RemoteStatus)}
   <h2 class="mt-10 text-lg font-bold tracking-tight">Settings</h2>
   <p class="mt-1 max-w-2xl text-sm text-brand-light" data-testid="remote-settings-note">
-    {off ? 'It works without a change here.' : 'Turn off Remote control to change the folders, the editor and what AI apps may do.'}
+    {#if off}
+      {need && !settingUp ? 'Something is missing under Photo folders.' : 'It works without a change here.'}
+    {:else}
+      Turn off Remote control to change the folders{s.has_photoshop ? ', the editor' : ''} and what AI apps may do.
+    {/if}
   </p>
+  {#if !settingUp}{@render home(s)}{/if}
 
   {#if !settingUp}
-    <details class={group} open={!!need} data-testid="remote-shared">
+    <details class={group} bind:open={sharedOpen} data-testid="remote-shared">
       {@render opener('Photo folders', sharedText(s))}
       <h3 class="{head} mt-4">Folders AI apps can open</h3>
       {@render folders(s)}
@@ -366,6 +383,7 @@
 {#if remote.preview}
   <Preview kind="remote">
     {#if remote.preview === 'sign_in'}
+      <p class="mb-3 text-sm text-brand-light">{@render sees()}</p>
       <p class="mb-4 text-sm">Sign in to your Editmamei account to use Remote control. Your plan has to include it.</p>
       <SignIn />
     {:else}
@@ -377,10 +395,17 @@
   <p class="mt-6 text-sm" data-testid="remote-not-in-plan">Your plan does not include Remote control.</p>
   {#if s}{@render forget(s)}{/if}
 {:else if s && settingUp}
+  {#if lost}
+    <div class="mt-4 max-w-2xl space-y-2 text-sm" role="status" data-testid="remote-lost">
+      {#if s.message}<p class="text-terracotta-ink" data-testid="remote-message">{s.message}</p>{/if}
+      {#if s.kept}<p data-testid="remote-kept">{s.kept}</p>{/if}
+    </div>
+  {/if}
   <ol class="mt-6 space-y-4" data-testid="remote-setup">
     <li class="max-w-2xl rounded-xl border border-prompt-border bg-prompt p-5">
       {@render number(1, 'Add the folders your photos are in', s.folders.length > 0)}
       {@render folders(s)}
+      {@render home(s)}
     </li>
     <li class="max-w-2xl rounded-xl border border-prompt-border bg-prompt p-5">
       {@render number(2, 'Choose where finished photos are saved', !!s.output)}

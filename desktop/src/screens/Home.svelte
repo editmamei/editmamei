@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import AppLocationNote from '../lib/AppLocationNote.svelte';
   import { askInChat } from '../lib/chat/ask';
+  import { chat } from '../lib/chat/chat.svelte';
   import SetupSteps from '../lib/SetupSteps.svelte';
   import type { StepActionId } from '../lib/guidance';
   import { openExpert, openScreen, openSettings, takeCameFrom } from '../lib/nav.svelte';
@@ -35,6 +36,7 @@
   const context = $derived(teamContext());
   const editor = $derived(context.editor ?? 'your photo editor');
   const asks = $derived(asksFor(context));
+  const chatReady = $derived(!chat.blocker || chat.checking);
   const quiet = 'rounded-lg border border-prompt-border bg-cream px-3 py-1.5 text-sm font-semibold hover:bg-sage';
   const dot = $derived(line.state === 'ready' ? 'bg-celadon' : line.state === 'attention' ? 'bg-terracotta' : 'animate-pulse bg-ochre');
 </script>
@@ -113,19 +115,28 @@
 
   {#if asks.length}
     <h2 class="mt-8 text-lg font-bold tracking-tight">Things to ask for</h2>
-    <p class="mt-1 text-sm text-brand-light">Click one to put it in the chat. Nothing is sent until you press Send.</p>
+    <p class="mt-1 text-sm text-brand-light">
+      {chatReady ? 'Click one to put it in the chat. Nothing is sent until you press Send.' : 'Say one of these in your AI app, or in the chat once it is ready.'}
+    </p>
     <ul class="mt-3 grid gap-2 sm:grid-cols-2" data-testid="asks">
       {#each asks as a (a.text)}
+        {#snippet words()}
+          <span class="block text-sm font-medium">&ldquo;{a.text}&rdquo;</span>
+          <span class="block text-xs text-brand-light">{a.who.map((id) => expertOf(id).name).join(', ')}</span>
+        {/snippet}
         <li>
-          <button
-            type="button"
-            data-testid="ask"
-            onclick={() => askInChat(a.text)}
-            class="h-full w-full rounded-lg border border-prompt-border bg-cream px-4 py-2.5 text-left hover:bg-sage"
-          >
-            <span class="block text-sm font-medium">&ldquo;{a.text}&rdquo;</span>
-            <span class="block text-xs text-brand-light">{a.who.map((id) => expertOf(id).name).join(', ')}</span>
-          </button>
+          {#if chatReady}
+            <button
+              type="button"
+              data-testid="ask"
+              onclick={() => askInChat(a.text)}
+              class="h-full w-full rounded-lg border border-prompt-border bg-cream px-4 py-2.5 text-left hover:bg-sage"
+            >
+              {@render words()}
+            </button>
+          {:else}
+            <div class="h-full rounded-lg border border-dashed border-prompt-border px-4 py-2.5">{@render words()}</div>
+          {/if}
         </li>
       {/each}
     </ul>
