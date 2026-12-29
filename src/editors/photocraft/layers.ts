@@ -5,7 +5,16 @@
 import { PhotoCraftError, type PhotoCraftBackend } from '../../backends/photocraft/backend.js';
 import { readActive } from './inspect.js';
 import { shownBy, workLayer } from './stack.js';
-import { channels, fill, layers, masks, select, type LayerProps, type Step } from './steps.js';
+import {
+  channels,
+  fill,
+  layers,
+  masks,
+  select,
+  type LayerProps,
+  type Point,
+  type Step,
+} from './steps.js';
 
 /** One layer as doc_inspect lists it; a group holds its layers in `children`. */
 export interface RawLayer {
@@ -70,8 +79,12 @@ export async function layerState(pc: PhotoCraftBackend): Promise<{
   top: FoundLayer[];
   active: number | null;
   hasSelection: boolean;
+  /** The document's width and height. */
+  size: [number, number];
 }> {
   const d = (await readActive(pc)) as {
+    width?: number;
+    height?: number;
     layers?: RawLayer[];
     activeLayer?: number | null;
     hasSelection?: boolean;
@@ -82,7 +95,53 @@ export async function layerState(pc: PhotoCraftBackend): Promise<{
     top: all.filter((l) => l.parent === null),
     active: d.activeLayer ?? null,
     hasSelection: Boolean(d.hasSelection),
+    size: [Number(d.width ?? 0), Number(d.height ?? 0)],
   };
+}
+
+/** What shape.info says of a shape layer, as far as its box and its color need it. */
+export interface ShapeInfo {
+  /** A color, or the gradient or pattern it is filled with; null without a fill. */
+  fill?: unknown;
+  stroke?: { width?: number; align?: string } | null;
+  path?: { subpaths?: Array<{ knots?: Array<{ anchor: Point; in?: Point; out?: Point }> }> };
+}
+
+/**
+ * The layer with the box of all of it. PhotoCraft cuts a shape's box off at the canvas edge, and
+ * gives none for a shape wholly outside: the sides it cuts come from the shape's outline.
+ */
+export async function wholeShape(
+  pc: PhotoCraftBackend,
+  l: FoundLayer,
+  [width, height]: [number, number]
+): Promise<FoundLayer> {
+  if (l.kind !== 'Shape') return l;
+  const b = l.bounds && l.bounds[2]! > 0 && l.bounds[3]! > 0 ? l.bounds : undefined;
+  const shown = b && [b[0]!, b[1]!, b[0]! + b[2]!, b[1]! + b[3]!];
+  const edges = [0, 0, width, height];
+  if (shown && shown.every((v, i) => (i < 2 ? v > edges[i]! : v < edges[i]!))) return l;
+  const info = await pc.command<ShapeInfo>('shape.info', { layer: l.id });
+  const points = (info?.path?.subpaths ?? []).flatMap((s) =>
+    (s.knots ?? []).flatMap((k) => [k.anchor, k.in ?? k.anchor, k.out ?? k.anchor])
+  );
+  if (!points.length) return l;
+  const stroke = Number(info.stroke?.width ?? 0);
+  const out =
+    info.stroke?.align === 'inside' ? 0 : stroke / (/out/.test(info.stroke?.align ?? '') ? 1 : 2);
+  const of = (axis: 0 | 1) => points.map((p) => p[axis]);
+  const drawn = [
+    Math.min(...of(0)) - out,
+    Math.min(...of(1)) - out,
+    Math.max(...of(0)) + out,
+    Math.max(...of(1)) + out,
+  ].map(Math.round);
+  const [x0, y0, x1, y1] = drawn.map((v, i) => {
+    const s = shown?.[i];
+    if (s === undefined) return v;
+    return i < 2 ? (s > edges[i]! ? s : Math.min(s, v)) : s < edges[i]! ? s : Math.max(s, v);
+  });
+  return { ...l, bounds: [x0!, y0!, x1! - x0!, y1! - y0!] };
 }
 
 /** A layer by name (the first in walk order), or the active layer when no name is given. */
@@ -110,7 +169,7 @@ export async function findLayer(
 ): Promise<FoundLayer> {
   await pc.editing(index);
   const s = await layerState(pc);
-  return pick(s.all, s.active, name);
+  return wholeShape(pc, pick(s.all, s.active, name), s.size);
 }
 
 /**
@@ -124,9 +183,9 @@ export async function findWorkLayer(
 ): Promise<FoundLayer> {
   await pc.editing(index);
   const s = await layerState(pc);
-  return (
-    (name === undefined ? workLayer(s.all, s.active) : undefined) ?? pick(s.all, s.active, name)
-  );
+  const l =
+    (name === undefined ? workLayer(s.all, s.active) : undefined) ?? pick(s.all, s.active, name);
+  return wholeShape(pc, l, s.size);
 }
 
 /** The same for a new edit, which goes on the retouch copy that covers the layer, if one does. */

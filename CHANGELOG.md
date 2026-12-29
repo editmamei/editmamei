@@ -88,6 +88,9 @@ earlier versions are preserved in the archived wiki repository's
 - **Text in PhotoCraft no longer disappears when its letters are too big for its box.** The box now grows with the text, unless you
   give a height in the same call: then the answer says that the text does not fit. In Photoshop, the answer says when none of the
   text shows.
+- **A shape in PhotoCraft can be recolored.** `fill` with `op=color` refused every shape, saying it was a gradient.
+- **A shape that hangs over the edge of the canvas goes where you send it in PhotoCraft.** Moves and resizes were worked out from
+  the part inside the canvas, so it landed in the wrong place.
 - **PhotoCraft names the sides of a box.** Where a layer or a selection is came back as four bare numbers, which an AI could read
   as two corners. It now says x, y, width and height, as in Photoshop.
 - **A hazy edit is noticed sooner.** The note that an edit turned the blacks gray stayed silent for some edits that looked hazy.

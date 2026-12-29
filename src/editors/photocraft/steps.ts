@@ -163,9 +163,11 @@ export const layer = {
   newGradientFill: (g: GradientFill) => step('layer.newFillLayer.gradient', { ...g }),
   /** A gradient fill layer between two points; the selection becomes its mask. */
   newGradientFillAt: (g: GradientFillAt) => step('gradient.fill.create', { ...g }),
-  /** Recolor a solid color fill (or shape) layer in place. */
+  /** Recolor a solid color fill layer in place. */
   setSolidFill: (layer: number, color: string) =>
     step('layer.fill.solidColor.set', { layer, color }),
+  /** Fill a shape layer with a color, in place; its outline stays. */
+  setShapeFill: (layer: number, color: string) => step('shape.edit', { layer, fill: color }),
 };
 
 export type GradientStyle = 'linear' | 'radial' | 'angle' | 'reflected' | 'diamond';

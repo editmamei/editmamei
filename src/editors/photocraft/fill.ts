@@ -8,7 +8,14 @@ import {
   PhotoCraftUnansweredError,
   type PhotoCraftBackend,
 } from '../../backends/photocraft/backend.js';
-import { dropWhiteMask, findLayer, layerState, pick, restoringSelection } from './layers.js';
+import {
+  dropWhiteMask,
+  findLayer,
+  layerState,
+  pick,
+  restoringSelection,
+  type ShapeInfo,
+} from './layers.js';
 import { overClipped, shownBy } from './stack.js';
 import {
   BLEND_NAMES,
@@ -106,7 +113,18 @@ export async function fillWithColor(
   layerName?: string
 ): Promise<{ name: string; recolored: boolean }> {
   const l = await findLayer(pc, index, layerName);
-  if (l.kind === 'Fill' || l.kind === 'Shape') {
+  if (l.kind === 'Shape') {
+    const { fill } = await pc.command<ShapeInfo>('shape.info', { layer: l.id });
+    if (fill && typeof fill !== 'string') {
+      throw new PhotoCraftError(
+        `${l.name} is a shape with a gradient or pattern: color recolors a solid color fill or shape layer, or paints a pixel layer.`,
+        'bad_input'
+      );
+    }
+    await pc.run('Recolor shape', [layer.setShapeFill(l.id, color)]);
+    return { name: l.name, recolored: true };
+  }
+  if (l.kind === 'Fill') {
     try {
       await pc.run('Recolor fill', [layer.setSolidFill(l.id, color)]);
     } catch (e) {
