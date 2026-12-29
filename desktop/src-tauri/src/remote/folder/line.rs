@@ -387,7 +387,8 @@ impl There for Line {
             for (name, value) in headers.into_iter().filter_map(|(n, v)| Some((n, v?))) {
                 ask = ask.header(name, value);
             }
-            let res = ask.timeout(photos::SEND).body(bytes).send().await;
+            let ask = ask.timeout(photos::SEND);
+            let res = photos::carrying(ask, bytes.into()).send().await;
             let res = res.map_err(|_| Fail::Later(UNREACHED.into()))?;
             let status = res.status().as_u16();
             let said: Value = body(res)
