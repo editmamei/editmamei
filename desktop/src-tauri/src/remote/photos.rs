@@ -8,6 +8,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::VecDeque;
+use std::convert::Infallible;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -38,6 +39,8 @@ pub const STALL: Duration = if cfg!(test) {
 };
 pub const CUT: &str = "The photo did not arrive whole. Try again.";
 const TOO_LARGE: &str = "That photo is too large to copy to this computer.";
+/// A photo is sent in pieces of this size: small, because one that was begun still goes out after a stop.
+const PIECE: usize = 64 * 1024;
 pub const UNREACHED: &str = "Editmamei Connect could not be reached.";
 
 /// This computer, as it signs its requests.
@@ -160,9 +163,7 @@ impl Me<'_> {
         if let Some(from) = from {
             ask = ask.header("x-made-from", from);
         }
-        let res = ask
-            .timeout(SEND)
-            .body(bytes)
+        let res = carrying(ask.timeout(SEND), bytes.into())
             .send()
             .await
             .map_err(|_| (UNREACHED.to_string(), false))?;
@@ -186,6 +187,19 @@ impl Me<'_> {
             s => Err((refused(s), true)),
         }
     }
+}
+
+/// Sends these bytes with it, a piece at a time. What the HTTP client has been given it sends to the end, also when nobody
+/// waits for the request any more, so a photo given whole could not be stopped.
+pub fn carrying(ask: reqwest::RequestBuilder, bytes: bytes::Bytes) -> reqwest::RequestBuilder {
+    let size = bytes.len();
+    let pieces = (0..size)
+        .step_by(PIECE)
+        .map(move |at| Ok::<_, Infallible>(bytes.slice(at..size.min(at + PIECE))));
+    ask.header(reqwest::header::CONTENT_LENGTH, size)
+        .body(reqwest::Body::wrap_stream(futures_util::stream::iter(
+            pieces,
+        )))
 }
 
 /// The next bytes of a photo that is arriving, or None at its end.

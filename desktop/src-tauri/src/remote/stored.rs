@@ -295,14 +295,14 @@ const FULL: &str =
     "There is no room for it in your photo storage, or your plan does not include storage now.";
 
 async fn add_once(me: &Me<'_>, id: &str, photo: &Ready) -> Result<String, (String, bool)> {
-    let res = me
+    let ask = me
         .ask_at(reqwest::Method::PUT, &format!("{PATH}/{id}"), "")
         .map_err(|e| (e, true))?
         .header("x-auth-filename", photos::encoded(&photo.name))
         .header("x-photo-kind", "original")
         .header("x-photo-hash", &photo.hash)
-        .timeout(photos::SEND)
-        .body(photo.bytes.clone())
+        .timeout(photos::SEND);
+    let res = photos::carrying(ask, photo.bytes.clone())
         .send()
         .await
         .map_err(|_| (UNREACHED.to_string(), false))?;
@@ -358,10 +358,11 @@ pub async fn included(account: &ConnectState) -> Option<Included> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::photos::tests::{account, answer, claims, trickle};
+    use super::super::photos::tests::{account, answer, claims, to, trickle};
     use super::*;
     use crate::connect::tests::{fake, linked, unlinked};
     use serde_json::json;
+    use tokio::io::AsyncReadExt;
 
     const ID: &str = "0123456789abcdef0123456789abcdef";
 
@@ -548,6 +549,54 @@ mod tests {
         let a = account("add-day", vec![said(&day)]).await;
         let photo = ready(&file(&a.out, "a.jpg", JPEG)).unwrap();
         assert!(add_once(&a.me(), ID, &photo).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn an_upload_that_is_stopped_sends_no_more_of_the_photo() {
+        const LARGE: usize = 48 * 1024 * 1024;
+        let (read, stopped) = (tokio::sync::Notify::new(), tokio::sync::Notify::new());
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .unwrap();
+        let base = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+        // Takes a little of it, and the rest only once nobody wants it to go any more.
+        let arrives = async {
+            let (mut sock, _) = listener.accept().await.unwrap();
+            let mut tmp = vec![0u8; 64 * 1024];
+            let mut all = sock.read(&mut tmp).await.unwrap();
+            read.notify_one();
+            stopped.notified().await;
+            while let Ok(n @ 1..) = sock.read(&mut tmp).await {
+                all += n;
+            }
+            all
+        };
+        let a = account("add-stop", vec![answer(200, "", 0, b"")]).await;
+        let slow = to(&base);
+        let me = Me {
+            connect: &slow,
+            ..a.me()
+        };
+        let photo = Ready {
+            name: "a.jpg".into(),
+            bytes: vec![0; LARGE].into(),
+            hash: String::new(),
+        };
+        let stop = async {
+            tokio::select! {
+                _ = add_once(&me, ID, &photo) => panic!("it was not stopped"),
+                _ = async {
+                    read.notified().await;
+                    tokio::time::sleep(photos::STALL / 5).await;
+                } => {}
+            }
+            stopped.notify_one();
+        };
+        let both = async { tokio::join!(arrives, stop).0 };
+        let all = tokio::time::timeout(photos::STALL * 20, both).await;
+        // What the system had taken already still goes.
+        let all = all.expect("the connection ends");
+        assert!(all < LARGE / 2, "{all} of {LARGE} went");
     }
 
     #[tokio::test(start_paused = true)]
