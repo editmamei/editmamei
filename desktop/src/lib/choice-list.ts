@@ -5,8 +5,8 @@ export interface Choice {
   label: string;
 }
 
-/** What a key does: move to a row, take the row, or close. `null` leaves the key to the page. */
-export type KeyMove = { open: true; at: number } | { take: number } | { close: true; keepKey: boolean } | null;
+/** What a key does: move to a row, take the row, or close. `null` leaves the key to the page, and so does `passOn`. */
+export type KeyMove = { open: true; at: number } | { take: number; passOn?: true } | { close: true } | null;
 
 /** What a key press means, for `count` rows with the row `at` marked. */
 export function keyMove(key: string, open: boolean, at: number, count: number): KeyMove {
@@ -29,12 +29,22 @@ export function keyMove(key: string, open: boolean, at: number, count: number): 
     case ' ':
       return { take: at };
     case 'Escape':
-      return { close: true, keepKey: false };
+      return { close: true };
     case 'Tab':
-      return { close: true, keepKey: true };
+      return { take: at, passOn: true };
     default:
       return null;
   }
+}
+
+/** How long after a letter the next one still adds to it, in milliseconds. */
+export const TYPING_MS = 700;
+
+/** The text typed so far, with this key added. `null` when the key is not typing: a space starts no text. */
+export function typedText(typed: string, sinceLast: number, key: string): string | null {
+  if ([...key].length !== 1) return null;
+  const before = sinceLast < TYPING_MS ? typed : '';
+  return key === ' ' && before === '' ? null : before + key;
 }
 
 /**

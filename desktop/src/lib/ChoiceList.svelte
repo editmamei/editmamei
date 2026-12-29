@@ -1,7 +1,7 @@
 <script lang="ts">
-  // A dropdown for choices that are whole sentences. The popup of a native select cannot wrap its lines, so long choices
-  // ran past the window; this list is as wide as its field and wraps them.
-  import { choiceParts, keyMove, typedRow, type Choice } from './choice-list';
+  // A dropdown for choices that are whole sentences. The popup of a native select cannot wrap its lines; this list is as
+  // wide as its field and wraps them.
+  import { choiceParts, keyMove, typedRow, typedText, type Choice } from './choice-list';
 
   let {
     value = $bindable(),
@@ -45,38 +45,42 @@
     at = row;
     open = true;
   }
+  function close() {
+    open = false;
+    typed = '';
+  }
   function take(row: number) {
     value = rows[row].value;
-    open = false;
+    close();
   }
   function onclick() {
-    // A click does not focus a button in the Mac web view, and the keys and the blur need the focus.
+    // The keys and the blur need the focus. A press gives a button none in the Mac web view and even takes it away, which
+    // would close the list before the click: so the press does nothing with the focus, and the click sets it.
     button.focus();
-    if (open) open = false;
+    if (open) close();
     else show(chosen);
   }
   function onkeydown(e: KeyboardEvent) {
-    if (e.ctrlKey || e.metaKey || e.altKey) return;
-    if (e.key.length === 1) {
-      const typing = typed !== '' && e.timeStamp - typedAt < 700;
-      if (e.key !== ' ' || typing) {
-        typed = (typing ? typed : '') + e.key;
-        typedAt = e.timeStamp;
-        const row = typedRow(
-          rows.map((r) => r.label),
-          typed,
-          open ? at : chosen
-        );
-        if (row >= 0) show(row);
-        e.preventDefault();
-        return;
-      }
+    // Alt with an arrow opens a list too; every other key with these belongs to the system or the app.
+    if (e.ctrlKey || e.metaKey || (e.altKey && !e.key.startsWith('Arrow'))) return;
+    const text = typedText(typed, e.timeStamp - typedAt, e.key);
+    if (text !== null) {
+      typed = text;
+      typedAt = e.timeStamp;
+      const row = typedRow(
+        rows.map((r) => r.label),
+        typed,
+        open ? at : chosen
+      );
+      if (row >= 0) show(row);
+      e.preventDefault();
+      return;
     }
     const move = keyMove(e.key, open, open ? at : chosen, rows.length);
     if (!move) return;
-    if (!('close' in move && move.keepKey)) e.preventDefault();
+    if (!('take' in move && move.passOn)) e.preventDefault();
     if ('take' in move) take(move.take);
-    else if ('close' in move) open = false;
+    else if ('close' in move) close();
     else show(move.at);
   }
 </script>
@@ -93,14 +97,15 @@
     role="combobox"
     aria-haspopup="listbox"
     aria-expanded={open}
-    aria-controls="{id}-list"
+    aria-controls={open ? `${id}-list` : undefined}
     aria-activedescendant={open ? `${id}-${at}` : undefined}
     aria-labelledby="{labelledby} {id}-value"
     data-testid={testid}
     class="flex w-full items-start gap-2 rounded-lg border border-prompt-border bg-white px-3 py-2 text-left text-sm"
+    onmousedown={(e) => e.preventDefault()}
     {onclick}
     {onkeydown}
-    onblur={() => (open = false)}
+    onblur={close}
   >
     <span id="{id}-value" class="min-w-0 flex-1 break-words">{@render words(rows[chosen].label)}</span>
     <svg
@@ -123,7 +128,7 @@
       role="listbox"
       aria-labelledby={labelledby}
       data-testid="{testid}-list"
-      class="absolute inset-x-0 top-full z-20 mt-1 max-h-72 overflow-y-auto rounded-lg border border-prompt-border bg-white p-1 text-sm shadow-lg"
+      class="absolute inset-x-0 top-full z-20 mt-1 max-h-72 overflow-y-auto overscroll-contain rounded-lg border border-prompt-border bg-white p-1 text-sm shadow-lg"
       onmousedown={(e) => e.preventDefault()}
     >
       {#each rows as r, i (r.value)}
@@ -135,11 +140,26 @@
           aria-selected={i === chosen}
           data-active={i === at}
           data-value={r.value}
-          class="cursor-pointer rounded-md px-2 py-1.5 break-words {i === at ? 'bg-sage' : ''}"
+          class="flex cursor-pointer items-start gap-2 rounded-md px-2 py-1.5 {i === at ? 'bg-sage ring-1 ring-brand ring-inset' : ''}"
           onclick={() => take(i)}
-          onmousemove={() => (at = i)}
+          onmousemove={(e) => {
+            // A list that scrolls under a pointer at rest is not a pointer that moved.
+            if (e.movementX || e.movementY) at = i;
+          }}
         >
-          {@render words(r.label)}
+          <span class="min-w-0 flex-1 break-words">{@render words(r.label)}</span>
+          {#if i === chosen}
+            <svg
+              aria-hidden="true"
+              viewBox="0 0 16 16"
+              class="mt-0.5 size-4 shrink-0"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.5"
+              stroke-linecap="round"
+              stroke-linejoin="round"><path d="M3 8.5l3 3 7-7" /></svg
+            >
+          {/if}
         </div>
       {/each}
     </div>
