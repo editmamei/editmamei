@@ -49,6 +49,17 @@ export const sameList = (there: Readonly<Kept>, points: readonly Point[], first?
   there.first === first &&
   isDeepStrictEqual(there.points, points);
 
+/**
+ * Whether a list is the one there with its places put right: the same goals, checked the same way.
+ * It is about the photo as it was then, or an edit that was made would be asked for once more.
+ */
+const corrects = (there: Readonly<Kept>, points: readonly Point[], first?: string): boolean =>
+  there.base !== undefined &&
+  there.first === first &&
+  there.points.length === points.length &&
+  points.every((p, i) => p.goal === there.points[i]!.goal && p.check === there.points[i]!.check) &&
+  points.some((p, i) => !isDeepStrictEqual(p.region, there.points[i]!.region));
+
 /** The photo before a crop or a resize, for when that is taken back. */
 interface Frame {
   size?: Size;
@@ -232,17 +243,18 @@ export class PlanKeeper {
     const p = this.of(photo);
     if (size) p.size = size;
     // The first list may come after the first edit: it is about the photo as it was before that.
-    const base = p.list || p.mindset ? (now ?? p.last) : (p.start ?? now);
+    const same = p.list && corrects(p.list, points, first) ? p.list : undefined;
+    const base = same?.base ?? (p.list || p.mindset ? (now ?? p.last) : (p.start ?? now));
     if (now) {
       p.start ??= now;
       p.last = now;
     }
     p.list = {
       points,
-      cropped: false,
+      cropped: same?.cropped ?? false,
       lost: false,
       unseen: !base && p.edits === 0,
-      checked: 0,
+      checked: same?.checked ?? 0,
       ...(base ? { base } : {}),
       ...(size ? { frame: { x: 0, y: 0, ...size } } : {}),
       ...(first !== undefined ? { first } : {}),

@@ -157,7 +157,9 @@ function kept(
   documents: readonly string[],
   { left, planned, places }: { left: number; planned: boolean; places?: string | undefined }
 ): ToolResult {
-  const next = planned ? NEXT_IN_PLAN : NEXT;
+  const then = planned ? NEXT_IN_PLAN : NEXT;
+  // Before it says to go on, or the edits are made first.
+  const next = places ? `First: ${places}\nThen: ${then}` : then;
   const how = (p: Listed) => (p.check === 'look' ? 'by eye' : p.check.replace('_', ' '));
   const where = documents.length ? `for ${documents.join(', ')}` : 'for the document you make next';
   const less = left
@@ -167,7 +169,7 @@ function kept(
   const text = [
     `Checklist kept ${where}:`,
     ...points.map((p, i) => `${i + 1}. ${p.goal} (${how(p)}${p.now ? `; now ${p.now}` : ''})`),
-    ...warnings,
+    ...(less ? [less] : []),
     next,
   ].join('\n');
   return {
@@ -295,7 +297,8 @@ export class PlanDesk {
       places = there ? undefined : placesOfPreview(points, size);
       listed = points.map(({ goal, check, ...p }) => {
         const place = check === 'neutral' ? placeNow({ goal, check, ...p }, list) : undefined;
-        const found = place && list.base ? whitenessOf(list.base, place).found : undefined;
+        const cells = now ?? list.base;
+        const found = place && cells ? whitenessOf(cells, place).found : undefined;
         return { goal, check, ...(found ? { now: found } : {}) };
       });
     }
