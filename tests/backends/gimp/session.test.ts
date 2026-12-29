@@ -753,8 +753,8 @@ describe('GimpSession', () => {
       expect(h.killTreeSpy).not.toHaveBeenCalled();
       await expect(h.session.call('export', {}, { timeoutMs: 5_000 })).rejects.toMatchObject({
         code: 'gimp_timeout',
-        message: expect.stringMatching(
-          /resize gave no answer for \d+ s, so GIMP was treated as stuck and stopped/
+        message: expect.stringContaining(
+          'resize gave no answer for 1 s, so GIMP was treated as stuck and stopped'
         ),
       });
       expect(h.killTreeSpy).toHaveBeenCalledTimes(1);

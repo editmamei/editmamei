@@ -68,8 +68,9 @@ export function judge(run, jobs) {
 }
 
 /**
- * Starts one workflow and follows it until it passes, fails, or the night is over. A GitHub that
- * does not answer says nothing about the checks, so it is asked again until END_MIN.
+ * Starts one workflow and follows it until it passes, fails, or the night is over. Once the run is
+ * going, a GitHub that does not answer says nothing about the checks, so it is asked again until
+ * END_MIN.
  */
 export async function follow({ workflow, inputs, startMin }, { github, ref, clock, log }) {
   const began = clock.now();
@@ -161,6 +162,8 @@ export function githubApi({ repo, token, fetch, sleep }) {
       try {
         const res = await fetch(`https://api.github.com/repos/${repo}/actions/${path}`, {
           method,
+          // A connection that never answers counts as a fault too.
+          signal: AbortSignal.timeout(30_000),
           headers: {
             accept: 'application/vnd.github+json',
             authorization: `Bearer ${token}`,
