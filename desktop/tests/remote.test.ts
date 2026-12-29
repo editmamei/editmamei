@@ -11,7 +11,8 @@ import Remote from '../src/screens/Remote.svelte';
 import { connectLinkState as link } from '../src/lib/connect-state.svelte';
 import { remote, settle, settleOne } from '../src/lib/remote-state.svelte';
 import { stored } from '../src/lib/stored.svelte';
-import { entryText, folderText, foundText, LEFT, missing, phaseText, sleepText, staysText, SWITCHES, when, type Included, type PhotoFolder, type RemoteStatus } from '../src/lib/remote';
+import { CODE } from '../src/lib/ChatCode.svelte';
+import { allowText, CHAT_ADDRESS, entryText, folderText, foundText, LEFT, missing, phaseText, sharedText, sleepText, staysText, SWITCHES, when, type Included, type PhotoFolder, type RemoteStatus } from '../src/lib/remote';
 
 const plan = async (has: Included | null) => {
   vi.mocked(invoke).mockResolvedValueOnce(has);
@@ -33,6 +34,94 @@ describe('the Remote control page', () => {
     expect(missing({ folders: [], output: null })).toContain('Share a folder');
     expect(missing({ folders: ['C:\\Photos'], output: null })).toContain('saved');
     expect(missing({ folders: ['C:\\Photos'], output: 'C:\\Done' })).toBe('');
+  });
+
+  describe('how to set it up and use it', () => {
+    const page = (over: Partial<RemoteStatus> = {}) => {
+      remote.status = {
+        available: true,
+        phase: 'off',
+        computer: 'STUDIO-PC',
+        remote: false,
+        folders: [],
+        output: null,
+        activity: [],
+        allow: { preview: true, edit: true, save: true, receive: false, send: false },
+        editor: 'photocraft',
+        has_photoshop: true,
+        at_login: false,
+        ...over
+      } as unknown as RemoteStatus;
+      const { body } = render(Remote);
+      remote.status = null;
+      return body;
+    };
+    const inOrder = (body: string, parts: string[]) => {
+      const at = parts.map((p) => body.indexOf(p));
+      expect(at, parts.join(' < ')).not.toContain(-1);
+      expect(at).toEqual([...at].sort((a, b) => a - b));
+    };
+    const ready = { folders: ['C:\\Photos'], output: 'C:\\Done' };
+
+    it('goes from the folders to the chat, in that order', () => {
+      const body = page();
+      inOrder(body, ['data-testid="remote-setup"', 'data-testid="remote-add"', 'data-testid="remote-choose"', 'data-testid="remote-on"', 'data-testid="remote-from-away"', 'data-testid="remote-settings-note"']);
+      expect(body).not.toContain('(done)');
+      expect(body).not.toContain('data-testid="remote-shared"');
+      expect(page(ready).match(/\(done\)/g)).toHaveLength(2);
+    });
+
+    it('stays where it is until it is on, so no button moves away from the person', () => {
+      for (const phase of ['off', 'sign_in', 'starting'] as const) expect(page({ ...ready, phase }), phase).toContain('data-testid="remote-setup"');
+      for (const over of [{ remote: true }, { phase: 'on' }, { phase: 'waiting' }, { phase: 'stopping' }] as const) {
+        expect(page({ ...ready, ...over }), JSON.stringify(over)).not.toContain('data-testid="remote-setup"');
+      }
+    });
+
+    it('leads with the state and then with the chat once this computer has it', () => {
+      const body = page({ ...ready, remote: true, phase: 'on' });
+      inOrder(body, ['data-testid="remote-off"', 'Now go to the chat', 'data-testid="remote-from-away"', 'data-testid="remote-shared"', 'data-testid="remote-allow"', 'data-testid="remote-activity"']);
+      const shared = (b: string) => /<details[^>]*data-testid="remote-shared"[^>]*>/.exec(b)?.[0] ?? '';
+      expect(shared(body)).not.toContain('open');
+      // What is missing is not hidden.
+      expect(shared(page({ remote: true, output: null, folders: ['C:\\Photos'] }))).toContain('open');
+    });
+
+    it('says what to do in the chat, with the words that stand there', () => {
+      for (const body of [page(), page({ ...ready, remote: true, phase: 'on' })]) {
+        inOrder(body, [CHAT_ADDRESS, 'same Editmamei account', 'Start a new chat', 'My computer', 'Connect my computer', 'Working on STUDIO-PC']);
+        expect(body).toContain('https://connect.editmamei.com/mcp/desktop');
+      }
+    });
+
+    it('always says what an AI app sees', () => {
+      for (const body of [page(), page({ ...ready, remote: true, phase: 'on' })]) {
+        expect(body.match(/The photo files stay on this computer unless you switch on\s+sending them/g)).toHaveLength(1);
+      }
+    });
+
+    it('has a code of the size its address takes, with the three corners a camera looks for', () => {
+      expect(CHAT_ADDRESS).toBe('https://chat.editmamei.com');
+      expect(CODE).toHaveLength(25);
+      for (const row of CODE) expect(row).toMatch(/^[#.]{25}$/);
+      const corner = (x: number, y: number) => CODE.slice(y, y + 7).map((r) => r.slice(x, x + 7));
+      const eye = ['#######', '#.....#', '#.###.#', '#.###.#', '#.###.#', '#.....#', '#######'];
+      for (const [x, y] of [[0, 0], [18, 0], [0, 18]]) expect(corner(x, y)).toEqual(eye);
+    });
+
+    it('sums up the folders', () => {
+      expect(sharedText({ folders: [], output: null })).toBe('No folder shared, no folder for finished photos');
+      expect(sharedText({ folders: ['C:\\Photos'], output: 'C:\\Users\\sample\\Done' })).toBe('1 folder shared, finished photos go to Done');
+      expect(sharedText({ folders: ['/a', '/b'], output: '/Users/sample/Done/' })).toBe('2 folders shared, finished photos go to Done');
+      expect(sharedText({ folders: ['/a'], output: '/' })).toBe('1 folder shared, finished photos go to /');
+    });
+
+    it('sums up what is allowed', () => {
+      const none = { preview: false, edit: false, save: false, receive: false, send: false };
+      expect(allowText(none)).toBe('Only see names and details');
+      expect(allowText({ ...none, edit: true })).toBe('Edit');
+      expect(allowText({ ...none, preview: true, edit: true, save: true })).toBe('See previews, edit and save');
+    });
   });
 
   it('has a switch for each thing an AI app may do', () => {

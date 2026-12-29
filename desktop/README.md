@@ -12,7 +12,7 @@ desktop/
     lib/engine.svelte.ts   Shared engine session: connect, initialize, tools/list, ps_ping
     lib/cli.ts             Typed wrappers over the engine CLI (status/license/config/install/updater commands)
     lib/nav.svelte.ts      Current-screen rune; the `--setup` argv handoff switches it
-    screens/Home.svelte    The team: one line on whether everything is ready, the setup steps until this install is set up, eight cards
+    screens/Home.svelte    One line on whether everything is ready, the setup steps until this install is set up, how to start, things to ask for, the team
     screens/Expert.svelte  The page behind a card: what the expert does on this plan and in this editor, and what Pro adds
     lib/team/              Who the experts are and what each says (team.ts, unit tested), and their drawings, copied from editmamei.com
     lib/setup.svelte.ts    The checks behind Home's line and the setup steps; the first one starts the engine
@@ -209,6 +209,8 @@ Direct launcher test: piping `initialize` + `tools/list` into the installed `edi
   No card has a Pro badge; the expert's page says what Pro adds.
 - **An install is set up** (`isSetUp` in `lib/guidance.ts`) once it had an editor on the computer and one AI to ask, in the chat or in an AI app.
   That is kept in the window's storage. From then on Home shows one line in place of the steps, also when something is wrong later.
+- **Things to ask for** (`lib/team/asks.ts`) may name only what this plan and this editor can do, so none leads to a refusal. A click opens the
+  chat with the words in its box (`lib/chat/ask.ts`) and sends nothing.
 - An expert's page is part of Home: it is not counted in the usage statistics, so `screen_mindsets` stays 0.
 - **Settings on the pages** (`lib/team/settings.ts`) are kept under `team` in `~/.editmamei/settings.json`, and the engine reads them at
   every call (`src/team`). A page shows one only where it does something on this plan and editor. On Pro, those marked `followed` also
@@ -311,6 +313,9 @@ to: the status says `available: false`, nothing of it is shown and it cannot be 
 includes it (`GET /desktop/included`, asked with the app's own sign-in), and to a computer that is in an account already, so that it
 can always be turned off. The code is in `src-tauri/src/remote/`.
 
+- **The page is the steps** (`screens/Remote.svelte`): folders, where finished photos go, turning it on, and the chat on the other device. Once this
+  computer has remote control, its state is on top with the chat's steps under it, and the folders move to the settings. The steps quote the
+  buttons of Editmamei Chat, so new words there are changed here too. The code to scan (`lib/ChatCode.svelte`) is a drawing of the chat's address.
 - **Signed out**, the page is a faded picture of itself with the sign-in under it (`lib/Preview.svelte`), on a computer where the page
   was shown before. Cloud photos does the same on every computer, and shows no photos of the account until someone signs in. A computer
   that is still in the account keeps the real page of Remote control, and a photo folder that is on keeps its card.

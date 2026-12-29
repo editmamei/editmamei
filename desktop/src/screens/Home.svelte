@@ -1,14 +1,16 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import AppLocationNote from '../lib/AppLocationNote.svelte';
+  import { askInChat } from '../lib/chat/ask';
   import SetupSteps from '../lib/SetupSteps.svelte';
   import type { StepActionId } from '../lib/guidance';
-  import { openExpert, openSettings, takeCameFrom } from '../lib/nav.svelte';
+  import { openExpert, openScreen, openSettings, takeCameFrom } from '../lib/nav.svelte';
   import { openReport } from '../lib/report/report-ui.svelte';
   import { setup } from '../lib/setup.svelte';
+  import { asksFor } from '../lib/team/asks';
   import { teamContext } from '../lib/team/context.svelte';
   import ExpertIcon from '../lib/team/ExpertIcon.svelte';
-  import { doesNow, TEAM } from '../lib/team/team';
+  import { doesNow, expertOf, TEAM } from '../lib/team/team';
 
   let team: HTMLElement | undefined = $state();
   let status: HTMLElement | undefined = $state();
@@ -31,11 +33,43 @@
 
   const line = $derived(setup.line);
   const context = $derived(teamContext());
+  const editor = $derived(context.editor ?? 'your photo editor');
+  const asks = $derived(asksFor(context));
+  const quiet = 'rounded-lg border border-prompt-border bg-cream px-3 py-1.5 text-sm font-semibold hover:bg-sage';
   const dot = $derived(line.state === 'ready' ? 'bg-celadon' : line.state === 'attention' ? 'bg-terracotta' : 'animate-pulse bg-ochre');
 </script>
 
-<h1 class="text-3xl font-bold tracking-tight">Your team</h1>
-<p class="mt-1 text-sm text-brand-light">Say what you want, in the chat or in your AI app. The experts it needs do the work.</p>
+{#snippet how()}
+  <ol class="mt-3 grid gap-3 md:grid-cols-3" data-testid="how-to-start">
+    {#snippet step(n: number, title: string)}
+      <h3 class="flex items-center gap-2 text-sm font-semibold">
+        <span class="flex size-6 shrink-0 items-center justify-center rounded-full bg-brand text-xs text-accent" aria-hidden="true">{n}</span>
+        {title}
+      </h3>
+    {/snippet}
+    <li class="rounded-xl border border-prompt-border bg-prompt p-4">
+      {@render step(1, 'Open a photo')}
+      <p class="mt-2 text-sm text-brand-light">Open it in {editor}, or drop it on the chat here.</p>
+    </li>
+    <li class="rounded-xl border border-prompt-border bg-prompt p-4">
+      {@render step(2, 'Say what you want')}
+      <p class="mt-2 text-sm text-brand-light">Use the chat here, or an AI app you already have, such as Claude.</p>
+      <div class="mt-3 flex flex-wrap gap-2">
+        <button type="button" data-testid="start-chat" onclick={() => openScreen('chat')} class={quiet}>Open the chat</button>
+        <button type="button" data-testid="start-apps" onclick={() => openSettings('apps')} class={quiet}>Set up an AI app</button>
+      </div>
+    </li>
+    <li class="rounded-xl border border-prompt-border bg-prompt p-4">
+      {@render step(3, 'Look, change, save')}
+      <p class="mt-2 text-sm text-brand-light">Not quite right? Say what to change. When you like it, ask to save it.</p>
+    </li>
+  </ol>
+{/snippet}
+
+<h1 class="text-3xl font-bold tracking-tight">Say it, and your team edits it</h1>
+<p class="mt-1 max-w-3xl text-sm text-brand-light" data-testid="home-intro">
+  Ask for a change to a photo in your own words. You don't need to know the tools, or who does what: the experts it needs do the work in {editor}.
+</p>
 <AppLocationNote />
 
 {#if setup.firstTime}
@@ -44,7 +78,8 @@
     <p class="mt-1 text-sm text-brand-light">Your team needs a photo editor, and an AI to work with: the chat here or an AI app.</p>
     <SetupSteps />
   </section>
-  <h2 class="mt-8 text-lg font-bold tracking-tight">Who you will work with</h2>
+  <h2 class="mt-8 text-lg font-bold tracking-tight">Then, this is how it works</h2>
+  {@render how()}
 {:else}
   <section
     class="mt-6 flex flex-wrap items-center gap-x-4 gap-y-3 rounded-xl border bg-prompt p-4 {line.state === 'attention' ? 'border-terracotta' : 'border-prompt-border'}"
@@ -72,9 +107,34 @@
       </button>
     {/each}
   </section>
+
+  <h2 class="mt-8 text-lg font-bold tracking-tight">How to start</h2>
+  {@render how()}
+
+  {#if asks.length}
+    <h2 class="mt-8 text-lg font-bold tracking-tight">Things to ask for</h2>
+    <p class="mt-1 text-sm text-brand-light">Click one to put it in the chat. Nothing is sent until you press Send.</p>
+    <ul class="mt-3 grid gap-2 sm:grid-cols-2" data-testid="asks">
+      {#each asks as a (a.text)}
+        <li>
+          <button
+            type="button"
+            data-testid="ask"
+            onclick={() => askInChat(a.text)}
+            class="h-full w-full rounded-lg border border-prompt-border bg-cream px-4 py-2.5 text-left hover:bg-sage"
+          >
+            <span class="block text-sm font-medium">&ldquo;{a.text}&rdquo;</span>
+            <span class="block text-xs text-brand-light">{a.who.map((id) => expertOf(id).name).join(', ')}</span>
+          </button>
+        </li>
+      {/each}
+    </ul>
+  {/if}
 {/if}
 
-<ul class="mt-4 grid gap-3 sm:grid-cols-2" aria-label="Your team" data-testid="team" bind:this={team}>
+<h2 class="mt-8 text-lg font-bold tracking-tight">Your team</h2>
+<p class="mt-1 text-sm text-brand-light">Click one to see what it does for you, and to set how it works.</p>
+<ul class="mt-3 grid gap-3 sm:grid-cols-2" aria-label="Your team" data-testid="team" bind:this={team}>
   {#each TEAM as e (e.id)}
     <li>
       <button

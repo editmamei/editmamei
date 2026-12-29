@@ -16,6 +16,11 @@ earlier versions are preserved in the archived wiki repository's
   what it does and how it works on your computer now. A card opens a page with more. One line on top says that everything is
   ready, or what is wrong and the button that fixes it. A new install sees the setup steps there until it is set up. They are
   also in Settings, under "Setup and repair", with the engine details and Repair.
+- **Home says how to start.** Three steps go from opening a photo to saving it, and a list of things to ask for shows what your
+  team can do in your editor. Click one to put its words in the chat; nothing is sent until you press Send.
+- **Remote control shows the way, step by step:** the folders, turning it on, and then what to do on your phone or other
+  computer, with a code to scan and the words to look for in the chat. The other choices are under it, each with what it is
+  set to.
 - **Set how each expert of your team works.** Their pages in Editmamei Desktop have a few settings each: what the Retoucher may
   remove, how strong the Colorist's edits are, how strict the Critic is, and your usual fonts and colors, video shape and
   length, and music style. New designs can start in another editor than your photos. What you ask for always comes first, and
