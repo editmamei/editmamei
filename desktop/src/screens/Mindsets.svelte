@@ -10,6 +10,7 @@
   import ProBadge from '../lib/ProBadge.svelte';
   import MindsetPreview from '../lib/MindsetPreview.svelte';
   import { engineErrorSentence } from '../lib/guidance';
+  import ChoiceList from '../lib/ChoiceList.svelte';
   import MindsetCard from '../lib/MindsetCard.svelte';
   import MindsetImages from '../lib/MindsetImages.svelte';
   import { loadTeasers, shortLine, EMPTY_CATALOG, type TeaserCatalog } from '../lib/teasers';
@@ -609,7 +610,7 @@
 
           {#each questions as q (q.key)}
             <div class="mt-5" data-testid="q-{q.key}">
-              <div class="text-sm font-medium">
+              <div id="ask-{q.key}" class="text-sm font-medium">
                 {q.ask}{#if q.optional}<span class="ml-1 text-xs text-brand-light">(optional)</span>{/if}
               </div>
               {#if q.kind === 'words'}
@@ -670,16 +671,13 @@
                   <div class="mt-2 text-xs text-brand-light" data-testid="hint-{q.key}">{chosen.label}</div>
                 {/if}
               {:else}
-                <select
+                <ChoiceList
                   bind:value={form.answers[q.key] as string}
-                  data-testid="sel-{q.key}"
-                  class="mt-1 w-full rounded-lg border border-prompt-border bg-white px-3 py-2 text-sm"
-                >
-                  <option value="">{form.from ? 'Keep as is' : 'Choose...'}</option>
-                  {#each q.options ?? [] as o (o.value)}
-                    <option value={o.value}>{o.label}</option>
-                  {/each}
-                </select>
+                  options={q.options ?? []}
+                  empty={form.from ? 'Keep as is' : 'Choose...'}
+                  labelledby="ask-{q.key}"
+                  testid="sel-{q.key}"
+                />
               {/if}
             </div>
           {/each}

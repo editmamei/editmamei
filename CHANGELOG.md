@@ -89,6 +89,8 @@ earlier versions are preserved in the archived wiki repository's
 
 ### Fixed
 
+- **The dropdowns in Desktop's mindset builder stay inside the window.** Long choices wrap onto more lines, where they used to run
+  past the edge.
 - **Desktop says why it is not let in.** When another computer has taken Remote control over, or this one was taken out of your
   account, the page says so and has a button to go on. You don't have to forget the computer first any more.
 - **What a photo cuts off at its edge is selected right up to that edge in PhotoCraft.** A strip a few pixels wide was left
