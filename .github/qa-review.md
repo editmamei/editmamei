@@ -4,8 +4,9 @@ Every pull request outside the [exemptions](#exemptions) records a QA review bef
 check enforces the *recording*: it passes only when the pull request carries a
 comment in the format below, stamped with the pull request's current head SHA,
 posted by someone with write access. This file is the canonical instruction set.
-The failing check links here, so a reviewer — human or agent — picking up a red
-pull request starts on this page.
+Until then the check waits, which blocks the merge. It fails only when a review
+comment needs correcting: a missing or wrong line, or an author without write
+access. This page is where a reviewer, human or agent, starts.
 
 Be clear about what the gate proves. It proves a structured review was recorded
 for exactly this code, and nothing more. It cannot tell a rigorous review from a

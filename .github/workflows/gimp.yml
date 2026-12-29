@@ -44,6 +44,11 @@ on:
       - '.github/workflows/gimp.yml'
   workflow_dispatch:
     inputs:
+      only:
+        description: 'Which jobs to run'
+        type: choice
+        options: [all, apple-silicon]
+        default: all
       perf:
         description: Also run the large-image timing tests (otherwise only the schedule does)
         type: boolean
@@ -55,7 +60,8 @@ on:
     - cron: '17 6 * * *'
 
 concurrency:
-  group: gimp-${{ github.workflow }}-${{ github.ref }}
+  # The Apple Silicon run has its own group, so it and the other jobs never cancel each other.
+  group: gimp-${{ github.workflow }}-${{ github.ref }}-${{ inputs.only || 'all' }}
   cancel-in-progress: true
 
 permissions:
@@ -86,6 +92,7 @@ jobs:
     # run at all on a PR outside those paths, and a required check that never reports can hold such
     # a PR open.
     name: gimp-live (windows)
+    if: inputs.only != 'apple-silicon'
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
@@ -155,9 +162,9 @@ jobs:
     # cached self-hosted runner where the first launch only ever happens once. The `cold start`
     # step below runs alone, first, specifically to measure that -- see its own comment.
     name: gimp-live (macos, advisory)
-    # The nightly schedule and runs by hand only, not pull requests: it never gates a merge, and it holds a scarce macOS
+    # By hand only; apple-silicon-nightly.yml starts it every night. Not on pull requests or this workflow's own schedule:
     # runner for about ten minutes.
-    if: github.event_name != 'pull_request'
+    if: github.event_name == 'workflow_dispatch'
     runs-on: macos-latest
     timeout-minutes: 25
     steps:
@@ -256,6 +263,7 @@ jobs:
     # filesystem -- is the open question this job answers empirically: if it fails, the failure
     # itself is the data point.
     name: gimp-live (linux, advisory)
+    if: inputs.only != 'apple-silicon'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:

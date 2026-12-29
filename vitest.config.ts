@@ -52,7 +52,9 @@ export default defineConfig({
       ...(gimpTimingRequested ? [] : [GIMP_TIMING_FILE]),
     ],
     reporters: ['default'],
-    testTimeout: 10_000,
+    // A limit for a test that hangs, not a measure of speed. A shared runner can stall for several
+    // seconds, and then fails a test that takes a fraction of one.
+    testTimeout: process.env.CI ? 30_000 : 10_000,
     // Live GIMP teardown (`session.shutdown()` in each file's afterAll) is a graceful quit bounded
     // by SHUTDOWN_GRACE_MS plus a process-tree kill; with many GIMPs running at once on a CI
     // runner that can exceed vitest's 10 s default hook budget even though every test passed. A

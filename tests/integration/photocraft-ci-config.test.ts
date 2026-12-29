@@ -81,10 +81,12 @@ describe('photocraft.yml runs the live suite on every pull request that touches 
     for (const url of urls) expect(url).toContain(`/v${pinned}/photocraft-${pinned}-`);
   });
 
-  it('runs the advisory macOS job on the schedule and by hand, never on pull requests', () => {
-    expect(job('photocraft-macos')).toMatch(/\n {4}if: github\.event_name != 'pull_request'\n/);
-    expect(job('photocraft-windows')).not.toMatch(/\n {4}if:/);
-    expect(job('photocraft-linux')).not.toMatch(/\n {4}if:/);
+  it('starts the advisory macOS job only by hand, as the Apple Silicon nightly does, and the rest on the schedule too', () => {
+    expect(job('photocraft-macos')).toMatch(
+      /\n {4}if: github\.event_name == 'workflow_dispatch'\n/
+    );
+    expect(job('photocraft-windows')).toMatch(/\n {4}if: inputs\.only != 'apple-silicon'\n/);
+    expect(job('photocraft-linux')).toMatch(/\n {4}if: inputs\.only != 'apple-silicon'\n/);
     expect(workflow).toMatch(/\n {2}schedule:\n {4}- cron: /);
   });
 
