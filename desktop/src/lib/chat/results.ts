@@ -2,7 +2,8 @@
 import type { ImagePart } from './types';
 
 export const MAX_RESULT_TEXT = 8000;
-const MAX_IMAGES = 3;
+/** A check of several photos answers with a picture of each, up to 4. */
+const MAX_IMAGES = 4;
 const B64 = /^[A-Za-z0-9+/]+={0,2}$/;
 
 export interface Outcome {

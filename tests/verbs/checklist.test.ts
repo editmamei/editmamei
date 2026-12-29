@@ -16,7 +16,7 @@ import {
 } from '@editmamei/verbs/plan/cells.ts';
 import { readChecklist, type Point } from '@editmamei/verbs/plan/checklist.ts';
 import { judge, pageFaults, told } from '@editmamei/verbs/plan/critic.ts';
-import { PlanKeeper, type Kept } from '@editmamei/verbs/plan/keeper.ts';
+import { PlanKeeper, sameList, type Kept } from '@editmamei/verbs/plan/keeper.ts';
 import { planEdit } from '@editmamei/verbs/plan/plan-edit.ts';
 import { generalPlan } from '@editmamei/verbs/general-plan.ts';
 import { VerbEngine } from '@editmamei/verbs/engine.ts';
@@ -331,6 +331,20 @@ describe('what is kept of a photo', () => {
     });
     k.sized('a', { width: 700, height: 500 });
     expect(list.lost).toBe(true);
+  });
+
+  it('takes a list for the same one only as long as that is of use', () => {
+    const k = new PlanKeeper();
+    k.seen('b', cells(GRAY, YELLOW), undefined);
+    const list = k.keep('b', [white], size, undefined, 'a');
+    const again = [{ ...white }];
+    expect(sameList(list, again, 'a')).toBe(true);
+    expect(sameList(list, again)).toBe(false);
+    expect(sameList(list, [{ ...white, goal: 'Another' }], 'a')).toBe(false);
+    expect(sameList({ ...list, checked: 1 }, again, 'a')).toBe(false);
+    k.did('b', 'transform_image', true, {});
+    expect(list.lost).toBe(true);
+    expect(sameList(list, again, 'a')).toBe(false);
   });
 
   it('says a cast once, again when it came back, and never of a mindset’s look', () => {

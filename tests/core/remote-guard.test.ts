@@ -394,6 +394,10 @@ describe('the engine that serves another device', () => {
       expect(mine.raw, name).toBe(v.raw);
       expect(v.photos, name).toEqual(mine.photos ? ['photos'] : undefined);
     }
+    // The engine asks for a checklist at the first edit, so Desktop has to let the whole plan through.
+    expect([...policy.verbs.plan_edit.fields].sort()).toEqual(
+      [...Object.keys(PLAN_EDIT_INPUT.properties!), 'document'].sort()
+    );
   });
 });
 

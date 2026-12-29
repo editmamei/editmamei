@@ -161,6 +161,20 @@ function onOneGrid(a: Cells, b: Cells): [Cells, Cells] | undefined {
   return [fit(a), fit(b)];
 }
 
+/** Averages of larger cells: fine detail is as blurred in one grid as in the other. */
+const wider = (c: Cells): Cells =>
+  resampled(c, ALL, Math.ceil(c.width / 3), Math.ceil(c.height / 3));
+
+/**
+ * Two pictures of one frame as grids whose averages can be held against each other. `moved`: the
+ * frame was cropped, which blurs the one that was cropped along with it. Undefined when the shapes
+ * differ.
+ */
+export function alike(a: Cells, b: Cells, moved: boolean): [Cells, Cells] | undefined {
+  const grids = onOneGrid(a, b);
+  return grids && moved ? [wider(grids[0]), wider(grids[1])] : grids;
+}
+
 /** Each cell of a grid as the range of colors in it and the cells around it. */
 function rangesOf(c: Cells): { low: Lab; high: Lab }[] {
   const colors = colorsIn(c);
@@ -201,10 +215,7 @@ export function changeIn(before: Cells, now: Cells, part?: Box, moved = false): 
       return Math.hypot(...c.map((v, k) => Math.max(0, low[k]! - v, v - high[k]!)));
     })
   );
-  // Averages of larger cells: fine detail is as blurred in one as in the other.
-  const wide = (c: Cells): Lab[] =>
-    colorsIn(resampled(c, ALL, Math.ceil(c.width / 3), Math.ceil(c.height / 3)), part);
-  const [before3, now3] = [wide(was), wide(is)];
+  const [before3, now3] = [colorsIn(wider(was), part), colorsIn(wider(is), part)];
   const [from, to] = [meanLab(before3), meanLab(now3)];
   // Opposite colors cancel out in an average, so how colorful it is counts by itself.
   const strength = (c: readonly Lab[]): number => mean(c.map((l) => Math.hypot(l[1], l[2])));

@@ -49,7 +49,7 @@ export const TEAM: readonly Expert[] = [
     id: 'critic',
     name: 'Critic',
     job: 'Checks the result and says what to fix.',
-    adds: "Measures the finished edit against the plan it came from, and has your AI set right what is off."
+    adds: 'With a mindset, it also corrects the light and color of a photo where they miss what the mindset wants, as changes you can take out.'
   },
   {
     id: 'designer',
@@ -89,6 +89,8 @@ const OWN_TOOL: Partial<Record<ExpertId, { tool: string; makes: string; does: st
   composer: { tool: 'make_sound', makes: 'Making music and sound', does: 'Makes music and sound effects, for a video or on their own.' }
 };
 
+const LIST = 'Before an edit, big or small, has your AI write down each thing you asked for as a point to check.';
+
 /** What the expert does here now, a line each: the first is the short one on its card. */
 export function doesNow(id: ExpertId, c: TeamContext): { line: string; more: string[] } {
   if (c.plan === null) {
@@ -104,15 +106,17 @@ export function doesNow(id: ExpertId, c: TeamContext): { line: string; more: str
     case 'director':
       return pro
         ? {
-            line: 'Plans with a mindset.',
+            line: 'Makes a checklist and plans with a mindset.',
             more: [
+              LIST,
               "When you ask for a better photo without saying how, picks the mindset that fits the photo and your words, and plans the edit with it.",
               'Uses the mindsets you built yourself, too.'
             ]
           }
         : {
-            line: 'Works from a general plan.',
+            line: 'Turns what you ask into a checklist.',
             more: [
+              LIST,
               'When you ask for a better photo without saying how, your AI gets a plan for a good edit: what to look at, what to measure, and the order to work in.',
               'A new poster, flyer or card gets a plan of its own.'
             ]
@@ -124,7 +128,11 @@ export function doesNow(id: ExpertId, c: TeamContext): { line: string; more: str
       }
       return {
         line: `Works in ${c.editor}.`,
-        more: ['Heals spots, scratches and blemishes.', 'Fills in what you want gone from its surroundings, or copies a clean part over it.']
+        more: [
+          'Heals spots, scratches and blemishes.',
+          'Fills in what you want gone from its surroundings, or copies a clean part over it.',
+          'When your AI has the photo checked, it is told to look at the last repaired places again.'
+        ]
       };
     case 'colorist':
       if (!c.editor) return { line: NEEDS_EDITOR, more: [] };
@@ -134,20 +142,28 @@ export function doesNow(id: ExpertId, c: TeamContext): { line: string; more: str
           'Sets exposure, contrast, color temperature, curves and more, for the whole photo or for one part of it.',
           c.editor === 'GIMP'
             ? 'Keeps its changes as live filters, so you can adjust one or take it out later.'
-            : 'Keeps its changes on layers of their own, so you can adjust one or take it out later.'
+            : 'Keeps its changes on layers of their own, so you can adjust one or take it out later.',
+          'What you ask of the light and color, like a brighter photo or a cup that should be white, can be measured at the end.'
         ]
       };
     case 'critic':
       if (!c.editor) return { line: NEEDS_EDITOR, more: [] };
       return {
-        line: pro ? 'Checks the edit against its plan.' : 'Watches for washed-out whites and gray blacks.',
+        line: 'Checks the edit against what you asked.',
         more: [
-          ...(pro ? ['Measures the finished edit against the plan it came from, and has your AI set right what is off.'] : []),
-          'After a change to the light or color, compares the photo with how it started, and says so when whites wash out or blacks turn gray.',
-          ...(pro ? [] : ['Gives your AI a list of what to check before it calls an edit done.'])
+          'When a photo is saved, and when you ask for a check, goes through the list of what you asked for and says what is still open.',
+          'Measures what can be measured, like brightness, the shape of the picture or the words on a design. Your AI judges the rest by eye.',
+          `${pro ? 'Without a mindset, says' : 'Says'} so when an edit gives the photo a new color cast, washes out whites or turns blacks gray, and when text runs off the page or over other text.`,
+          ...(pro
+            ? [
+                'With a mindset, corrects the light and color of a photo where they miss what the mindset wants. Each correction is a change of its own named "Critic", which you can take out.',
+                'A design gets a critique from its mindset, and no corrections.'
+              ]
+            : ['It only reports: it never stops a save and never changes the photo.'])
         ]
       };
     case 'designer': {
+      const checked = 'The Critic looks for the words you asked for, and for text that runs off the page or over other text.';
       const inEditor =
         c.editor === 'GIMP'
           ? 'Adds text to your photos and designs in GIMP.'
@@ -158,14 +174,14 @@ export function doesNow(id: ExpertId, c: TeamContext): { line: string; more: str
           more: [
             'Lays out posters, cards, ads and menus from your words and photos.',
             ...(c.has('make_font') ? ['Makes a font of your own, from your words or a photo of your handwriting.'] : []),
-            ...(c.editor ? [inEditor] : [])
+            ...(c.editor ? [inEditor, checked] : [])
           ]
         };
       }
       if (!c.editor) return { line: NEEDS_EDITOR, more: [] };
       return {
         line: `Works in ${c.editor}.`,
-        more: [inEditor, 'Starts a new design from a plan: its size, type, colors, and what is read first.']
+        more: [inEditor, 'Starts a new design from a plan: its size, type, colors, and what is read first.', checked]
       };
     }
     default: {
@@ -174,7 +190,8 @@ export function doesNow(id: ExpertId, c: TeamContext): { line: string; more: str
         line: edits ? 'Edits a whole set in one look.' : 'Finds photos in your folders.',
         more: [
           ...(edits ? ['Edits a set of photos, like a trip or a wedding, so they look like one.', 'From your AI app, runs the same steps on every photo in a folder.'] : []),
-          'Finds photos in a folder by name, date, camera or stars, and shows them small in one picture to choose from.'
+          'Finds photos in a folder by name, date, camera or stars, and shows them small in one picture to choose from.',
+          ...(c.editor ? ['When you ask for photos that match, compares each with the first, and says when one looks lighter, darker, warmer or cooler.'] : [])
         ]
       };
     }

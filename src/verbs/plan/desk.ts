@@ -21,7 +21,7 @@ import {
   type Judged,
   type Report,
 } from './critic.js';
-import { lookOf, PlanKeeper, sameSize, type Photo, type Size } from './keeper.js';
+import { lookOf, PlanKeeper, sameList, sameSize, type Photo, type Size } from './keeper.js';
 
 /** What can be read of a document. `picture`: of all of it, or of a part; none when they are off. */
 export interface PlanSight {
@@ -254,8 +254,10 @@ export class PlanDesk {
       const one = await this.deps.locate({ ...args, document }, by);
       const sight = one && (await this.deps.sight(one.doc));
       const size = sight && (await sizeOf(sight));
-      if (size) at.push({ ...one!, sight: sight!, size });
-      else if (document !== undefined) {
+      if (size) {
+        // One photo named twice is no set.
+        if (!at.some((a) => a.photo === one!.photo)) at.push({ ...one!, sight: sight!, size });
+      } else if (document !== undefined) {
         throw new VerbError(
           `No open document is ${JSON.stringify(document)}. inspect what=documents lists them.`,
           'no_document'
@@ -277,10 +279,13 @@ export class PlanDesk {
     let listed: Listed[] = [];
     for (const [i, { photo, sight, size }] of at.entries()) {
       const known = this.keeper.get(photo);
+      const first = i > 0 ? at[0]!.photo : undefined;
       // The first list is about the photo as it was first seen; a later one, about the photo now.
-      const look = !known?.start || known.list !== undefined || known.mindset;
+      // Handed in again before it was checked, a list is still about the photo as it was then.
+      const there = known?.list && sameList(known.list, points, first) ? known.list : undefined;
+      const look = !there && (!known?.start || known.list !== undefined || known.mindset);
       const now = look ? cellsIn(await sight.picture()) : undefined;
-      const list = this.keeper.keep(photo, points, size, now, at[0]!.photo);
+      const list = there ?? this.keeper.keep(photo, points, size, now, first);
       if (i > 0) continue;
       listed = points.map(({ goal, check, ...p }) => {
         const place = check === 'neutral' ? placeNow({ goal, check, ...p }, list) : undefined;
@@ -301,10 +306,24 @@ export class PlanDesk {
     if (at) this.keeper.tookMindset(at.photo);
   }
 
-  /** The check of the document a call names, with its picture. */
-  async review(args: Args, by: string | undefined): Promise<Checked | undefined> {
+  /**
+   * The check of the document a call names, with its picture, or what there is to say in its place:
+   * nothing where a mindset's own critic reviews it.
+   */
+  async review(
+    args: Args,
+    by: string | undefined
+  ): Promise<{ checked: Checked } | { instead?: string }> {
     const at = await this.deps.locate(args, by);
-    return at && this.check(at, by, { review: true });
+    if (!at) return { instead: 'is not open' };
+    const checked = await this.check(at, by, { review: true });
+    if (checked) return { checked };
+    const p = this.keeper.get(at.photo);
+    if (p?.mindset) return {};
+    const sight = await this.deps.sight(at.doc);
+    if (!sight || !(await sizeOf(sight))) return { instead: 'is not open' };
+    if (!this.toCheck(p)) return { instead: 'has no checklist and no edits' };
+    return { instead: 'has no checklist; nothing is off in it' };
   }
 
   /** Whether a photo has a list, or edits that no mindset's critic checks. */
@@ -362,9 +381,11 @@ export class PlanDesk {
     };
     const judged = list ? list.points.map((x) => judge(x, list, facts)) : [];
     if (review && size) judged.push(...repaired.map((r) => repairToLookAt(r, size)));
+    const first = list?.first === undefined ? undefined : this.keeper.get(list.first)?.last;
+    const beside = first && now && besideFirst(lookOf(now), lookOf(first));
+    if (beside) judged.push(beside);
     // What was shown since the last edit need not be asked for again.
     const points = review || shownAt !== edits ? judged : judged.filter((j) => j.result !== 'look');
-    const first = list?.first === undefined ? undefined : this.keeper.get(list.first)?.last;
     const problems = [
       // A mindset's own critic judges the light, the color and the page.
       ...(mindset
@@ -373,7 +394,6 @@ export class PlanDesk {
             ...(now ? [...this.deps.standing(photo), this.keeper.cast(photo, strict)] : []),
             ...pageFaults(texts, size),
           ]),
-      first && now && besideFirst(lookOf(now), lookOf(first)),
     ].filter((x) => x !== undefined);
     const report = {
       points,
@@ -427,12 +447,16 @@ export class PlanDesk {
         ...(next ? { next } : {}),
       };
     });
+    const pictures = checks.flatMap((c) => c.images.map((image) => ({ image, of: c.document })));
+    if (checks.length > 1 && pictures.length > 1) {
+      text.push(`The pictures, in this order: ${pictures.map((p) => p.of).join(', ')}.`);
+    }
     return {
       ...result,
       content: [
         ...(result.content ?? []),
         { type: 'text', text: text.join('\n') },
-        ...checks.flatMap((c) => c.images),
+        ...pictures.map((p) => p.image),
       ],
       structuredContent: {
         ...result.structuredContent,
