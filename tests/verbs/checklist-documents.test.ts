@@ -362,6 +362,34 @@ describe('several open documents', () => {
     expect(textOf(await save(a))).toContain('2 of 2 measured points met');
   });
 
+  it('a page that starts empty is not held to a look it had before', async () => {
+    const BRIGHT = { goal: 'Bright colors', check: 'more_color' };
+    // For a new design, for the next document, which is a page, and for a page still empty.
+    await plan({ op: 'plan', job: 'design', checklist: [BRIGHT] });
+    const one = await open('new_canvas');
+    await plan({ checklist: [BRIGHT], job: 'design' });
+    const two = await open('new_canvas');
+    const three = await open('new_canvas');
+    const r = await plan({ checklist: [BRIGHT], document: three });
+    expect(r.structuredContent).toMatchObject({ checklist: [{ check: 'look' }] });
+    for (const page of [one, two, three]) {
+      await call('text', { op: 'create', text: 'x', document: page });
+      expect(textOf(await save(page))).toContain('Judge by eye: Bright colors');
+    }
+    // Once it is made, a change of it is one.
+    await plan({ checklist: [BRIGHT], document: three });
+    await curves(three);
+    expect(textOf(await save(three))).toContain('Not met: Bright colors');
+  });
+
+  it('a list for the next document leaves directions to the eye when that is an empty page', async () => {
+    const BRIGHT = { goal: 'Bright colors', check: 'more_color' };
+    await plan({ checklist: [BRIGHT] });
+    const page = await open('new_canvas');
+    await call('text', { op: 'create', text: 'x', document: page });
+    expect(textOf(await save(page))).toContain('Judge by eye: Bright colors');
+  });
+
   it('one conversation’s waiting list never reaches another', async () => {
     await plan({ op: 'plan', job: 'design', checklist: [TITLE] });
     chat = 'two';
