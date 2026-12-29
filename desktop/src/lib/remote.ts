@@ -322,9 +322,10 @@ export function inSteps(before: boolean, phase: RemotePhase, has: boolean): bool
 export const homeText = (folder: string): string =>
   `${folder} holds your whole home folder. AI apps can see the names of all the files in it, and open any photo there. It is safer to choose only the folders your photos are in.`;
 
-/** What is still to choose before it can be turned on; empty when nothing is. */
-export function missing(s: Pick<RemoteStatus, 'folders' | 'output'>): string {
-  if (!s.folders.length) return 'Share a folder of photos first.';
-  if (!s.output) return 'Choose where finished photos are saved first.';
-  return '';
+/** What is still to choose before it can be on, with the call that asks the person for it. */
+export function missing(s: Pick<RemoteStatus, 'folders' | 'output'>): { command: 'remote_add_folder' | 'remote_choose_output'; what: string }[] {
+  return [
+    ...(s.folders.length ? [] : [{ command: 'remote_add_folder' as const, what: 'a folder of photos to share' }]),
+    ...(s.output ? [] : [{ command: 'remote_choose_output' as const, what: 'a folder for finished photos' }])
+  ];
 }

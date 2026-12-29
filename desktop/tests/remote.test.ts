@@ -32,9 +32,11 @@ describe('the Remote control page', () => {
   });
 
   it('asks for the folders before it can be turned on', () => {
-    expect(missing({ folders: [], output: null })).toContain('Share a folder');
-    expect(missing({ folders: ['C:\\Photos'], output: null })).toContain('saved');
-    expect(missing({ folders: ['C:\\Photos'], output: 'C:\\Done' })).toBe('');
+    const asks = (folders: string[], output: string | null) => missing({ folders, output }).map((m) => m.command);
+    expect(asks([], null)).toEqual(['remote_add_folder', 'remote_choose_output']);
+    expect(asks(['C:\\Photos'], null)).toEqual(['remote_choose_output']);
+    expect(asks([], 'C:\\Done')).toEqual(['remote_add_folder']);
+    expect(asks(['C:\\Photos'], 'C:\\Done')).toEqual([]);
   });
 
   describe('how to set it up and use it', () => {
@@ -103,6 +105,34 @@ describe('the Remote control page', () => {
       expect(shared(page({ remote: true, output: null, folders: ['C:\\Photos'] }))).toContain('open');
     });
 
+    it('has what must be chosen above the button while it is off, and the other settings right under it', () => {
+      const body = page({ ...ready, remote: true });
+      inOrder(body, ['data-testid="remote-shared"', 'data-testid="remote-on"', 'data-testid="remote-allow"', 'data-testid="remote-editor"', 'data-testid="remote-from-away"', 'data-testid="remote-activity"']);
+      for (const over of [{}, { phase: 'on' as const }]) {
+        const b = page({ ...ready, remote: true, ...over });
+        for (const id of ['shared', 'allow', 'editor', 'at-login-card', 'activity']) expect(b.match(new RegExp(`data-testid="remote-${id}"`, 'g')), id).toHaveLength(1);
+      }
+    });
+
+    it('never has a dead button: it names what is missing and asks for it', () => {
+      const button = (body: string) => /<button[^>]*data-testid="remote-on"[^>]*>[^]*?<\/button>/.exec(body)?.[0] ?? '';
+      const need = (body: string) => /data-testid="remote-need"[^>]*>(.*?)<\/span>/s.exec(body)?.[1];
+      for (const has of [false, true]) {
+        const none = page({ remote: has });
+        expect(button(none)).toContain('Choose folders and turn on');
+        expect(button(none)).not.toMatch(/\sdisabled(?!:)/);
+        expect(need(none)).toContain('a folder of photos to share and a folder for finished photos');
+        const one = page({ remote: has, folders: ['C:\\Photos'] });
+        expect(button(one)).toContain('Choose a folder and turn on');
+        expect(need(one)).not.toContain('to share');
+        const all = page({ ...ready, remote: has });
+        expect(button(all)).toMatch(/>\s*Turn on\s*</);
+        expect(need(all)).toBeUndefined();
+      }
+      // What turning it on does is said before the click, also while something is missing.
+      expect(page()).toContain('Your browser may open');
+    });
+
     it('says what to do in the chat, with the words that stand there', () => {
       for (const body of [page(), page({ ...ready, remote: true, phase: 'on' })]) {
         inOrder(body, [CHAT_ADDRESS, 'same Editmamei account', 'Start a new chat', 'My computer', 'Connect my computer', 'Working on STUDIO-PC']);
@@ -140,9 +170,8 @@ describe('the Remote control page', () => {
       expect(body.indexOf('Another computer has it now.')).toBeLessThan(body.indexOf('data-testid="remote-setup"'));
     });
 
-    it('says what is missing where something is', () => {
+    it('says when the settings can be changed', () => {
       const note = (over: Partial<RemoteStatus>) => /data-testid="remote-settings-note"[^>]*>(.*?)<\/p>/s.exec(page(over))?.[1];
-      expect(note({ ...ready, remote: true, output: null })).toContain('Something is missing');
       expect(note({ ...ready, remote: true })).toContain('works without a change');
       expect(note({ ...ready, remote: true, phase: 'on' })).toContain('the editor');
       expect(note({ ...ready, remote: true, phase: 'on', has_photoshop: false })).not.toContain('the editor');
@@ -382,6 +411,47 @@ describe('the Remote control page', () => {
       expect(question()).toContain('another one has it');
       await remote.takeOver(true);
       expect(on()).toEqual([false, true]);
+    });
+
+    describe('with folders still to choose', () => {
+      type Answer = Partial<RemoteStatus> | Error;
+      const press = async (start: Partial<RemoteStatus>, answers: Record<string, Answer>) => {
+        remote.status = status({ remote: true, folders: [], output: null, whole_home: null, ...start });
+        vi.mocked(invoke).mockClear();
+        vi.mocked(invoke).mockImplementation(async (c) => {
+          const a = answers[c as string];
+          if (a instanceof Error) throw a;
+          return a ? { ...remote.status, ...a } : null;
+        });
+        await remote.chooseAndTurnOn();
+        return vi.mocked(invoke).mock.calls.map((c) => c[0]);
+      };
+      const folder = { remote_add_folder: { folders: ['C:\\Photos'] } };
+      const output = { remote_choose_output: { output: 'C:\\Done' } };
+      const on = { remote_turn_on: { phase: 'on' as const } };
+
+      it('asks for each and then turns it on, in one go', async () => {
+        expect(await press({}, { ...folder, ...output, ...on })).toEqual(['remote_add_folder', 'remote_choose_output', 'remote_turn_on']);
+        expect(await press({ folders: ['C:\\Photos'] }, { ...output, ...on })).toEqual(['remote_choose_output', 'remote_turn_on']);
+        expect(await press({ folders: ['C:\\Photos'], output: 'C:\\Done' }, on)).toEqual(['remote_turn_on']);
+      });
+
+      it('stays off when a window is closed or a folder is refused', async () => {
+        expect(await press({}, { remote_add_folder: {}, ...output, ...on })).toEqual(['remote_add_folder']);
+        expect(remote.error).toBe('');
+        expect(await press({}, { ...folder, remote_choose_output: {}, ...on })).toEqual(['remote_add_folder', 'remote_choose_output']);
+        expect(await press({}, { ...folder, remote_choose_output: new Error('Choose another place.'), ...on })).toEqual(['remote_add_folder', 'remote_choose_output']);
+        expect(remote.error).toContain('Choose another place.');
+        remote.error = '';
+      });
+
+      it('lets the person read about a whole home folder first, once', async () => {
+        const whole_home = 'C:\\Users\\sample';
+        expect(await press({}, { remote_add_folder: { folders: [whole_home], whole_home }, ...output, ...on })).toEqual(['remote_add_folder', 'remote_choose_output']);
+        expect(remote.error).toContain('whole home folder');
+        expect(await press({ folders: [whole_home], output: 'C:\\Done', whole_home }, on)).toEqual(['remote_turn_on']);
+        expect(remote.error).toBe('');
+      });
     });
 
     it('drops the question when the person signs out', async () => {

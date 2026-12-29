@@ -10,7 +10,7 @@
 
   const s = $derived(remote.status);
   const off = $derived(s?.phase === 'off');
-  const need = $derived(s ? missing(s) : '');
+  const need = $derived(s ? missing(s) : []);
   const here = placeNames();
   const editor = $derived(s?.editor === 'photoshop' ? 'Photoshop' : 'PhotoCraft');
   /** Someone who sets it up goes through all the steps. Once this computer has remote control, what they came for is on top. */
@@ -20,9 +20,9 @@
   const lost = $derived(!!s && settingUp && s.has_key && (!!s.message || !!s.kept));
 
   // Opened for the person where something is missing, and never closed for them. The steps ask for the folders themselves.
-  let sharedOpen = $state(untrack(() => !!need && !settingUp));
+  let sharedOpen = $state(untrack(() => need.length > 0 && !settingUp));
   $effect(() => {
-    if (need && !settingUp) sharedOpen = true;
+    if (need.length && !settingUp) sharedOpen = true;
   });
 
   let away = $state<HTMLElement>();
@@ -32,6 +32,14 @@
     if (wasSettingUp && !settingUp && s?.phase === 'on' && document.activeElement === document.body) away?.focus();
     wasSettingUp = settingUp;
   });
+
+  let onButton = $state<HTMLButtonElement>();
+  async function turnOn() {
+    await remote.chooseAndTurnOn();
+    await tick();
+    // The button was disabled meanwhile or is gone, which drops the keyboard focus.
+    if (document.activeElement === document.body) (off ? onButton : away)?.focus();
+  }
 
   let forgetting = $state(false);
   let keepButton = $state<HTMLButtonElement>();
@@ -143,11 +151,12 @@
         <button
           type="button"
           data-testid="remote-on"
-          disabled={!!need || !!remote.busy || !!remote.takesOver}
-          onclick={() => void remote.turnOn()}
+          bind:this={onButton}
+          disabled={!!remote.busy || !!remote.takesOver}
+          onclick={() => void turnOn()}
           class="rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-accent hover:bg-brand-light disabled:opacity-50"
         >
-          Turn on
+          {need.length ? `Choose ${need.length > 1 ? 'folders' : 'a folder'} and turn on` : 'Turn on'}
         </button>
       {:else}
         <button
@@ -164,9 +173,10 @@
     <p class="mt-2 text-sm text-brand-light">
       {#if s.phase === 'sign_in'}
         Finish signing in in your browser. This waits up to 5 minutes.
-      {:else if off && need}
-        {need}
       {:else if off}
+        {#if need.length}
+          <span class="mb-1 block font-semibold text-brand" data-testid="remote-need">Still to choose: {need.map((n) => n.what).join(' and ')}. The button asks you for {need.length > 1 ? 'them' : 'it'}.</span>
+        {/if}
         {remote.elsewhere ? `"${remote.elsewhere}" has Remote control now. ` : ''}{s.remote ? '' : 'Your browser may open so you can sign in to Editmamei Connect. '}{remote.mayTakeOver
           ? 'One computer at a time has Remote control: if it is on another of yours, it ends there. '
           : ''}{staysText(s.at_login)}
@@ -237,26 +247,27 @@
   </details>
 {/snippet}
 
+{#snippet shared(s: RemoteStatus)}
+  {@render home(s)}
+  <details class={group} bind:open={sharedOpen} data-testid="remote-shared">
+    {@render opener('Photo folders', sharedText(s))}
+    <h3 class="{head} mt-4">Folders AI apps can open</h3>
+    {@render folders(s)}
+    <h3 class="{head} mt-6">Where finished photos are saved</h3>
+    {@render output(s)}
+  </details>
+{/snippet}
+
 {#snippet settings(s: RemoteStatus)}
   <h2 class="mt-10 text-lg font-bold tracking-tight">Settings</h2>
   <p class="mt-1 max-w-2xl text-sm text-brand-light" data-testid="remote-settings-note">
     {#if off}
-      {need && !settingUp ? 'Something is missing under Photo folders.' : 'It works without a change here.'}
+      It works without a change here. {s.has_photoshop ? 'The editor and what' : 'What'} AI apps may do can be changed only while Remote control is off.
     {:else}
       Turn off Remote control to change the folders{s.has_photoshop ? ', the editor' : ''} and what AI apps may do.
     {/if}
   </p>
-  {#if !settingUp}{@render home(s)}{/if}
-
-  {#if !settingUp}
-    <details class={group} bind:open={sharedOpen} data-testid="remote-shared">
-      {@render opener('Photo folders', sharedText(s))}
-      <h3 class="{head} mt-4">Folders AI apps can open</h3>
-      {@render folders(s)}
-      <h3 class="{head} mt-6">Where finished photos are saved</h3>
-      {@render output(s)}
-    </details>
-  {/if}
+  {#if !settingUp && !off}{@render shared(s)}{/if}
 
   <details class={group} data-testid="remote-allow">
     {@render opener('What AI apps may do here', allowText(s.allow))}
@@ -340,7 +351,9 @@
       </label>
     </details>
   {/if}
+{/snippet}
 
+{#snippet past(s: RemoteStatus)}
   <details class={group} data-testid="remote-activity">
     {@render opener('What AI apps did here', s.activity.length ? `Last: ${when(s.activity[0].at)}` : 'Nothing yet')}
     {#if s.activity.length}
@@ -422,15 +435,20 @@
     </li>
   </ol>
   {@render settings(s)}
+  {@render past(s)}
 {:else if s}
-  <div class="{card}">{@render turning(s)}</div>
+  <!-- While it is off, what can be set only then is around the button. Once it is on, the way to the chat comes first. -->
+  {#if off}<div class="mt-6">{@render shared(s)}</div>{/if}
+  <div class={card}>{@render turning(s)}</div>
+  {#if off}{@render settings(s)}{/if}
   <section class={card} aria-labelledby="remote-away">
     <h2 id="remote-away" bind:this={away} tabindex="-1" class="text-lg font-bold tracking-tight shadow-none outline-none">
       {s.phase === 'on' ? 'Now go to the chat on your phone or other computer' : 'How to use it from your phone or other computer'}
     </h2>
     {@render fromAway(s)}
   </section>
-  {@render settings(s)}
+  {#if !off}{@render settings(s)}{/if}
+  {@render past(s)}
 {:else}
   <p class="mt-6 text-sm text-brand-light">Checking...</p>
 {/if}
