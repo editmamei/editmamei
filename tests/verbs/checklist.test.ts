@@ -658,7 +658,10 @@ describe('an edit from its request to its save', () => {
     expect(r.structuredContent).toMatchObject({
       mindset: 'romantic',
       checklist: [{ now: 'yellow' }],
+      next: expect.stringContaining('the plan says how to do the rest'),
     });
+    expect(textOf(r)).not.toContain('nothing else');
+    expect(textOf(await plan({ checklist: [CUP] }))).toContain('Make these edits and nothing else');
     photo = jpeg([160, 140, 180], YELLOW);
     expect(textOf(await call('add_adjustment', curves))).not.toContain('turned purple');
     expect(textOf(await save())).toContain('Not met: The cup is white');

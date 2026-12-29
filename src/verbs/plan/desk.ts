@@ -57,8 +57,10 @@ const ASK =
   'This edit has no checklist yet. Send plan_edit op=plan with checklist: one point for each thing the person asked. Saving checks it.';
 const NOT_KEPT =
   'The checklist was not kept: nothing is open yet, and this connection can’t tell which document will be yours. Send it again with document once it is open.';
-const NEXT =
-  'Make these edits and nothing else. plan_edit op=review checks the list, and so does saving.';
+const CHECKED = 'plan_edit op=review checks the list, and so does saving.';
+const NEXT = `Make these edits and nothing else. ${CHECKED}`;
+/** For a list beside a plan of a mindset or for a design, which asks for more than its points. */
+const NEXT_IN_PLAN = `The person asked for these points, so each has to be met; the plan says how to do the rest. ${CHECKED}`;
 
 /** Calls after which the document may have another size. */
 const RESIZES = new Set(['crop', 'resize', 'canvas_size', 'transform_image', 'history']);
@@ -144,8 +146,16 @@ export function withCheck(checks: readonly Checked[], next: Checked): Checked[] 
   return [...checks.map(settled).filter((c) => c.of !== next.of || saysMore(c, last)), last];
 }
 
-/** The answer to a checklist that was kept. `left`: how many of its points were not. */
-function kept(points: readonly Listed[], documents: readonly string[], left: number): ToolResult {
+/**
+ * The answer to a checklist that was kept. `left`: how many of its points were not. `planned`: a
+ * plan comes with it.
+ */
+function kept(
+  points: readonly Listed[],
+  documents: readonly string[],
+  { left, planned }: { left: number; planned: boolean }
+): ToolResult {
+  const next = planned ? NEXT_IN_PLAN : NEXT;
   const how = (p: Listed) => (p.check === 'look' ? 'by eye' : p.check.replace('_', ' '));
   const where = documents.length ? `for ${documents.join(', ')}` : 'for the document you make next';
   const less = left
@@ -155,7 +165,7 @@ function kept(points: readonly Listed[], documents: readonly string[], left: num
     `Checklist kept ${where}:`,
     ...points.map((p, i) => `${i + 1}. ${p.goal} (${how(p)}${p.now ? `; now ${p.now}` : ''})`),
     ...(less ? [less] : []),
-    NEXT,
+    next,
   ].join('\n');
   return {
     content: [{ type: 'text', text }],
@@ -164,7 +174,7 @@ function kept(points: readonly Listed[], documents: readonly string[], left: num
       ...(documents.length === 1 ? { document: documents[0] } : {}),
       ...(documents.length > 1 ? { documents } : {}),
       ...(less ? { warning: less } : {}),
-      next: NEXT,
+      next,
     },
   };
 }
@@ -229,7 +239,12 @@ export class PlanDesk {
   async write(
     args: Args,
     points: readonly Point[],
-    { by, fresh = false, left = 0 }: { by: string | undefined; fresh?: boolean; left?: number }
+    {
+      by,
+      fresh = false,
+      left = 0,
+      planned = false,
+    }: { by: string | undefined; fresh?: boolean; left?: number; planned?: boolean }
   ): Promise<ToolResult> {
     const named = Array.isArray(args.documents) && args.documents.length ? args.documents : [];
     const at: (At & { sight: PlanSight; size: Size })[] = [];
@@ -255,7 +270,7 @@ export class PlanDesk {
       // A new design is not for the document in use, however that came to be open.
       const there = fresh ? await this.deps.locate({}, by).catch(() => undefined) : undefined;
       this.keeper.keepForNext(by, points, fresh, there?.photo);
-      return kept(points, [], left);
+      return kept(points, [], { left, planned });
     }
     let listed: Listed[] = [];
     for (const [i, { photo, sight, size }] of at.entries()) {
@@ -274,7 +289,7 @@ export class PlanDesk {
     return kept(
       listed,
       at.map(({ doc }) => this.deps.nameOf(doc)),
-      left
+      { left, planned }
     );
   }
 

@@ -67,6 +67,7 @@ export async function planEdit(
         by,
         fresh: plansDesign(args) && !given(args.document),
         left: pointsSent(args.checklist).length - points.length,
+        planned: more,
       });
       args = without(args, ['checklist', ...(op === 'plan' ? ['documents'] : [])]);
     }

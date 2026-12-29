@@ -27,12 +27,13 @@ describe.skipIf(!install)('a checklist in GIMP', () => {
       ...(process.platform === 'win32' ? {} : { HOME: homedir() }),
     });
     // GIMP starts in the background: the first document waits for it.
-    await expect
-      .poll(async () => (await engine.call('new_canvas', { width: 64, height: 64 })).isError, {
-        timeout: CALL_TIMEOUT_MS,
-        interval: 2_000,
-      })
-      .toBeFalsy();
+    const until = Date.now() + CALL_TIMEOUT_MS;
+    for (;;) {
+      const made = await engine.call('new_canvas', { width: 64, height: 64 });
+      if (!made.isError) return;
+      if (Date.now() > until) throw new Error(`GIMP did not start: ${JSON.stringify(made)}`);
+      await new Promise((done) => setTimeout(done, 2_000));
+    }
   }, CALL_TIMEOUT_MS + 10_000);
 
   afterAll(async () => {
