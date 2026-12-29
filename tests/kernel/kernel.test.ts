@@ -612,6 +612,36 @@ describe('Kernel verbAvailable', () => {
   });
 });
 
+describe('Kernel askedChecks', () => {
+  it('hands modules what a checklist asks for when the host answers it, and leaves it off otherwise', () => {
+    const load = (askedChecks?: HostApi['askedChecks']): HostApi | undefined => {
+      const kernel = new Kernel({
+        registry: new ToolRegistry(),
+        connection: makeConnection().asConnection(),
+        snippet: makeSnippetClient(),
+        detection: makeFakeDetection(),
+        askedChecks,
+        sessionId: 'test-session',
+        logger: new Logger('test-kernel'),
+      });
+      let seen: HostApi | undefined;
+      kernel.loadBuiltins([
+        {
+          manifest: { id: 'm', name: 'M', abi: KERNEL_ABI },
+          register(host) {
+            seen = host;
+          },
+        },
+      ]);
+      return seen;
+    };
+    const host = load((document) => (document === 'ps:1' ? ['darker'] : []));
+    expect(host?.askedChecks?.('ps:1')).toEqual(['darker']);
+    expect(host?.askedChecks?.('ps:2')).toEqual([]);
+    expect(load()?.askedChecks).toBeUndefined();
+  });
+});
+
 describe('Kernel verbTarget', () => {
   it('hands modules where a verb call would go when the host answers it, and leaves it off otherwise', async () => {
     const load = (verbTarget?: HostApi['verbTarget']): HostApi | undefined => {
