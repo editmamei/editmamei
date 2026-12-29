@@ -212,6 +212,11 @@ describe('a point held against the photo', () => {
     ['June 1', 'June 13', 'not_met'],
     ['June 13', 'June 1', 'not_met'],
     ['June 1', 'June 1, 2026', 'met'],
+    ['June 1', 'June 1,2026', 'met'],
+    ['2026', 'June 1,2026', 'met'],
+    ['$2', 'Rent $2,500', 'not_met'],
+    ['500', 'Rent $2,500', 'not_met'],
+    ['Harbor', 'Har\u00adbor', 'met'],
     ['Doors 5', 'Doors 5:30', 'not_met'],
     ['Open (daily)', 'OPEN (DAILY)!', 'met'],
     ['Harbor Night', 'Harbor\u0003Night', 'met'],
@@ -233,6 +238,11 @@ describe('a point held against the photo', () => {
       { name: 'A', words: 'Harbor' },
     ];
     expect(judge(night, list(was), { texts }).result).toBe('look');
+    const both: Point = { ...night, value: 'Harbor Night | Free entry' };
+    expect(judge(both, list(was), { texts })).toMatchObject({
+      result: 'not_met',
+      found: 'not in the text layers: "Free entry"; not together in one text: "Harbor Night"',
+    });
   });
 
   it('asks for a look where it can’t follow the place, or has no picture', () => {
@@ -360,6 +370,14 @@ describe('what is kept of a photo', () => {
     expect(b.seen('b', cells(PURPLE), 'tones')).toMatch(/purple/);
   });
 
+  it('tells of a cast that a step in the history brought, though it was never seen before', () => {
+    const k = new PlanKeeper();
+    k.seen('a', cells(GRAY), undefined);
+    k.did('a', 'history', true, { moves: 'anew', steps: 1 });
+    k.seen('a', cells(PURPLE), 'anew');
+    expect(k.cast('a')).toMatch(/purple/);
+  });
+
   it('holds a first list to the start, and a later one to the photo as it is then', () => {
     const k = new PlanKeeper();
     const [start, edited] = [cells(GRAY), cells(WHITE)];
@@ -373,14 +391,26 @@ describe('what is kept of a photo', () => {
     const k = new PlanKeeper();
     k.keepForNext('chat', [white], true);
     // A photo opened for the design is not the design.
-    expect(k.waits('chat', 'open_photo', false)).toBeUndefined();
-    expect(k.waits('chat', 'text', false)).toBeUndefined();
-    expect(k.waits('another', 'new_canvas', true)).toBeUndefined();
-    expect(k.waits(undefined, 'new_canvas', true)).toBeUndefined();
-    expect(k.waits('chat', 'new_canvas', true)).toEqual([white]);
-    expect(k.waits('chat', 'new_canvas', true)).toBeUndefined();
+    expect(k.waits('chat', 'a', 'opened')).toBeUndefined();
+    k.did('a', 'open_photo', true);
+    expect(k.waits('chat', 'a', 'met')).toBeUndefined();
+    expect(k.waits('another', 'b', 'made')).toBeUndefined();
+    expect(k.waits(undefined, 'b', 'made')).toBeUndefined();
+    expect(k.waits('chat', 'b', 'made')).toEqual([white]);
+    expect(k.waits('chat', 'b', 'made')).toBeUndefined();
     k.keepForNext('chat', [white], false);
-    expect(k.waits('chat', 'open_photo', false)).toEqual([white]);
+    expect(k.waits('chat', 'a', 'opened')).toEqual([white]);
+  });
+
+  it('gives it to a document made elsewhere, but to none that was there before', () => {
+    const k = new PlanKeeper();
+    k.did('old', 'text', true);
+    k.keepForNext('chat', [white], true, 'in use');
+    expect(k.waits('chat', 'old', 'met')).toBeUndefined();
+    expect(k.waits('chat', 'in use', 'met')).toBeUndefined();
+    k.rename((photo) => (photo === 'old' ? 'old again' : undefined));
+    expect(k.waits('chat', 'old again', 'met')).toBeUndefined();
+    expect(k.waits('chat', 'new page', 'met')).toEqual([white]);
   });
 
   it('takes the first look at a photo as the base of a list written before it', () => {

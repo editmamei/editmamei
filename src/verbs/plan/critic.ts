@@ -5,7 +5,7 @@
 import type { Box, TextRead } from '../correct/read.js';
 import { changeIn, colorsIn, hueWord, meanLab, median, type Cells, type Lab } from './cells.js';
 import { shapeIn, sizeIn, type Check, type Point } from './checklist.js';
-import type { Kept, Size } from './keeper.js';
+import { sameSize, type Kept, type Size } from './keeper.js';
 
 export type Verdict = 'met' | 'not_met' | 'look';
 export interface Judged {
@@ -80,6 +80,8 @@ const WAYS: Partial<Record<Check, { read: (l: Lab) => number; up: boolean; word:
 const plain = (s: string): string =>
   s
     .normalize('NFKC')
+    // Joiners and soft hyphens, which nobody sees.
+    .replace(/\p{Cf}/gu, '')
     .replace(/[\u2018\u2019]/g, "'")
     .replace(/[\u201c\u201d]/g, '"')
     .replace(/[\u2013\u2014]/g, '-')
@@ -89,33 +91,46 @@ const plain = (s: string): string =>
     .toLowerCase();
 
 /**
- * Whether `all` says `what` as words of their own: "$2" is not in "$25" or "$2.50", nor "June 1" in
- * "June 13".
+ * Whether `all` says `what` as words of their own: "$2" is not in "$25", "$2.50" or "$2,500", nor
+ * "June 1" in "June 13", but it is in "June 1,2026".
  */
 function says(all: string, what: string): boolean {
   const literal = what.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const before = /^\d/.test(what) ? '(?<![\\p{L}\\p{N}]|\\p{N}[.,:])' : '(?<![\\p{L}\\p{N}])';
-  const after = /\d$/.test(what) ? '(?![\\p{L}\\p{N}]|[.,:]\\p{N})' : '(?![\\p{L}\\p{N}])';
+  const before = /^\d/.test(what)
+    ? `(?<![\\p{L}\\p{N}]|\\p{N}[.:]${/^\d{3}(?!\d)/.test(what) ? '|\\p{N},' : ''})`
+    : '(?<![\\p{L}\\p{N}])';
+  const after = /\d$/.test(what)
+    ? '(?![\\p{L}\\p{N}]|[.:]\\p{N}|,\\p{N}{3}(?!\\p{N}))'
+    : '(?![\\p{L}\\p{N}])';
   const edge = (c: string, at: string) => (/[\p{L}\p{N}]/u.test(c) ? at : '');
   return new RegExp(edge(what[0]!, before) + literal + edge(what.at(-1)!, after), 'u').test(all);
 }
 
-/** The words of a point that the page does not say. `apart`: each is there, but not together. */
+/** The phrases of a point the page does not say. `apart`: those whose words are there, not together. */
 function wordsMissing(
   value: string,
   texts: readonly TextRead[]
-): { gone: string[]; apart: boolean } {
+): { gone: string[]; apart: string[] } {
   const all = plain(texts.map((t) => t.words ?? '').join(' '));
-  const gone = value
+  const missing = value
     .split(/\r?\n|\s\|\s/)
     .map((s) => s.trim())
     .filter((s) => s && !says(all, plain(s)));
-  const apart = gone.every((s) =>
+  const scattered = (s: string) =>
     plain(s)
       .split(' ')
-      .every((w) => says(all, w))
+      .every((w) => says(all, w));
+  return { gone: missing.filter((s) => !scattered(s)), apart: missing.filter(scattered) };
+}
+
+/** Whether a save with the long side of `want` writes exactly `want`. */
+function savesAs(size: Size, want: Size): boolean {
+  const by = Math.max(want.width, want.height) / Math.max(size.width, size.height);
+  return (
+    by < 1 &&
+    Math.round(size.width * by) === want.width &&
+    Math.round(size.height * by) === want.height
   );
-  return { gone, apart };
 }
 
 /** One point, held against the photo. */
@@ -146,26 +161,23 @@ export function judge(p: Point, list: Kept, facts: Facts): Judged {
   }
   if (p.check === 'size') {
     const want = sizeIn(p.value ?? p.goal);
-    const sizes = [facts.written, size].filter((s): s is Size => s !== undefined);
-    if (!want || !sizes.length) return said('look');
-    const ok = sizes.some((s) => s.width === want.width && s.height === want.height);
-    const larger = !facts.written && size && size.width > want.width && size.height > want.height;
+    // Where a file was written, that file is judged and not the document.
+    const is = facts.written ?? size;
+    if (!want || !is) return said('look');
     // The document can stay as large as it is: a save writes the copy smaller.
-    if (
-      larger &&
-      Math.abs(size.width / size.height / (want.width / want.height) - 1) <= SHAPE_SLACK
-    )
+    if (!facts.written && savesAs(is, want))
       return said('look', `save it with long_edge_px ${Math.max(want.width, want.height)}`);
-    return met(ok, `it is ${sizes[0]!.width} x ${sizes[0]!.height}`);
+    return met(sameSize(is, want), `it is ${is.width} x ${is.height}`);
   }
   if (p.check === 'words') {
     // Words can be part of the picture, where nothing here reads them.
     const { texts = [] } = facts;
     if (!p.value || !texts.some((t) => t.words)) return said('look');
     const { gone, apart } = wordsMissing(p.value, texts);
-    if (!gone.length) return said('met');
-    const named = gone.map((m) => `"${m}"`).join(', ');
-    if (apart) return said('look', `not together in one text: ${named}`);
+    const quoted = (all: string[]) => all.map((m) => `"${m}"`).join(', ');
+    const loose = apart.length ? `not together in one text: ${quoted(apart)}` : undefined;
+    if (!gone.length) return loose ? said('look', loose) : said('met');
+    const named = quoted(gone) + (loose ? `; ${loose}` : '');
     // What could not be read may say it.
     if (texts.some((t) => t.cut))
       return said('look', `not found in the text that could be read: ${named}`);

@@ -53,16 +53,15 @@ export async function planEdit(
     await engine.looked(sent);
     const more = given(sent.mindset) || given(sent.my_mindset) || given(sent.job);
     let list: ToolResult | undefined;
-    let args = sent;
+    let args: Args = {
+      ...sent,
+      ...(given(sent.documents) ? { documents: documentsIn(sent.documents) } : {}),
+    };
+    if (op === 'review' || (op === 'plan' && !more)) {
+      // A misspelled field would leave the call with another photo than the one that was meant.
+      checkVerbArgs(SPEC, op, without(args, ['checklist', 'documents']));
+    }
     if (listed) {
-      args = {
-        ...sent,
-        ...(given(sent.documents) ? { documents: documentsIn(sent.documents) } : {}),
-      };
-      if (op === 'plan' && !more) {
-        // A misspelled field would leave the list with another photo than the one that was meant.
-        checkVerbArgs(SPEC, op, without(args, ['checklist', 'documents']));
-      }
       const points = readChecklist(args.checklist);
       list = await plans.write(args, points, {
         by,
@@ -84,10 +83,12 @@ export async function planEdit(
     const check = plans.withChecks({ content: [], structuredContent: {} }, [checked]);
     // The general critique is for an edit without points of its own.
     const general = reviewed.structuredContent?.needs_pro === true;
-    if (general && (checked.critic.checklist as unknown[]).length) return check;
+    if (general && checked.report.points.length) return check;
     if (!reviewed.isError) return joined(reviewed, check);
     // Without a mindset there is no critique to miss.
-    return checked.mindset ? joined({ ...reviewed, isError: false }, check) : check;
+    if (!checked.mindset) return check;
+    const failed = without(reviewed.structuredContent ?? {}, ['code', 'message']);
+    return joined({ ...reviewed, isError: false, structuredContent: failed }, check);
   } catch (e) {
     if (e instanceof VerbError) return errorResult(e);
     throw e;

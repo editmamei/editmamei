@@ -67,7 +67,7 @@ import {
   withSelectionSeen,
 } from './correct/seen.js';
 import { cellsIn } from './plan/cells.js';
-import { PlanDesk, type At, type Checked, type PlanSight } from './plan/desk.js';
+import { PlanDesk, withCheck, type At, type Checked, type PlanSight } from './plan/desk.js';
 import type { Size } from './plan/keeper.js';
 import { formatDoc, parseDoc } from './documents.js';
 import { BUILTIN_EDITORS, type EditorSet, isBuiltinEditor } from './editors.js';
@@ -316,12 +316,15 @@ export class VerbEngine {
    */
   async target(
     verb: VerbSpec,
-    given: Record<string, unknown>
+    given: Record<string, unknown>,
+    by?: { key: string | undefined }
   ): Promise<{ editor: EditorId; document?: string } | undefined> {
+    // Read before anything is awaited: the host's current conversation may change meanwhile.
+    const key = by ? by.key : this.keyNow();
     try {
       const { op, args, editor } = await this.corrected(verb, new Work(given));
       let doc = parseDoc(args.document, this.router.here(), this.router.editors);
-      const recent = this.recentOf(this.keyNow());
+      const recent = this.recentOf(key);
       const route = this.router.route(verb, op, {
         doc,
         editor,
@@ -443,7 +446,8 @@ export class VerbEngine {
       {
         ...(document === undefined ? {} : { document }),
         ...(editor === undefined ? {} : { editor }),
-      }
+      },
+      { key: by }
     ).catch(() => undefined);
     const doc = parseDoc(at?.document, this.router.here(), this.router.editors);
     const photo = doc && this.toneKey(doc, by);
@@ -502,18 +506,15 @@ export class VerbEngine {
     if (photo !== undefined && (list ? !list.nested : !isNestedCall(verb.name))) {
       const at = { doc, photo };
       if (!verb.readOnly && !SAVES_OR_CLOSES.has(verb.name)) {
-        const made =
-          verb.name === 'new_canvas' ||
-          (args.document === undefined && startsBlank(verb, op, args));
-        const did = { verb: verb.name, args, said, edits: looks, made, repaired };
-        await this.aside(() => this.plans.follow(at, by, did));
+        const call = { verb: verb.name, op, args, said, edits: looks, moves: did, repaired };
+        await this.aside(() => this.plans.follow(at, by, call));
       }
       if (verb.name === 'export_photo') {
         // Checked at each save, also between steps: the photo may be closed after it.
-        if (list?.checks.some((c) => this.plans.stillHolds(c, photo))) return result;
         const written = writtenIn(said);
-        const check = await this.aside(() => this.plans.check(at, written ? { written } : {}));
-        if (list && check) list.checks.push(check);
+        if (list?.checks.some((c) => this.plans.stillHolds(c, photo, written))) return result;
+        const check = await this.aside(() => this.plans.check(at, by, written ? { written } : {}));
+        if (list && check) list.checks = withCheck(list.checks, check);
         return list || !check ? result : this.plans.withChecks(result, [check]);
       }
     }
@@ -766,8 +767,14 @@ export class VerbEngine {
       return refuse(`${name} could not be taken back. ${why}`);
     }
     this.lastEdits.moved(k, 'undo', 1);
-    // Compared from where an edit of the tones left it, but not from a look that is gone again.
     const toned = this.toneKey(doc, by);
+    let asPlanned: (() => void) | undefined;
+    if (toned !== undefined) {
+      asPlanned = this.plans.mark(toned);
+      const photo = { doc, photo: toned };
+      await this.aside(() => this.plans.tookBack(photo));
+    }
+    // Compared from where an edit of the tones left it, but not from a look that is gone again.
     if (toned !== undefined) this.tones.unseen(toned, [moves(last.verb, last.op)]);
     const recount = this.takenBack.kept(k);
     const told = this.takenBack.after(k, HISTORY, 'undo', { steps: 1 });
@@ -812,6 +819,7 @@ export class VerbEngine {
         { replaced: false, last_edit: 'taken_back', ...keeps }
       );
     }
+    asPlanned?.();
     const restored =
       typeof back.document === 'string'
         ? parseDoc(back.document, [editor], this.router.editors)

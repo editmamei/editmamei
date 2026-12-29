@@ -186,6 +186,30 @@ describe('several open documents', () => {
     expect(textOf(r)).toContain('1 of 1 measured points met');
   });
 
+  it.each(['text', 'export_photo'])(
+    'a design’s list reaches a page made by another tool at its first %s',
+    async (verb) => {
+      const old = await open();
+      await plan({ op: 'plan', job: 'design', checklist: [TITLE] });
+      await curves(old);
+      expect(goals(await save(old))).toEqual([]);
+      const page = `ps:${add()}`;
+      docs.get('2')!.texts = [{ name: 'T', words: 'Harbor Night' }];
+      if (verb === 'text') await call('text', { op: 'create', text: 'x', document: page });
+      expect(goals(await save(page))).toEqual(['The title']);
+      expect(goals(await save(await open('new_canvas')))).toEqual([]);
+    }
+  );
+
+  it('a design’s list is not for the document in use', async () => {
+    const byHand = add();
+    engine.remember({ editor: 'photoshop', id: byHand }, 'one');
+    await plan({ op: 'plan', job: 'design', checklist: [TITLE] });
+    await curves(`ps:${byHand}`);
+    expect(goals(await save(`ps:${byHand}`))).toEqual([]);
+    expect(goals(await save(await open('new_canvas')))).toEqual(['The title']);
+  });
+
   it('a list written before its photo is opened holds from the first look at it', async () => {
     await plan({ checklist: [CUP, { goal: 'Brighter', check: 'brighter' }] });
     const a = await open();

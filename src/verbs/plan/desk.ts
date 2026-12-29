@@ -19,8 +19,9 @@ import {
   told,
   whitenessOf,
   type Judged,
+  type Report,
 } from './critic.js';
-import { lookOf, PlanKeeper, type Photo, type Size } from './keeper.js';
+import { lookOf, PlanKeeper, sameSize, type Photo, type Size } from './keeper.js';
 
 /** What can be read of a document. `picture`: of all of it, or of a part; none when they are off. */
 export interface PlanSight {
@@ -94,15 +95,53 @@ interface Listed {
 /** What a check found of one photo. */
 export interface Checked {
   document: string;
-  critic: Args;
-  said: string;
-  next: string;
+  report: Report;
   images: readonly Image[];
   /** A mindset plans this edit. */
   mindset: boolean;
-  /** The photo and its edits as they were checked, so that no one state is checked twice. */
+  /** The photo as it was checked, so that no one state is checked twice. */
   of: Readonly<Photo>;
-  edits: number;
+  calls: number;
+  written?: Size;
+  /** The goals that one saved copy can meet and another not: its size and shape. */
+  ofCopy: ReadonlySet<string>;
+}
+
+/** Whether `one` found something that is not in `two`. */
+function saysMore({ report: one }: Checked, { report: two }: Checked): boolean {
+  const open = new Set(two.points.filter((p) => p.result === 'not_met').map((p) => p.goal));
+  return (
+    one.points.some((p) => p.result === 'not_met' && !open.has(p.goal)) ||
+    one.problems.some((x) => !two.problems.includes(x))
+  );
+}
+
+/**
+ * The checks of a list of steps with one more. A size that any saved copy of the photo has is met,
+ * and a check that says nothing the later one does not is left out.
+ */
+export function withCheck(checks: readonly Checked[], next: Checked): Checked[] {
+  const same = [...checks.filter((c) => c.of === next.of), next];
+  const metBy = new Map<string, Judged>();
+  for (const { report, ofCopy } of same) {
+    for (const p of report.points) {
+      if (p.result === 'met' && ofCopy.has(p.goal)) metBy.set(p.goal, p);
+    }
+  }
+  const settled = (c: Checked): Checked =>
+    c.of !== next.of
+      ? c
+      : {
+          ...c,
+          report: {
+            ...c.report,
+            points: c.report.points.map((p) =>
+              p.result === 'met' || !c.ofCopy.has(p.goal) ? p : (metBy.get(p.goal) ?? p)
+            ),
+          },
+        };
+  const last = settled({ ...next, report: { ...next.report, again: same[0]!.report.again } });
+  return [...checks.map(settled).filter((c) => c.of !== next.of || saysMore(c, last)), last];
 }
 
 /** The answer to a checklist that was kept. `left`: how many of its points were not. */
@@ -156,6 +195,21 @@ export class PlanDesk {
     this.keeper.endSession(key);
   }
 
+  /**
+   * The last call on a photo was taken back, by a step of its history that no one asked for as a
+   * call of their own.
+   */
+  async tookBack(at: At): Promise<void> {
+    const args = { op: 'undo', steps: 1 };
+    const call = { verb: 'history', op: 'undo', args, said: {}, edits: true, repaired: [] };
+    await this.follow(at, undefined, { ...call, moves: 'anew' });
+  }
+
+  /** What is known of a photo now. The answer puts that back. */
+  mark(photo: string): () => void {
+    return this.keeper.mark(photo);
+  }
+
   /** The photo was looked at: its first look is the start. */
   looked(photo: string, result: ToolResult): void {
     if (this.keeper.get(photo)?.start) return;
@@ -198,7 +252,9 @@ export class PlanDesk {
           structuredContent: { warning: NOT_KEPT },
         };
       }
-      this.keeper.keepForNext(by, points, fresh);
+      // A new design is not for the document in use, however that came to be open.
+      const there = fresh ? await this.deps.locate({}, by).catch(() => undefined) : undefined;
+      this.keeper.keepForNext(by, points, fresh, there?.photo);
       return kept(points, [], left);
     }
     let listed: Listed[] = [];
@@ -231,7 +287,7 @@ export class PlanDesk {
   /** The check of the document a call names, with its picture. */
   async review(args: Args, by: string | undefined): Promise<Checked | undefined> {
     const at = await this.deps.locate(args, by);
-    return at && this.check(at, { review: true });
+    return at && this.check(at, by, { review: true });
   }
 
   /** Whether a photo has a list, or edits that no mindset's critic checks. */
@@ -239,9 +295,18 @@ export class PlanDesk {
     return p !== undefined && (p.list !== undefined || (p.edits > 0 && !p.mindset));
   }
 
-  /** Whether `checked` is of the photo as it is now. */
-  stillHolds(checked: Checked, photo: string): boolean {
-    return checked.of === this.keeper.get(photo) && checked.edits === checked.of.edits;
+  /** Whether `checked` is of the photo as it is now, and of a copy of the same size. */
+  stillHolds({ of, calls, written: was }: Checked, photo: string, written?: Size): boolean {
+    const alike = was && written ? sameSize(was, written) : was === written;
+    return of === this.keeper.get(photo) && calls === of.calls && alike;
+  }
+
+  /** Gives a photo the list that waits for it, where it is first met after the list was written. */
+  private async adopt({ doc, photo }: At, by: string | undefined): Promise<void> {
+    const waiting = this.keeper.waits(by, photo, 'met');
+    if (!waiting) return;
+    const sight = await this.deps.sight(doc);
+    this.keeper.keep(photo, waiting, sight && (await sizeOf(sight)));
   }
 
   /**
@@ -249,9 +314,12 @@ export class PlanDesk {
    * check or to say, and when the photo was closed meanwhile.
    */
   async check(
-    { doc, photo }: At,
+    at: At,
+    by: string | undefined,
     { written, review = false }: { written?: Size; review?: boolean } = {}
   ): Promise<Checked | undefined> {
+    const { doc, photo } = at;
+    await this.adopt(at, by);
     const p = this.keeper.get(photo);
     if (!p || !this.toCheck(p)) return undefined;
     const sight = await this.deps.sight(doc);
@@ -267,7 +335,7 @@ export class PlanDesk {
     const now = cellsIn(picture);
     if (size) this.keeper.sized(photo, size);
     if (now) this.keeper.seen(photo, now, undefined, strict);
-    const { list, mindset, edits, shownAt, repaired } = p;
+    const { list, mindset, edits, calls, shownAt, repaired } = p;
     const facts = {
       ...(now ? { now } : {}),
       ...(size ? { size } : {}),
@@ -289,25 +357,36 @@ export class PlanDesk {
           ]),
       first && now && besideFirst(lookOf(now), lookOf(first)),
     ].filter((x) => x !== undefined);
-    const report = told({
+    const report = {
       points,
       problems,
       unlisted: !list,
       again: (list?.checked ?? 0) > 0,
       saving: !review,
-    });
+    };
     this.keeper.checkedNow(photo, review);
-    if (!report) return undefined;
+    if (!told(report)) return undefined;
     const images = review ? imagesOf(picture) : [];
     for (const { region, result: verdict } of review && size ? points : []) {
       if (verdict !== 'look' || !region || images.length >= MOST_PICTURES) continue;
       const part = roomAround([region], size!);
       if (part) images.push(...imagesOf(await sight.picture(part)));
     }
-    const document = this.deps.nameOf(doc);
-    const { said, next } = report;
-    const critic = { document, checklist: points, problems, ...(next ? { next } : {}) };
-    return { document, critic, said, next, images, mindset, of: p, edits };
+    const ofCopy = new Set(
+      (list?.points ?? [])
+        .filter((x) => x.check === 'size' || x.check === 'shape')
+        .map((x) => x.goal)
+    );
+    return {
+      document: this.deps.nameOf(doc),
+      report,
+      images,
+      mindset,
+      of: p,
+      calls,
+      ...(written ? { written } : {}),
+      ofCopy,
+    };
   }
 
   /** The result with what checks found. Each is named where the answer is not about its document. */
@@ -315,9 +394,21 @@ export class PlanDesk {
     if (!checks.length) return result;
     const about = result.structuredContent?.document;
     const named = checks.length > 1 || (about !== undefined && about !== checks[0]!.document);
-    const text = checks.map(({ said, next, document }) =>
-      [`Critic${named ? ` of ${document}` : ''}: ${said}`, ...(next ? [next] : [])].join('\n')
-    );
+    const text: string[] = [];
+    const critics = checks.map(({ document, report }, i) => {
+      const { said, next } = told(report)!;
+      const later = checks.slice(i + 1).some((c) => c.document === document);
+      const of = named ? ` of ${document}${later ? ' at an earlier save' : ''}` : '';
+      text.push(`Critic${of}: ${said}`, ...(next ? [next] : []));
+      const { points: checklist, problems } = report;
+      return {
+        document,
+        ...(later ? { earlier_save: true } : {}),
+        checklist,
+        problems,
+        ...(next ? { next } : {}),
+      };
+    });
     return {
       ...result,
       content: [
@@ -327,9 +418,7 @@ export class PlanDesk {
       ],
       structuredContent: {
         ...result.structuredContent,
-        ...(checks.length === 1
-          ? { critic: checks[0]!.critic }
-          : { critics: checks.map((c) => c.critic) }),
+        ...(critics.length === 1 ? { critic: critics[0] } : { critics }),
       },
     };
   }
@@ -354,23 +443,30 @@ export class PlanDesk {
     by: string | undefined,
     call: {
       verb: string;
+      op: string;
       args: Args;
       said: Args;
       edits: boolean;
-      made: boolean;
+      moves: Moves;
       repaired: readonly Box[];
     }
   ): Promise<void> {
-    const { verb, args, said, edits, made, repaired } = call;
-    const waiting = this.keeper.waits(by, verb, made);
+    const { op, args, said, edits, moves, repaired } = call;
+    const verb = call.verb === 'develop' && op === 'open_raw' ? 'open_photo' : call.verb;
+    const came = verb === 'new_canvas' ? 'made' : verb === 'open_photo' ? 'opened' : 'met';
+    const waiting = this.keeper.waits(by, photo, came);
     const sight =
       waiting || (RESIZES.has(verb) && this.keeper.get(photo)?.list)
         ? await this.deps.sight(doc)
         : undefined;
     const size = sight && (await sizeOf(sight));
     const left = verb === 'crop' ? ((said.region ?? args.region) as Box | undefined) : undefined;
+    // A step goes over one call unless it says how many; a checkpoint, over any number.
+    const steps = op === 'restore' ? undefined : typeof args.steps === 'number' ? args.steps : 1;
     this.keeper.did(photo, verb, edits, {
       repaired,
+      moves,
+      ...(steps === undefined ? {} : { steps }),
       ...(left ? { left } : {}),
       ...(size ? { size } : {}),
     });
