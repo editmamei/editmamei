@@ -9,7 +9,8 @@ import { remote } from './remote-state.svelte';
 /** Opens the sign-in in the browser. After it the chat has a model to use, unless it already had one: that one stays. */
 export async function signIn(): Promise<void> {
   if (!(await link.link())) return;
-  // It may be another person than before, and a turn still under way was the one before's.
+  // It may be another person than before, and a question or a turn still under way was the one before's.
+  void remote.takeOver(false);
   chat.stopAccountTurn();
   forgetStored();
   account.clear();

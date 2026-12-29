@@ -154,6 +154,7 @@ describe('the Remote control page', () => {
         available: true,
         phase: 'off',
         linked: true,
+        has_key: true,
         remote: false,
         folders: ['C:\\Photos'],
         output: 'C:\\Done',
@@ -162,48 +163,115 @@ describe('the Remote control page', () => {
         at_login: false,
         ...over
       }) as unknown as RemoteStatus;
-    const on = () => vi.mocked(invoke).mock.calls.filter(([c]) => c === 'remote_turn_on').length;
-    /** The account's answer comes first, then that of turning it on. */
-    const press = async (remote_on: string | null | undefined) => {
+    /** What each call to turn it on said about taking it over. */
+    const on = () =>
+      vi
+        .mocked(invoke)
+        .mock.calls.filter(([c]) => c === 'remote_turn_on')
+        .map(([, args]) => (args as { takeOver: boolean }).takeOver);
+    /** The account's answer comes first, then that of turning it on. Null: the account could not be asked. */
+    const press = async (has: Included | null) => {
       vi.mocked(invoke).mockClear();
-      vi.mocked(invoke).mockResolvedValueOnce({ computer: true, storage: true, remote_on });
+      vi.mocked(invoke).mockResolvedValueOnce(has);
       await remote.turnOn();
     };
+    const has = (remote_on?: string | null): Included => ({ computer: true, storage: true, remote_on });
+    const question = () => /data-testid="remote-take-over"[^>]*>.*?<p>(.*?)<\/p>/s.exec(render(Remote).body)?.[1];
     beforeEach(() => {
       remote.status = status({});
       vi.mocked(invoke).mockReset();
       vi.mocked(invoke).mockImplementation(async (c) => (c === 'remote_turn_on' ? status({ remote: true }) : null));
       return () => {
+        void remote.takeOver(false);
         remote.status = null;
-        remote.takesFrom = null;
         vi.mocked(invoke).mockReset();
         vi.mocked(invoke).mockImplementation(async () => null);
       };
     });
 
     it('names the computer that would lose remote control, and does nothing before a yes', async () => {
-      await press('Sample PC');
-      expect(on()).toBe(0);
-      const page = render(Remote).body;
-      expect(page).toContain('remote-take-over-yes');
-      expect(page).toContain('Sample PC');
+      await press(has('Sample PC'));
+      expect(on()).toEqual([]);
+      expect(question()).toContain('"Sample PC" has remote control now');
       await remote.takeOver(false);
-      expect(on()).toBe(0);
-      expect(render(Remote).body).not.toContain('remote-take-over');
-      await press('Sample PC');
+      expect(on()).toEqual([]);
+      expect(question()).toBeUndefined();
+      await press(has('Sample PC'));
       await remote.takeOver(true);
-      expect(on()).toBe(1);
-      expect(remote.takesFrom).toBeNull();
+      expect(on()).toEqual([true]);
+      expect(question()).toBeUndefined();
     });
 
     it('asks nothing when no other computer has it, or this one does', async () => {
-      await press(null);
-      expect(on()).toBe(1);
+      await press(has(null));
+      expect(on()).toEqual([true]);
       remote.status = status({ remote: true });
       vi.mocked(invoke).mockClear();
       await remote.turnOn();
-      expect(on()).toBe(1);
-      expect(vi.mocked(invoke).mock.calls.map(([c]) => c)).toEqual(['remote_turn_on']);
+      expect(vi.mocked(invoke).mock.calls).toEqual([['remote_turn_on', { takeOver: false }]]);
+    });
+
+    it('asks as well when the account did not answer, or not about that', async () => {
+      // What it said before is no answer now.
+      await plan(has(null));
+      await press(null);
+      expect(on()).toEqual([]);
+      expect(question()).toContain('did not say whether another one has it');
+      await press(has());
+      expect(on()).toEqual([]);
+      expect(question()).toContain('did not say whether another one has it');
+      await remote.takeOver(true);
+      expect(on()).toEqual([true]);
+    });
+
+    it('asks when the app knows better than the page that this computer lost it', async () => {
+      remote.status = status({ remote: true });
+      vi.mocked(invoke).mockImplementation(async (c, args) => {
+        if (c === 'remote_status') return status({ remote: false });
+        if (c !== 'remote_turn_on') return null;
+        if ((args as { takeOver: boolean }).takeOver) return status({ remote: true });
+        throw { code: 'take_over', message: 'Another computer may have it.' };
+      });
+      await remote.turnOn();
+      expect(remote.error).toBe('');
+      expect(question()).toContain('another one has it');
+      await remote.takeOver(true);
+      expect(on()).toEqual([false, true]);
+    });
+
+    it('drops the question when the person signs out', async () => {
+      await press(has('Sample PC'));
+      link.status = { linked: false, message: null } as never;
+      expect(remote.takesOver).toBeNull();
+      await remote.takeOver(true);
+      expect(on()).toEqual([]);
+    });
+
+    it('says that a computer of the same name may be this one', async () => {
+      remote.status = status({ computer: 'STUDIO-PC' });
+      await press(has('STUDIO-PC'));
+      expect(question()).toContain('It may be this one');
+    });
+
+    it('lets the person delete the key of a computer that was taken out of the account', async () => {
+      const page = () => render(Remote).body;
+      await plan(has(null));
+      remote.status = status({ linked: false, has_key: true });
+      expect(remote.toForget).toBe(true);
+      expect(page()).toContain('Its key is still kept here');
+      expect(page()).toContain('data-testid="remote-forget"');
+      // Also where the page itself is not shown.
+      await plan({ computer: false, storage: false });
+      expect(remote.shown).toBe(false);
+      expect(page()).toContain('data-testid="remote-forget"');
+      remote.status = status({ linked: false, has_key: false });
+      expect(remote.toForget).toBe(false);
+      expect(page()).not.toContain('data-testid="remote-forget"');
+    });
+
+    it('shows what adding this computer did, on both pages', () => {
+      remote.status = status({ added: '"Old PC" was taken out of it.' });
+      for (const page of [Remote, FromConnect]) expect(render(page).body).toContain('Old PC');
     });
 
     it('says beforehand what may happen when the account did not say who has it', async () => {
@@ -238,8 +306,10 @@ describe('the Remote control page', () => {
         message: null,
         trying: false,
         kept: null,
+        added: null,
         computer: 'STUDIO-PC',
         linked: false,
+        has_key: false,
         remote: false,
         folders: ['C:\\Users\\sample'],
         output: null,
@@ -326,7 +396,9 @@ describe('the Remote control page', () => {
       trying: false,
       kept: null,
       computer: 'STUDIO-PC',
+      added: null,
       linked,
+      has_key: linked,
       remote: linked,
       folders: [],
       output: null,
@@ -402,6 +474,10 @@ describe('the Remote control page', () => {
     const out = folderCard({ stage: 'waiting', message }, false);
     expect(button(out, 'photo-folder-add-again')).not.toBe('');
     expect(button(out, 'photo-folder-again')).toBe('');
+    expect(button(out, 'photo-folder-add-cancel')).toBe('');
+    remote.busy = 'remote_folder_sign_in';
+    expect(button(folderCard({ stage: 'waiting', message }, false), 'photo-folder-add-cancel')).not.toBe('');
+    remote.busy = '';
     const slow = folderCard({ stage: 'waiting', message: 'Editmamei Connect could not be reached.' });
     expect(button(slow, 'photo-folder-add-again')).toBe('');
     expect(button(slow, 'photo-folder-again')).not.toBe('');

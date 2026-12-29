@@ -93,7 +93,7 @@ fn plan_name<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D
     Ok(shown.then(|| name.to_string()))
 }
 
-async fn body(mut res: reqwest::Response, max: usize) -> Option<Vec<u8>> {
+pub(super) async fn body(mut res: reqwest::Response, max: usize) -> Option<Vec<u8>> {
     let mut all = Vec::new();
     while let Some(b) = res.chunk().await.ok()? {
         all.extend_from_slice(&b);

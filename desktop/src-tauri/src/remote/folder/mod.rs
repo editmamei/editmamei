@@ -342,6 +342,11 @@ pub fn shown(app: &AppHandle) -> Option<Shown> {
 /// Whether this build has a photo folder at all.
 pub const HERE: bool = true;
 
+/// Whether the person has it switched on, whatever it does just now.
+pub fn is_on(app: &AppHandle) -> bool {
+    settings(app).on
+}
+
 /// Whether it is on now, and whether it asks something.
 pub fn on_now(app: &AppHandle) -> (bool, bool) {
     let state = state(app);
@@ -456,6 +461,10 @@ const GONE: &str =
 
 fn identity(app: &AppHandle) -> Result<Identity, String> {
     let id = state(app).identity()?;
+    if id.is_none() {
+        // The account may have it after all. The next try hears of that.
+        super::look_soon(app);
+    }
     id.ok_or_else(|| NOT_IN.into())
 }
 
@@ -628,6 +637,18 @@ fn work(
     }
 }
 
+/// Whether a failure is the end of this folder as it was opened. A computer that is not in the account is no end: the folder waits,
+/// and what is in it stays.
+fn over(why: &Fail, gone: impl FnOnce() -> bool) -> Option<End> {
+    match why {
+        Fail::Stop => Some(End::Stop),
+        Fail::Other => Some(End::Other),
+        Fail::Later(_) if gone() => Some(End::Gone),
+        _ => None,
+    }
+}
+
+#[derive(PartialEq, Debug)]
 enum End {
     Stop,
     /// To be taken up again at once.
@@ -663,11 +684,11 @@ fn go_on(app: &AppHandle, o: Open, words: &Receiver<Word>) -> End {
             // It can have come to another question than the page shows.
             set(app, |l| l.question = sync.question());
         }
+        if let Some(end) = r.as_ref().err().and_then(|f| over(f, || shell.is_gone())) {
+            return end;
+        }
         let more = shell.wishes();
         let (wait, nudges) = match r {
-            Err(Fail::Stop) => return End::Stop,
-            Err(Fail::Other) => return End::Other,
-            Err(Fail::Later(_)) if shell.is_gone() => return End::Gone,
             Err(Fail::Out) => {
                 out = true;
                 super::is_out(app, &line.identity.device_id);
@@ -682,7 +703,7 @@ fn go_on(app: &AppHandle, o: Open, words: &Receiver<Word>) -> End {
                 polled = None;
                 (after(fails - 1), false)
             }
-            Err(Fail::Changed | Fail::Full | Fail::No(_)) => (SOON, true),
+            Err(_) => (SOON, true),
             Ok(done) => {
                 fails = 0;
                 if poll && std::mem::take(&mut out) {

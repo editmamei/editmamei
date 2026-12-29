@@ -4,7 +4,7 @@
   import PlanLink from '../lib/PlanLink.svelte';
   import Preview from '../lib/Preview.svelte';
   import SignIn from '../lib/SignIn.svelte';
-  import { EDITORS, entryText, homeText, missing, OPEN_TOO, OUTCOMES, phaseText, placeNames, sleepText, staysText, SWITCHES, takeOverText, when } from '../lib/remote';
+  import { EDITORS, entryText, homeText, KEY_LEFT, missing, OPEN_TOO, OUTCOMES, phaseText, placeNames, sleepText, staysText, SWITCHES, takeOverText, when, type RemoteStatus } from '../lib/remote';
 
   const s = $derived(remote.status);
   const off = $derived(s?.phase === 'off');
@@ -21,13 +21,42 @@
 
   let leaveButton = $state<HTMLButtonElement>();
   $effect(() => {
-    if (remote.takesFrom) leaveButton?.focus();
+    if (remote.takesOver) leaveButton?.focus();
   });
 
   const quiet = 'rounded-lg border border-prompt-border bg-cream px-3 py-1.5 text-xs font-semibold hover:bg-sage disabled:opacity-50';
   const card = 'mt-6 max-w-2xl rounded-xl border border-prompt-border bg-prompt p-5';
   const head = 'text-xs font-semibold tracking-wide text-brand/70 uppercase';
 </script>
+
+{#snippet forget(s: RemoteStatus)}
+  {#if s.has_key}
+    <section class={card} data-testid="remote-forget-card">
+      <div class={head}>Your account</div>
+      {#if forgetting}
+        <p class="mt-2 text-sm">Forget this computer? {s.linked ? 'You sign in again the next time you turn on Remote control.' : 'Its key is deleted.'}{s.photo_folder && s.photo_folder.stage !== 'off' ? ' Your photo folder turns off too.' : ''}</p>
+        <div class="mt-3 flex gap-2">
+          <button
+            type="button"
+            data-testid="remote-forget-yes"
+            disabled={!!remote.busy}
+            onclick={async () => {
+              await remote.call('remote_forget');
+              forgetting = false;
+            }}
+            class="rounded-lg bg-terracotta-ink px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50">Forget it</button
+          >
+          <button type="button" bind:this={keepButton} onclick={() => (forgetting = false)} class={quiet}>Keep it</button>
+        </div>
+      {:else}
+        <p class="mt-2 text-sm text-brand-light" data-testid="remote-forget-about">
+          {s.linked ? `This computer is in your Editmamei Connect account${s.remote ? '' : ' for your photos, without Remote control'}.` : KEY_LEFT}
+        </p>
+        <button type="button" data-testid="remote-forget" onclick={() => void askForget()} class="{quiet} mt-3">Forget this computer</button>
+      {/if}
+    </section>
+  {/if}
+{/snippet}
 
 <svelte:window onfocus={() => void remote.refresh()} />
 
@@ -42,6 +71,7 @@
 {#if s && (remote.preview || remote.notInPlan)}
   {#if s.message}<p class="mt-4 max-w-2xl text-sm text-terracotta-ink" role="status" data-testid="remote-message">{s.message}</p>{/if}
   {#if s.kept}<p class="mt-2 max-w-2xl text-sm" role="status" data-testid="remote-kept">{s.kept}</p>{/if}
+  {#if s.added}<p class="mt-2 max-w-2xl text-sm" role="status" data-testid="remote-added">{s.added}</p>{/if}
 {/if}
 {#if remote.preview}
   <Preview kind="remote">
@@ -52,8 +82,10 @@
       <PlanLink text="Your plan does not include Remote control." />
     {/if}
   </Preview>
+  {#if s}{@render forget(s)}{/if}
 {:else if remote.notInPlan}
   <p class="mt-6 text-sm" data-testid="remote-not-in-plan">Your plan does not include Remote control.</p>
+  {#if s}{@render forget(s)}{/if}
 {:else if s}
   <section class={card} data-testid="remote-switch" data-phase={s.phase}>
     <div class="flex items-center justify-between gap-4">
@@ -65,7 +97,7 @@
         <button
           type="button"
           data-testid="remote-on"
-          disabled={!!need || !!remote.busy || !!remote.takesFrom}
+          disabled={!!need || !!remote.busy || !!remote.takesOver}
           onclick={() => void remote.turnOn()}
           class="rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-accent hover:bg-brand-light disabled:opacity-50"
         >
@@ -99,9 +131,9 @@
       {/if}
     </p>
     {#if s.message}<p class="mt-2 text-sm text-terracotta-ink" data-testid="remote-message">{s.message}</p>{/if}
-    {#if off && remote.takesFrom}
+    {#if off && remote.takesOver}
       <div class="mt-4 rounded-lg border border-ochre bg-cream p-3 text-sm" role="alert" data-testid="remote-take-over">
-        <p>{takeOverText(remote.takesFrom)}</p>
+        <p>{takeOverText(remote.takesOver.from, s.computer)}</p>
         <div class="mt-3 flex flex-wrap gap-2">
           <button type="button" data-testid="remote-take-over-yes" disabled={!!remote.busy} onclick={() => void remote.takeOver(true)} class={quiet}>Use this computer</button>
           <button type="button" data-testid="remote-take-over-no" bind:this={leaveButton} onclick={() => void remote.takeOver(false)} class={quiet}>Leave it there</button>
@@ -115,6 +147,7 @@
       </p>
     {/if}
     {#if s.kept}<p class="mt-2 text-sm" data-testid="remote-kept">{s.kept}</p>{/if}
+    {#if s.added}<p class="mt-2 text-sm" role="status" data-testid="remote-added">{s.added}</p>{/if}
     {#if remote.error}<p class="mt-2 text-sm text-terracotta-ink" role="alert" data-testid="remote-error">{remote.error}</p>{/if}
     {#if s.current}
       <div class="mt-4 flex items-center justify-between gap-4 rounded-lg border border-ochre bg-cream p-3 text-sm" data-testid="remote-current">
@@ -259,30 +292,7 @@
     {/if}
   </section>
 
-  {#if s.linked}
-    <section class={card} data-testid="remote-forget-card">
-      <div class={head}>Your account</div>
-      {#if forgetting}
-        <p class="mt-2 text-sm">Forget this computer? You sign in again the next time you turn on Remote control.{s.photo_folder && s.photo_folder.stage !== 'off' ? ' Your photo folder turns off too.' : ''}</p>
-        <div class="mt-3 flex gap-2">
-          <button
-            type="button"
-            data-testid="remote-forget-yes"
-            disabled={!!remote.busy}
-            onclick={async () => {
-              await remote.call('remote_forget');
-              forgetting = false;
-            }}
-            class="rounded-lg bg-terracotta-ink px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50">Forget it</button
-          >
-          <button type="button" bind:this={keepButton} onclick={() => (forgetting = false)} class={quiet}>Keep it</button>
-        </div>
-      {:else}
-        <p class="mt-2 text-sm text-brand-light">This computer is in your Editmamei Connect account{s.remote ? '' : ' for your photos, without Remote control'}.</p>
-        <button type="button" data-testid="remote-forget" onclick={() => void askForget()} class="{quiet} mt-3">Forget this computer</button>
-      {/if}
-    </section>
-  {/if}
+  {@render forget(s)}
 {:else}
   <p class="mt-6 text-sm text-brand-light">Checking...</p>
 {/if}

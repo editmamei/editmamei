@@ -49,6 +49,10 @@ pub fn on_now(_: &AppHandle) -> (bool, bool) {
     (false, false)
 }
 
+pub fn is_on(_: &AppHandle) -> bool {
+    false
+}
+
 pub fn stop(_: &AppHandle) -> bool {
     true
 }

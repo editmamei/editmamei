@@ -33,7 +33,7 @@ export class SigningOut {
     this.problem = '';
     if (!remote.status) await remote.refresh();
     if (this.busy || this.asking) return;
-    if (remote.status && !pro.fromAccount && !remote.inAccount) return this.leave(false, false);
+    if (remote.status && !pro.fromAccount && !remote.toForget) return this.leave(false, false);
     this.computerToo = true;
     this.asked = link.linked;
   }
@@ -45,7 +45,7 @@ export class SigningOut {
   async confirm(): Promise<void> {
     if (!this.asking || this.busy) return;
     this.asked = null;
-    await this.leave(this.restarts, remote.inAccount && this.computerToo);
+    await this.leave(this.restarts, remote.toForget && this.computerToo);
   }
 
   private async leave(warned: boolean, computerToo: boolean): Promise<void> {

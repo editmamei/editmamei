@@ -1,7 +1,7 @@
 //! What the account answers, and what the folder takes it for.
 
 use super::*;
-use crate::remote::photos::tests::{Account, account, answer};
+use crate::remote::photos::tests::{Account, account, answer, trickle};
 
 const A: &str = "0000000000000000000000000000000a";
 const B: &str = "0000000000000000000000000000000b";
@@ -338,4 +338,13 @@ async fn why_a_change_was_not_made_is_told_apart() {
         let seen = a.seen.lock().unwrap();
         assert_eq!(seen[0].first, format!("POST {PATH} HTTP/1.1"));
     }
+}
+
+#[tokio::test]
+async fn a_refusal_that_never_ends_does_not_hold_up_the_folder() {
+    let mut a = told("silent", &[(503, json!({}))]).await;
+    let first = answer(401, "", 40, b"{");
+    a.connect = Arc::new(trickle(first, Vec::new()).await);
+    let r = ask(&a, |l| l.read(A, 3, |_| true)).await;
+    assert_eq!(r, Err(Fail::Later(UNREACHED.into())));
 }

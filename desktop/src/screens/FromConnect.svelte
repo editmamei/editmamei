@@ -170,6 +170,9 @@
   />
 {/if}
 
+{#if remote.status?.added}
+  <p class="mt-4 max-w-2xl text-sm" role="status" data-testid="photos-added">{remote.status.added}</p>
+{/if}
 {#if folderOn || (link.linked && remote.shown && !remote.storagePreview)}
   <PhotoFolder />
 {:else}
@@ -191,7 +194,7 @@
         <button
           type="button"
           data-testid="photos-add-computer-cancel"
-          onclick={() => void remote.call('remote_folder_off')}
+          onclick={() => void remote.call('remote_folder_sign_in_cancel')}
           class="rounded-lg border border-prompt-border bg-cream px-3 py-1.5 text-xs font-semibold hover:bg-sage">Cancel</button
         >
       {/if}

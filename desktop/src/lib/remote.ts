@@ -88,9 +88,13 @@ export interface RemoteStatus {
   trying: boolean;
   /** What became of the photos that were open when it was last turned off. */
   kept: string | null;
+  /** What else came of adding this computer to the account. */
+  added: string | null;
   computer: string;
   /** This computer is in an account. */
   linked: boolean;
+  /** Its key for an account is still kept here, also when it is not in that account any more. */
+  has_key: boolean;
   /** It is the one that has remote control there. */
   remote: boolean;
   folders: string[];
@@ -115,19 +119,22 @@ export type RemoteCommand =
   | 'remote_status'
   | 'remote_add_folder'
   | 'remote_choose_output'
-  | 'remote_turn_on'
   | 'remote_turn_off'
   | 'remote_cancel'
   | 'remote_clear_activity'
   | 'remote_forget'
   | 'remote_folder_on'
   | 'remote_folder_sign_in'
+  | 'remote_folder_sign_in_cancel'
   | 'remote_folder_off'
   | 'remote_folder_choose'
   | 'remote_folder_again'
   | 'remote_folder_open';
 
 export const remoteCall = (command: RemoteCommand) => invoke<RemoteStatus>(command);
+/** `takeOver`: the person knows that this may end remote control on another computer. Without it, that is an error with the code
+ * `take_over`. */
+export const remoteTurnOn = (takeOver: boolean) => invoke<RemoteStatus>('remote_turn_on', { takeOver });
 /** Null when the account could not be asked. */
 export const remoteIncluded = () => invoke<Included | null>('remote_included');
 export const remoteRemoveFolder = (path: string) => invoke<RemoteStatus>('remote_remove_folder', { path });
@@ -147,8 +154,19 @@ export const folderMerge = (what: FolderMerge, found: FoundPhotos) =>
 
 export const folderAtLogin = (on: boolean) => invoke<RemoteStatus>('remote_folder_at_login', { on });
 
-export const takeOverText = (other: string) =>
-  `"${other}" has remote control now, and only one computer can have it. Use this one instead? Remote control ends there, and your AI apps sign in again. Cloud photos go on there.`;
+/** `other`: the computer that has remote control. Null: the account did not say whether one does. */
+export function takeOverText(other: string | null, here: string): string {
+  if (other === null) {
+    return 'Only one computer can have remote control, and your account did not say whether another one has it now. Use this one? If another one has it, remote control ends there, and your AI apps sign in again. Cloud photos go on there.';
+  }
+  const ends = 'Remote control ends there, and your AI apps sign in again. Cloud photos go on there.';
+  return other === here
+    ? `A computer with the same name as this one, "${other}", has remote control now. It may be this one, from before it was added again. Only one can have it. Use this one? ${ends}`
+    : `"${other}" has remote control now, and only one computer can have it. Use this one instead? ${ends}`;
+}
+
+/** A computer that the person took out of the account somewhere else. */
+export const KEY_LEFT = 'This computer is not in your account any more. Its key is still kept here.';
 
 /** Why a file is not in the account. */
 export const LEFT = {

@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use super::jws::{self, DeviceKey};
-use super::policy;
+use super::{policy, stored};
 use crate::connect::ConnectState;
 use crate::files::local_path;
 use crate::util::now_secs;
@@ -38,6 +38,8 @@ pub const STALL: Duration = if cfg!(test) {
 };
 pub const CUT: &str = "The photo did not arrive whole. Try again.";
 const TOO_LARGE: &str = "That photo is too large to copy to this computer.";
+/// The most a refusal may weigh.
+const MAX_REFUSAL: usize = 64 * 1024;
 pub const NOT_IN: &str = "This computer is not in the account any more.";
 pub const UNREACHED: &str = "Editmamei Connect could not be reached.";
 
@@ -239,8 +241,10 @@ pub fn is_out(status: u16, said: &Value) -> bool {
 pub async fn refusal(res: reqwest::Response) -> No {
     let status = res.status().as_u16();
     if status == 401 {
-        let said = tokio::time::timeout(STALL, res.json()).await;
-        if is_out(status, &said.ok().and_then(Result::ok).unwrap_or_default()) {
+        let said = tokio::time::timeout(STALL, stored::body(res, MAX_REFUSAL)).await;
+        let said = said.ok().flatten();
+        let said = said.and_then(|b| serde_json::from_slice(&b).ok());
+        if is_out(status, &said.unwrap_or_default()) {
             return No::Said(NOT_IN.into());
         }
     }

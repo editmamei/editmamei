@@ -110,6 +110,7 @@
     "allow-remote-forget",
     "allow-remote-folder-on",
     "allow-remote-folder-sign-in",
+    "allow-remote-folder-sign-in-cancel",
     "allow-remote-folder-off",
     "allow-remote-folder-choose",
     "allow-remote-folder-merge",

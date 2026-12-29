@@ -274,7 +274,10 @@ impl Line {
             match res.status().as_u16() {
                 200 if res.content_length() == Some(size) => {}
                 200 | 404 => return Err(Fail::Changed),
-                _ => return Err(why(res).await),
+                _ => {
+                    let why = tokio::time::timeout(photos::STALL, why(res)).await;
+                    return Err(why.unwrap_or_else(|_| Fail::Later(UNREACHED.into())));
+                }
             }
             let mut have = 0;
             // A connection that brings nothing for so long is broken.

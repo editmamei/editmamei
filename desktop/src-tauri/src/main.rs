@@ -241,6 +241,7 @@ fn main() {
             remote::remote_forget,
             remote::remote_folder_on,
             remote::remote_folder_sign_in,
+            remote::remote_folder_sign_in_cancel,
             remote::remote_folder_off,
             remote::remote_folder_choose,
             remote::remote_folder_merge,

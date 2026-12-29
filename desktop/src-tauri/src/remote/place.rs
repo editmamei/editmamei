@@ -8,18 +8,24 @@ use std::time::Duration;
 
 use super::link::End;
 use super::photos::{Me, is_out};
+use super::stored;
 
 const PATH: &str = "/desktop/devices/self";
 const ASK: Duration = Duration::from_secs(20);
+/// The most an answer may weigh.
+const MAX: usize = 64 * 1024;
 /// The longest name of a computer that is shown.
 const NAME: usize = 60;
 
 pub const ELSEWHERE: &str =
-    "Another of your computers has remote control now. To use this one instead, turn it on here.";
+    "Another of your computers took over Remote control. To use it here again, turn it on here.";
+/// At a start by itself, which knows only that this computer does not have it.
+pub const NOT_HERE: &str =
+    "Remote control is not on for this computer in your account. Turn it on here to use it.";
 pub const TAKEN_OUT: &str =
     "This computer is not in your account any more. To use it again, turn it on here and sign in.";
 
-/// As it was last heard. What was kept before there was a choice had remote control.
+/// As it was last heard. An entry that does not say it has remote control.
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum Role {
@@ -59,7 +65,9 @@ pub async fn standing(me: &Me<'_>) -> Standing {
         return Standing::Unsure;
     };
     let status = res.status().as_u16();
-    read(status, &res.json().await.unwrap_or_default())
+    let said = stored::body(res, MAX).await;
+    let said = said.and_then(|b| serde_json::from_slice(&b).ok());
+    read(status, &said.unwrap_or_default())
 }
 
 /// The relay did not let this computer in, or sent it away. `Err`: it is over, and why. Else what it counts as: the relay
@@ -73,9 +81,15 @@ pub fn weigh(end: End, standing: Standing) -> Result<End, &'static str> {
     }
 }
 
+/// Signs that are not seen, and can turn the words around them the other way.
+fn is_hidden(c: char) -> bool {
+    c.is_control()
+        || matches!(c, '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}')
+}
+
 /// The name of a computer as the account has it, or None where that is no name.
 pub fn name(v: &Value) -> Option<String> {
-    let name: String = v.as_str()?.chars().filter(|c| !c.is_control()).collect();
+    let name: String = v.as_str()?.chars().filter(|c| !is_hidden(*c)).collect();
     let name: String = name.trim().chars().take(NAME).collect();
     (!name.is_empty()).then_some(name)
 }
@@ -98,7 +112,7 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn a_place_that_was_kept_before_there_were_several_is_remote_control() {
+    fn an_entry_that_does_not_say_has_remote_control() {
         #[derive(Deserialize)]
         struct Kept {
             #[serde(default)]
@@ -166,5 +180,8 @@ mod tests {
         assert!(both.contains("\"Old PC\" was taken out"), "{both}");
         assert_eq!(name(&json!(" Sample\n PC ")).as_deref(), Some("Sample PC"));
         assert_eq!(name(&json!("a".repeat(100))).unwrap().len(), NAME);
+        let turned = json!("\u{202e}Sample\u{200b} PC\u{2069}");
+        assert_eq!(name(&turned).as_deref(), Some("Sample PC"));
+        assert_eq!(name(&json!("\u{feff}\u{200d}")), None);
     }
 }
