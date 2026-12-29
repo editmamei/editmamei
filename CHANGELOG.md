@@ -10,6 +10,11 @@ earlier versions are preserved in the archived wiki repository's
 
 ## [Unreleased]
 
+### Changed
+
+- **An edit of a named kind of photo that you describe exactly takes less of your AI.** When every point of its checklist can be
+  measured, planning it no longer sends the list of all mindsets too.
+
 ### Fixed
 
 - **A red cup on a light table no longer passes as white.** When a good part of a place that should be white has a color of its

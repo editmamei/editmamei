@@ -148,6 +148,54 @@ describe('several open documents', () => {
     return (critic?.checklist ?? []).map((p) => p.goal);
   };
 
+  it('are planned with their list alone where each point can be measured, also when a job is named', async () => {
+    const a = await open();
+    const asked: Args[] = [];
+    const plans = (args: Args) =>
+      planEdit(engine, { op: 'plan', document: a, ...args }, async (rest) => {
+        asked.push(rest);
+        return did({ guidance: 'the cast' });
+      });
+    const DARKER = { goal: 'Darker', check: 'darker' };
+    const LOOK = { goal: 'It looks nicer', check: 'look' };
+    const alone = await plans({ job: 'portrait', checklist: [CUP, DARKER] });
+    expect(asked).toEqual([]);
+    expect(alone.structuredContent).not.toHaveProperty('guidance');
+    expect((alone.structuredContent!.checklist as unknown[]).length).toBe(2);
+    expect(textOf(alone)).toMatch(/Make these edits and nothing else.*lists the mindsets/s);
+    const b = await open();
+    for (const args of [
+      { job: 'food', checklist: JSON.stringify([CUP]) },
+      { job: 'food', checklist: [CUP], op: undefined },
+      { job: 'food', checklist: [CUP], document: undefined, documents: [a, b] },
+    ])
+      expect((await plans(args)).structuredContent).not.toHaveProperty('guidance');
+    expect(asked).toEqual([]);
+    expect(textOf(await plans({ checklist: [CUP] }))).not.toContain('lists the mindsets');
+    const misspelled = await plans({ job: 'portrait', checklist: [CUP], subjekt: [1, 2, 3, 4] });
+    expect(misspelled).toMatchObject({
+      isError: true,
+      structuredContent: { code: 'unsupported_field' },
+    });
+    expect(textOf(misspelled)).toContain('subjekt');
+    for (const args of [
+      { job: 'portrait', checklist: [CUP, LOOK] },
+      { job: 'portrait', checklist: [{ goal: 'It looks nicer' }] },
+      { job: 'portrait' },
+      { job: 'design', checklist: [TITLE] },
+      { job: 'Design', checklist: [TITLE] },
+      { job: 'wedings', checklist: [CUP] },
+      { op: 'find', request: 'nicer', job: 'portrait', checklist: [CUP] },
+      { mindset: 'documentarian', checklist: [CUP] },
+      { my_mindset: 'mine', job: 'portrait', checklist: [CUP] },
+    ]) {
+      const before = asked.length;
+      const r = await plans(args);
+      expect(asked.length, JSON.stringify(args)).toBe(before + 1);
+      expect(r.structuredContent).toMatchObject({ guidance: 'the cast' });
+    }
+  });
+
   it('keep a list each', async () => {
     const [a, b] = [await open(), await open()];
     await plan({ document: a, checklist: [CUP] });
