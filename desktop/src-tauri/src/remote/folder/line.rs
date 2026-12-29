@@ -97,6 +97,9 @@ fn not_done(status: u16, said: &Value) -> Fail {
     if status == 403 && said["error"] == "other_library" {
         return Fail::Other;
     }
+    if photos::is_out(status, said) {
+        return Fail::Out;
+    }
     refused(status)
 }
 
@@ -271,7 +274,7 @@ impl Line {
             match res.status().as_u16() {
                 200 if res.content_length() == Some(size) => {}
                 200 | 404 => return Err(Fail::Changed),
-                s => return Err(refused(s)),
+                _ => return Err(why(res).await),
             }
             let mut have = 0;
             // A connection that brings nothing for so long is broken.
@@ -399,7 +402,7 @@ impl There for Line {
                 }
                 413 if said["error"] == "storage_full" => Err(Fail::Full),
                 411 | 413 | 415 => Err(Fail::No("refused".into())),
-                s => Err(refused(s)),
+                s => Err(not_done(s, &said)),
             }
         })
     }

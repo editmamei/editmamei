@@ -31,6 +31,7 @@ const status = (over: Partial<RemoteStatus> = {}): RemoteStatus => ({
   kept: null,
   computer: 'STUDIO-PC',
   linked: false,
+  remote: over.linked ?? false,
   folders: ['C:\\Photos'],
   output: 'C:\\Done',
   whole_home: null,

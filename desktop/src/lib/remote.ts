@@ -57,6 +57,8 @@ export interface Included {
   storage: boolean;
   /** What the account calls the plan, when it has a name of its own. */
   plan?: string | null;
+  /** The computer that has remote control, by its name. Null: none has it. Missing: the account did not say. */
+  remote_on?: string | null;
 }
 
 /** `trash`: photos are gone from the folder. `remove`: photos are gone from the account. */
@@ -87,7 +89,10 @@ export interface RemoteStatus {
   /** What became of the photos that were open when it was last turned off. */
   kept: string | null;
   computer: string;
+  /** This computer is in an account. */
   linked: boolean;
+  /** It is the one that has remote control there. */
+  remote: boolean;
   folders: string[];
   output: string | null;
   /** A chosen folder that is the person's whole home folder, or holds it. */
@@ -116,6 +121,7 @@ export type RemoteCommand =
   | 'remote_clear_activity'
   | 'remote_forget'
   | 'remote_folder_on'
+  | 'remote_folder_sign_in'
   | 'remote_folder_off'
   | 'remote_folder_choose'
   | 'remote_folder_again'
@@ -140,6 +146,9 @@ export const folderMerge = (what: FolderMerge, found: FoundPhotos) =>
   invoke<RemoteStatus>('remote_folder_merge', { what, of: found.of });
 
 export const folderAtLogin = (on: boolean) => invoke<RemoteStatus>('remote_folder_at_login', { on });
+
+export const takeOverText = (other: string) =>
+  `"${other}" has remote control now, and only one computer can have it. Use this one instead? Remote control ends there, and your AI apps sign in again. Cloud photos go on there.`;
 
 /** Why a file is not in the account. */
 export const LEFT = {

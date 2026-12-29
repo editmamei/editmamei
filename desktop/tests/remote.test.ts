@@ -76,6 +76,7 @@ describe('the Remote control page', () => {
         editor: 'photoshop',
         has_photoshop: true,
         linked: true,
+        remote: true,
         at_login: true
       } as unknown as RemoteStatus;
       const page = render(Remote).body;
@@ -147,6 +148,87 @@ describe('the Remote control page', () => {
     expect(page(false)).not.toContain('data-testid="remote-leave-off"');
   });
 
+  describe('with several computers in the account', () => {
+    const status = (over: Partial<RemoteStatus>) =>
+      ({
+        available: true,
+        phase: 'off',
+        linked: true,
+        remote: false,
+        folders: ['C:\\Photos'],
+        output: 'C:\\Done',
+        activity: [],
+        allow: { preview: true, edit: true, save: true, receive: false, send: false },
+        at_login: false,
+        ...over
+      }) as unknown as RemoteStatus;
+    const on = () => vi.mocked(invoke).mock.calls.filter(([c]) => c === 'remote_turn_on').length;
+    /** The account's answer comes first, then that of turning it on. */
+    const press = async (remote_on: string | null | undefined) => {
+      vi.mocked(invoke).mockClear();
+      vi.mocked(invoke).mockResolvedValueOnce({ computer: true, storage: true, remote_on });
+      await remote.turnOn();
+    };
+    beforeEach(() => {
+      remote.status = status({});
+      vi.mocked(invoke).mockReset();
+      vi.mocked(invoke).mockImplementation(async (c) => (c === 'remote_turn_on' ? status({ remote: true }) : null));
+      return () => {
+        remote.status = null;
+        remote.takesFrom = null;
+        vi.mocked(invoke).mockReset();
+        vi.mocked(invoke).mockImplementation(async () => null);
+      };
+    });
+
+    it('names the computer that would lose remote control, and does nothing before a yes', async () => {
+      await press('Sample PC');
+      expect(on()).toBe(0);
+      const page = render(Remote).body;
+      expect(page).toContain('remote-take-over-yes');
+      expect(page).toContain('Sample PC');
+      await remote.takeOver(false);
+      expect(on()).toBe(0);
+      expect(render(Remote).body).not.toContain('remote-take-over');
+      await press('Sample PC');
+      await remote.takeOver(true);
+      expect(on()).toBe(1);
+      expect(remote.takesFrom).toBeNull();
+    });
+
+    it('asks nothing when no other computer has it, or this one does', async () => {
+      await press(null);
+      expect(on()).toBe(1);
+      remote.status = status({ remote: true });
+      vi.mocked(invoke).mockClear();
+      await remote.turnOn();
+      expect(on()).toBe(1);
+      expect(vi.mocked(invoke).mock.calls.map(([c]) => c)).toEqual(['remote_turn_on']);
+    });
+
+    it('says beforehand what may happen when the account did not say who has it', async () => {
+      const says = () => render(Remote).body.includes('it ends there');
+      await plan({ computer: true, storage: true });
+      expect(says()).toBe(true);
+      await plan({ computer: true, storage: true, remote_on: null });
+      expect(says()).toBe(false);
+      await plan({ computer: true, storage: true, remote_on: 'Sample PC' });
+      expect(says()).toBe(false);
+      expect(render(Remote).body).toContain('"Sample PC" has Remote control now');
+      await plan({ computer: true, storage: true });
+      remote.status = status({ remote: true });
+      expect(says()).toBe(false);
+    });
+
+    it('does not offer to start with the computer where it has no remote control', () => {
+      const box = () => /<input[^>]*data-testid="remote-at-login"[^>]*>/.exec(render(Remote).body)?.[0] ?? '';
+      expect(box()).toContain('disabled');
+      expect(render(Remote).body).toContain('for your photos, without Remote control');
+      remote.status = status({ remote: true });
+      expect(box()).not.toContain('disabled');
+    });
+  });
+
   it('warns about a shared home folder, and only then', async () => {
     await plan({ computer: true, storage: true });
     const page = (whole_home: string | null) => {
@@ -158,6 +240,7 @@ describe('the Remote control page', () => {
         kept: null,
         computer: 'STUDIO-PC',
         linked: false,
+        remote: false,
         folders: ['C:\\Users\\sample'],
         output: null,
         whole_home,
@@ -244,6 +327,7 @@ describe('the Remote control page', () => {
       kept: null,
       computer: 'STUDIO-PC',
       linked,
+      remote: linked,
       folders: [],
       output: null,
       whole_home: null,
@@ -310,6 +394,28 @@ describe('the Remote control page', () => {
     const waiting = folderCard({ stage: 'sign_in' }, false);
     expect(waiting).toContain('photo-folder-cancel');
     expect(waiting).toContain('Finish signing in in your browser');
+  });
+
+  it('adds the computer again from the folder, without turning it off', async () => {
+    await plan({ computer: true, storage: true });
+    const message = 'This computer is not in your account any more.';
+    const out = folderCard({ stage: 'waiting', message }, false);
+    expect(button(out, 'photo-folder-add-again')).not.toBe('');
+    expect(button(out, 'photo-folder-again')).toBe('');
+    const slow = folderCard({ stage: 'waiting', message: 'Editmamei Connect could not be reached.' });
+    expect(button(slow, 'photo-folder-add-again')).toBe('');
+    expect(button(slow, 'photo-folder-again')).not.toBe('');
+  });
+
+  it('adds this computer for the photos where there is no photo folder', async () => {
+    await plan({ computer: true, storage: true });
+    expect(button(folderCard(null, false), 'photos-add-computer-yes')).not.toBe('');
+    // It is in the account, or the folder has the button.
+    expect(folderCard(null)).not.toContain('photos-add-computer');
+    expect(folderCard({ stage: 'off' }, false)).not.toContain('photos-add-computer');
+    await plan({ computer: true, storage: false });
+    expect(folderCard(null, false)).not.toContain('photos-add-computer');
+    await plan({ computer: true, storage: true });
   });
 
   it('says when the plan has no storage, and is not there at all without the plan', async () => {

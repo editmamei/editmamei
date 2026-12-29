@@ -385,6 +385,26 @@ async fn it_says_when_the_storage_is_full() {
 }
 
 #[tokio::test]
+async fn a_computer_that_is_not_in_the_account_is_not_told_to_look_at_its_clock() {
+    for (said, why) in [
+        (&br#"{"error":"unknown_computer"}"#[..], NOT_IN),
+        (br#"{"error":"bad_proof"}"#, "Check that its clock"),
+        (b"", "Check that its clock"),
+    ] {
+        let a = account("why", vec![answer(401, "", said.len(), said)]).await;
+        let file = a.out.join("a.jpg");
+        std::fs::write(&file, JPEG).unwrap();
+        for r in [
+            a.get().await.unwrap_err(),
+            a.me().put(ID, &file, None).await.unwrap_err(),
+        ] {
+            assert!(r.contains(why), "{r}");
+        }
+        assert_eq!(a.seen.lock().unwrap().len(), 2);
+    }
+}
+
+#[tokio::test]
 async fn sending_is_not_tried_again_when_that_is_no_use() {
     for s in [401, 403, 404, 413, 415] {
         let (r, seen) = put("no", vec![s, 201]).await;

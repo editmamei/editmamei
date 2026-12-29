@@ -41,6 +41,9 @@ class Remote {
   /** The command in progress. */
   busy = $state<string>('');
 
+  /** The computer that loses remote control to this one, while the person is asked about that. */
+  takesFrom = $state<string | null>(null);
+
   /** What the plan has, as last heard, and whether someone was signed in then. */
   private included = $state<(Included & { signedIn: boolean }) | null>(null);
   private asked = 0;
@@ -80,6 +83,16 @@ class Remote {
     return this.planPreviews && this.has?.computer === false ? 'plan' : null;
   }
 
+  /** The other computer that has remote control, by its name. */
+  get elsewhere(): string | null {
+    return (!this.status?.remote && this.has?.remote_on) || null;
+  }
+
+  /** Turning it on here may end it on another computer, and the account did not say whether there is one. */
+  get mayTakeOver(): boolean {
+    return !this.status?.remote && this.has?.remote_on === undefined;
+  }
+
   /** What the account calls its plan, to be shown. It opens nothing. */
   get plan(): string | null {
     return (link.linked && this.has?.plan) || null;
@@ -97,6 +110,12 @@ class Remote {
   /** Only a clear no is one: an account that could not be asked may well have it, and so may someone who is signed out. */
   get hasStorage(): boolean {
     return !link.linked || this.has?.storage !== false;
+  }
+
+  /** The account has photo storage, and this computer is not in the account. Where there is a photo folder, that has the button. */
+  get toAdd(): boolean {
+    const s = this.status;
+    return link.linked && this.shown && !!s && !s.linked && !s.photo_folder && this.has?.storage === true;
   }
 
   /** Keeps the tab here, as a preview, once the person is signed out. */
@@ -172,6 +191,23 @@ class Remote {
     } finally {
       if (this.busy === name) this.busy = '';
     }
+  }
+
+  /** Turns it on, unless another computer has it: then the person is asked first. */
+  async turnOn(): Promise<void> {
+    if (!this.status?.remote) {
+      this.busy = 'remote_turn_on';
+      await this.ask();
+      this.busy = '';
+      this.takesFrom = this.elsewhere;
+      if (this.takesFrom) return;
+    }
+    await this.call('remote_turn_on');
+  }
+
+  async takeOver(yes: boolean): Promise<void> {
+    this.takesFrom = null;
+    if (yes) await this.call('remote_turn_on');
   }
 
   call = (command: RemoteCommand) => this.run(command, () => remoteCall(command));

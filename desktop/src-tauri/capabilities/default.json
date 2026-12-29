@@ -109,6 +109,7 @@
     "allow-remote-cancel",
     "allow-remote-forget",
     "allow-remote-folder-on",
+    "allow-remote-folder-sign-in",
     "allow-remote-folder-off",
     "allow-remote-folder-choose",
     "allow-remote-folder-merge",

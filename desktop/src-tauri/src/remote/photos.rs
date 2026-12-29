@@ -6,7 +6,7 @@
 //! plain, and the bytes have to be a photo's.
 
 use serde::{Deserialize, Serialize};
-use serde_json::json;
+use serde_json::{Value, json};
 use std::collections::VecDeque;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -38,6 +38,7 @@ pub const STALL: Duration = if cfg!(test) {
 };
 pub const CUT: &str = "The photo did not arrive whole. Try again.";
 const TOO_LARGE: &str = "That photo is too large to copy to this computer.";
+pub const NOT_IN: &str = "This computer is not in the account any more.";
 pub const UNREACHED: &str = "Editmamei Connect could not be reached.";
 
 /// This computer, as it signs its requests.
@@ -91,9 +92,8 @@ impl Me<'_> {
             .ok()
             .and_then(Result::ok)
             .ok_or_else(|| UNREACHED.to_string())?;
-        match res.status().as_u16() {
-            200 => {}
-            s => return Err(No::Refused(s)),
+        if res.status().as_u16() != 200 {
+            return Err(refusal(res).await);
         }
         let len = res
             .content_length()
@@ -183,7 +183,7 @@ impl Me<'_> {
                 true,
             )),
             415 => Err(("The account does not take that kind of file.".into(), true)),
-            s => Err((refused(s), true)),
+            _ => Err((refusal(res).await.text(), true)),
         }
     }
 }
@@ -219,6 +219,32 @@ pub enum No {
     Refused(u16),
     /// Anything else, as a sentence.
     Said(String),
+}
+
+impl No {
+    pub fn text(self) -> String {
+        match self {
+            Self::Refused(s) => refused(s),
+            Self::Said(why) => why,
+        }
+    }
+}
+
+/// Whether the account says that it does not have this computer, as against one whose proof it could not check.
+pub fn is_out(status: u16, said: &Value) -> bool {
+    status == 401 && said["error"] == "unknown_computer"
+}
+
+/// Why the account refused what this computer asked for.
+pub async fn refusal(res: reqwest::Response) -> No {
+    let status = res.status().as_u16();
+    if status == 401 {
+        let said = tokio::time::timeout(STALL, res.json()).await;
+        if is_out(status, &said.ok().and_then(Result::ok).unwrap_or_default()) {
+            return No::Said(NOT_IN.into());
+        }
+    }
+    No::Refused(status)
 }
 
 impl From<String> for No {

@@ -75,6 +75,8 @@ pub fn answer(_: &AppHandle, _: bool, _: Question) {}
 
 pub fn again(_: &AppHandle) {}
 
+pub fn anew(_: &AppHandle) {}
+
 pub fn show_in_explorer(_: &AppHandle) -> Result<(), String> {
     Err(NO.into())
 }

@@ -55,6 +55,8 @@ pub enum Fail {
     Changed,
     /// It could not be asked, or did not answer as expected. What to tell the person.
     Later(String),
+    /// This computer is not in the account.
+    Out,
     /// Nothing more is to be done: the folder is being switched off.
     Stop,
     /// The photos are in another storage than the one that is known. What is known says nothing about it.

@@ -4,7 +4,7 @@
   import PlanLink from '../lib/PlanLink.svelte';
   import Preview from '../lib/Preview.svelte';
   import SignIn from '../lib/SignIn.svelte';
-  import { EDITORS, entryText, homeText, missing, OPEN_TOO, OUTCOMES, phaseText, placeNames, sleepText, staysText, SWITCHES, when } from '../lib/remote';
+  import { EDITORS, entryText, homeText, missing, OPEN_TOO, OUTCOMES, phaseText, placeNames, sleepText, staysText, SWITCHES, takeOverText, when } from '../lib/remote';
 
   const s = $derived(remote.status);
   const off = $derived(s?.phase === 'off');
@@ -18,6 +18,11 @@
     await tick();
     keepButton?.focus();
   }
+
+  let leaveButton = $state<HTMLButtonElement>();
+  $effect(() => {
+    if (remote.takesFrom) leaveButton?.focus();
+  });
 
   const quiet = 'rounded-lg border border-prompt-border bg-cream px-3 py-1.5 text-xs font-semibold hover:bg-sage disabled:opacity-50';
   const card = 'mt-6 max-w-2xl rounded-xl border border-prompt-border bg-prompt p-5';
@@ -60,8 +65,8 @@
         <button
           type="button"
           data-testid="remote-on"
-          disabled={!!need || !!remote.busy}
-          onclick={() => void remote.call('remote_turn_on')}
+          disabled={!!need || !!remote.busy || !!remote.takesFrom}
+          onclick={() => void remote.turnOn()}
           class="rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-accent hover:bg-brand-light disabled:opacity-50"
         >
           Turn on
@@ -84,7 +89,9 @@
       {:else if off && need}
         {need}
       {:else if off}
-        {s.linked ? '' : 'The first time, your browser may open so you can sign in to Editmamei Connect. '}{staysText(s.at_login)}
+        {remote.elsewhere ? `"${remote.elsewhere}" has Remote control now. ` : ''}{s.remote ? '' : 'Your browser may open so you can sign in to Editmamei Connect. '}{remote.mayTakeOver
+          ? 'One computer at a time has Remote control: if it is on another of yours, it ends there. '
+          : ''}{staysText(s.at_login)}
       {:else if s.phase === 'on'}
         Your AI apps can edit photos here now, also while this window is closed. {sleepText()}
       {:else if s.phase === 'stopping'}
@@ -92,6 +99,15 @@
       {/if}
     </p>
     {#if s.message}<p class="mt-2 text-sm text-terracotta-ink" data-testid="remote-message">{s.message}</p>{/if}
+    {#if off && remote.takesFrom}
+      <div class="mt-4 rounded-lg border border-ochre bg-cream p-3 text-sm" role="alert" data-testid="remote-take-over">
+        <p>{takeOverText(remote.takesFrom)}</p>
+        <div class="mt-3 flex flex-wrap gap-2">
+          <button type="button" data-testid="remote-take-over-yes" disabled={!!remote.busy} onclick={() => void remote.takeOver(true)} class={quiet}>Use this computer</button>
+          <button type="button" data-testid="remote-take-over-no" bind:this={leaveButton} onclick={() => void remote.takeOver(false)} class={quiet}>Leave it there</button>
+        </div>
+      </div>
+    {/if}
     {#if s.trying}
       <p class="mt-2 flex items-center gap-3 text-sm" data-testid="remote-trying">
         It tries again in a moment.
@@ -180,12 +196,12 @@
           class="mt-1"
           data-testid="remote-at-login"
           checked={s.at_login}
-          disabled={(!s.linked && !s.at_login) || !!remote.busy}
+          disabled={(!s.remote && !s.at_login) || !!remote.busy}
           onchange={(e) => void settle(e.currentTarget, remote.setAtLogin(e.currentTarget.checked), () => remote.status?.at_login)}
         />
         <span
           >Start Editmamei Desktop with Remote control on<span class="block text-xs text-brand-light"
-            >No window opens. An icon {here.icon} shows that it is on, and turns it off.{s.linked ? '' : ' Turn on Remote control once first, so you can sign in.'}</span
+            >No window opens. An icon {here.icon} shows that it is on, and turns it off.{s.remote ? '' : ' Turn on Remote control once first, so you can sign in.'}</span
           ></span
         >
       </label>
@@ -262,7 +278,7 @@
           <button type="button" bind:this={keepButton} onclick={() => (forgetting = false)} class={quiet}>Keep it</button>
         </div>
       {:else}
-        <p class="mt-2 text-sm text-brand-light">This computer is in your Editmamei Connect account.</p>
+        <p class="mt-2 text-sm text-brand-light">This computer is in your Editmamei Connect account{s.remote ? '' : ' for your photos, without Remote control'}.</p>
         <button type="button" data-testid="remote-forget" onclick={() => void askForget()} class="{quiet} mt-3">Forget this computer</button>
       {/if}
     </section>

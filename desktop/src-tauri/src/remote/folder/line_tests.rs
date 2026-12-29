@@ -31,6 +31,7 @@ async fn ask<T: Send + 'static>(a: &Account, f: impl FnOnce(&mut Line) -> T + Se
             issuer: String::new(),
             relay: String::new(),
             grant_keys: Vec::new(),
+            place: Default::default(),
         },
         root: a.out.clone(),
         quit,
@@ -258,6 +259,18 @@ async fn why_a_file_did_not_go_is_told_apart() {
         ),
         ("kind", 415, json!({}), Err(Fail::No("refused".into()))),
         ("later", 503, json!({}), Err(refused(503))),
+        (
+            "clock",
+            401,
+            json!({ "error": "bad_proof" }),
+            Err(refused(401)),
+        ),
+        (
+            "out",
+            401,
+            json!({ "error": "unknown_computer" }),
+            Err(Fail::Out),
+        ),
         // Kept for a day only: nothing the folder can show.
         (
             "day",
@@ -311,6 +324,13 @@ async fn why_a_change_was_not_made_is_told_apart() {
         ),
         ("odd", 200, json!([]), Err(refused(200))),
         ("down", 503, json!({}), Err(refused(503))),
+        ("unsure", 401, json!({}), Err(refused(401))),
+        (
+            "gone",
+            401,
+            json!({ "error": "unknown_computer" }),
+            Err(Fail::Out),
+        ),
     ] {
         let a = told(tag, &[(status, said)]).await;
         let r = ask(&a, |l| l.trash(&[A.to_string()])).await;

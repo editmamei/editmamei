@@ -176,6 +176,29 @@
   {@const why = remote.folderError || remote.status?.photo_folder?.message}
   {#if why}<p class="mt-4 max-w-2xl text-sm text-terracotta-ink" role="status" data-testid="photo-folder-message">{why}</p>{/if}
 {/if}
+{#if remote.toAdd}
+  <section class="mt-6 max-w-2xl rounded-xl border border-prompt-border bg-prompt p-5" data-testid="photos-add-computer">
+    <p class="text-sm">To see the photos you keep in your account here, add this computer to it. Your browser may open so you can sign in.</p>
+    <div class="mt-3 flex gap-2">
+      <button
+        type="button"
+        data-testid="photos-add-computer-yes"
+        disabled={!!remote.busy}
+        onclick={() => void remote.call('remote_folder_sign_in')}
+        class="rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-accent hover:bg-brand-light disabled:opacity-50">Add this computer</button
+      >
+      {#if remote.busy === 'remote_folder_sign_in'}
+        <button
+          type="button"
+          data-testid="photos-add-computer-cancel"
+          onclick={() => void remote.call('remote_folder_off')}
+          class="rounded-lg border border-prompt-border bg-cream px-3 py-1.5 text-xs font-semibold hover:bg-sage">Cancel</button
+        >
+      {/if}
+    </div>
+    {#if remote.folderError}<p class="mt-3 text-sm text-terracotta-ink" role="alert" data-testid="photos-add-computer-error">{remote.folderError}</p>{/if}
+  </section>
+{/if}
 {#if link.linked && remote.status?.linked}<StoredPhotos open={(p) => void openStored(p)} {opening} tell={(said) => (notice = said)} />{/if}
 
 {#if !link.status}
