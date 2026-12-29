@@ -12,6 +12,7 @@ import {
   remoteSetAllow,
   remoteSetAtLogin,
   remoteSetEditor,
+  remoteTurnOn,
   type FolderMerge,
   type FolderQuestion,
   type FoundPhotos,
@@ -41,6 +42,9 @@ class Remote {
   /** The command in progress. */
   busy = $state<string>('');
 
+  /** The person is asked whether another computer may lose remote control to this one. */
+  private question = $state<{ from: string | null; signedIn: boolean } | null>(null);
+
   /** What the plan has, as last heard, and whether someone was signed in then. */
   private included = $state<(Included & { signedIn: boolean }) | null>(null);
   private asked = 0;
@@ -62,6 +66,11 @@ class Remote {
     return !!s?.available && (s.linked || s.phase !== 'off' || this.folderGoing);
   }
 
+  /** There is something of an account here to take away: also the key of a computer that is not in it any more. */
+  get toForget(): boolean {
+    return this.inAccount || !!this.status?.has_key;
+  }
+
   private get folderGoing(): boolean {
     return !!this.status?.photo_folder && this.status.photo_folder.stage !== 'off';
   }
@@ -78,6 +87,21 @@ class Remote {
     if (!this.status?.available || this.shown || !link.status) return null;
     if (!link.linked) return this.used || this.planPreviews ? 'sign_in' : null;
     return this.planPreviews && this.has?.computer === false ? 'plan' : null;
+  }
+
+  /** The other computer that has remote control, by its name. */
+  get elsewhere(): string | null {
+    return (!this.status?.remote && this.has?.remote_on) || null;
+  }
+
+  /** What the person is asked before it is turned on: which computer loses it, by its name, or null where that is not known. */
+  get takesOver(): { from: string | null } | null {
+    return this.question?.signedIn === link.linked ? this.question : null;
+  }
+
+  /** Turning it on here may end it on another computer, and the account did not say whether there is one. */
+  get mayTakeOver(): boolean {
+    return !this.status?.remote && this.has?.remote_on === undefined;
   }
 
   /** What the account calls its plan, to be shown. It opens nothing. */
@@ -99,6 +123,12 @@ class Remote {
     return !link.linked || this.has?.storage !== false;
   }
 
+  /** The account has photo storage, and this computer is not in the account. Where there is a photo folder, that has the button. */
+  get toAdd(): boolean {
+    const s = this.status;
+    return link.linked && this.shown && !!s && !s.linked && !s.photo_folder && this.has?.storage === true;
+  }
+
   /** Keeps the tab here, as a preview, once the person is signed out. */
   private remember(): void {
     if (this.used || !this.shown) return;
@@ -110,15 +140,17 @@ class Remote {
     }
   }
 
-  /** Asks the account what the plan has. An answer that did not come leaves the last one. */
-  async ask(): Promise<void> {
+  /** Asks the account what the plan has. An answer that did not come leaves the last one. Whether one came. */
+  async ask(): Promise<boolean> {
     const ask = ++this.asked;
     const signedIn = link.linked;
     const now = await remoteIncluded().catch(() => null);
-    if (!now || ask < this.heard) return;
+    if (!now) return false;
+    if (ask < this.heard) return true;
     this.heard = ask;
     this.included = { ...now, signedIn };
     this.remember();
+    return true;
   }
 
   /** Takes this computer out of the account, which turns off all of it. Says why when that did not work, or ''. */
@@ -131,7 +163,7 @@ class Remote {
       this.status = await remoteCall('remote_forget');
       // The browser may have been faster.
       if (this.folderGoing) this.status = await remoteCall('remote_folder_off');
-      return this.status?.linked ? 'Try again in a moment.' : '';
+      return this.status?.has_key ? 'Try again in a moment.' : '';
     } catch (e) {
       return errorText(e);
     } finally {
@@ -142,8 +174,11 @@ class Remote {
   /** Reads the status once and follows it. Returns how to stop. */
   start(): () => void {
     const off = listenHere<RemoteStatus>('remote://status', (e) => {
+      const lost = !!this.status?.remote && !e.payload.remote && e.payload.has_key;
       this.status = e.payload;
       this.remember();
+      // The page names the computer that has it now.
+      if (lost) void this.ask();
     });
     void this.refresh();
     return () => void off.then((f) => f());
@@ -172,6 +207,39 @@ class Remote {
     } finally {
       if (this.busy === name) this.busy = '';
     }
+  }
+
+  /** Turns it on. The person is asked first, unless this computer has it or the account says just now that none does. */
+  async turnOn(): Promise<void> {
+    this.question = null;
+    if (this.status?.remote) return this.begin(false);
+    this.error = '';
+    this.busy = 'remote_turn_on';
+    const fresh = await this.ask();
+    if (this.busy === 'remote_turn_on') this.busy = '';
+    const has = fresh ? this.has?.remote_on : undefined;
+    if (has === null) return this.begin(true);
+    this.question = { from: has || null, signedIn: link.linked };
+  }
+
+  /** The person's answer to `takesOver`. */
+  async takeOver(yes: boolean): Promise<void> {
+    const asked = this.takesOver;
+    this.question = null;
+    if (yes && asked) await this.begin(true);
+  }
+
+  private begin(takeOver: boolean): Promise<void> {
+    return this.run('remote_turn_on', async () => {
+      try {
+        return await remoteTurnOn(takeOver);
+      } catch (e) {
+        if (errorCode(e) !== 'take_over') throw e;
+        // The page did not know yet that this computer has lost it.
+        this.question = { from: null, signedIn: link.linked };
+        return remoteCall('remote_status');
+      }
+    });
   }
 
   call = (command: RemoteCommand) => this.run(command, () => remoteCall(command));

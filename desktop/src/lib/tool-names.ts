@@ -79,7 +79,7 @@ export function openChoices(i: Parameters<typeof drivenEditor>[0] & { pinned: 'a
     // The engine looks for Photoshop again by itself, and for the others only when it starts.
     if (has || (found[editor] === true && (!i.loaded.length || (editor === 'Photoshop' && i.loaded.includes(id))))) out.push({ editor, why: null });
     else if (found[editor] === true && (editor === 'PhotoCraft' || (editor === 'GIMP' && i.pinned !== 'photoshop'))) {
-      out.push({ editor, why: 'Save your open photos, then restart the engine on the Home page to use it.' });
+      out.push({ editor, why: 'Save your open photos, then restart the engine in Settings, under Setup and repair, to use it.' });
     }
   }
   // Nothing was found: the engine says what is missing better than an empty list.
@@ -136,7 +136,7 @@ export function pingTool(has: Has, editor: EditorName): string {
 }
 
 /**
- * The `status` verb's answer read as the editor ping the Home and Health screens show. Status lists every editor; the
+ * The `status` verb's answer read as the editor ping Home and Settings show. Status lists every editor; the
  * ping is about the one the app drives (`editor`). An unreachable editor is named in `unreachable` ("GIMP: did not
  * answer in time"), which is what "not connected" means here.
  */

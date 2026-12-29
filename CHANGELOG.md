@@ -12,11 +12,20 @@ earlier versions are preserved in the archived wiki repository's
 
 ### Added
 
+- **Home in Editmamei Desktop shows your team.** Eight experts, from the Director to the Producer, each with a card that says
+  what it does and how it works on your computer now. A card opens a page with more. One line on top says that everything is
+  ready, or what is wrong and the button that fixes it. A new install sees the setup steps there until it is set up. They are
+  also in Settings, under "Setup and repair", with the engine details and Repair.
+- **The Desktop chat works from a general plan without Pro.** Ask for a better photo without saying how, or for a new poster,
+  and the chat starts from the general plan and its checks. Only other AI apps got it before.
 - **Cloud photos in Editmamei Desktop opens, downloads and adds photos, on Windows and on a Mac.** You no longer need the photo
   folder for it. Add photos with the button or drop them on the page, up to 100 MB each, and download any photo to a place you
   choose.
 - **Desktop asks which editor opens a cloud photo.** "Open in..." lists the ones on your computer, out of Photoshop, PhotoCraft
   and GIMP, when there is more than one. It used to open every photo in your default editor.
+- **Cloud photos work on several computers of one account in Editmamei Desktop.** Adding a second computer used to end them on
+  the first, with advice to check its clock. Now each keeps its photos. Remote control is on one computer at a time: turn it
+  on where you want it, and Desktop names the computer it leaves and asks first.
 - **Desktop shows the name of your plan** in the corner of the window and on the Account and Plan pages, as your account gives it.
 - **Put a person or a thing from one photo into another in one call.** `place_image` `op=cut_out` takes it out of a file or
   another open photo, which stays as it is, and places it as a layer with a mask you can still change. Editmamei works out
@@ -31,7 +40,7 @@ earlier versions are preserved in the archived wiki repository's
   can put it right.
 - **A general plan for a good edit, for everyone.** Mindsets are part of Pro. Without Pro, `plan_edit` now answers with a
   general plan, a critique to run and the measurements to check the edit by, instead of only saying that it needs Pro. A
-  poster, a flyer or a schedule gets one for designs.
+  poster, a flyer or a schedule gets one for designs. It also answers with several editors open and no photo named.
 - **Four mindsets for designs (Pro).** The Headliner makes posters and flyers for events, the Typographer covers and
   invitations, the Brand Keeper ads and posts for a business, and the Wayfinder menus, schedules and other pages people look
   something up on. Each works in its own way and has styles of its own. The Art Director makes any other design, and a photo
@@ -70,6 +79,8 @@ earlier versions are preserved in the archived wiki repository's
 
 - **The dropdowns in Desktop's mindset builder stay inside the window.** Long choices wrap onto more lines, where they used to run
   past the edge.
+- **Desktop says why it is not let in.** When another computer has taken Remote control over, or this one was taken out of your
+  account, the page says so and has a button to go on. You don't have to forget the computer first any more.
 - **What a photo cuts off at its edge is selected right up to that edge in PhotoCraft.** A strip a few pixels wide was left
   out.
 - **`replace_last` no longer takes back the wrong step.** After an edit that failed half way it could undo what that edit had

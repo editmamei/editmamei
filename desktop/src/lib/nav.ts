@@ -11,7 +11,7 @@ export const screens: { id: Exclude<ScreenId, 'account' | 'settings'>; label: st
 /** Shown only to a person who has it (remote-state.svelte.ts). */
 export const remoteScreen: (typeof screens)[number] = { id: 'remote', label: 'Remote control' };
 
-export type SettingsSection = 'apps' | 'plan' | 'models' | 'general' | 'about';
+export type SettingsSection = 'apps' | 'plan' | 'models' | 'general' | 'setup' | 'about';
 
 /** The sections of Settings, in the order of its in-page menu. */
 export const settingsSections: { id: SettingsSection; label: string }[] = [
@@ -19,6 +19,7 @@ export const settingsSections: { id: SettingsSection; label: string }[] = [
   { id: 'plan', label: 'Plan and license' },
   { id: 'models', label: 'AI providers' },
   { id: 'general', label: 'General' },
+  { id: 'setup', label: 'Setup and repair' },
   { id: 'about', label: 'Updates and about' }
 ];
 

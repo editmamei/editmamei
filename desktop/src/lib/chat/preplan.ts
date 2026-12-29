@@ -135,6 +135,42 @@ export const MINDSET_PROMPT =
   `a tool result says plan_edit, call ${MINDSET_TOOL}: its subject, story and op=review work the same way. For a ` +
   'specific change to a photo or a design, or anything else, do exactly what was asked.';
 
+/**
+ * Without Pro the engine's plan_edit answers with a general plan. Its own schema is about mindsets, which the person does
+ * not have, so the model gets the general plan as a tool of its own, with nothing to fill in for a photo.
+ */
+export const GENERAL_PLAN_TOOL = 'general_plan';
+
+export const GENERAL_PLAN_SPEC: ToolSpec = {
+  name: GENERAL_PLAN_TOOL,
+  description:
+    'The plan for a good photo edit, or for a new design: what to look at and measure, the order to work in, and what to check at ' +
+    'the end. Call it once, before editing, when the user asks to improve or edit a photo without saying how, and before you make ' +
+    'a new poster, flyer, card or other page (design true). Not for a change the user spelled out.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      design: { type: 'boolean', description: 'true for a new design: a poster, a flyer, a menu or another page of words and shapes.' },
+      document: { type: 'string', description: 'Optional: the id of the photo, like "ps:1234". Leave out when only one is open, and for a new design.' }
+    },
+    required: []
+  }
+};
+
+export const GENERAL_PLAN_PROMPT =
+  `For an open-ended photo edit that doesn't say how ("make it better", "edit this photo"), call ${GENERAL_PLAN_TOOL} first and ` +
+  'follow the plan it returns. Do the same, with design true, before you make a new poster, flyer or other page. When the user asks ' +
+  'for a mindset, say in one line that mindsets need Editmamei Pro, and work from this plan. For a specific change, do exactly what was asked.';
+
+/** Runs the tool above. */
+export async function generalPlan(args: Record<string, unknown>, call: Call): Promise<Outcome> {
+  const design = args.design === true || args.design === 'true';
+  const document = str(args.document)?.slice(0, 80);
+  const raw = await call(PLAN_VERB, { op: 'plan', ...(design ? { job: DESIGN_JOB } : {}), ...(document ? { document } : {}) });
+  const plan = outcomeFromResult(raw);
+  return plan.isError ? plan : { ...plan, text: fullText(raw) || plan.text };
+}
+
 type Raw = { content?: unknown; structuredContent?: unknown; isError?: boolean };
 type Call = (name: string, args: Record<string, unknown>) => Promise<Raw>;
 

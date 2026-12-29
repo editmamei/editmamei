@@ -61,7 +61,17 @@
     {/if}
     {#if f.message}
       <p class="mt-3 text-sm text-terracotta-ink" data-testid="photo-folder-message">{f.message}</p>
-      {#if f.stage === 'waiting'}
+      {#if f.stage === 'waiting' && !remote.status?.linked}
+        <button type="button" data-testid="photo-folder-add-again" disabled={!!remote.busy} onclick={() => void remote.call('remote_folder_sign_in')} class="{quiet} mt-2">
+          Add this computer again
+        </button>
+        {#if remote.busy === 'remote_folder_sign_in'}
+          <button type="button" data-testid="photo-folder-add-cancel" onclick={() => void remote.call('remote_folder_sign_in_cancel')} class="{quiet} mt-2">
+            Cancel
+          </button>
+        {/if}
+        <p class="mt-2 text-xs text-brand-light">Your browser may open so you can sign in. That waits up to 5 minutes.</p>
+      {:else if f.stage === 'waiting'}
         <button type="button" data-testid="photo-folder-again" onclick={() => void remote.call('remote_folder_again')} class="{quiet} mt-2">Try again now</button>
       {/if}
     {/if}

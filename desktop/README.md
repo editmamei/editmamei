@@ -12,7 +12,11 @@ desktop/
     lib/engine.svelte.ts   Shared engine session: connect, initialize, tools/list, ps_ping
     lib/cli.ts             Typed wrappers over the engine CLI (status/license/config/install/updater commands)
     lib/nav.svelte.ts      Current-screen rune; the `--setup` argv handoff switches it
-    screens/Health.svelte  Engine + Photoshop card, editors and modules, Repair
+    screens/Home.svelte    The team: one line on whether everything is ready, the setup steps until this install is set up, eight cards
+    screens/Expert.svelte  The page behind a card: what the expert does on this plan and in this editor, and what Pro adds
+    lib/team/              Who the experts are and what each says (team.ts, unit tested), and their drawings, copied from editmamei.com
+    lib/setup.svelte.ts    The checks behind Home's line and the setup steps; the first one starts the engine
+    screens/Health.svelte  Settings, Setup and repair: the setup steps, engine and editor details, Repair
     screens/Setup.svelte   Per-AI-app state and "Use Editmamei Desktop", Claude Desktop extension toggle
     screens/License.svelte Status, activate, deactivate (behind a confirm)
     screens/Settings.svelte Setting toggles, editor select, AI models, About and updates
@@ -195,8 +199,19 @@ Direct launcher test: piping `initialize` + `tools/list` into the installed `edi
   through callbacks. The chat uses it to show a tool's panel inline.
 - Mindsets screen: the built-in list and the user's own mindsets through `my_mindset` (`ps_my_mindset` or `gimp_my_mindset` on an engine without verbs); a builder (from scratch, or tuning a
   built-in) rendered from the engine's `questions` payload. Mindsets are `.mindset` files in `~/.editmamei/mindsets`; "Open folder" shows that folder
-  (importing or sharing is copying a file in or out). The engine lists `my_mindset` and `plan_edit` on either plan, so the app reads the plan from the Pro module's own tools and the license (`lib/edition.ts`), never from those two. Home shows whether panels
+  (importing or sharing is copying a file in or out). The engine lists `my_mindset` and `plan_edit` on either plan, so the app reads the plan from the Pro module's own tools and the license (`lib/edition.ts`), never from those two. Settings, Setup and repair, shows whether panels
   are available (`resources/list` names the markup panel).
+
+## The team on Home
+
+- Home introduces the eight experts of the team. An expert is a name for work the engine and the AI do: there is no separate agent behind a card.
+- `doesNow` (`lib/team/team.ts`) says what each does on this plan and in this editor. It may claim only what the engine really does there.
+  No card has a Pro badge; the expert's page says what Pro adds.
+- **An install is set up** (`isSetUp` in `lib/guidance.ts`) once it had an editor on the computer and one AI to ask, in the chat or in an AI app.
+  That is kept in the window's storage. From then on Home shows one line in place of the steps, also when something is wrong later.
+- An expert's page is part of Home: it is not counted in the usage statistics.
+- **Without Pro the chat has `general_plan`** (`lib/chat/preplan.ts`), a tool of the app that returns the general plan the engine's `plan_edit` gives then.
+  `plan_edit` itself stays hidden, since its settings are about mindsets.
 
 ## Pro from the account
 
@@ -313,7 +328,23 @@ identifier `com.editmamei.desktop`. A trial needs an identifier of its own (as i
   themselves, and while remote control is on, macOS does not slow the app down for having no window (App Nap).
 - **Who may ask** (`jws.rs`, `policy.rs`): each call carries a short-lived grant signed for this computer, this verb and these
   arguments, and is used once, also after the app was started again. The computer proves itself with a key that stays in the OS keychain,
-  until the person presses Forget this computer.
+  until the person presses Forget this computer. Added to the account again, it keeps that key, so it is there once.
+- **Several computers** (`place.rs`): an account can have its photos on several computers, and one of them has remote control. The keychain
+  entry says which this one is (`remote`, `photos`, or `out` when it is not in the account any more).
+  - Turning on the photo folder adds this computer for the photos alone (`for: photos`), and takes remote control from none.
+  - Turning on remote control takes it over from another computer. The page asks first, and names that computer (`remote_on` in
+    `GET /desktop/included`) or says that the account did not name one. It asks nothing only when the account says at that moment that
+    no computer has it. `remote_turn_on` takes the yes as `takeOver`, and refuses with the code `take_over` without it.
+  - A new key is saved in the keychain before Connect hears of it. When the answer is lost, the next try is with the same key, so
+    the account does not list this computer twice.
+  - A computer that the relay does not let in asks the account why, with its own key (`GET /desktop/devices/self`), and so does the app each
+    time it asks what the plan has. The page then says that another computer has remote control, or that this one was taken out.
+    Otherwise it tries again a few times, and then asks the person to check the clock.
+  - The photo folder of a computer that was taken out waits, deletes nothing, and has a button that adds the computer again.
+    Without a photo folder, as on a Mac, the Cloud photos page has that button (`remote_folder_sign_in`).
+    Its key stays until the person presses Forget this computer or signs out with that box checked.
+  - When someone else signs in for this computer, the photo folder turns off and it leaves the first account. The page says so,
+    also when one of the two did not work.
 - **What may be asked** (`policy.rs`, `policy.json`): a fixed list of verbs and fields, checked here whatever the service allowed.
   Photos open only from the folders the person shared; finished photos are new files in one chosen folder. The person's switches
   (previews, edits, saving) are checked in the same place. `list_folder` with no path is about every shared folder, and its small

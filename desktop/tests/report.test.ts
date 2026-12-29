@@ -431,8 +431,9 @@ describe('the report dialog', () => {
     expect(src).toContain('onclose={close}');
   });
 
-  it('is reachable from the sidebar and from Home', () => {
+  it('is reachable from the sidebar, from Home and from Settings', () => {
     expect(read('../src/lib/Sidebar.svelte')).toContain('onclick={openReport}');
+    expect(read('../src/screens/Home.svelte')).toContain('onclick={openReport}');
     expect(read('../src/screens/Health.svelte')).toContain('onclick={openReport}');
   });
 });

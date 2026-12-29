@@ -23,6 +23,7 @@ mod hash;
 mod jws;
 mod link;
 mod photos;
+mod place;
 mod policy;
 mod session;
 mod stored;
@@ -48,6 +49,7 @@ use engine::{Engine, ROOTS_SEPARATOR};
 use jws::{DeviceKey, Grant, Jwk, Used};
 use link::{End, Event};
 use photos::{Me, Origins};
+use place::{Role, Standing};
 use policy::{Allow, EditorApp, Shared};
 use session::{Call, ENDING, Editor, Host, KEEPING, Photos, Session};
 
@@ -118,6 +120,51 @@ struct Identity {
     relay: String,
     grant_keys: Vec<Jwk>,
     key: String,
+    #[serde(default)]
+    place: Role,
+}
+
+impl Identity {
+    /// What it is in an account. None: it has a key, and no account is known to have it.
+    fn role(&self) -> Option<Role> {
+        (!self.device_id.is_empty()).then_some(self.place)
+    }
+
+    /// Whether this computer was someone else's than `user`.
+    fn was_another(&self, user: &str) -> bool {
+        !self.user.is_empty() && self.user != user
+    }
+
+    /// The same with another place. None: it is that already, or `device` is not this one.
+    fn moved_to(self, device: &str, place: Role) -> Option<Self> {
+        (self.device_id == device && self.place != place).then_some(Self { place, ..self })
+    }
+}
+
+/// This computer with a key to be added by, and whether that is a new one. A new one is kept before Connect hears of it: the
+/// answer can get lost, and Connect knows the computer by its key when it is added again.
+fn with_key(kept: Option<Identity>, origin: &str) -> Result<(Identity, DeviceKey, bool), String> {
+    if let Some(id) = &kept
+        && let Ok(key) = DeviceKey::from_text(&id.key)
+    {
+        return Ok((id.clone(), key, false));
+    }
+    let key = DeviceKey::generate()?;
+    let empty = Identity {
+        device_id: String::new(),
+        user: String::new(),
+        issuer: origin.into(),
+        relay: String::new(),
+        grant_keys: Vec::new(),
+        key: String::new(),
+        place: Role::Out,
+    };
+    let id = Identity {
+        key: key.to_text(),
+        place: Role::Out,
+        ..kept.unwrap_or(empty)
+    };
+    Ok((id, key, true))
 }
 
 fn account(origin: &str) -> String {
@@ -138,6 +185,11 @@ fn identity_from(v: &Value, origin: &str, key: &DeviceKey) -> Option<Identity> {
         relay: text("relay")?,
         grant_keys: serde_json::from_value(v["grant_keys"].clone()).ok()?,
         key: key.to_text(),
+        // A Connect that knows one computer for each person does not say it.
+        place: match v["remote"] {
+            Value::Bool(false) => Role::Photos,
+            _ => Role::Remote,
+        },
     };
     let relay: Url = id.relay.parse().ok()?;
     let ok = id.issuer == origin
@@ -215,6 +267,8 @@ struct Now {
     message: Option<String>,
     /// What became of open photos since the person last turned it on.
     kept: Option<String>,
+    /// What else came of adding this computer to the account.
+    added: Option<String>,
     current: Option<Current>,
     activity: Activity,
     session: Option<Arc<Session<App>>>,
@@ -223,8 +277,9 @@ struct Now {
     /// Stops the call that is running.
     stop: Option<Arc<watch::Sender<bool>>>,
     engine: Option<Arc<Engine>>,
-    /// This computer has been added to an account. Read from the keychain once, then kept up to date.
-    linked: Option<bool>,
+    /// What this computer is in the account. Read from the keychain once, then kept up to date. None in it: the keychain has
+    /// nothing of an account.
+    place: Option<Option<Role>>,
     by_itself: ByItself,
     /// A newer version of the app was found.
     #[cfg(feature = "remote")]
@@ -235,12 +290,12 @@ impl Now {
     /// `gone`: this computer's key is deleted. Said, not left open: what was read before this cannot take its place. When
     /// the key could not be deleted, it is read again.
     fn forgotten(&mut self, gone: bool) {
-        self.linked = gone.then_some(false);
+        self.place = gone.then_some(None);
     }
 
     /// `read`: what the keychain said, a moment ago. Anything that was said since then counts instead.
-    fn linked_or(&mut self, read: bool) -> bool {
-        *self.linked.get_or_insert(read)
+    fn place_or(&mut self, read: Option<Role>) -> Option<Role> {
+        *self.place.get_or_insert(read)
     }
 
     /// Added to what the person was told before: they may not have read it yet.
@@ -265,6 +320,8 @@ pub struct RemoteState {
     /// The photo storage as a folder here.
     #[cfg(all(windows, feature = "remote"))]
     folder: folder::State,
+    /// Held while what the keychain has is changed.
+    keys: Mutex<()>,
     /// One of turn on, turn off and forget at a time.
     turn: tokio::sync::Mutex<()>,
     /// Ends the sign-in that is open in the browser for the photo folder.
@@ -291,6 +348,7 @@ impl Default for RemoteState {
             left: Mutex::default(),
             #[cfg(all(windows, feature = "remote"))]
             folder: folder::State::default(),
+            keys: Mutex::default(),
             turn: tokio::sync::Mutex::new(()),
             signing: Mutex::default(),
             signed_out: watch::Sender::new(()),
@@ -307,7 +365,13 @@ impl RemoteState {
             .ok_or_else(|| "Remote control is not in this version.".to_string())
     }
 
+    /// This computer as it is in the account. None when it is in none.
     fn identity(&self) -> Result<Option<Identity>, String> {
+        Ok(self.kept()?.filter(|i| i.place != Role::Out))
+    }
+
+    /// Also a computer that is not in the account any more.
+    fn kept(&self) -> Result<Option<Identity>, String> {
         let origin = self.connect()?.origin();
         match crate::keystore::store().read(&account(&origin)) {
             Ok(Some(t)) => Ok(serde_json::from_str::<Identity>(&t)
@@ -318,7 +382,36 @@ impl RemoteState {
         }
     }
 
+    fn keep(&self, id: &Identity) -> Result<(), String> {
+        const NO: &str = "This computer's key could not be saved to the system keychain.";
+        let text = serde_json::to_string(id).map_err(|_| NO)?;
+        let _keys = self.keys.lock().unwrap();
+        crate::keystore::store()
+            .write(&account(&self.connect()?.origin()), &text)
+            .map_err(|_| NO)?;
+        Ok(())
+    }
+
+    /// What the account said about this computer, where it is not what was known. `device`: whom it said it of. Another may
+    /// have been kept since.
+    fn moved(&self, device: &str, place: Role) -> bool {
+        let _keys = self.keys.lock().unwrap();
+        let Ok(Some(id)) = self.kept() else {
+            return false;
+        };
+        let Some(id) = id.moved_to(device, place) else {
+            return false;
+        };
+        let (Ok(connect), Ok(text)) = (self.connect(), serde_json::to_string(&id)) else {
+            return false;
+        };
+        // Not saved, it is asked again at the next start.
+        let _ = crate::keystore::store().write(&account(&connect.origin()), &text);
+        true
+    }
+
     fn forget_identity(&self) -> Result<(), String> {
+        let _keys = self.keys.lock().unwrap();
         let gone = crate::keystore::store().delete(&account(&self.connect()?.origin()));
         self.now.lock().unwrap().forgotten(gone.is_ok());
         gone.map_err(|_| {
@@ -339,9 +432,14 @@ pub struct Status {
     /// It is off, and tries again by itself in a moment.
     trying: bool,
     kept: Option<String>,
+    added: Option<String>,
     computer: String,
     /// This computer has been added to an account.
     linked: bool,
+    /// The keychain has its key for an account, also for one that it is not in any more.
+    has_key: bool,
+    /// It is the one that has remote control there.
+    remote: bool,
     folders: Vec<PathBuf>,
     output: Option<PathBuf>,
     /// A chosen folder that is the person's whole home folder, or holds it: far more than photos.
@@ -378,11 +476,11 @@ fn status(app: &AppHandle) -> Status {
         at_login::is_the_only_start(app, on == Some(true));
         on
     });
-    let known = state.now.lock().unwrap().linked;
-    let linked = known.unwrap_or_else(|| matches!(state.identity(), Ok(Some(_))));
+    let known = state.now.lock().unwrap().place;
+    let place = known.unwrap_or_else(|| state.kept().ok().flatten().and_then(|id| id.role()));
     let photo_folder = state.connect.as_ref().and_then(|_| folder::shown(app));
     let mut now = state.now.lock().unwrap();
-    let linked = now.linked_or(linked);
+    let place = now.place_or(place);
     if state.connect.is_some()
         && let Some(f) = activity_path(app)
     {
@@ -394,8 +492,11 @@ fn status(app: &AppHandle) -> Status {
         message: now.message.clone(),
         trying: now.phase == Phase::Off && now.by_itself.is_again(),
         kept: now.kept.clone(),
+        added: now.added.clone(),
         computer: computer_name(),
-        linked,
+        linked: matches!(place, Some(Role::Remote | Role::Photos)),
+        has_key: place.is_some(),
+        remote: place == Some(Role::Remote),
         whole_home: app
             .path()
             .home_dir()
@@ -560,16 +661,33 @@ fn shared_now(c: &Choices) -> Result<Shared, String> {
 // Adding this computer to the account
 // ---------------------------------------------------------------------------------------------
 
-/// Asks Connect to take this computer. None: it does not take this sign-in for that.
-async fn enroll(connect: &ConnectState, token: &str) -> Result<Option<Identity>, String> {
-    let key = DeviceKey::generate()?;
+/// What a computer is added for.
+#[derive(Clone, Copy, PartialEq)]
+enum For {
+    /// Remote control: it takes that over from another computer of the person.
+    Remote,
+    /// The photos alone.
+    Photos,
+}
+
+/// Asks Connect to take this computer. None: it does not take this sign-in for that. With it, what became of other computers.
+/// `key`: this computer's. Connect knows it by that, so it is never there twice.
+async fn enroll(
+    connect: &ConnectState,
+    token: &str,
+    what: For,
+    key: &DeviceKey,
+) -> Result<Option<(Identity, Option<String>)>, String> {
     let origin = connect.origin();
     let ath = {
         use base64::Engine as _;
         base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(Sha256::digest(token.as_bytes()))
     };
     let proof = key.sign(jws::ENROLL, &origin, json!({ "ath": ath }), now_secs())?;
-    let body = json!({ "jwk": key.jwk(), "name": computer_name(), "proof": proof });
+    let mut body = json!({ "jwk": key.jwk(), "name": computer_name(), "proof": proof });
+    if what == For::Photos {
+        body["for"] = json!("photos");
+    }
     let (status, answer) = connect.post_json(DEVICES_PATH, Some(token), &body).await?;
     match status {
         200 => {}
@@ -584,30 +702,151 @@ async fn enroll(connect: &ConnectState, token: &str) -> Result<Option<Identity>,
         }
         _ => return Err("Editmamei Connect did not add this computer. Try again.".into()),
     }
-    identity_from(&answer, &origin, &key)
-        .map(Some)
+    identity_from(&answer, &origin, key)
+        .map(|id| Some((id, place::others(&answer))))
         .ok_or_else(|| "Editmamei Connect did not answer as expected.".into())
 }
 
 /// `token`: the person's sign-in for it, good once. Not to be dropped half way: Connect may have the computer by then.
-async fn add_computer(app: &AppHandle, token: String) -> Result<Option<Identity>, String> {
+async fn add_computer(
+    app: &AppHandle,
+    token: String,
+    what: For,
+) -> Result<Option<Identity>, String> {
     let state = app.state::<RemoteState>();
     let connect = state.connect()?;
-    let Some(id) = enroll(connect, &token).await? else {
+    let (before, key, new) = with_key(state.kept()?, &connect.origin())?;
+    let keep = |id: &Identity| {
+        state.keep(id)?;
+        state.now.lock().unwrap().place = None;
+        Ok(())
+    };
+    let asks = enroll(connect, &token, what, &key);
+    let Some((id, others)) = kept_first(new.then_some(&before), keep, asks).await? else {
         return Ok(None);
     };
-    let text = serde_json::to_string(&id).map_err(|_| "Could not save this computer's key.")?;
-    crate::keystore::store()
-        .write(&account(&connect.origin()), &text)
-        .map_err(|_| "This computer's key could not be saved to the system keychain.")?;
-    state.now.lock().unwrap().linked = Some(true);
+    // Someone else signed in. Nothing here is theirs but the computer.
+    let other = Some(before).filter(|b| b.was_another(&id.user));
+    let mut said = Vec::from_iter(others);
+    if other.is_some() {
+        end_stored(app);
+        let a = app.clone();
+        let off = move || folder::is_on(&a).then(|| folder::turn_off(&a));
+        match tokio::task::spawn_blocking(off).await {
+            Ok(None) => {}
+            Ok(Some(Ok(()))) => said.push(FOLDER_OFF.into()),
+            Ok(Some(Err(why))) => said.push(format!("{FOLDER_STILL_ON} {why}")),
+            Err(_) => said.push(FOLDER_STILL_ON.into()),
+        }
+    }
+    state.keep(&id)?;
+    if let Some(old) = other {
+        // Also what began meanwhile.
+        end_stored(app);
+        forget_photos(app);
+        if old.place != Role::Out && !leave(connect, &old).await {
+            said.push(STILL_LISTED.into());
+        }
+    }
+    update(app, |n| {
+        // Read again: the account may have said something else of it by now.
+        n.place = None;
+        n.added = (!said.is_empty()).then(|| said.join(" "));
+    });
+    // It can wait for the folder to end what it does.
+    let a = app.clone();
+    tauri::async_runtime::spawn_blocking(move || folder::anew(&a));
     Ok(Some(id))
 }
 
-/// The same, to its end even when nobody waits for it any more: the account never lists a computer without a key.
-async fn added(app: &AppHandle, token: String) -> Result<Option<Identity>, String> {
+/// Keeps this computer's new key, if it has one, and only then asks the account to take it.
+async fn kept_first<T>(
+    new: Option<&Identity>,
+    keep: impl FnOnce(&Identity) -> Result<(), String>,
+    asks: impl Future<Output = Result<T, String>>,
+) -> Result<T, String> {
+    if let Some(id) = new {
+        keep(id)?;
+    }
+    asks.await
+}
+
+const FOLDER_OFF: &str = "Someone else signed in, so the photo folder was turned off. Photos that were downloaded are still in it.";
+const FOLDER_STILL_ON: &str =
+    "Someone else signed in, and the photo folder could not be turned off. Turn it off yourself.";
+const STILL_LISTED: &str = "Editmamei Connect could not be told that this computer left the account it was in before, so that account may still list it.";
+
+/// Takes this computer out of the account. Whether Connect was told.
+async fn leave(connect: &ConnectState, id: &Identity) -> bool {
+    let proof = DeviceKey::from_text(&id.key).and_then(|k| {
+        let who = json!({ "iss": id.device_id, "sub": id.user });
+        k.sign(jws::LEAVE, &connect.origin(), who, now_secs())
+    });
+    let Ok(proof) = proof else { return false };
+    let body = json!({ "proof": proof });
+    matches!(
+        connect.post_json(LEAVE_PATH, None, &body).await,
+        Ok((200, _))
+    )
+}
+
+/// Which photos of an account the files here were made from.
+fn forget_photos(app: &AppHandle) {
+    let state = app.state::<RemoteState>();
+    *state.origins.lock().unwrap() = Origins::default();
+    *state.left.lock().unwrap() = Photos::default();
+    if let Some(file) = own_file(app, ORIGINS_FILE) {
+        let _ = std::fs::remove_file(file);
+    }
+}
+
+/// The account said to the photo folder that it does not have this computer.
+#[cfg(all(windows, feature = "remote"))]
+fn is_out(app: &AppHandle, device: &str) {
+    if app.state::<RemoteState>().moved(device, Role::Out) {
+        update(app, |n| n.place = None);
+    }
+}
+
+/// The same as `look`, for who does not wait for it.
+fn look_soon(app: &AppHandle) {
     let app = app.clone();
-    tokio::spawn(async move { add_computer(&app, token).await })
+    tauri::async_runtime::spawn(async move { look(&app).await });
+}
+
+/// Asks the account what this computer is in it, and keeps that.
+async fn look(app: &AppHandle) -> Standing {
+    let a = app.clone();
+    let known = off_thread(move || {
+        let state = a.state::<RemoteState>();
+        Ok::<_, String>((state.connect()?.clone(), state.kept()?))
+    });
+    // Also one that was told that it is not in the account: that is taken back when it is.
+    let Ok(Ok((connect, Some(id)))) = known.await else {
+        return Standing::Unsure;
+    };
+    if id.role().is_none() {
+        return Standing::Unsure;
+    }
+    let Ok(key) = DeviceKey::from_text(&id.key) else {
+        return Standing::Unsure;
+    };
+    let standing = place::standing(&me(&connect, &id, &key)).await;
+    if let Standing::In(place) = standing {
+        let (a, device) = (app.clone(), id.device_id);
+        let moved = off_thread(move || a.state::<RemoteState>().moved(&device, place)).await;
+        if matches!(moved, Ok(true)) {
+            // Read again: this computer may have been added anew meanwhile.
+            update(app, |n| n.place = None);
+        }
+    }
+    standing
+}
+
+/// The same, to its end even when nobody waits for it any more: the account never lists a computer without a key.
+async fn added(app: &AppHandle, token: String, what: For) -> Result<Option<Identity>, String> {
+    let app = app.clone();
+    tokio::spawn(async move { add_computer(&app, token, what).await })
         .await
         .map_err(|_| "This computer could not be added. Try again.")?
 }
@@ -622,18 +861,18 @@ async fn own_token(account: &ConnectState, connect: &ConnectState) -> Option<Str
 
 /// Adds this computer without a browser, when the person signed in to the app only minutes ago: Connect decides whether that
 /// is recent enough. None: they have to sign in for it.
-async fn added_by_own(app: &AppHandle) -> Result<Option<Identity>, String> {
+async fn added_by_own(app: &AppHandle, what: For) -> Result<Option<Identity>, String> {
     let state = app.state::<RemoteState>();
     match own_token(&app.state::<ConnectState>(), state.connect()?).await {
-        Some(token) => added(app, token).await,
+        Some(token) => added(app, token, what).await,
         None => Ok(None),
     }
 }
 
 /// Adds this computer with a sign-in made for it in the browser, and brings the app back to the front.
-async fn added_by(app: &AppHandle, token: String) -> Result<Identity, String> {
+async fn added_by(app: &AppHandle, token: String, what: For) -> Result<Identity, String> {
     crate::show_main(app);
-    let id = added(app, token).await?;
+    let id = added(app, token, what).await?;
     id.ok_or_else(|| "Editmamei Connect did not add this computer. Try again.".into())
 }
 
@@ -644,11 +883,20 @@ async fn sign_in_for_folder(app: &AppHandle) -> Result<(), AppError> {
     let Ok(_turn) = state.turn.try_lock() else {
         return Err("Remote control is starting or stopping. Try again in a moment.".into());
     };
-    if state.identity()?.is_some() || added_by_own(app).await?.is_some() {
+    if state.identity()?.is_some() {
         return Ok(());
     }
+    // From here on the person can stop it: the browser does not open after that.
     let (quit, mut quits) = watch::channel(false);
     *state.signing.lock().unwrap() = Some(quit);
+    let own = added_by_own(app, For::Photos).await;
+    if !matches!(own, Ok(None)) || *quits.borrow() {
+        state.signing.lock().unwrap().take();
+        return match own? {
+            Some(_) => Ok(()),
+            None => Err(AppError::cancelled()),
+        };
+    }
     folder::signing_in(app, true);
     let token = tokio::select! {
         biased;
@@ -657,7 +905,10 @@ async fn sign_in_for_folder(app: &AppHandle) -> Result<(), AppError> {
     };
     state.signing.lock().unwrap().take();
     let done = match token {
-        Ok(t) => added_by(app, t).await.map(|_| ()).map_err(AppError::from),
+        Ok(t) => added_by(app, t, For::Photos)
+            .await
+            .map(|_| ())
+            .map_err(AppError::from),
         Err(e) => Err(e),
     };
     folder::signing_in(app, false);
@@ -901,7 +1152,7 @@ fn next(end: &End, up: Option<Duration>, tries: &mut Tries) -> Next {
         End::Asked => return Next::Stop(None),
         End::Removed => {
             return Next::Stop(Some(
-                "This computer was removed from your account. To use it again, forget it below, then turn it on.",
+                "Your account ended remote control for this computer. To use it again, turn it on here.",
             ));
         }
         End::Replaced => {
@@ -915,7 +1166,7 @@ fn next(end: &End, up: Option<Duration>, tries: &mut Tries) -> Next {
         }
         End::Unknown => {
             return Next::Stop(Some(
-                "Your account does not know this computer. Check that its clock is right. If it is, forget this computer below, then turn it on again.",
+                "This computer was not let in. Check that its clock is right, then turn it on again.",
             ));
         }
         End::TooOld => {
@@ -1000,6 +1251,23 @@ async fn hold(
         // relay's word is not signed.
         session.down();
         let up = up_at.lock().unwrap().map(|t| t.elapsed());
+        let end = if matches!(end, End::Unknown | End::Removed) {
+            show(
+                &app,
+                Phase::Waiting,
+                Some("The connection was not accepted. Asking your account why."),
+            );
+            let standing = tokio::select! {
+                s = look(&app) => s,
+                _ = link::asked(&mut quit) => return None,
+            };
+            match place::weigh(end, standing) {
+                Ok(end) => end,
+                Err(why) => return Some(why),
+            }
+        } else {
+            end
+        };
         let n = match next(&end, up, &mut tries) {
             Next::Stop(say) => return say,
             Next::Again(n, say) => {
@@ -1178,7 +1446,8 @@ pub async fn remote_set_at_login(app: AppHandle, on: bool) -> Result<Status, App
     off_thread(move || {
         let state = app.state::<RemoteState>();
         state.connect()?;
-        if on && state.identity()?.is_none() {
+        let has_it = |i: Identity| i.place == Role::Remote;
+        if on && !state.identity()?.is_some_and(has_it) {
             return Err("Turn on Remote control once first, so you can sign in.".into());
         }
         at_login::set(&login_name(&app), BACKGROUND, on)?;
@@ -1187,13 +1456,42 @@ pub async fn remote_set_at_login(app: AppHandle, on: bool) -> Result<Status, App
     .await?
 }
 
+/// `take_over`: the person knows that this may end remote control on another computer. Without it, a computer that does not have
+/// remote control is not given it, and the error has the code `take_over`.
 #[tauri::command]
-pub async fn remote_turn_on(app: AppHandle) -> Result<Status, AppError> {
+pub async fn remote_turn_on(app: AppHandle, take_over: bool) -> Result<Status, AppError> {
     let state = app.state::<RemoteState>();
     let number = state.now.lock().unwrap().by_itself.person_turns_on()?;
-    turn_on(&app, number, true).await?;
+    turn_on(&app, number, By::Person { take_over }).await?;
     remote_status(app).await
 }
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum By {
+    Itself,
+    Person { take_over: bool },
+}
+
+/// Whether this computer has to be added for remote control first. `place`: what it is in the account. By itself it never is: a
+/// browser would open with nobody there, or another computer would lose remote control.
+fn has_to_be_added(place: Option<Role>, by: By) -> Result<bool, AppError> {
+    match (place, by) {
+        (Some(Role::Remote), _) => Ok(false),
+        (Some(_), By::Itself) => Err(AppError::new(NOT_HERE, place::NOT_HERE)),
+        (None, By::Itself) => Err(AppError::new(
+            NOT_HERE,
+            "Turn it on here once, so you can sign in.",
+        )),
+        (_, By::Person { take_over: false }) => Err(AppError::new(
+            "take_over",
+            "Another of your computers may have remote control. Turn it on again to use this one instead.",
+        )),
+        (_, By::Person { take_over: true }) => Ok(true),
+    }
+}
+
+/// The code of an error that another try by itself cannot change.
+const NOT_HERE: &str = "not_here";
 
 /// The person has done something about it, so nothing turns it on by itself any more.
 fn by_person(app: &AppHandle) {
@@ -1209,8 +1507,8 @@ fn by_person(app: &AppHandle) {
 }
 
 /// Signs in when this computer has not been added yet, starts the engine, then connects. `number`: see `by_itself`.
-/// Without the person `there` it never signs in: a browser would open by itself.
-async fn turn_on(app: &AppHandle, number: u64, there: bool) -> Result<(), AppError> {
+async fn turn_on(app: &AppHandle, number: u64, by: By) -> Result<(), AppError> {
+    let there = by != By::Itself;
     let app = app.clone();
     let state = app.state::<RemoteState>();
     let connect = state.connect()?;
@@ -1243,6 +1541,7 @@ async fn turn_on(app: &AppHandle, number: u64, there: bool) -> Result<(), AppErr
         n.message = None;
         if there {
             n.kept = None;
+            n.added = None;
         }
         n.quit = Some(quit_tx);
     });
@@ -1250,15 +1549,16 @@ async fn turn_on(app: &AppHandle, number: u64, there: bool) -> Result<(), AppErr
         return Err(e);
     }
     let prepare = async {
-        let id = match state.identity()? {
+        let id = state.identity()?;
+        let add = has_to_be_added(id.as_ref().map(|i| i.place), by)?;
+        let id = match id.filter(|_| !add) {
             Some(id) => id,
-            None if !there => return Err("Turn it on here once, so you can sign in.".into()),
-            None => match added_by_own(&app).await? {
+            None => match added_by_own(&app, For::Remote).await? {
                 Some(id) => id,
                 None => {
                     show(&app, Phase::SignIn, None);
                     let token = connect.one_time_token(DEVICES_PATH, open_sign_in).await?;
-                    let id = added_by(&app, token).await?;
+                    let id = added_by(&app, token, For::Remote).await?;
                     show(&app, Phase::Starting, None);
                     id
                 }
@@ -1271,11 +1571,11 @@ async fn turn_on(app: &AppHandle, number: u64, there: bool) -> Result<(), AppErr
             left.ours()
         };
         let engine = start_engine(&app, &shared, &ours).await?;
-        Ok::<_, String>((id, key, engine))
+        Ok::<_, AppError>((id, key, engine))
     };
     let mut stopped = quit.clone();
     let ready = tokio::select! {
-        r = prepare => r.map_err(AppError::from),
+        r = prepare => r,
         _ = link::asked(&mut stopped) => Err(AppError::cancelled()),
     };
     let (id, key, engine) = match ready {
@@ -1443,19 +1743,25 @@ fn turn_on_by_itself(app: &AppHandle, mine: u64, unseen: bool) {
                     break;
                 }
             }
-            match turn_on(&app, mine, false).await {
+            match turn_on(&app, mine, By::Itself).await {
                 Ok(()) => break,
                 Err(e) if e.code == "cancelled" => break,
-                Err(e) => update(&app, |n| {
-                    // Not over what the person has done meanwhile.
-                    if n.by_itself.goes_on(mine) && n.phase == Phase::Off {
-                        let why = &e.message;
-                        // An open window ends the tries that are for a start without one, so nothing is promised there.
-                        n.by_itself.failed(mine, !unseen && k + 1 < START_TRIES);
-                        n.message =
-                            Some(format!("Remote control did not turn on by itself. {why}"));
+                Err(e) => {
+                    let last = e.code == NOT_HERE || k + 1 == START_TRIES;
+                    update(&app, |n| {
+                        // Not over what the person has done meanwhile.
+                        if n.by_itself.goes_on(mine) && n.phase == Phase::Off {
+                            let why = &e.message;
+                            // An open window ends the tries that are for a start without one, so nothing is promised there.
+                            n.by_itself.failed(mine, !unseen && !last);
+                            n.message =
+                                Some(format!("Remote control did not turn on by itself. {why}"));
+                        }
+                    });
+                    if last {
+                        break;
                     }
-                }),
+                }
             }
         }
         update(&app, |n| n.by_itself.end(mine));
@@ -1634,6 +1940,8 @@ pub async fn remote_clear_activity(app: AppHandle) -> Result<Status, AppError> {
 #[tauri::command]
 pub async fn remote_forget(app: AppHandle) -> Result<Status, AppError> {
     end_stored(&app);
+    // One that waits for the browser would hold this up until the person is done there.
+    end_sign_in(&app);
     let a = app.clone();
     off_thread(move || folder::turn_off(&a)).await??;
     turn_off(&app).await;
@@ -1644,35 +1952,26 @@ pub async fn remote_forget(app: AppHandle) -> Result<Status, AppError> {
         return Err("Remote control is still stopping. Try again in a moment.".into());
     }
     let mut told = true;
-    if let Some(id) = state.identity()? {
-        told = false;
-        let proof = DeviceKey::from_text(&id.key).and_then(|k| {
-            let who = json!({ "iss": id.device_id, "sub": id.user });
-            k.sign(jws::LEAVE, &connect.origin(), who, now_secs())
-        });
-        if let Ok(proof) = proof {
-            let body = json!({ "proof": proof });
-            told = matches!(
-                connect.post_json(LEAVE_PATH, None, &body).await,
-                Ok((200, _))
-            );
-        }
+    if let Some(id) = state.kept()? {
+        told = id.place == Role::Out || leave(connect, &id).await;
         state.forget_identity()?;
         // Also what began while it was leaving.
         end_stored(&app);
+    } else {
+        // Someone took the key out of the keychain already.
+        state.now.lock().unwrap().forgotten(true);
     }
-    // Which photos of that account the files here were made from.
-    *state.origins.lock().unwrap() = Origins::default();
-    *state.left.lock().unwrap() = Photos::default();
-    if let Some(file) = own_file(&app, ORIGINS_FILE) {
-        let _ = std::fs::remove_file(file);
-    }
+    forget_photos(&app);
     // Also an entry that the person switched off in the system's own settings.
     if at_login::is_on(&login_name(&app), BACKGROUND).is_some() {
         let _ = at_login::set(&login_name(&app), BACKGROUND, false);
     }
     let message = (!told).then_some("This computer's key is deleted. Editmamei Connect could not be told, so your account may still list it.");
-    show(&app, Phase::Off, message);
+    update(&app, |n| {
+        n.phase = Phase::Off;
+        n.message = message.map(str::to_string);
+        n.added = None;
+    });
     remote_status(app.clone()).await
 }
 
@@ -1698,11 +1997,29 @@ pub async fn remote_folder_on(app: AppHandle) -> Result<Status, AppError> {
     with_folder(app, |a| folder::turn_on(a, None)).await
 }
 
+/// Adds this computer to the account for its photos, with a photo folder or without. A folder that waits for that goes on.
 #[tauri::command]
-pub async fn remote_folder_off(app: AppHandle) -> Result<Status, AppError> {
+pub async fn remote_folder_sign_in(app: AppHandle) -> Result<Status, AppError> {
+    sign_in_for_folder(&app).await?;
+    remote_status(app).await
+}
+
+/// Ends the sign-in that waits for the browser, and changes nothing else.
+#[tauri::command]
+pub async fn remote_folder_sign_in_cancel(app: AppHandle) -> Result<Status, AppError> {
+    end_sign_in(&app);
+    remote_status(app).await
+}
+
+fn end_sign_in(app: &AppHandle) {
     if let Some(signing) = app.state::<RemoteState>().signing.lock().unwrap().take() {
         signing.send_replace(true);
     }
+}
+
+#[tauri::command]
+pub async fn remote_folder_off(app: AppHandle) -> Result<Status, AppError> {
+    end_sign_in(&app);
     with_folder(app, folder::turn_off).await
 }
 
@@ -1771,6 +2088,10 @@ pub async fn remote_folder_at_login(app: AppHandle, on: bool) -> Result<Status, 
 pub async fn remote_included(app: AppHandle) -> Result<Option<stored::Included>, AppError> {
     let state = app.state::<RemoteState>();
     let account = app.state::<ConnectState>();
+    if state.connect.is_some() {
+        // Another computer may have taken remote control over. The window hears of it by itself.
+        look_soon(&app);
+    }
     let Some(connect) = &state.connect else {
         // This version has none of it, and still shows the name of the plan.
         let has = stored::included(&account).await;
@@ -1784,7 +2105,7 @@ pub async fn remote_included(app: AppHandle) -> Result<Option<stored::Included>,
         return Ok(Some(stored::Included {
             computer: true,
             storage: true,
-            plan: None,
+            ..Default::default()
         }));
     }
     Ok(stored::included(&account).await)
@@ -2053,17 +2374,131 @@ mod tests {
                 "grant_keys": [{ "kty": "EC", "crv": "P-256", "x": "x", "y": "y", "kid": "k1" }],
             }),
         ));
-        assert_eq!(enroll(&app, &token).await.unwrap().unwrap().device_id, "d1");
+        let key = DeviceKey::generate().unwrap();
+        let add = |what| enroll(&app, &token, what, &key);
+        let (id, others) = add(For::Remote).await.unwrap().unwrap();
+        assert_eq!((id.device_id.as_str(), others), ("d1", None));
         f.state.lock().unwrap().devices = Some((401, json!({ "error": "invalid_token" })));
-        assert!(enroll(&app, &token).await.unwrap().is_none());
+        assert!(add(For::Photos).await.unwrap().is_none());
         f.state.lock().unwrap().devices = Some((403, json!({ "error": "plan" })));
-        assert!(enroll(&app, &token).await.is_err());
+        assert!(add(For::Remote).await.is_err());
         let bearer = format!("Bearer {token}");
         assert_eq!(f.state.lock().unwrap().devices_auth, vec![bearer; 3]);
         // Nobody signed in, or signed in to another Connect: that one's sign-in goes nowhere else.
         assert!(own_token(&unlinked(&f).0, &app).await.is_none());
         let other = fake().await;
         assert!(own_token(&app, &unlinked(&other).0).await.is_none());
+    }
+
+    #[tokio::test]
+    async fn a_computer_that_is_added_again_keeps_its_key_and_says_what_for() {
+        use crate::connect::tests::{fake, linked};
+        let f = fake().await;
+        let (app, _) = linked(&f).await;
+        let token = own_token(&app, &app).await.unwrap();
+        let mut said = answer();
+        said["issuer"] = json!(app.origin());
+        said["remote"] = json!(false);
+        said["dropped"] = json!("Old PC");
+        f.state.lock().unwrap().devices = Some((200, said));
+        let key = DeviceKey::generate().unwrap();
+        let add = |what| {
+            let (app, token, key) = (&app, &token, &key);
+            async move { enroll(app, token, what, key).await.unwrap().unwrap() }
+        };
+        let (first, others) = add(For::Photos).await;
+        assert_eq!(first.place, Role::Photos);
+        assert!(others.unwrap().contains("Old PC"));
+        let (again, _) = add(For::Remote).await;
+        assert!(first.key == key.to_text() && again.key == first.key);
+        let sent = f.state.lock().unwrap().devices_said.clone();
+        assert_eq!(sent[0]["for"], "photos");
+        assert_eq!(sent[1].get("for"), None);
+        assert_eq!(sent[0]["jwk"], sent[1]["jwk"]);
+    }
+
+    #[tokio::test]
+    async fn the_account_hears_of_a_new_key_only_once_it_is_kept() {
+        let (id, ..) = with_key(None, HOME).unwrap();
+        let steps = Mutex::new(Vec::new());
+        let step = |s: &'static str| steps.lock().unwrap().push(s);
+        let asks = || async {
+            step("asked");
+            Ok(1)
+        };
+        let keeps = |_: &Identity| {
+            step("kept");
+            Ok(())
+        };
+        assert_eq!(kept_first(Some(&id), keeps, asks()).await, Ok(1));
+        assert_eq!(steps.lock().unwrap().split_off(0), ["kept", "asked"]);
+        let fails = |_: &Identity| Err("The keychain is locked.".to_string());
+        assert!(kept_first(Some(&id), fails, asks()).await.is_err());
+        assert!(steps.lock().unwrap().is_empty());
+        // A key that is there already is not written again.
+        assert_eq!(kept_first(None, keeps, asks()).await, Ok(1));
+        assert_eq!(*steps.lock().unwrap(), ["asked"]);
+    }
+
+    #[test]
+    fn a_key_is_used_again_after_a_lost_answer_and_made_anew_when_it_cannot_be_read() {
+        let (first, key, new) = with_key(None, HOME).unwrap();
+        assert!(new && first.key == key.to_text() && first.issuer == HOME);
+        // No account is known to have it: nothing to forget, and no one whose photos these would be.
+        assert_eq!((first.role(), first.place), (None, Role::Out));
+        assert!(!first.was_another("u1"));
+        let (again, key, new) = with_key(Some(first.clone()), HOME).unwrap();
+        assert!(!new && again.key == first.key && key.to_text() == first.key);
+        // One that cannot be read is no key. Whose computer it was still counts.
+        let damaged = Identity {
+            key: "nope".into(),
+            ..identity_from(&answer(), HOME, &key).unwrap()
+        };
+        let (mended, key, new) = with_key(Some(damaged), HOME).unwrap();
+        assert!(new && mended.key == key.to_text() && mended.key != first.key);
+        assert_eq!(mended.place, Role::Out);
+        assert!(mended.was_another("u2") && !mended.was_another("u1"));
+    }
+
+    #[test]
+    fn what_the_account_says_counts_for_the_computer_it_was_said_of() {
+        let id = identity_from(&answer(), HOME, &DeviceKey::generate().unwrap()).unwrap();
+        let to = |device, place| id.clone().moved_to(device, place).map(|i| i.place);
+        assert_eq!(to("d1", Role::Out), Some(Role::Out));
+        assert_eq!(to("d1", Role::Photos), Some(Role::Photos));
+        assert_eq!(to("d1", Role::Remote), None);
+        // This one was added anew since the account was asked.
+        assert_eq!(to("d0", Role::Out), None);
+        let out = id.clone().moved_to("d1", Role::Out).unwrap();
+        assert_eq!(out.role(), Some(Role::Out));
+        // Taken back when the account has it after all.
+        let back = out.moved_to("d1", Role::Remote).unwrap();
+        assert!(back.place == Role::Remote && back.key == id.key);
+    }
+
+    #[test]
+    fn remote_control_is_taken_from_another_computer_only_with_a_yes() {
+        let person = |take_over| By::Person { take_over };
+        for by in [By::Itself, person(false), person(true)] {
+            assert_eq!(has_to_be_added(Some(Role::Remote), by), Ok(false));
+        }
+        for place in [None, Some(Role::Photos), Some(Role::Out)] {
+            let code = |by| has_to_be_added(place, by).unwrap_err().code;
+            assert_eq!(code(person(false)), "take_over", "{place:?}");
+            assert_eq!(code(By::Itself), NOT_HERE, "{place:?}");
+            assert_eq!(has_to_be_added(place, person(true)), Ok(true));
+        }
+    }
+
+    #[test]
+    fn an_entry_that_does_not_say_its_place_has_remote_control() {
+        let key = DeviceKey::generate().unwrap();
+        let id = identity_from(&answer(), HOME, &key).unwrap();
+        let mut kept = serde_json::to_value(&id).unwrap();
+        assert_eq!(kept["place"], "remote");
+        kept.as_object_mut().unwrap().remove("place");
+        let old: Identity = serde_json::from_value(kept).unwrap();
+        assert_eq!(old.place, Role::Remote);
     }
 
     const HOME: &str = "https://connect.invalid";
@@ -2194,12 +2629,13 @@ mod tests {
     #[test]
     fn a_forgotten_computer_is_not_brought_back_by_an_older_answer() {
         let mut now = Now::default();
-        assert!(now.linked_or(true));
+        let remote = Some(Role::Remote);
+        assert_eq!(now.place_or(remote), remote);
         now.forgotten(true);
-        assert!(!now.linked_or(true));
+        assert_eq!(now.place_or(remote), None);
         // The key is still there: the keychain is asked again.
         now.forgotten(false);
-        assert!(now.linked_or(true));
+        assert_eq!(now.place_or(Some(Role::Out)), Some(Role::Out));
     }
 
     #[test]

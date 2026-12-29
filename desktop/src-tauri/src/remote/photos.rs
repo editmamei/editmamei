@@ -6,7 +6,7 @@
 //! plain, and the bytes have to be a photo's.
 
 use serde::{Deserialize, Serialize};
-use serde_json::json;
+use serde_json::{Value, json};
 use std::collections::VecDeque;
 use std::convert::Infallible;
 use std::io::Write;
@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use super::jws::{self, DeviceKey};
-use super::policy;
+use super::{policy, stored};
 use crate::connect::ConnectState;
 use crate::files::local_path;
 use crate::util::now_secs;
@@ -39,6 +39,9 @@ pub const STALL: Duration = if cfg!(test) {
 };
 pub const CUT: &str = "The photo did not arrive whole. Try again.";
 const TOO_LARGE: &str = "That photo is too large to copy to this computer.";
+/// The most a refusal may weigh.
+const MAX_REFUSAL: usize = 64 * 1024;
+pub const NOT_IN: &str = "This computer is not in the account any more.";
 /// A photo is sent in pieces of this size: small, because one that was begun still goes out after a stop.
 const PIECE: usize = 64 * 1024;
 pub const UNREACHED: &str = "Editmamei Connect could not be reached.";
@@ -94,9 +97,8 @@ impl Me<'_> {
             .ok()
             .and_then(Result::ok)
             .ok_or_else(|| UNREACHED.to_string())?;
-        match res.status().as_u16() {
-            200 => {}
-            s => return Err(No::Refused(s)),
+        if res.status().as_u16() != 200 {
+            return Err(refusal(res).await);
         }
         let len = res
             .content_length()
@@ -184,7 +186,7 @@ impl Me<'_> {
                 true,
             )),
             415 => Err(("The account does not take that kind of file.".into(), true)),
-            s => Err((refused(s), true)),
+            _ => Err((refusal(res).await.text(), true)),
         }
     }
 }
@@ -233,6 +235,34 @@ pub enum No {
     Refused(u16),
     /// Anything else, as a sentence.
     Said(String),
+}
+
+impl No {
+    pub fn text(self) -> String {
+        match self {
+            Self::Refused(s) => refused(s),
+            Self::Said(why) => why,
+        }
+    }
+}
+
+/// Whether the account says that it does not have this computer, as against one whose proof it could not check.
+pub fn is_out(status: u16, said: &Value) -> bool {
+    status == 401 && said["error"] == "unknown_computer"
+}
+
+/// Why the account refused what this computer asked for.
+pub async fn refusal(res: reqwest::Response) -> No {
+    let status = res.status().as_u16();
+    if status == 401 {
+        let said = tokio::time::timeout(STALL, stored::body(res, MAX_REFUSAL)).await;
+        let said = said.ok().flatten();
+        let said = said.and_then(|b| serde_json::from_slice(&b).ok());
+        if is_out(status, &said.unwrap_or_default()) {
+            return No::Said(NOT_IN.into());
+        }
+    }
+    No::Refused(status)
 }
 
 impl From<String> for No {

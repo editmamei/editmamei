@@ -82,7 +82,7 @@
           if (engine.status !== 'ready') throw new Error('The engine did not start.');
           message = { at: 'activate', ok: true, text: 'Activated. ' + proUnlocked((t) => engine.hasTool(t)) };
         } catch {
-          message = { at: 'activate', ok: true, text: "Activated, but the engine didn't restart. Click Restart engine on Home." };
+          message = { at: 'activate', ok: true, text: "Activated, but the engine didn't restart. Restart it in Settings, under Setup and repair." };
         }
       } else {
         message = {

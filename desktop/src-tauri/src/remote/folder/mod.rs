@@ -278,6 +278,8 @@ enum Word {
     Nudge,
     Answer(bool, Question),
     Again,
+    /// This computer was added to the account again: it has another name there from now on.
+    Anew,
     Stop,
 }
 
@@ -339,6 +341,11 @@ pub fn shown(app: &AppHandle) -> Option<Shown> {
 
 /// Whether this build has a photo folder at all.
 pub const HERE: bool = true;
+
+/// Whether the person has it switched on, whatever it does just now.
+pub fn is_on(app: &AppHandle) -> bool {
+    settings(app).on
+}
 
 /// Whether it is on now, and whether it asks something.
 pub fn on_now(app: &AppHandle) -> (bool, bool) {
@@ -448,15 +455,17 @@ const OTHER_STORAGE: &str =
     "Your account has a new photo storage, so the photo folder was turned off.";
 const STILL_IN: &str = "The photos that were downloaded are still in it.";
 
+const NOT_IN: &str = "This computer is not in your account any more, so the folder is not kept up to date. Nothing in it was deleted.";
 const GONE: &str =
     "The photo folder is not where it was. Put it back, or switch it off and on again.";
 
 fn identity(app: &AppHandle) -> Result<Identity, String> {
     let id = state(app).identity()?;
-    id.ok_or_else(|| {
-        "This computer is not in your account. Switch the folder off and on again to sign in."
-            .into()
-    })
+    if id.is_none() {
+        // The account may have it after all. The next try hears of that.
+        super::look_soon(app);
+    }
+    id.ok_or_else(|| NOT_IN.into())
 }
 
 /// Takes the folder up again as it was left.
@@ -611,6 +620,7 @@ fn work(
                 fails = 0;
                 match go_on(&app, o, &words) {
                     End::Stop => return,
+                    End::Anew => continue,
                     End::Gone => waiting(&app, GONE.into()),
                     End::Other => match let_go(&app, &root) {
                         Ok(()) => return,
@@ -627,8 +637,22 @@ fn work(
     }
 }
 
+/// Whether a failure is the end of this folder as it was opened. A computer that is not in the account is no end: the folder waits,
+/// and what is in it stays.
+fn over(why: &Fail, gone: impl FnOnce() -> bool) -> Option<End> {
+    match why {
+        Fail::Stop => Some(End::Stop),
+        Fail::Other => Some(End::Other),
+        Fail::Later(_) if gone() => Some(End::Gone),
+        _ => None,
+    }
+}
+
+#[derive(PartialEq, Debug)]
 enum End {
     Stop,
+    /// To be taken up again at once.
+    Anew,
     /// The folder is not there any more.
     Gone,
     /// The account has another storage now.
@@ -644,6 +668,7 @@ fn go_on(app: &AppHandle, o: Open, words: &Receiver<Word>) -> End {
         mut keeper,
     } = o;
     let (mut fails, mut polled) = (0, None::<Instant>);
+    let mut out = false;
     let mut changed = Instant::now();
     loop {
         let began = Instant::now();
@@ -659,20 +684,31 @@ fn go_on(app: &AppHandle, o: Open, words: &Receiver<Word>) -> End {
             // It can have come to another question than the page shows.
             set(app, |l| l.question = sync.question());
         }
+        if let Some(end) = r.as_ref().err().and_then(|f| over(f, || shell.is_gone())) {
+            return end;
+        }
         let more = shell.wishes();
         let (wait, nudges) = match r {
-            Err(Fail::Stop) => return End::Stop,
-            Err(Fail::Other) => return End::Other,
-            Err(Fail::Later(_)) if shell.is_gone() => return End::Gone,
+            Err(Fail::Out) => {
+                out = true;
+                super::is_out(app, &line.identity.device_id);
+                waiting(app, NOT_IN.into());
+                fails += 1;
+                polled = None;
+                (after(fails - 1), false)
+            }
             Err(Fail::Later(why)) => {
                 waiting(app, why);
                 fails += 1;
                 polled = None;
                 (after(fails - 1), false)
             }
-            Err(Fail::Changed | Fail::Full | Fail::No(_)) => (SOON, true),
+            Err(_) => (SOON, true),
             Ok(done) => {
                 fails = 0;
+                if poll && std::mem::take(&mut out) {
+                    super::look_soon(app);
+                }
                 if poll {
                     polled = Some(Instant::now());
                 }
@@ -688,6 +724,7 @@ fn go_on(app: &AppHandle, o: Open, words: &Receiver<Word>) -> End {
         };
         match listen(words, wait, nudges) {
             Word::Stop => return End::Stop,
+            Word::Anew => return End::Anew,
             Word::Answer(yes, q) => {
                 sync.answer(yes, q, &mut |b, now| keeper.keep(b, now));
                 keeper.save(&sync.base);
@@ -1070,6 +1107,11 @@ pub fn answer(app: &AppHandle, yes: bool, to: Question) {
 /// Asks the account now, and tries again what it did not take, and what the Recycle Bin did not.
 pub fn again(app: &AppHandle) {
     say(app, Word::Again);
+}
+
+/// This computer was added to the account. A folder that is on goes on as that.
+pub fn anew(app: &AppHandle) {
+    say(app, Word::Anew);
 }
 
 pub fn show_in_explorer(app: &AppHandle) -> Result<(), String> {
