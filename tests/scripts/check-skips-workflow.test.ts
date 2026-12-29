@@ -62,19 +62,19 @@ function goStepIn(text: string): string {
 }
 
 const CI_IF = "${{ !cancelled() && env.DOCS_ONLY != 'true' && steps.test.outcome != 'skipped' }}";
-// The Apple Silicon job never runs on a pull request, so it has no docs-only path.
+// The Apple Silicon workflow never runs on a pull request, so it has no docs-only path.
 const CI_IF_NO_DOCS_PATH = "${{ !cancelled() && steps.test.outcome != 'skipped' }}";
 
 const REPORT_FLAG = '--outputFile.json=vitest-report.json';
 
-describe('ci.yml runs the skip check in every test job', () => {
-  const ci = read('.github/workflows/ci.yml');
-
-  for (const [name, key, expectedIf] of [
-    ['test (windows)', 'windows', CI_IF],
-    ['test (macos)', 'macos', CI_IF],
-    ['test (macos-arm64)', 'macos', CI_IF_NO_DOCS_PATH],
+describe('every test job runs the skip check', () => {
+  for (const [name, key, expectedIf, file] of [
+    ['test (windows)', 'windows', CI_IF, 'ci.yml'],
+    ['test (macos)', 'macos', CI_IF, 'ci.yml'],
+    ['test (macos-arm64)', 'macos', CI_IF_NO_DOCS_PATH, 'apple-silicon.yml'],
   ] as const) {
+    const ci = read(`.github/workflows/${file}`);
+
     it(`${name} writes the report and checks it against the ${key} baseline`, () => {
       const job = jobByName(ci, name);
       expect(job).toContain(`run: npm test -- --reporter=default --reporter=json ${REPORT_FLAG}`);
