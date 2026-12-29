@@ -13,6 +13,7 @@
   import { remote } from '../lib/remote-state.svelte';
   import ProAccount from '../lib/ProAccount.svelte';
   import SignIn from '../lib/SignIn.svelte';
+  import { KEY_LEFT } from '../lib/remote';
   import { signingOut } from '../lib/sign-out.svelte';
 
   onMount(() => {
@@ -64,12 +65,14 @@
         {/if}
       </p>
     {/if}
-    {#if remote.inAccount}
+    {#if remote.toForget}
       <label class="flex items-start gap-3" class:mt-3={pro.fromAccount}>
         <input type="checkbox" class="mt-1" bind:checked={signingOut.computerToo} data-testid="account-computer-too" />
         <span
-          >Also take this computer out of the account<span class="block text-xs text-brand-light"
-            >{remote.status?.photo_folder
+          >{remote.inAccount ? 'Also take this computer out of the account' : "Also delete this computer's key"}<span class="block text-xs text-brand-light"
+            >{!remote.inAccount
+              ? KEY_LEFT
+              : remote.status?.photo_folder
               ? 'Remote control and the photo folder turn off. Photos already downloaded stay on this computer. Without this, AI apps signed in to the account can still edit here while Remote control is on, and a photo folder that is on stays the same as the account.'
               : 'Remote control turns off. Without this, AI apps signed in to the account can still edit here while Remote control is on.'}</span
           ></span

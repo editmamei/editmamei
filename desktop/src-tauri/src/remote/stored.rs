@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use super::hash::Parts;
-use super::photos::{self, CUT, Me, NO_STORAGE, No, UNREACHED, refused};
+use super::photos::{self, CUT, Me, NO_STORAGE, No, UNREACHED, refusal, refused};
 use super::policy;
 use crate::connect::ConnectState;
 use crate::files::local_path;
@@ -68,6 +68,20 @@ pub struct Included {
     /// What the account calls the plan, to be shown as it is.
     #[serde(default, deserialize_with = "plan_name")]
     pub plan: Option<String>,
+    /// The computer that has remote control, by its name: none has it when that is null. Left out when the account did not say.
+    #[serde(
+        default,
+        deserialize_with = "remote_on",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub remote_on: Option<Option<String>>,
+}
+
+fn remote_on<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Option<String>>, D::Error> {
+    Ok(match Value::deserialize(d)? {
+        Value::Null => Some(None),
+        said => super::place::name(&said).map(Some),
+    })
 }
 
 /// A short name in plain letters, or none: the rest of the answer counts without it.
@@ -79,7 +93,7 @@ fn plan_name<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D
     Ok(shown.then(|| name.to_string()))
 }
 
-async fn body(mut res: reqwest::Response, max: usize) -> Option<Vec<u8>> {
+pub(super) async fn body(mut res: reqwest::Response, max: usize) -> Option<Vec<u8>> {
     let mut all = Vec::new();
     while let Some(b) = res.chunk().await.ok()? {
         all.extend_from_slice(&b);
@@ -110,7 +124,7 @@ async fn get(me: &Me<'_>, path: &str, query: &str, max: usize) -> Result<Vec<u8>
     match res.status().as_u16() {
         200 => body(res, max).await.ok_or_else(|| UNREACHED.into()),
         403 => Err(NO_STORAGE.into()),
-        s => Err(refused(s)),
+        _ => Err(refusal(res).await.text()),
     }
 }
 
@@ -144,8 +158,7 @@ fn why(no: No) -> String {
     match no {
         No::Refused(403) => NO_STORAGE.into(),
         No::Refused(404) => "That photo is not in your account any more.".into(),
-        No::Refused(s) => refused(s),
-        No::Said(why) => why,
+        no => no.text(),
     }
 }
 
@@ -328,7 +341,7 @@ async fn add_once(me: &Me<'_>, id: &str, photo: &Ready) -> Result<String, (Strin
         }
         415 => Err(("The account does not take that kind of file.".into(), true)),
         s @ (400 | 409 | 429 | 500..) => Err((refused(s), false)),
-        s => Err((refused(s), true)),
+        _ => Err((refusal(res).await.text(), true)),
     }
 }
 
@@ -527,6 +540,12 @@ mod tests {
         for (status, body, reason, last) in [
             (400, &b""[..], "did not answer as expected", false),
             (401, b"", "did not accept this computer", true),
+            (
+                401,
+                br#"{"error":"unknown_computer"}"#,
+                "not in the account any more",
+                true,
+            ),
             (403, b"", "does not include cloud photos", true),
             (404, b"", "did not answer as expected", true),
             (409, b"", "did not answer as expected", false),
@@ -708,8 +727,25 @@ mod tests {
             computer: true,
             storage: false,
             plan: None,
+            remote_on: None,
         });
         assert_eq!(included(&app).await, computer);
+        for (said, is) in [
+            (json!("Sample PC"), Some(Some("Sample PC".to_string()))),
+            (Value::Null, Some(None)),
+            (json!(""), None),
+            (json!(7), None),
+        ] {
+            say(
+                200,
+                json!({ "computer": true, "storage": false, "remote_on": said }),
+            );
+            let has = included(&app).await.unwrap();
+            assert_eq!(has.remote_on, is);
+            // The window tells "none" from "not said" too.
+            let shown = serde_json::to_value(&has).unwrap();
+            assert_eq!(shown.get("remote_on"), is.map(|n| json!(n)).as_ref());
+        }
         for (name, plan) in [
             (json!("Sample Plan 2"), Some("Sample Plan 2")),
             (json!(" Sample "), Some("Sample")),

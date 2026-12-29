@@ -2961,6 +2961,9 @@ fn it_waits_for_what_counts_and_pauses_longer_after_each_failure() {
     say.send(Word::Nudge).unwrap();
     say.send(Word::Answer(true, q)).unwrap();
     assert!(matches!(listen(&words, long, false), Word::Answer(true, a) if a == q));
+    // Nor does it wait any longer once this computer is in the account again.
+    say.send(Word::Anew).unwrap();
+    assert!(matches!(listen(&words, long, false), Word::Anew));
     // Else it looks soon after, once for all that was done.
     (0..3).for_each(|_| say.send(Word::Nudge).unwrap());
     let began = Instant::now();
@@ -2970,4 +2973,23 @@ fn it_waits_for_what_counts_and_pauses_longer_after_each_failure() {
     assert!(matches!(listen(&words, long, true), Word::Stop));
     assert_eq!(after(0), Duration::from_secs(AGAIN[0]));
     assert_eq!(after(99), Duration::from_secs(300));
+}
+
+#[test]
+fn a_folder_waits_while_its_computer_is_not_in_the_account() {
+    use super::{End, over};
+    let later = || Fail::Later(String::new());
+    for (why, gone, is) in [
+        (Fail::Out, false, None),
+        (Fail::Out, true, None),
+        (later(), false, None),
+        (later(), true, Some(End::Gone)),
+        (Fail::Changed, true, None),
+        (Fail::Full, true, None),
+        (Fail::No("refused".into()), true, None),
+        (Fail::Stop, false, Some(End::Stop)),
+        (Fail::Other, false, Some(End::Other)),
+    ] {
+        assert_eq!(over(&why, || gone), is, "{why:?} {gone}");
+    }
 }

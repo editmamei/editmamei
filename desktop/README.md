@@ -328,7 +328,23 @@ identifier `com.editmamei.desktop`. A trial needs an identifier of its own (as i
   themselves, and while remote control is on, macOS does not slow the app down for having no window (App Nap).
 - **Who may ask** (`jws.rs`, `policy.rs`): each call carries a short-lived grant signed for this computer, this verb and these
   arguments, and is used once, also after the app was started again. The computer proves itself with a key that stays in the OS keychain,
-  until the person presses Forget this computer.
+  until the person presses Forget this computer. Added to the account again, it keeps that key, so it is there once.
+- **Several computers** (`place.rs`): an account can have its photos on several computers, and one of them has remote control. The keychain
+  entry says which this one is (`remote`, `photos`, or `out` when it is not in the account any more).
+  - Turning on the photo folder adds this computer for the photos alone (`for: photos`), and takes remote control from none.
+  - Turning on remote control takes it over from another computer. The page asks first, and names that computer (`remote_on` in
+    `GET /desktop/included`) or says that the account did not name one. It asks nothing only when the account says at that moment that
+    no computer has it. `remote_turn_on` takes the yes as `takeOver`, and refuses with the code `take_over` without it.
+  - A new key is saved in the keychain before Connect hears of it. When the answer is lost, the next try is with the same key, so
+    the account does not list this computer twice.
+  - A computer that the relay does not let in asks the account why, with its own key (`GET /desktop/devices/self`), and so does the app each
+    time it asks what the plan has. The page then says that another computer has remote control, or that this one was taken out.
+    Otherwise it tries again a few times, and then asks the person to check the clock.
+  - The photo folder of a computer that was taken out waits, deletes nothing, and has a button that adds the computer again.
+    Without a photo folder, as on a Mac, the Cloud photos page has that button (`remote_folder_sign_in`).
+    Its key stays until the person presses Forget this computer or signs out with that box checked.
+  - When someone else signs in for this computer, the photo folder turns off and it leaves the first account. The page says so,
+    also when one of the two did not work.
 - **What may be asked** (`policy.rs`, `policy.json`): a fixed list of verbs and fields, checked here whatever the service allowed.
   Photos open only from the folders the person shared; finished photos are new files in one chosen folder. The person's switches
   (previews, edits, saving) are checked in the same place. `list_folder` with no path is about every shared folder, and its small
