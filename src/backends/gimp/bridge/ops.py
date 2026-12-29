@@ -4455,9 +4455,17 @@ _JUSTIFICATIONS = {
 }
 
 
+_font_watch = lib.FontWatch(
+    lambda: lib.folder_dates(lib.font_dirs(sys.platform, os.environ, os.path.expanduser('~'))),
+    lambda: Gimp.fonts_refresh())
+
+
 def _font_list():
-    """Every installed font as `{name: Gimp.Font}`. A freshly started GIMP can report an empty
-    list while its font cache is still loading, so an empty result is retried briefly."""
+    """Every installed font as `{name: Gimp.Font}`. GIMP reads the fonts once, when it starts, so
+    it is asked to read them again when a font folder has changed since. A freshly started GIMP
+    can report an empty list while its font cache is still loading, so an empty result is retried
+    briefly."""
+    _font_watch.check()
     for _ in range(20):
         fonts = Gimp.fonts_get_list('')
         if fonts:
