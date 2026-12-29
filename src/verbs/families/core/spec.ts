@@ -1067,7 +1067,7 @@ export const addAdjustment = defineVerb({
         minimum: 0.1,
         maximum: 9.99,
         description:
-          'Midtone gamma, 0.1-9.99. levels: above 1 brightens. exposure (Photoshop, PhotoCraft): above 1 darkens the midtones.',
+          'levels, exposure (Photoshop, PhotoCraft): Midtone gamma, 0.1-9.99. Above 1 brightens, below 1 darkens.',
       },
       out_low: { type: 'number', minimum: 0, maximum: 255, description: 'Output black, 0-255.' },
       out_high: { type: 'number', minimum: 0, maximum: 255, description: 'Output white, 0-255.' },

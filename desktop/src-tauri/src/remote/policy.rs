@@ -2073,6 +2073,20 @@ mod tests {
             );
             assert_eq!(r.is_ok(), good, "{documents}");
         }
+        // The list of what was asked goes to the engine as it was written, for one photo and for several.
+        let points = json!([{ "goal": "The cup is white", "check": "neutral" }]);
+        for photos in [
+            json!({ "document": "pc:1" }),
+            json!({ "documents": ["pc:1", "pc:2"] }),
+        ] {
+            let mut plan = photos.as_object().unwrap().clone();
+            plan.insert("op".into(), json!("plan"));
+            plan.insert("checklist".into(), points.clone());
+            assert_eq!(
+                given(&p, "plan_edit", Value::Object(plan))["checklist"],
+                points
+            );
+        }
         for op in ["save", "build", "delete", "questions"] {
             assert!(run(&p, "my_mindset", json!({ "op": op, "name": "mine" })).is_err());
         }

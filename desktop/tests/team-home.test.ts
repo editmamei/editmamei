@@ -112,7 +112,30 @@ describe('what each expert does now', () => {
     }
     const free = said(ctx());
     for (const id of ['filmmaker', 'composer']) expect(free.find((e) => e.id === id)).toMatchObject({ line: expect.stringContaining('needs Pro'), more: [] });
-    expect(free.find((e) => e.id === 'critic')!.line).toBe('Watches for washed-out whites and gray blacks.');
+    expect(free.find((e) => e.id === 'critic')!.line).toBe('Checks the edit against what you asked.');
+  });
+
+  it('says on every plan that each edit has a checklist, and what of it is measured', () => {
+    for (const plan of ['free', 'pro'] as const)
+      for (const editor of ['Photoshop', 'GIMP', 'PhotoCraft'] as const) {
+        const c = ctx({ plan, editor });
+        expect(doesNow('director', c).more[0]).toContain('as a point to check');
+        const critic = doesNow('critic', c);
+        expect(critic.line).toBe('Checks the edit against what you asked.');
+        expect(critic.more.join(' ')).toContain('Your AI judges the rest by eye');
+        // The check is no promise, and only a mindset's critic corrects anything.
+        expect(JSON.stringify(said(c)), `${plan} ${editor}`).not.toMatch(/guarantee|checks everything|(fixes|corrects) it for you/i);
+        expect(/corrects the light/.test(critic.more.join(' '))).toBe(plan === 'pro');
+        expect(/only reports/.test(critic.more.join(' '))).toBe(plan === 'free');
+      }
+  });
+
+  it('claims no check of a page or of a set without a photo editor', () => {
+    for (const plan of ['free', 'pro'] as const) {
+      const all = (editor: TeamContext['editor']) => JSON.stringify(['designer', 'producer'].map((id) => doesNow(id as 'designer', ctx({ plan, editor, has: () => plan === 'pro' }))));
+      expect(all('GIMP')).toMatch(/The Critic looks for the words.*compares each with the first/);
+      expect(all(null)).not.toMatch(/Critic|compares each/);
+    }
   });
 
   it('says that the retoucher can not work in GIMP, and names no layer styles there', () => {

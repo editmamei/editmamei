@@ -14,11 +14,18 @@ import {
   labOf,
   type Cells,
 } from '@editmamei/verbs/plan/cells.ts';
-import { readChecklist, type Point } from '@editmamei/verbs/plan/checklist.ts';
+import {
+  CHECKLIST_FIELD,
+  forEmptyPage,
+  placesOfPreview,
+  readChecklist,
+  type Point,
+} from '@editmamei/verbs/plan/checklist.ts';
 import { judge, pageFaults, told } from '@editmamei/verbs/plan/critic.ts';
-import { PlanKeeper, type Kept } from '@editmamei/verbs/plan/keeper.ts';
+import { PlanKeeper, sameList, type Kept } from '@editmamei/verbs/plan/keeper.ts';
 import { planEdit } from '@editmamei/verbs/plan/plan-edit.ts';
 import { generalPlan } from '@editmamei/verbs/general-plan.ts';
+import { PLAN_EDIT_DESCRIPTION } from '@editmamei/verbs/pro-schemas.ts';
 import { VerbEngine } from '@editmamei/verbs/engine.ts';
 import type { EditorAdapter } from '@editmamei/verbs/types.ts';
 import { cells, GRAY, jpeg, PURPLE, WHITE, YELLOW, type Rgb } from '../fixtures/color-fields.ts';
@@ -122,6 +129,51 @@ describe('a checklist as it is written', () => {
   });
 });
 
+describe('where the points of a checklist are', () => {
+  const at = (...regions: [number, number, number, number][]): Point[] =>
+    regions.map((region) => ({ goal: 'x', check: 'neutral', region }));
+  const large = { width: 4096, height: 2048 };
+
+  it('asks about places that all fit in a preview of the photo', () => {
+    const said = placesOfPreview(at([500, 100, 1024, 512], [0, 0, 90, 90]), large)!;
+    expect(said).toContain('4096 x 2048 pixels');
+    expect(said).toContain('its first 1024 x 512');
+    expect(placesOfPreview(at([10, 10, 500, 1000]), { width: 2048, height: 4096 })).toBeDefined();
+  });
+
+  it('says nothing when one place is past it, or there is none', () => {
+    expect(placesOfPreview(at([10, 10, 90, 90], [500, 100, 1030, 500]), large)).toBeUndefined();
+    expect(placesOfPreview(at([500, 100, 900, 520]), large)).toBeUndefined();
+    expect(placesOfPreview([{ goal: 'Warmer', check: 'warmer' }], large)).toBeUndefined();
+  });
+
+  it('is not misled by a place that is the whole photo', () => {
+    const said = placesOfPreview(at([80, 60, 740, 500], [0, 0, 4096, 2048]), large);
+    expect(said).toContain('every other region lies in its first 1024 x 512');
+    expect(placesOfPreview(at([0, 0, 4096, 2048]), large)).toBeUndefined();
+  });
+
+  it('says nothing of a photo hardly larger than its preview', () => {
+    const place = at([10, 10, 90, 90]);
+    expect(placesOfPreview(place, { width: 1535, height: 900 })).toBeUndefined();
+    expect(placesOfPreview(place, { width: 1536, height: 900 })).toBeDefined();
+  });
+
+  it('names whose pixels are meant, with no numbers to copy', () => {
+    expect(JSON.stringify(CHECKLIST_FIELD)).toContain('pixels of the photo itself');
+    expect(PLAN_EDIT_DESCRIPTION).toContain('"region": [x1, y1, x2, y2]');
+    expect(PLAN_EDIT_DESCRIPTION).not.toMatch(/"region": \[\d/);
+  });
+
+  it('leaves a direction to the eye on a page that starts empty', () => {
+    const checks = ['brighter', 'darker', 'warmer', 'cooler', 'more_color', 'less_color'] as const;
+    const points: Point[] = checks.map((check) => ({ goal: check, check }));
+    expect(forEmptyPage(points).map((p) => p.check)).toEqual(checks.map(() => 'look'));
+    const shape: Point = { goal: 'Square', check: 'shape', value: '1:1' };
+    expect(forEmptyPage([shape])).toEqual([shape]);
+  });
+});
+
 describe('a point held against the photo', () => {
   const size = { width: 2000, height: 1000 };
   const list = (base: Cells, more: Partial<Kept> = {}): Kept => ({
@@ -162,6 +214,24 @@ describe('a point held against the photo', () => {
       expect(judge(p, from, { now: cells(yes), size }).result).toBe('met');
       expect(judge(p, from, { now: cells(no), size }).result).toBe('not_met');
       expect(judge(p, from, { now: cells(at), size }).result).toBe('not_met');
+    }
+  );
+
+  it.each([
+    ['brighter', 'darker', [90, 90, 90]],
+    ['darker', 'brighter', [190, 190, 190]],
+    ['warmer', 'cooler', [130, 150, 175]],
+    ['cooler', 'warmer', [170, 150, 120]],
+    ['more_color', 'less colorful', [175, 150, 130]],
+    ['less_color', 'more colorful', [210, 130, 70]],
+  ] as [Point['check'], string, Rgb][])(
+    'says of %s that it went the wrong way',
+    (check, way, to) => {
+      const from = check.endsWith('color') ? ([190, 140, 100] as Rgb) : GRAY;
+      const got = judge({ goal: check, check }, list(cells(from)), { now: cells(to), size });
+      expect(got).toMatchObject({ result: 'not_met', found: `it is ${way} than before` });
+      const same = judge({ goal: check, check }, list(cells(from)), { now: cells(from), size });
+      expect(same.found).toMatch(/^it is not /);
     }
   );
 
@@ -331,6 +401,20 @@ describe('what is kept of a photo', () => {
     });
     k.sized('a', { width: 700, height: 500 });
     expect(list.lost).toBe(true);
+  });
+
+  it('takes a list for the same one only as long as that is of use', () => {
+    const k = new PlanKeeper();
+    k.seen('b', cells(GRAY, YELLOW), undefined);
+    const list = k.keep('b', [white], size, undefined, 'a');
+    const again = [{ ...white }];
+    expect(sameList(list, again, 'a')).toBe(true);
+    expect(sameList(list, again)).toBe(false);
+    expect(sameList(list, [{ ...white, goal: 'Another' }], 'a')).toBe(false);
+    expect(sameList({ ...list, checked: 1 }, again, 'a')).toBe(false);
+    k.did('b', 'transform_image', true, {});
+    expect(list.lost).toBe(true);
+    expect(sameList(list, again, 'a')).toBe(false);
   });
 
   it('says a cast once, again when it came back, and never of a mindset’s look', () => {
@@ -699,6 +783,19 @@ describe('an edit from its request to its save', () => {
     const r = await plan({ checklist: [...Array(13).fill('A point'), { check: 'warmer' }] });
     expect(r.structuredContent?.warning).toMatch(/^2 of the points sent were left out/);
     expect((await plan({ checklist: ['One'] })).structuredContent).not.toHaveProperty('warning');
+  });
+
+  it('asks once whether places were read off a preview', async () => {
+    size = { width: 6000, height: 4000 };
+    await call('open_photo', { file_path: 'C:/a.jpg' });
+    const small = { ...CUP, region: [400, 100, 900, 600] };
+    const r = await plan({ checklist: [small] });
+    expect(r.structuredContent?.warning).toContain('6000 x 4000 pixels');
+    expect(textOf(r)).toContain('6000 x 4000 pixels');
+    // Sent again as it was, it is meant so.
+    expect((await plan({ checklist: [small] })).structuredContent).not.toHaveProperty('warning');
+    const right = await plan({ checklist: [{ ...CUP, region: [2400, 600, 5400, 3600] }] });
+    expect(right.structuredContent).not.toHaveProperty('warning');
   });
 
   it('measures no picture when pictures are off, and still checks the shape', async () => {

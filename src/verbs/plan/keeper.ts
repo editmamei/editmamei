@@ -2,6 +2,7 @@
  * What is known of each open photo's edit: how it looked at the start, the checklist it is held to,
  * and where the parts of that list are after a crop. Nothing here reaches an editor.
  */
+import { isDeepStrictEqual } from 'node:util';
 import type { Box } from '../correct/read.js';
 import type { Moves } from '../correct/tone.js';
 import {
@@ -41,6 +42,13 @@ export interface Kept {
   first?: string;
 }
 
+/** Whether a list that is handed in is the one there, not checked yet and still of use. */
+export const sameList = (there: Readonly<Kept>, points: readonly Point[], first?: string) =>
+  there.checked === 0 &&
+  !there.lost &&
+  there.first === first &&
+  isDeepStrictEqual(there.points, points);
+
 /** The photo before a crop or a resize, for when that is taken back. */
 interface Frame {
   size?: Size;
@@ -69,6 +77,8 @@ export interface Photo {
   tint?: { a: number; b: number };
   /** Opened from a file here, so it is no page of a new design. */
   opened: boolean;
+  /** Made here as an empty page. */
+  made: boolean;
   /** The edits there were when the points to judge by eye were last shown. */
   shownAt?: number;
   asked: boolean;
@@ -155,6 +165,7 @@ export class PlanKeeper {
       calls: 0,
       since: new Set(),
       opened: false,
+      made: false,
       asked: false,
       saidCast: false,
       wrote: false,
@@ -234,7 +245,7 @@ export class PlanKeeper {
       checked: 0,
       ...(base ? { base } : {}),
       ...(size ? { frame: { x: 0, y: 0, ...size } } : {}),
-      ...(first !== undefined && first !== photo ? { first } : {}),
+      ...(first !== undefined ? { first } : {}),
     };
     p.asked = true;
     delete p.shownAt;
@@ -284,6 +295,7 @@ export class PlanKeeper {
     const p = this.of(photo);
     p.calls += 1;
     if (verb === 'open_photo') p.opened = true;
+    if (verb === 'new_canvas') p.made = true;
     if (edits && !OPENS.has(verb) && verb !== 'history') {
       p.edits += 1;
       if (p.list) p.list.unseen = false;
