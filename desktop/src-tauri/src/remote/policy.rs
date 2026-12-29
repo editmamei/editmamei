@@ -1449,6 +1449,32 @@ mod tests {
     }
 
     #[test]
+    fn a_picture_is_placed_or_cut_out_of_another_photo() {
+        let p = place("cut-out");
+        let photo = at(&p, "Photos/a.jpg");
+        for good in [
+            json!({ "op": "file", "file_path": photo, "at": [40, 40] }),
+            json!({ "file_path": photo }),
+            json!({ "op": "cut_out", "label": "dog", "file_path": photo, "document": "pc:1", "shadow": true }),
+            json!({ "op": "cut_out", "from_document": "pc:7", "document": "pc:1", "region": { "x": 1, "y": 2, "width": 3, "height": 4 } }),
+        ] {
+            assert!(run(&p, "place_image", good.clone()).is_ok(), "{good}");
+        }
+        for bad in [
+            json!({ "op": "cut_out", "label": "dog", "document": "pc:1" }),
+            json!({ "op": "cut_out", "from_document": photo, "document": "pc:1" }),
+            json!({ "op": "cut_out", "from_document": "pc:7", "file_path": at(&p, "Private/d.jpg") }),
+            json!({ "op": "paste", "file_path": photo }),
+        ] {
+            assert!(run(&p, "place_image", bad.clone()).is_err(), "{bad}");
+        }
+        assert_eq!(
+            from_field("place_image").map(String::as_str),
+            Some("from_document")
+        );
+    }
+
+    #[test]
     fn a_photo_of_the_account_is_named_by_its_id_and_nothing_else() {
         let mut p = place("account");
         let id = "0011223344aabbcc";
