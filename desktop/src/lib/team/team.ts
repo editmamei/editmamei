@@ -98,7 +98,7 @@ export function doesNow(id: ExpertId, c: TeamContext): { line: string; more: str
   const own = OWN_TOOL[id];
   if (own) {
     if (!pro) return { line: `${own.makes} needs Pro.`, more: [] };
-    return c.has(own.tool) ? { line: 'Ready.', more: [own.does] } : { line: NEEDS_UPDATE, more: [] };
+    return c.has(own.tool) ? { line: 'Ready.', more: [own.does, 'Needs no photo editor.'] } : { line: NEEDS_UPDATE, more: [] };
   }
   switch (id) {
     case 'director':
@@ -120,7 +120,7 @@ export function doesNow(id: ExpertId, c: TeamContext): { line: string; more: str
     case 'retoucher':
       if (!c.editor) return { line: NEEDS_EDITOR, more: [] };
       if (c.editor === 'GIMP') {
-        return { line: "Can't work in GIMP.", more: ['Retouching works in Photoshop and PhotoCraft, not in GIMP.'] };
+        return { line: "Can't work in GIMP.", more: ['GIMP has no retouching. It works in Photoshop and PhotoCraft.'] };
       }
       return {
         line: `Works in ${c.editor}.`,

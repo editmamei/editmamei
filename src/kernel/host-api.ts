@@ -13,6 +13,7 @@ import type * as ort from 'onnxruntime-web';
 import type { ClientCapabilities } from '@modelcontextprotocol/server';
 import type { PhotoshopConnection } from '../platform/connection.js';
 import type { SnippetClient } from '../api/snippet-client.js';
+import type { TeamSettings } from '../core/team-settings.js';
 import type { ToolDefinition, ToolResult } from '../core/tool-registry.js';
 import type { Logger } from '../utils/logger.js';
 import type { GimpBackend } from '../backends/gimp/backend.js';
@@ -307,6 +308,13 @@ export interface HostApi {
    * runtime on Windows). Additive-optional like `renderHelper?`; call it before the first render.
    */
   renderHelperReady?(): Promise<string | undefined>;
+
+  /**
+   * What the person set for their team (src/core/team-settings.ts), read now: ask on each use and
+   * keep nothing. A module that follows one names it in its manifest (`teamSettings`), so the app
+   * offers only what works. Additive-optional like `hasTool?` (does not raise `KERNEL_ABI`).
+   */
+  teamSettings?(): TeamSettings;
 }
 
 /** A module's self-description. */
@@ -326,6 +334,8 @@ export interface ModuleManifest {
    * built-in module whose snippets ARE the host binary's.
    */
   goCoreSnippets?: readonly string[];
+  /** The team settings this module follows itself, through `HostApi.teamSettings`. */
+  teamSettings?: readonly string[];
 }
 
 /**

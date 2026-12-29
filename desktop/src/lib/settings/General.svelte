@@ -407,7 +407,7 @@
     <div class="flex items-center justify-between gap-4 px-5 py-4">
       <div>
         <div class="text-sm font-semibold">Editor</div>
-        <div class="text-xs text-brand-light">Which editor Editmamei drives. Auto picks what it finds.</div>
+        <div class="text-xs text-brand-light">Which of Photoshop and GIMP Editmamei uses. Auto uses both when it finds them. The one a photo opens in is the default editor, below.</div>
       </div>
       <select
         aria-label="Editor"

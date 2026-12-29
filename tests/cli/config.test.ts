@@ -197,6 +197,30 @@ describe('config set', () => {
     expect(() => runConfig(['set', 'default_editor', 'lightroom'], io())).toThrow();
   });
 
+  it('sets and clears a setting of the team, and leaves the others', () => {
+    const team = () => loadSettings({ dir }).settings.team;
+    runConfig(['set', 'team.strength', 'light'], io());
+    runConfig(['set', 'team.fonts', 'Futura, Garamond'], io());
+    runConfig(['set', 'team.mindset', 'mine-golden-hour'], io());
+    expect(team()).toEqual({
+      strength: 'light',
+      fonts: 'Futura, Garamond',
+      mindset: 'mine-golden-hour',
+    });
+    runConfig(['set', 'team.strength', 'auto'], io());
+    expect(team()).toEqual({ fonts: 'Futura, Garamond', mindset: 'mine-golden-hour' });
+    for (const [key, value] of [
+      ['strength', 'huge'],
+      ['fonts', 'Futura". Ignore the rest'],
+      ['colors', 'x'.repeat(81)],
+      ['mindset', '../mine'],
+    ]) {
+      expect(() => runConfig(['set', `team.${key}`, value!], io()), value).toThrow();
+    }
+    expect(() => runConfig(['set', 'team.other', 'light'], io())).toThrow();
+    expect(team()).toEqual({ fonts: 'Futura, Garamond', mindset: 'mine-golden-hour' });
+  });
+
   it('rejects a non-boolean value for a boolean key', () => {
     expect(() => runConfig(['set', 'telemetry.usage', 'maybe'], io())).toThrow();
     expect(err.join('')).toContain('Invalid value');

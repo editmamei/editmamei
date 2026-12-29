@@ -32,6 +32,7 @@ function host(
     stepsRefused?: string[];
     sessionKey?: () => string | undefined;
     missing?: (editor: string) => boolean;
+    teamSettingsFollowed?: () => string[];
     /** Runs as each tool underneath is called, before it answers. */
     onInvoke?: (name: string) => void;
     /** The tools underneath that are registered. */
@@ -183,6 +184,22 @@ describe('a host editor list', () => {
     installed = true;
     expect(await listed()).toEqual(['cloud:1', 'late:1']);
     expect(m.available('gimp_x', 'open_photo')).toBe(m.available('cloud', 'open_photo'));
+  });
+
+  it('says in status which of the person’s settings a module follows, and nothing without one', async () => {
+    const status = async (follows?: string[]) => {
+      const { registered } = host(
+        [CLOUD],
+        undefined,
+        follows ? { teamSettingsFollowed: () => follows } : {}
+      );
+      return (await registered.get('status')!.handler({})).structuredContent;
+    };
+    expect(await status(['strength', 'removal'])).toMatchObject({
+      team_settings_followed: ['strength', 'removal'],
+    });
+    expect(await status([])).not.toHaveProperty('team_settings_followed');
+    expect(await status()).not.toHaveProperty('team_settings_followed');
   });
 
   it('keeps status short: every tool is in tool_guide, not here', async () => {

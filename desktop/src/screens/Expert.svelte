@@ -1,16 +1,20 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { closeExpert, nav, openSettings } from '../lib/nav.svelte';
+  import { closeExpert } from '../lib/nav.svelte';
   import { teamContext } from '../lib/team/context.svelte';
   import ExpertIcon from '../lib/team/ExpertIcon.svelte';
   import { doesNow, expertOf, type ExpertId } from '../lib/team/team';
+  import TeamSettings from '../lib/team/TeamSettings.svelte';
   import UpgradeCard from '../lib/UpgradeCard.svelte';
+  import Mindsets from './Mindsets.svelte';
 
   let { id }: { id: ExpertId } = $props();
 
   const expert = $derived(expertOf(id));
   const context = $derived(teamContext());
   const now = $derived(doesNow(id, context));
+
+  let mindsets = $state.raw<{ id: string; name: string; isDefault?: boolean }[]>([]);
 
   let heading: HTMLElement | undefined = $state();
   // The card that opened this page is gone: a screen reader and the keyboard go on from here.
@@ -38,28 +42,17 @@
         {#each now.more as m (m)}<li>{m}</li>{/each}
       </ul>
     {/if}
-    {#if expert.usesEditor || id === 'director'}
-      <div class="mt-4 flex flex-wrap gap-3">
-        {#if expert.usesEditor}
-          <button
-            type="button"
-            data-testid="expert-editor"
-            onclick={() => openSettings('general')}
-            class="rounded-lg border border-prompt-border bg-cream px-4 py-2 text-sm font-semibold hover:bg-sage">Change the default editor</button
-          >
-        {:else}
-          <button
-            type="button"
-            data-testid="expert-mindsets"
-            onclick={() => (nav.current = 'mindsets')}
-            class="rounded-lg border border-prompt-border bg-cream px-4 py-2 text-sm font-semibold hover:bg-sage">See the mindsets</button
-          >
-        {/if}
-      </div>
-    {/if}
   </section>
+
+  <TeamSettings {id} {mindsets} />
 
   {#if context.plan === 'free'}
     <UpgradeCard title="What Pro adds" text={expert.adds} />
   {/if}
 </div>
+
+{#if id === 'director'}
+  <div class="mt-10" data-testid="expert-mindsets">
+    <Mindsets onlist={(m) => (mindsets = m)} />
+  </div>
+{/if}

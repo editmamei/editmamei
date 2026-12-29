@@ -40,7 +40,13 @@ import {
   computeResultBytes,
   NO_ERROR_TEXT_CLASS,
 } from '../utils/session-log.js';
-import { loadSettings, applyDesktopToggles, readOffline, type Settings } from './settings.js';
+import {
+  loadSettings,
+  applyDesktopToggles,
+  readOffline,
+  readTeam,
+  type Settings,
+} from './settings.js';
 import { takeDesktopOffer } from '../desktop/offer.js';
 import {
   failedCallClass,
@@ -92,6 +98,8 @@ import {
   type SurfaceMode,
   type VerbsModule,
 } from '../verbs/module.js';
+import { defaultEditorFromEnv, defaultEditorSetting } from '../verbs/router.js';
+import { createTeamModule } from '../team/module.js';
 import { coveringVerb, oldCall } from '../verbs/legacy.js';
 import { FAMILIES, RENAMED_TOOLS, TOOL_FAMILIES } from '../verbs/catalog.js';
 import { photoCraftConfigFromEnv, type PhotoCraftBackend } from '../backends/photocraft/backend.js';
@@ -824,6 +832,19 @@ export class EditmameiServer {
     return false;
   }
 
+  /** Whether a call to `tool` may be sent to this editor unasked: it is here, and it can run the tool (and the op) now. */
+  private canRunIn(editor: string, tool: string, op?: string): boolean {
+    const here = this.verbsModule?.engine()?.router.here();
+    if (!here?.some((e) => e === editor)) return false;
+    if (this.verbsModule!.available(editor, tool, op)) return true;
+    // A module's own tool says in its schema which editors it builds in.
+    const editors = this.toolRegistry.get(tool)?.tool.inputSchema.properties?.editor as
+      { enum?: unknown } | undefined;
+    return !this.verbsModule!.registered.has(tool) && Array.isArray(editors?.enum)
+      ? editors.enum.includes(editor)
+      : false;
+  }
+
   /** The search for the editors has ended, or has taken so long that a call should not wait for it. */
   private async lookedForEditors(): Promise<void> {
     if (this.editorSearchSlow) return;
@@ -1055,6 +1076,7 @@ export class EditmameiServer {
       verbAvailable: (editor, verb, op) =>
         (this.remoteGuard?.runs(verb, op) ?? true) &&
         (this.verbsModule?.available(editor, verb, op) ?? false),
+      teamSettings: () => readTeam(),
     });
     this.moduleLifecycle.setKernel(this.kernel);
     // The registration matrix (see resolveEditorRegistration): ceModule loads
@@ -1062,7 +1084,15 @@ export class EditmameiServer {
     // both, or (the "neither detected" fallback) ceModule alone. Never
     // neither: a totally empty built-in surface would be strictly worse than
     // ps_*'s own clear "Photoshop not running" failure mode.
-    const builtins: EditmameiModule[] = [];
+    const builtins: EditmameiModule[] = [
+      // First, so what the person set comes last in an answer.
+      createTeamModule({
+        read: () => readTeam(),
+        usable: (editor, tool, op) => this.canRunIn(editor, tool, op),
+        photoEditor: () => defaultEditorSetting(),
+        editorFixed: () => defaultEditorFromEnv() !== undefined || this.remoteGuard !== undefined,
+      }),
+    ];
     if (this.editorOpts.registerPhotoshop) builtins.push(ceModule);
     if (this.editorOpts.registerGimp) builtins.push(gimpModule);
     // PhotoCraft: loaded when it is installed (or EDITMAMEI_PHOTOCRAFT switches it on), beside
@@ -1085,6 +1115,8 @@ export class EditmameiServer {
         missing: (editor) => this.isEditorMissing(editor),
         lookedForEditors: () => this.lookedForEditors(),
         previewsAllowed: () => this.previewsAllowed(),
+        strictCritic: () => readTeam().photo_critic === 'strict',
+        teamSettingsFollowed: () => this.kernel.teamSettingsFollowed(),
         // Only what tools/list shows, so the guide never describes a tool the surface hides.
         served: (name) => this.advertisedTools().find((t) => t.name === name),
       });

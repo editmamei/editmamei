@@ -38,3 +38,7 @@ export function defaultEditorOptions(i: {
   }
   return out;
 }
+
+/** Whether the saved editor is not on this computer now. */
+export const isMissing = (options: readonly EditorOption[], saved: DefaultEditorSetting): boolean =>
+  options.some((o) => o.value === saved && o.label.endsWith('(not found)'));

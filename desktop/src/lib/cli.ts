@@ -10,6 +10,7 @@ export interface CliOutput {
 
 // The report shapes are the engine's own, so a change there is a type error here.
 import type { ClientReport, EntryState, StatusReport } from '../../../src/cli/status-json';
+import type { TeamSettings } from '../../../src/core/team-settings';
 export type { ClientReport, EntryState, StatusReport };
 
 export interface LicenseReport {
@@ -35,6 +36,8 @@ export interface SettingsFile {
   editor: 'auto' | 'photoshop' | 'gimp' | 'photocraft';
   /** Which loaded editor a verb call goes to (Engine 2). Absent reads as 'auto'. */
   default_editor?: 'photoshop' | 'gimp' | 'photocraft';
+  /** What the person set for their team. Absent on an engine that has no such settings. */
+  team?: TeamSettings;
 }
 
 /** The default editor as the app sets it: 'auto' removes the setting. */
@@ -88,10 +91,19 @@ export const settingsUnreadable = () => invoke<boolean>('settings_unreadable');
 /** Sets the unreadable settings file aside and has the engine write fresh defaults. */
 export const resetSettings = () => invoke<void>('reset_settings');
 
-/** Toggles are booleans, `editor` is one of three words and `default_editor` one of four; Rust refuses any other key or value. */
-export async function setConfig(key: string, value: boolean | SettingsFile['editor'] | DefaultEditorSetting): Promise<void> {
-  const out = await invoke<CliOutput>('config_set', { key, value });
-  if (out.code !== 0) throw new Error(out.stderr.trim() || `config set ${key} failed`);
+let lastSave: Promise<unknown> = Promise.resolve();
+
+/**
+ * Toggles are booleans, the editors and most of the team's settings one of a few words; Rust refuses any other key or value.
+ * One save at a time: each is a process that reads and rewrites the whole settings file, and two at once would lose one.
+ */
+export function setConfig(key: string, value: boolean | string): Promise<void> {
+  const save = lastSave.then(async () => {
+    const out = await invoke<CliOutput>('config_set', { key, value });
+    if (out.code !== 0) throw new Error(out.stderr.trim() || `config set ${key} failed`);
+  });
+  lastSave = save.catch(() => undefined);
+  return save;
 }
 
 /** Points the given AI apps at this app's launcher (Rust computes the launcher path). */

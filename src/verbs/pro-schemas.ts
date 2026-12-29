@@ -364,7 +364,7 @@ export const MY_MINDSET_INPUT: ObjectSchema = {
     skin: {
       type: 'string',
       enum: ['leave', 'even'],
-      description: "Leave the skin, or even it (the Retoucher's way: texture stays).",
+      description: "Leave the skin, or even it (the Portraitist's way: texture stays).",
     },
     finish: {
       type: 'string',

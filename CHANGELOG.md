@@ -16,6 +16,12 @@ earlier versions are preserved in the archived wiki repository's
   what it does and how it works on your computer now. A card opens a page with more. One line on top says that everything is
   ready, or what is wrong and the button that fixes it. A new install sees the setup steps there until it is set up. They are
   also in Settings, under "Setup and repair", with the engine details and Repair.
+- **Set how each expert of your team works.** Their pages in Editmamei Desktop have a few settings each: what the Retoucher may
+  remove, how strong the Colorist's edits are, how strict the Critic is, and your usual fonts and colors, video shape and
+  length, and music style. New designs can start in another editor than your photos. What you ask for always comes first, and
+  with nothing set your team works as it did. The Critic never leaves out a warning, however relaxed. From the command
+  line: `editmamei config set team.strength light`.
+- **The Director tries the mindset you choose first** when your words leave the look open.
 - **The Desktop chat works from a general plan without Pro.** Ask for a better photo without saying how, or for a new poster,
   and the chat starts from the general plan and its checks. Only other AI apps got it before.
 - **Cloud photos in Editmamei Desktop opens, downloads and adds photos, on Windows and on a Mac.** You no longer need the photo
@@ -54,6 +60,12 @@ earlier versions are preserved in the archived wiki repository's
 
 ### Changed
 
+- **Mindsets are on the Director's page in Editmamei Desktop.** Everything the tab had is there, and leaving with an unsaved mindset asks
+  first.
+- **`make_graphic` builds a page with no photos in your default editor** when the call names none. With several editors it
+  used to ask which one.
+- **The Retoucher mindset is now called the Portraitist,** because your team has a Retoucher. A mindset you tuned from it keeps
+  working.
 - **A histogram shows what it measured, in a shorter answer.** `get_histogram` with a region now comes with a small picture of
   that region and its average color, so your AI can see that it measured the plate and not the table. The histogram has 32
   counts; `bins` 256 gives one per level. In Photoshop, PhotoCraft and GIMP.

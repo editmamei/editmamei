@@ -586,7 +586,8 @@ class ChatStore {
         planner,
         (name, args) => engine.proxyCall({ name, arguments: args }, signal),
         this.lastPlan,
-        isEditing(runMode, this.workMode)
+        isEditing(runMode, this.workMode),
+        engine.team?.mindset
       );
     }
     if (call.name === GENERAL_PLAN_TOOL) {

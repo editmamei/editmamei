@@ -12,6 +12,7 @@ import {
   applyEditorEnvOverride,
   featureDetailsEnabled,
   readDefaultEditor,
+  readTeam,
   setFeatureDetails,
   isOffline,
   setOffline,
@@ -807,6 +808,22 @@ describe('offline mode', () => {
     expect(raw.telemetry.usage).toBe(false);
     expect(raw.telemetry.diagnostics).toBe(false);
     expect(raw.update_check).toBe(false);
+  });
+});
+
+describe('team', () => {
+  it('is empty by default, survives a save, and is read live', async () => {
+    const { settings } = loadSettings({ dir });
+    expect(settings.team).toEqual({});
+    saveSettings({ ...settings, team: { strength: 'strong' } }, { dir });
+    expect(loadSettings({ dir }).settings.team).toEqual({ strength: 'strong' });
+    await writeFile(
+      settingsPath({ dir }),
+      JSON.stringify({ team: { strength: 'light', fonts: 4 } })
+    );
+    expect(readTeam({ dir })).toEqual({ strength: 'light' });
+    await writeFile(settingsPath({ dir }), '{not json');
+    expect(readTeam({ dir })).toEqual({});
   });
 });
 

@@ -1,10 +1,9 @@
-export type ScreenId = 'home' | 'chat' | 'mindsets' | 'connect' | 'remote' | 'account' | 'settings';
+export type ScreenId = 'home' | 'chat' | 'connect' | 'remote' | 'account' | 'settings';
 
 /** The sidebar's tabs. Account and Settings are not among them: they sit at the foot of the sidebar with the plan badge. */
 export const screens: { id: Exclude<ScreenId, 'account' | 'settings'>; label: string }[] = [
   { id: 'home', label: 'Home' },
   { id: 'chat', label: 'Chat' },
-  { id: 'mindsets', label: 'Mindsets' },
   { id: 'connect', label: 'Cloud photos' }
 ];
 

@@ -815,7 +815,7 @@ export const LOCAL_LIGHT_VIEWS: Record<string, LightView> = {
   },
   // Drawing annotations on a preview is rarely needed in a chat and is the bulk of the schema.
   ps_get_preview: { drop: ['annotations'] },
-  // The chat reads the user's mindsets; building one happens on the Mindsets screen.
+  // The chat reads the user's mindsets; building one happens on the Director's page.
   ps_my_mindset: {
     keep: { op: ['list', 'show'] },
     only: ['op', 'name'],

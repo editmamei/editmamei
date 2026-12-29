@@ -10,7 +10,6 @@
   import { remote } from './remote-state.svelte';
   import { planBadge } from './gating';
   import { openSettings } from './nav.svelte';
-  import ProBadge from './ProBadge.svelte';
   import { openReport } from './report/report-ui.svelte';
 
   let version = $state('');
@@ -59,7 +58,6 @@
                 : 'bg-paper/20 text-paper'}">{remote.status.current ? 'Editing' : remote.status.phase === 'on' ? 'On' : '...'}</span
             >
           {/if}
-          {#if s.id === 'mindsets' && edition.isFree}<ProBadge />{/if}
         </button>
       </li>
     {/each}
