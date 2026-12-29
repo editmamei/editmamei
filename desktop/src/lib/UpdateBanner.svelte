@@ -7,7 +7,7 @@
   let { showUpdate = true }: { showUpdate?: boolean } = $props();
 
   const button = 'rounded-lg px-3 py-1.5 text-xs font-semibold disabled:opacity-50';
-  const box = 'mx-auto mb-6 flex max-w-5xl flex-wrap items-center justify-between gap-4 rounded-xl border border-ochre bg-cream p-3 text-sm';
+  const box = 'mx-auto mb-6 flex w-full max-w-5xl flex-wrap items-center justify-between gap-4 rounded-xl border border-ochre bg-cream p-3 text-sm';
 </script>
 
 {#if updates.offered && showUpdate}

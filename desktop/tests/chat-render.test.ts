@@ -100,6 +100,15 @@ describe('model text renders inert', () => {
 });
 
 describe('the chat screen', () => {
+  it('takes the height that is left under a notice, not the whole window', () => {
+    const read = (f: string) => readFileSync(resolve(__dirname, '../src', f), 'utf8');
+    const root = /<div class="([^"]*)" data-testid="chat">/.exec(read('screens/Chat.svelte'))?.[1].split(' ') ?? [];
+    expect(root).toEqual(expect.arrayContaining(['flex-1', 'first:-mt-8']));
+    expect(root).not.toContain('-m-8');
+    expect(root.filter((c) => /^h-/.test(c))).toEqual([]);
+    expect(read('App.svelte')).toMatch(/<main [^>]*nav\.current === 'chat' \? 'flex flex-col'/);
+  });
+
   it('gives every tool card the answers, or a call that asks first would wait with no buttons', () => {
     const screen = readFileSync(resolve(__dirname, '../src/screens/Chat.svelte'), 'utf8');
     const tags = [...screen.matchAll(/<(Conversation|ToolCard)\b[^>]*>/g)].map((m) => m[0]);
@@ -122,7 +131,7 @@ describe('Conversation', () => {
     expect(body).not.toMatch(/<b>|<img/i);
   });
 
-  it('shows the picture of a font in full, outside the folded steps, and no other picture', () => {
+  it('shows the picture of a font in full, outside the folded steps, and not one the model took for itself', () => {
     const images = [{ mimeType: 'image/png', data: 'QUJD' }];
     const step = (callId: string, name: string, more: object = {}): ChatMsg => ({
       role: 'tool', callId, name, args: { op: 'draw' }, text: 'ok', images, isError: false, ...more
@@ -137,6 +146,25 @@ describe('Conversation', () => {
     expect(folded.body.indexOf('data-testid="step-picture"')).toBeGreaterThan(folded.body.lastIndexOf('</details>'));
     expect(pictures([step('a', 'preview'), step('b', 'make_graphic'), step('c', 'save_font')]).count).toBe(0);
     expect(pictures([step('a', 'make_font', { isError: true }), step('b', 'make_font', { pending: true })]).count).toBe(0);
+  });
+
+  it('shows a comparison in full, before and after side by side, outside the folded steps', () => {
+    const images = [{ mimeType: 'image/jpeg', data: 'QkVGT1JF' }, { mimeType: 'image/jpeg', data: 'QUZURVI=' }];
+    const compare = (more: object = {}): ChatMsg => ({
+      role: 'tool', callId: 'c', name: 'compare', args: { op: 'before_after' }, text: 'ok', images, isError: false, ...more
+    });
+    const preview: ChatMsg = { role: 'tool', callId: 'p', name: 'preview', args: {}, text: 'ok', images: [images[0]], isError: false };
+    const shown = (messages: ChatMsg[]) => {
+      const { body } = render(ConversationTest, { props: { messages } });
+      return body.slice(body.lastIndexOf('</details>'));
+    };
+    const pair = shown([preview, compare()]);
+    expect(pair.split('data-testid="step-picture"').length - 1).toBe(2);
+    expect(pair).toMatch(/QkVGT1JF"[^>]*alt="Before"[\s\S]*QUZURVI="[^>]*alt="After"/);
+    expect(shown([preview, compare({ images: [images[0]] })])).not.toMatch(/Before|After/);
+    for (const none of [{ images: [] }, { isError: true }, { pending: true }]) {
+      expect(shown([preview, compare(none)]), JSON.stringify(none)).not.toContain('step-picture');
+    }
   });
 });
 

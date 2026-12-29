@@ -76,6 +76,12 @@ describe('the conversation layout', () => {
     expect(stepsCountText(s)).toBe("5 steps · 1 didn't work");
     expect(stepsCountText({ count: 1, failed: 0 })).toBe('1 step');
   });
+
+  it('pictures a comparison by the photo as it is now, not as it was', () => {
+    const images = ['before', 'after'].map((data) => ({ data, mimeType: 'image/jpeg' }));
+    const [row] = conversationItems([tool('a'), tool('b', { name: 'compare', images })]);
+    expect(row.kind === 'steps' && stepsSummary(row.steps).image?.data).toBe('after');
+  });
 });
 
 describe('the folded row on screen', () => {

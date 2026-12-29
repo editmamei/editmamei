@@ -264,7 +264,8 @@
   }
 </script>
 
-<div class="-m-8 flex h-[calc(100%+4rem)] flex-col" data-testid="chat">
+<!-- Edge to edge in the page's padding; at the top only when no notice is above it. -->
+<div class="-mx-8 -mb-8 flex min-h-80 flex-1 flex-col first:-mt-8" data-testid="chat">
   <!-- Narrow: the title with Chats and New chat on one row, the model and modes below. Wide: one row, as before. -->
   <header class="@container border-b border-prompt-border bg-prompt px-6 py-3">
     <div class="flex flex-wrap items-center gap-x-4 gap-y-2">

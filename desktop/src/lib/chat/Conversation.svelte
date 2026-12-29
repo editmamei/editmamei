@@ -9,7 +9,7 @@
   import type { CardAnswers } from './approvals';
   import { cardLabel } from './describe';
   import { panelSummary } from './markdown';
-  import { conversationItems, pictureToShow, stepsCountText, stepsOpen, stepsSummary } from './steps';
+  import { conversationItems, picturesToShow, stepsCountText, stepsOpen, stepsSummary } from './steps';
   import type { ChatMsg, EditorName } from './types';
 
   type Tool = Extract<ChatMsg, { role: 'tool' }>;
@@ -44,15 +44,22 @@
   const stepsKey = (item: (typeof items)[number]) => (item.kind === 'steps' ? `s${item.steps[0].i}` : `m${item.i}`);
 </script>
 
-{#snippet picture(m: Tool)}
-  {@const shown = pictureToShow(m)}
-  {#if shown}
-    <img
-      src={`data:${shown.mimeType};base64,${shown.data}`}
-      alt={cardLabel(m.name, m.args, { doc, editor })}
-      class="w-full rounded-lg border border-prompt-border bg-white"
-      data-testid="step-picture"
-    />
+{#snippet pictures(m: Tool)}
+  {@const shown = picturesToShow(m)}
+  {#if shown.length}
+    <div class="grid items-start gap-2 {shown.length > 1 ? 'grid-cols-2' : ''}">
+      {#each shown as p, j (j)}
+        <figure>
+          <img
+            src={`data:${p.image.mimeType};base64,${p.image.data}`}
+            alt={p.caption ?? cardLabel(m.name, m.args, { doc, editor })}
+            class="w-full rounded-lg border border-prompt-border bg-white"
+            data-testid="step-picture"
+          />
+          {#if p.caption}<figcaption class="mt-1 text-center text-xs text-brand-light" aria-hidden="true">{p.caption}</figcaption>{/if}
+        </figure>
+      {/each}
+    </div>
   {/if}
 {/snippet}
 
@@ -107,7 +114,7 @@
   {:else if m.role === 'tool'}
     <div class="max-w-[85%] space-y-2">
       <ToolCard call={m} {doc} {editor} {answers} />
-      {@render picture(m)}
+      {@render pictures(m)}
       {@render underTool?.(m)}
     </div>
   {:else}
@@ -155,7 +162,7 @@
         </div>
       </details>
       {#each item.steps as step (step.i)}
-        {@render picture(step.m)}
+        {@render pictures(step.m)}
         {@render underTool?.(step.m)}
       {/each}
     </div>

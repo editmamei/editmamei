@@ -52,6 +52,13 @@ export function systemPrompt(opts: { canSeeImages: boolean; editor: 'Photoshop' 
     '- To straighten a tilted photo, rotate the whole canvas with the canvas transform tool: a positive angle turns it clockwise, a negative one counterclockwise. This changes the pixels of the whole photo, so say so afterwards.',
     '- One tool call at a time is fine; read each result before the next step.',
     '- When the user wants to mark up or point at a region, call the mark-up tool; the panel appears in the chat for them to draw on. Then wait for their marks.',
+    // The verb surface only (no single editor): the older tools have no such comparison for every editor.
+    ...(opts.editor === null
+      ? [
+          '- The user sees the two pictures of compare op=before_after with include_previews=true in full, as they do the letters of a font. Any other picture you get is only a small thumbnail in the list of steps for them. When they ask to see before and after, make that comparison. If the editor cannot, say so, and that the list of steps opens with a click and has the pictures.'
+        ]
+      : []),
+    '- Your reply holds only words. Never write [image] or another stand-in for a picture.',
     "- After the work, say in one or two sentences what you did and which layer holds it, so the user can undo it.",
     '- If a tool fails, say so plainly and try one different approach at most.',
     opts.canSeeImages
