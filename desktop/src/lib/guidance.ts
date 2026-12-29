@@ -188,15 +188,19 @@ export interface ReadyLine {
 
 /** The setup steps in one line: that everything is ready, or the first thing that is wrong and what fixes it. */
 export function readyLine([engine, editor, apps, chat]: Step[], statusError = ''): ReadyLine {
-  const both = (s: Step) => [...(s.secondary ? [s.secondary] : []), s.action];
+  // An engine that has not started is about to: a restart stops it first.
+  if (engine.state === 'todo') return { state: 'checking', title: 'Getting ready.', detail: editor.detail, actions: [engine.action] };
   const wrong = [engine, editor].find((s) => s.state === 'problem' || s.state === 'todo');
-  if (wrong) return { state: 'attention', title: 'Something needs your attention.', detail: wrong.detail, actions: both(wrong) };
-  const waiting = [engine, editor].find((s) => s.state === 'checking');
-  if (waiting) return { state: 'checking', title: 'Getting ready.', detail: waiting.detail, actions: [] };
+  if (wrong) {
+    return { state: 'attention', title: 'Something needs your attention.', detail: wrong.detail, actions: [...(wrong.secondary ? [wrong.secondary] : []), wrong.action] };
+  }
+  if (engine.state === 'checking') return { state: 'checking', title: 'Getting ready.', detail: engine.detail, actions: [] };
+  // An editor that does not answer can hold this up, so it can be asked again.
+  if (editor.state === 'checking') return { state: 'checking', title: 'Getting ready.', detail: editor.detail, actions: [editor.action] };
   if (apps.state !== 'done' && chat.state !== 'done') {
     if (chat.state === 'checking') return { state: 'checking', title: 'Getting ready.', detail: chat.detail, actions: [] };
     if (statusError) {
-      return { state: 'attention', title: 'Something needs your attention.', detail: `Could not read the setup details: ${statusError}`, actions: [chat.action] };
+      return { state: 'attention', title: 'Something needs your attention.', detail: `Could not read the setup details: ${statusError}`, actions: [editor.action] };
     }
     if (apps.state === 'checking') return { state: 'checking', title: 'Getting ready.', detail: apps.detail, actions: [] };
     return { state: 'attention', title: 'Your team needs an AI to work with.', detail: `${chat.detail} Or use it from an AI app.`, actions: [chat.action, apps.action] };

@@ -18,7 +18,7 @@ function doneHere(): boolean {
 }
 
 /** The checks behind Home's line and its setup steps, shared with Settings, "Setup and repair". */
-class SetupChecks {
+export class SetupChecks {
   status = $state<StatusReport | null>(null);
   statusError = $state('');
   restarting = $state(false);
@@ -93,7 +93,8 @@ class SetupChecks {
   async start(): Promise<void> {
     void this.load();
     void chat.refresh();
-    await engine.connect();
+    // Another screen may be starting it already: the editor is asked once it runs.
+    await engine.ready().catch(() => {});
     await engine.runPing();
   }
 

@@ -74,7 +74,7 @@ export const TEAM: readonly Expert[] = [
     id: 'producer',
     name: 'Producer',
     job: 'Gives a whole set of photos one look.',
-    adds: 'One look for a whole set of photos, and the same steps on every photo in a folder.'
+    adds: 'One look for a whole set of photos. From your AI app, the same steps on every photo in a folder.'
   }
 ];
 
@@ -138,6 +138,7 @@ export function doesNow(id: ExpertId, c: TeamContext): { line: string; more: str
         ]
       };
     case 'critic':
+      if (!c.editor) return { line: NEEDS_EDITOR, more: [] };
       return {
         line: pro ? 'Checks the edit against its plan.' : 'Watches for washed-out whites and gray blacks.',
         more: [
@@ -163,13 +164,15 @@ export function doesNow(id: ExpertId, c: TeamContext): { line: string; more: str
         more: [inEditor, 'Starts a new design from a plan: its size, type, colors, and what is read first.']
       };
     }
-    default:
+    default: {
+      const edits = pro && c.editor !== null;
       return {
-        line: pro ? 'Edits a whole set in one look.' : 'Finds photos in your folders.',
+        line: edits ? 'Edits a whole set in one look.' : 'Finds photos in your folders.',
         more: [
-          ...(pro ? ['Edits a set of photos, like a trip or a wedding, so they look like one.', 'Runs the same steps on every photo in a folder.'] : []),
+          ...(edits ? ['Edits a set of photos, like a trip or a wedding, so they look like one.', 'From your AI app, runs the same steps on every photo in a folder.'] : []),
           'Finds photos in a folder by name, date, camera or stars, and shows them small in one picture to choose from.'
         ]
       };
+    }
   }
 }

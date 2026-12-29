@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import AppLocationNote from '../lib/AppLocationNote.svelte';
   import SetupSteps from '../lib/SetupSteps.svelte';
+  import type { StepActionId } from '../lib/guidance';
   import { openExpert, openSettings, takeCameFrom } from '../lib/nav.svelte';
   import { openReport } from '../lib/report/report-ui.svelte';
   import { setup } from '../lib/setup.svelte';
@@ -10,6 +11,13 @@
   import { doesNow, TEAM } from '../lib/team/team';
 
   let team: HTMLElement | undefined = $state();
+  let status: HTMLElement | undefined = $state();
+
+  /** The button goes once its work begins, so the keyboard moves to the line that says how it goes. */
+  function fix(id: StepActionId) {
+    status?.focus();
+    setup.act(id);
+  }
 
   onMount(() => {
     const from = takeCameFrom();
@@ -44,7 +52,7 @@
     data-testid="ready-line"
     data-state={line.state}
   >
-    <div class="flex min-w-60 flex-1 items-start gap-3" role="status">
+    <div bind:this={status} class="flex min-w-60 flex-1 items-start gap-3 shadow-none outline-none" role="status" tabindex="-1">
       <span class="mt-1.5 h-2.5 w-2.5 shrink-0 rounded-full {dot}" aria-hidden="true"></span>
       <p class="min-w-0 text-sm">
         <span class="font-semibold">{line.title}</span>
@@ -57,7 +65,7 @@
         type="button"
         data-testid="ready-{a.id}"
         disabled={setup.busy(a.id)}
-        onclick={() => setup.act(a.id)}
+        onclick={() => fix(a.id)}
         class="shrink-0 rounded-lg border border-prompt-border bg-cream px-4 py-2 text-sm font-semibold hover:bg-sage disabled:cursor-default disabled:text-brand/45"
       >
         {a.label}

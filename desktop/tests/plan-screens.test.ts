@@ -149,6 +149,30 @@ describe('the tools a chat turn sends', () => {
   });
 });
 
+describe('the general plan in the chat', () => {
+  type Inside = { runTool(c: unknown, s: AbortSignal, m: string): Promise<{ text: string }>; needsApproval(c: unknown): Promise<unknown> };
+  const inside = chat as unknown as Inside;
+  const call = { id: '1', name: 'general_plan', args: {} };
+  const run = (mode: string) => inside.runTool(call, new AbortController().signal, mode);
+
+  it('runs without asking, in Plan mode too, as the call that only plans', async () => {
+    be('none');
+    const proxy = vi.spyOn(engine, 'proxyCall').mockResolvedValue({ content: [{ type: 'text', text: 'THE PLAN' }] } as never);
+    expect(await inside.needsApproval(call)).toBeNull();
+    for (const mode of ['edit', 'plan']) expect((await run(mode)).text).toBe('THE PLAN');
+    expect(proxy.mock.calls.map(([c]) => c)).toEqual(Array(2).fill({ name: 'plan_edit', arguments: { op: 'plan' } }));
+    vi.restoreAllMocks();
+  });
+
+  it('is not there on Pro', async () => {
+    be('pro');
+    const proxy = vi.spyOn(engine, 'proxyCall');
+    await expect(run('edit')).rejects.toThrow('not available');
+    expect(proxy).not.toHaveBeenCalled();
+    vi.restoreAllMocks();
+  });
+});
+
 describe('the name of the plan', () => {
   it('is the one the account gives, and Pro without one', async () => {
     be('pro');

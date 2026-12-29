@@ -86,8 +86,13 @@ export function generalPlan(op: unknown, editor?: unknown, job?: unknown): ToolR
   };
 }
 
-/** A plan_edit result, with the general plan in place of the refusal that it needs Pro. */
+/** The refusals of a sound call: it needs Pro, or several editors could hold the photo, which a general plan never reads. */
+const PLANS_ANYWAY: readonly unknown[] = ['needs_pro', 'ambiguous_document'];
+
+/** A plan_edit result, with the general plan in place of a refusal that is no fault of the call. */
 export function orGeneralPlan(result: ToolResult, op: unknown, job?: unknown): ToolResult {
   const sc = result.structuredContent;
-  return result.isError && sc?.code === 'needs_pro' ? generalPlan(op, sc.editor, job) : result;
+  return result.isError && PLANS_ANYWAY.includes(sc?.code)
+    ? generalPlan(op, sc?.editor, job)
+    : result;
 }

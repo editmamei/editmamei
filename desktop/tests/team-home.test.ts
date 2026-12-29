@@ -14,7 +14,7 @@ import { engine } from '../src/lib/engine.svelte';
 import { gettingStarted, isSetUp, readyLine, type StartInput } from '../src/lib/guidance';
 import { settingsSections } from '../src/lib/nav';
 import { closeExpert, nav, openExpert, openScreen, takeCameFrom } from '../src/lib/nav.svelte';
-import { setup } from '../src/lib/setup.svelte';
+import { setup, SetupChecks } from '../src/lib/setup.svelte';
 import { doesNow, TEAM, type TeamContext } from '../src/lib/team/team';
 import Expert from '../src/screens/Expert.svelte';
 import Health from '../src/screens/Health.svelte';
@@ -68,9 +68,12 @@ describe('the line on top', () => {
 
   it('waits while it does not know, and says when it can not find out', () => {
     expect(line({ engine: { status: 'starting', error: '' }, ping: null })).toMatchObject({ state: 'checking', actions: [] });
+    expect(line({ engine: { status: 'idle', error: '' }, ping: null })).toMatchObject({ state: 'checking', actions: [{ id: 'restart' }] });
+    // An editor that never answers does not leave Home without a button.
+    expect(line({ ping: null })).toMatchObject({ state: 'checking', actions: [{ id: 'recheck' }] });
     const unknown = { clients: null, chat: signedOut };
     expect(line(unknown).state).toBe('checking');
-    expect(line(unknown, 'no answer').detail).toContain('no answer');
+    expect(line(unknown, 'no answer')).toMatchObject({ state: 'attention', detail: expect.stringContaining('no answer'), actions: [{ id: 'recheck' }] });
   });
 });
 
@@ -101,9 +104,10 @@ describe('what each expert does now', () => {
   });
 
   it('claims nothing on Free that needs Pro', () => {
+    for (const editor of ['Photoshop', 'GIMP', 'PhotoCraft', null] as const) {
+      expect(JSON.stringify(said(ctx({ editor })))).not.toMatch(/mindset|against (its|the) plan|whole set|every photo|posters, cards/i);
+    }
     const free = said(ctx());
-    const text = JSON.stringify(free);
-    expect(text).not.toMatch(/mindset|against (its|the) plan|whole set|every photo|posters, cards/i);
     for (const id of ['filmmaker', 'composer']) expect(free.find((e) => e.id === id)).toMatchObject({ line: expect.stringContaining('needs Pro'), more: [] });
     expect(free.find((e) => e.id === 'critic')!.line).toBe('Watches for washed-out whites and gray blacks.');
   });
@@ -113,6 +117,14 @@ describe('what each expert does now', () => {
       const c = ctx({ plan, editor: 'GIMP' });
       expect(doesNow('retoucher', c).line).toBe("Can't work in GIMP.");
       expect(JSON.stringify(doesNow('designer', c))).not.toContain('layer styles');
+    }
+  });
+
+  it('claims no photo work without a photo editor', () => {
+    for (const plan of ['free', 'pro'] as const) {
+      const c = ctx({ plan, editor: null });
+      for (const id of ['retoucher', 'colorist', 'critic'] as const) expect(doesNow(id, c).line).toContain('Needs a photo editor');
+      expect(doesNow('producer', c).line).toBe('Finds photos in your folders.');
     }
   });
 
@@ -180,13 +192,19 @@ describe('Home', () => {
     expect(page).toContain('data-testid="team"');
   });
 
-  it('never goes back to the steps once it was set up', () => {
+  it('never goes back to the steps once it was set up, also after a restart of the app', () => {
     const kept = new Map<string, string>();
     vi.stubGlobal('localStorage', { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v) });
-    setup.remember();
-    expect([...kept.values()]).toEqual(['true']);
-    link.status = { linked: false, message: null } as never;
-    expect(html(Home)).toContain('data-testid="ready-line"');
+    const opened = () => Object.assign(new SetupChecks(), { status: report() });
+    const signOut = () => (link.status = { linked: false, message: null } as never);
+    signOut();
+    const fresh = opened();
+    fresh.remember();
+    expect([fresh.firstTime, kept.size]).toEqual([true, 0]);
+    link.status = { linked: true, message: null } as never;
+    fresh.remember();
+    signOut();
+    expect([fresh.firstTime, opened().firstTime]).toEqual([false, false]);
     vi.unstubAllGlobals();
   });
 

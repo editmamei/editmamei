@@ -18,7 +18,7 @@
 </script>
 
 <button type="button" data-testid="expert-back" onclick={closeExpert} class="rounded-lg text-sm font-semibold text-brand-light hover:text-brand">
-  &larr; Your team
+  <span aria-hidden="true">&larr;</span> Your team
 </button>
 
 <div class="mt-4 flex items-center gap-4">
