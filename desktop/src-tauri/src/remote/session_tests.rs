@@ -1949,6 +1949,69 @@ async fn photos_compared_in_a_plan_are_ones_that_are_open_here() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_thing_is_cut_out_only_of_a_photo_that_is_open_here_and_into_one_that_is_named() {
+    let mut r = rig("cutout", Allow::default());
+    let a = r.open("a.jpg").await;
+    let file = r.session.shared.folders[0].join("a.jpg");
+    let last = |r: &Rig| r.desk.seen.lock().unwrap().last().unwrap().1.clone();
+    // Only the photo the thing comes from may be open, so a file goes into none that is not named.
+    for more in [
+        json!({ "op": "cut_out" }),
+        json!({ "label": "dog" }),
+        json!({ "region": { "x": 1, "y": 2, "width": 3, "height": 4 } }),
+    ] {
+        let mut args = more.clone();
+        args["file_path"] = json!(file);
+        let n = r.desk.verbs().len();
+        let said = r.ask("place_image", args.clone()).await;
+        assert_eq!(said["result"]["isError"], true, "{more}");
+        assert!(said.to_string().contains("which open photo"), "{said}");
+        assert_eq!(r.desk.verbs().len(), n);
+        args["document"] = json!(a);
+        r.ask("place_image", args).await;
+        assert_eq!(last(&r)["document"], "pc:0");
+    }
+    // A picture that is only placed goes on the one that is open, as ever.
+    r.ask("place_image", json!({ "op": "file", "file_path": file }))
+        .await;
+    assert_eq!(last(&r)["document"], "pc:0");
+    let b = r.open("b.jpg").await;
+    let cut = |from: &str, into: &str| json!({ "op": "cut_out", "label": "dog", "from_document": from, "document": into });
+    r.ask("place_image", cut(&b, &a)).await;
+    assert_eq!(
+        (&last(&r)["from_document"], &last(&r)["document"]),
+        (&json!("pc:1"), &json!("pc:0"))
+    );
+    // As a step too.
+    let list = json!({ "steps": [step("place_image", cut(&b, &a))] });
+    r.ask("run_steps", list).await;
+    assert_eq!(
+        (&last(&r)["from_document"], &last(&r)["document"]),
+        (&json!("pc:1"), &json!("pc:0"))
+    );
+    // Closed, or never open here: the editor is not asked.
+    r.ask("close_photo", json!({ "document": b })).await;
+    let closed = b;
+    // After a step that opened a photo, that one is meant.
+    let list = json!({ "steps": [
+        step("open_photo", json!({ "file_path": r.session.shared.folders[0].join("b.jpg") })),
+        step("place_image", json!({ "op": "cut_out", "label": "dog", "file_path": file })),
+    ] });
+    let said = r.ask("run_steps", list).await;
+    assert_ne!(said["result"]["isError"], true, "{said}");
+    assert_eq!(last(&r)["document"], "pc:1");
+    let n = r.desk.verbs().len();
+    for from in [closed.as_str(), "pc:999999"] {
+        let said = r.ask("place_image", cut(from, &a)).await;
+        assert!(said.to_string().contains("is not open here"), "{said}");
+        let list = json!({ "steps": [step("place_image", cut(from, &a))] });
+        let said = r.ask("run_steps", list).await;
+        assert!(said.to_string().contains("is not open here"), "{said}");
+    }
+    assert_eq!(r.desk.verbs().len(), n);
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_new_design_is_planned_without_the_photos_that_are_open() {
     let (mut shared, all) = in_photoshop("designall", true);
     let (mut own, ours) = in_photoshop("designown", false);

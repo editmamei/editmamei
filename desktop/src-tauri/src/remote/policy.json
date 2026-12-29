@@ -443,19 +443,29 @@
   "place_image": {
    "needs": "edit",
    "fields": [
+    "op",
+    "label",
+    "from_document",
+    "region",
     "file_path",
     "at",
     "width_px",
     "height_px",
     "scale_percent",
+    "shadow",
     "name",
     "group",
     "document",
     "replace_last"
    ],
+   "ops": [
+    "file",
+    "cut_out"
+   ],
    "read": [
     "file_path"
-   ]
+   ],
+   "from": "from_document"
   },
   "modify_selection": {
    "needs": "edit",

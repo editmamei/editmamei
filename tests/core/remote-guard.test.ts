@@ -25,6 +25,7 @@ import { processIdsFromCore, processIdsIn } from '@editmamei/platform/windows-ru
 import { currentToolBudget } from '@editmamei/utils/tool-budget-context.ts';
 import { EditmameiServer } from '@editmamei/core/server.ts';
 import type { ToolResult } from '@editmamei/core/tool-registry.ts';
+import { CORE_VERBS } from '@editmamei/verbs/catalog.ts';
 import { PLAN_EDIT_INPUT } from '@editmamei/verbs/pro-schemas.ts';
 import type { OpRegistry } from '@editmamei/verbs/providers.ts';
 
@@ -357,6 +358,7 @@ describe('the engine that serves another device', () => {
           write?: string[];
           photos?: string[];
           documents?: string[];
+          from?: string;
           also?: string;
           op_needs?: Record<string, string>;
           read_each?: string;
@@ -393,11 +395,18 @@ describe('the engine that serves another device', () => {
       expect(mine.path, name).toBe(path);
       expect(mine.raw, name).toBe(v.raw);
       expect(v.photos, name).toEqual(mine.photos ? ['photos'] : undefined);
+      expect(v.from, name).toBe(mine.from ? 'from_document' : undefined);
     }
     // The engine asks for a checklist at the first edit, so Desktop has to let the whole plan through.
     expect([...policy.verbs.plan_edit.fields].sort()).toEqual(
       [...Object.keys(PLAN_EDIT_INPUT.properties!), 'document'].sort()
     );
+    // Its op is a field that every call names, so a list without it lets no picture be placed.
+    const place = CORE_VERBS.find((v) => v.name === 'place_image')!;
+    expect([...policy.verbs.place_image.fields].sort()).toEqual(
+      [...Object.keys(place.input.properties!), 'document', 'replace_last'].sort()
+    );
+    expect(policy.verbs.place_image.ops).toEqual(place.ops.map((o) => o.name));
   });
 });
 
