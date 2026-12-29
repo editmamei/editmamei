@@ -129,6 +129,10 @@ body {
   [role='switch'][aria-checked='true'] > span {
     background: HighlightText;
   }
+  [role='option'][data-active='true'] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
   [aria-current='page'] {
     outline: 2px solid Highlight;
     outline-offset: -2px;
