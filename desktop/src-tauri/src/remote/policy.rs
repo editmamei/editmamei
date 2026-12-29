@@ -646,6 +646,16 @@ pub fn from_field(verb: &str) -> Option<&'static String> {
     policy().verbs.get(verb).and_then(|r| r.from.as_ref())
 }
 
+/// Whether a call cuts a thing out of a file and does not say which photo it goes into. The one that is open may be of
+/// that very file.
+pub fn cuts_into_no_photo(verb: &str, args: &Map<String, Value>) -> bool {
+    let given = |f: &str| args.get(f).is_some_and(|v| !v.is_null());
+    verb == "place_image"
+        && !given("document")
+        && !given("from_document")
+        && (args.get("op") == Some(&Value::from("cut_out")) || given("label") || given("region"))
+}
+
 /// Whether a call names open photos in a field of either kind.
 pub fn shows_photos(verb: &str, args: &Map<String, Value>) -> bool {
     let given = |f: &String| match args.get(f) {

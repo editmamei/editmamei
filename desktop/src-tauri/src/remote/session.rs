@@ -797,6 +797,10 @@ impl<H: Host> Session<H> {
                 .any(|w| args.get("what") == Some(&json!(w)));
             let about_none =
                 self.lasting() && verb == "inspect" && lists && !args.contains_key("document");
+            if policy::cuts_into_no_photo(&verb, &args) {
+                let why = "Say with document which open photo it goes into: the one that is open may be the photo the thing comes from. status lists them.";
+                return (result(refusal(why)), Outcome::Failed);
+            }
             if let Some(f) = policy::from_field(&verb)
                 && let Err(why) = photos.open.aim_from(&mut args, f)
             {
