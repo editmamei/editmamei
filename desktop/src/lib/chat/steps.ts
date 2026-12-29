@@ -49,9 +49,31 @@ export function conversationItems(messages: readonly ChatMsg[]): ConversationIte
 /** Calls that ask the person to choose by eye: which letters they like. The last three are the small tools for the first. */
 const TO_CHOOSE_FROM: ReadonlySet<string> = new Set(['make_font', 'draw_font', 'font_from_photo', 'change_font']);
 
-/** The picture an answer is about, which shows in full and stays in view when its row of steps is folded. */
-export const pictureToShow = (m: Tool): ImagePart | undefined =>
-  !m.pending && !m.isError && TO_CHOOSE_FROM.has(m.name) ? m.images[0] : undefined;
+/** The verb whose pictures are the answer: the photo before and after its edits. */
+const COMPARE = 'compare';
+
+/** A picture shown in full, and what it is when there are two. */
+export interface ShownPicture {
+  image: ImagePart;
+  caption?: 'Before' | 'After';
+}
+
+/**
+ * The pictures an answer is about, which show in full and stay in view when their row of steps is folded. A preview is
+ * not one: the model takes many to check its own work.
+ */
+export function picturesToShow(m: Tool): ShownPicture[] {
+  if (m.pending || m.isError) return [];
+  if (TO_CHOOSE_FROM.has(m.name)) return m.images.slice(0, 1).map((image) => ({ image }));
+  if (m.name !== COMPARE) return [];
+  const [before, after] = m.images;
+  return m.images.length === 2
+    ? [{ image: before, caption: 'Before' }, { image: after, caption: 'After' }]
+    : m.images.map((image) => ({ image }));
+}
+
+/** The small picture of a call: of a comparison, the photo as it is now. */
+export const thumbnail = (m: Tool): ImagePart | undefined => m.images.at(m.name === COMPARE ? -1 : 0);
 
 /** What a folded row shows. */
 export interface StepsSummary {
@@ -70,13 +92,14 @@ export interface StepsSummary {
 export function stepsSummary(steps: readonly Step[]): StepsSummary {
   const tools = steps.map((s) => s.m);
   const done = tools.filter((t) => !t.pending);
+  const pictured = [...tools].reverse().find((t) => t.images.length);
   return {
     count: tools.length,
     failed: done.filter((t) => t.isError && t.approval?.state !== 'denied').length,
     running: tools.some((t) => t.pending),
     asking: tools.some((t) => t.approval?.state === 'asking'),
     newest: tools[tools.length - 1],
-    image: [...tools].reverse().find((t) => t.images.length)?.images[0]
+    image: pictured && thumbnail(pictured)
   };
 }
 
@@ -103,10 +126,13 @@ export const atEnd = (v: ScrollPlace): boolean => v.scrollHeight - v.scrollTop -
  * After a scroll, whether the view keeps up with new messages. Any move up leaves the end, even a small one still
  * inside FOLLOW_SLACK, so a reply that streams fast can't pull the person back down; reaching the end again follows.
  * A move up that leaves the view at the very end is the content getting shorter (a row folded), not the person.
+ * `was`: whether it kept up before this scroll. It then still does without a move up: the content can have grown (a
+ * picture that loaded) between the move to the end and the word of it.
  */
-export function follows(lastTop: number, v: ScrollPlace): boolean {
+export function follows(lastTop: number, v: ScrollPlace, was = false): boolean {
   const atVeryEnd = v.scrollHeight - v.scrollTop - v.clientHeight < 1;
-  return atEnd(v) && (v.scrollTop >= lastTop || atVeryEnd);
+  const movedUp = v.scrollTop < lastTop;
+  return atVeryEnd || (!movedUp && (was || atEnd(v)));
 }
 
 /** The row's count: "3 steps", "3 steps · 1 didn't work". */
