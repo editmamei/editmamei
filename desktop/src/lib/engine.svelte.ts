@@ -5,11 +5,11 @@ import { onEngineLog, tauriIO } from './tauri-io';
 import { MCP_APPS_EXTENSION, hasPanel, panelHtml } from './panel-host';
 import { version } from '../../package.json';
 import { bump } from './telemetry';
-import { getSettings, getStatus, setConfig, type DefaultEditorSetting, type SettingsFile } from './cli';
+import { getSettings, getStatus, openInWindow, setConfig, type DefaultEditorSetting, type SettingsFile } from './cli';
 import { prefersGimp } from './chat/tools';
 import { isVerbSurface } from './chat/verbs';
 import type { ToolInfo } from './chat/types';
-import { EDITOR_ID, drivenEditor, editorAwaitingRestart, openChoices, openTool, pingFromStatus, pingTool, type EditorName, type OpenChoice } from './tool-names';
+import { EDITOR_ID, drivenEditor, editorAwaitingRestart, openChoices, openTool, pingFromStatus, pingTool, type EditorName } from './tool-names';
 import { moduleUpdateIn } from './module-update';
 import type { TeamKey, TeamSettings } from '../../../src/core/team-settings';
 
@@ -185,10 +185,10 @@ class EngineSession {
   }
 
   /** The editors a photo can be opened in now, the driven one first. Asks the engine what it has loaded when that is not known. */
-  async openChoices(): Promise<OpenChoice[]> {
+  async openChoices(): Promise<EditorName[]> {
     await this.ready();
     if (this.verbSurface && !this.loadedEditors.length) await this.runPing();
-    if (!this.verbSurface) return [{ editor: this.editor, why: null }];
+    if (!this.verbSurface) return [this.editor];
     return openChoices({
       saved: this.defaultEditor,
       loaded: this.loadedEditors,
@@ -200,8 +200,12 @@ class EngineSession {
     });
   }
 
-  /** Opens a file of this computer in that editor. Throws a sentence when it did not open. */
+  /**
+   * Opens a photo of this computer for the person, in the window of that editor. Throws a sentence when it did not open.
+   * The engine's own GIMP and PhotoCraft may have no window, so it opens only Photoshop's.
+   */
   async openFile(path: string, editor: EditorName): Promise<void> {
+    if (editor !== 'Photoshop') return openInWindow(path, EDITOR_ID[editor] as 'gimp' | 'photocraft');
     await this.ready();
     const tool = openTool((n) => this.hasTool(n), editor);
     const out = await this.callTool(tool, { file_path: path, ...(tool === 'open_photo' ? { editor: EDITOR_ID[editor] } : {}) });

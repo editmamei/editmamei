@@ -446,6 +446,36 @@ describe('status --json', () => {
     }
   });
 
+  it('reports the GIMP the person configured, the variable before the setting', async () => {
+    const program = (name: string) => {
+      const at = join(dir, name);
+      writeFileSync(at, '');
+      return at;
+    };
+    const fromSetting = program('gimp-console-setting');
+    const fromEnv = program('gimp-console-env');
+    writeFileSync(join(home, 'settings.json'), JSON.stringify({ gimp_path: fromSetting }));
+    const gimp = async () =>
+      (
+        await buildStatusReport({
+          claudeDesktopConfigPath: cfg,
+          claudeDataDir: join(home, 'no-claude'),
+          dir: home,
+          skipCursor: true,
+          skipClaudeCode: true,
+          skipCodex: true,
+        })
+      ).editors.gimp;
+    try {
+      vi.stubEnv('EDITMAMEI_GIMP_PATH', '');
+      expect(await gimp()).toEqual({ found: true, path: fromSetting });
+      vi.stubEnv('EDITMAMEI_GIMP_PATH', fromEnv);
+      expect(await gimp()).toEqual({ found: true, path: fromEnv });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("lists an earlier host's module only when it is of this host's ABI", async () => {
     const legacy = join(home, 'modules', 'pro');
     mkdirSync(legacy, { recursive: true });

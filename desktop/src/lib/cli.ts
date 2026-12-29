@@ -33,7 +33,7 @@ export interface SettingsFile {
   /** Offline mode: the engine keeps usage statistics, diagnostics and the update check off while it is on. */
   offline?: boolean;
   desktop_offer?: boolean;
-  editor: 'auto' | 'photoshop' | 'gimp';
+  editor: 'auto' | 'photoshop' | 'gimp' | 'photocraft';
   /** Which loaded editor a verb call goes to (Engine 2). Absent reads as 'auto'. */
   default_editor?: 'photoshop' | 'gimp' | 'photocraft';
   /** What the person set for their team. Absent on an engine that has no such settings. */
@@ -74,6 +74,9 @@ export function parseJsonOutput<T>(out: CliOutput): T {
 export async function getStatus(): Promise<StatusReport> {
   return parseJsonOutput<StatusReport>(await invoke<CliOutput>('status_json'));
 }
+
+/** Opens a photo of this computer in the editor's own window. Throws a sentence when it did not. */
+export const openInWindow = (path: string, editor: 'gimp' | 'photocraft') => invoke<void>('open_in_window', { path, editor });
 
 export async function getLicense(): Promise<LicenseReport> {
   return parseJsonOutput<LicenseReport>(await invoke<CliOutput>('license_json'));

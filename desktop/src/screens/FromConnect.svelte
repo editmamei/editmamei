@@ -2,7 +2,7 @@
   import { errorText } from '../lib/errors';
   import { onMount, untrack } from 'svelte';
   import { engine } from '../lib/engine.svelte';
-  import type { EditorName, OpenChoice } from '../lib/tool-names';
+  import type { EditorName } from '../lib/tool-names';
   import {
     connectDownload,
     expiryLabel,
@@ -35,7 +35,7 @@
     /** What to say after it, about an edit of it. */
     after?: string;
   }
-  let asking = $state.raw<{ photo: Wanted; choices: OpenChoice[] } | null>(null);
+  let asking = $state.raw<{ photo: Wanted; choices: EditorName[] } | null>(null);
   let notice = $state('');
 
   /** The photos of the account can be a folder on this computer. */
@@ -96,7 +96,7 @@
     try {
       const choices = await engine.openChoices();
       if (choices.length > 1) asking = { photo, choices };
-      else await openWith(photo, choices[0]!.editor);
+      else await openWith(photo, choices[0]!);
     } catch (e) {
       error = sentence(e);
     } finally {
@@ -110,7 +110,8 @@
     try {
       const path = await photo.file();
       await engine.openFile(path, editor);
-      notice = `Opened ${photo.name} in ${editor}. It is saved at ${path}.${photo.after ? ` ${photo.after}` : ''}`;
+      // Nothing says when GIMP or PhotoCraft has its window up.
+      notice = `${editor === 'Photoshop' ? 'Opened' : 'Opening'} ${photo.name} in ${editor}. It is saved at ${path}.${photo.after ? ` ${photo.after}` : ''}`;
     } catch (e) {
       error = sentence(e);
     } finally {

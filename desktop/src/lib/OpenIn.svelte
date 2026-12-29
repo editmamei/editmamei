@@ -1,12 +1,12 @@
 <script lang="ts">
   // The question which editor opens a photo. It is asked each time and changes no setting.
   import { tick } from 'svelte';
-  import type { EditorName, OpenChoice } from './tool-names';
+  import type { EditorName } from './tool-names';
 
   let { name, choices, onpick, onclose }: {
     /** What the photo is called. */
     name: string;
-    choices: OpenChoice[];
+    choices: EditorName[];
     onpick: (editor: EditorName) => void;
     onclose: () => void;
   } = $props();
@@ -18,7 +18,7 @@
   $effect(() => {
     if (!dialog || dialog.open) return;
     dialog.showModal();
-    void tick().then(() => list?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus());
+    void tick().then(() => list?.querySelector<HTMLButtonElement>('button')?.focus());
   });
 </script>
 
@@ -32,19 +32,16 @@
   <h2 id="open-in-title" class="text-xl font-bold tracking-tight">Open in...</h2>
   <p class="mt-1 truncate text-sm text-brand-light" title={name}>{name}</p>
   <ul bind:this={list} class="mt-4 space-y-2">
-    {#each choices as c (c.editor)}
+    {#each choices as editor (editor)}
       <li>
         <button
           type="button"
-          data-testid="open-in-{c.editor}"
-          disabled={!!c.why}
-          aria-describedby={c.why ? `open-in-why-${c.editor}` : undefined}
-          onclick={() => onpick(c.editor)}
-          class="w-full rounded-lg border border-prompt-border bg-cream px-4 py-3 text-left text-sm font-semibold hover:bg-sage disabled:opacity-60 disabled:hover:bg-cream {focusRing}"
+          data-testid="open-in-{editor}"
+          onclick={() => onpick(editor)}
+          class="w-full rounded-lg border border-prompt-border bg-cream px-4 py-3 text-left text-sm font-semibold hover:bg-sage {focusRing}"
         >
-          {c.editor}
+          {editor}
         </button>
-        {#if c.why}<p id="open-in-why-{c.editor}" class="mt-1 text-xs text-brand-light">{c.why}</p>{/if}
       </li>
     {/each}
   </ul>
