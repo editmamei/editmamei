@@ -131,7 +131,7 @@ export function pingTool(has: Has, editor: EditorName): string {
 }
 
 /**
- * The `status` verb's answer read as the editor ping the Home and Health screens show. Status lists every editor; the
+ * The `status` verb's answer read as the editor ping Home and Settings show. Status lists every editor; the
  * ping is about the one the app drives (`editor`). An unreachable editor is named in `unreachable` ("GIMP: did not
  * answer in time"), which is what "not connected" means here.
  */

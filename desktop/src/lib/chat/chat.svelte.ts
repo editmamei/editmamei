@@ -36,7 +36,7 @@ import {
 } from './models';
 import { COMPACT_NOTICE, ContextBudget } from './compact';
 import { METERED_MAX_FAILURES, METERED_MAX_STEPS, runTurn, type ToolRun, type TurnEnd } from './loop';
-import { HIDDEN_FOR_APP_PLANNING, LastPlan, MINDSET_PROMPT, MINDSET_TOOL, MINDSET_TOOL_SPEC, MINDSET_TOOL_SPEC_VERBS, PLAN_VERB, callPlanner, planWithMindset, plannerOf } from './preplan';
+import { GENERAL_PLAN_PROMPT, GENERAL_PLAN_SPEC, GENERAL_PLAN_TOOL, HIDDEN_FOR_APP_PLANNING, LastPlan, MINDSET_PROMPT, MINDSET_TOOL, MINDSET_TOOL_SPEC, MINDSET_TOOL_SPEC_VERBS, PLAN_VERB, callPlanner, generalPlan, planWithMindset, plannerOf } from './preplan';
 import { chatExportDir, chatWorkDir, exportDirLine, userHome, workDirLine, workFolderLine } from './workdir';
 import { composeMessage, type Attachment } from './attachments';
 import { ANTHROPIC_CONTEXT, cacheNote, contextUsed, contextWindow, meterDetail, meterShare, meterText } from './context';
@@ -545,14 +545,19 @@ class ChatStore {
   }
 
   async needsApproval(call: ToolCall): Promise<ApprovalNeed | null> {
-    // The app's own planning tool only reads the photo and plans; it changes nothing.
-    if (call.name === MINDSET_TOOL) return null;
+    // The app's own planning tools only read the photo and plan; they change nothing.
+    if (call.name === MINDSET_TOOL || call.name === GENERAL_PLAN_TOOL) return null;
     return this.policy.check(call);
   }
 
   /** The engine's planning tool when the app plans for the model (an open model of Editmamei AI, on Pro), else null. */
   private appPlanner(): string | null {
     return this.usingOpenModel && edition.isPro ? plannerOf((n) => engine.hasTool(n)) : null;
+  }
+
+  /** The engine gives a general plan here: without Pro, on an engine that has the planning verb. */
+  private get plansInGeneral(): boolean {
+    return edition.value === 'free' && !!engine.verbSurface && engine.hasTool(PLAN_VERB);
   }
 
   approve(call: ToolCall, signal: AbortSignal): Promise<boolean> {
@@ -583,6 +588,10 @@ class ChatStore {
         this.lastPlan,
         isEditing(runMode, this.workMode)
       );
+    }
+    if (call.name === GENERAL_PLAN_TOOL) {
+      if (!this.plansInGeneral) throw new Error(`"${call.name}" is not available in the chat.`);
+      return generalPlan(call.args, (name, args) => engine.proxyCall({ name, arguments: args }, signal));
     }
     // The turn's own mode, or Plan if the person switched to it mid-turn: every tool is offered in both modes, so this
     // is what keeps Plan mode look-only.
@@ -683,6 +692,7 @@ class ChatStore {
       noteModeChange(this.messages, mode);
       let catalog: ToolCatalog | undefined;
       let appPlans = false;
+      let inGeneral = false;
       let small = false;
       // A model without tool support would answer 400 to a request that lists tools: send none.
       if (!this.warning) {
@@ -695,6 +705,8 @@ class ChatStore {
           ...specs.filter((t) => !HIDDEN_FOR_APP_PLANNING.has(t.name)),
           this.appPlanner() === PLAN_VERB ? MINDSET_TOOL_SPEC_VERBS : MINDSET_TOOL_SPEC
         ];
+        inGeneral = this.plansInGeneral;
+        if (inGeneral) specs = [...specs, GENERAL_PLAN_SPEC];
         // Editmamei AI's open models fill in only the settings a tool requires: they get small tools, each one action with
         // every setting required, in place of the verbs those replace (small-tools.ts).
         const withSmall = smallToolsFor(specs, {
@@ -709,7 +721,7 @@ class ChatStore {
             engine.tools.map((t) => t.name),
             engine.photoshopFound
           ),
-          extraCore: [...(appPlans ? [MINDSET_TOOL] : []), ...withSmall.alwaysLoaded],
+          extraCore: [...(appPlans ? [MINDSET_TOOL] : []), ...(inGeneral ? [GENERAL_PLAN_TOOL] : []), ...withSmall.alwaysLoaded],
           verbFamilies: engine.verbSurface ? verbFamilies(engine.tools) : undefined
         });
       }
@@ -732,7 +744,9 @@ ${catalogText(catalog)}` : '') + (small ? `
 
 ${SMALL_TOOLS_NOTE}` : '') + (appPlans ? `
 
-${MINDSET_PROMPT}` : '') + (workDir ? `
+${MINDSET_PROMPT}` : '') + (inGeneral ? `
+
+${GENERAL_PLAN_PROMPT}` : '') + (workDir ? `
 
 ${workDirLine(workDir)}` : '') + `
 
@@ -745,7 +759,7 @@ ${exportDirLine(saveDir)}` : ''),
           runTool: (c, s) => this.runTool(c, s, mode),
           // A call Plan mode refuses is never asked about: runTool turns it down straight away.
           needsApproval: (c) =>
-            c.name !== MINDSET_TOOL && planRefuses(engine.tools.find((t) => t.name === c.name), mode, this.workMode) ? null : this.needsApproval(c),
+            c.name !== MINDSET_TOOL && c.name !== GENERAL_PLAN_TOOL && planRefuses(engine.tools.find((t) => t.name === c.name), mode, this.workMode) ? null : this.needsApproval(c),
           approve: (c, s) => this.approve(c, s),
           onUsage: (u) => {
             this.contextTokens = contextUsed(u);

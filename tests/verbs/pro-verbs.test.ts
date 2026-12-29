@@ -171,6 +171,17 @@ describe('Pro verbs in the verbs module', () => {
     expect(calls).toEqual([]);
   });
 
+  it.each([{ op: 'plan' }, { op: 'plan', mindset: 'retoucher' }, { op: 'review' }])(
+    'gives the general plan with several editors and no photo named: %j',
+    async (call) => {
+      const { h, registered } = host(['ps_ping', 'gimp_ping']);
+      createVerbsModule({ spec: (n) => specs.get(n), ops: new OpRegistry() }).register(h);
+      const res = (await registered.get('plan_edit')!.handler({ ...call })) as ToolResult;
+      expect(res.isError, textOf(res)).toBeFalsy();
+      expect(res.structuredContent).toMatchObject({ mindset: null, needs_pro: true });
+    }
+  );
+
   it.each([
     [{ op: 'nope' }, 'ps_ping'],
     [{ op: 'plan', document: 'nowhere:1' }, 'ps_ping'],

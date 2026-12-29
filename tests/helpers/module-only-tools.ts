@@ -1,12 +1,13 @@
 /**
  * Tools with tier and group rows that a downloaded module registers, never a built-in one
- * (`make_graphic`, `make_video` and `make_sound`). Exempt from the orphan check; tool-tiers.test.ts pins their
+ * (`make_graphic`, `make_video`, `make_sound` and `make_font`). Exempt from the orphan check; tool-tiers.test.ts pins their
  * rows.
  */
 export const MODULE_PENDING_TOOLS: ReadonlySet<string> = new Set([
   'make_graphic',
   'make_video',
   'make_sound',
+  'make_font',
 ]);
 
 /**

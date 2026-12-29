@@ -12,6 +12,12 @@ earlier versions are preserved in the archived wiki repository's
 
 ### Added
 
+- **Home in Editmamei Desktop shows your team.** Eight experts, from the Director to the Producer, each with a card that says
+  what it does and how it works on your computer now. A card opens a page with more. One line on top says that everything is
+  ready, or what is wrong and the button that fixes it. A new install sees the setup steps there until it is set up. They are
+  also in Settings, under "Setup and repair", with the engine details and Repair.
+- **The Desktop chat works from a general plan without Pro.** Ask for a better photo without saying how, or for a new poster,
+  and the chat starts from the general plan and its checks. Only other AI apps got it before.
 - **Cloud photos in Editmamei Desktop opens, downloads and adds photos, on Windows and on a Mac.** You no longer need the photo
   folder for it. Add photos with the button or drop them on the page, up to 100 MB each, and download any photo to a place you
   choose.
@@ -32,7 +38,7 @@ earlier versions are preserved in the archived wiki repository's
   can put it right.
 - **A general plan for a good edit, for everyone.** Mindsets are part of Pro. Without Pro, `plan_edit` now answers with a
   general plan, a critique to run and the measurements to check the edit by, instead of only saying that it needs Pro. A
-  poster, a flyer or a schedule gets one for designs.
+  poster, a flyer or a schedule gets one for designs. It also answers with several editors open and no photo named.
 - **Four mindsets for designs (Pro).** The Headliner makes posters and flyers for events, the Typographer covers and
   invitations, the Brand Keeper ads and posts for a business, and the Wayfinder menus, schedules and other pages people look
   something up on. Each works in its own way and has styles of its own. The Art Director makes any other design, and a photo

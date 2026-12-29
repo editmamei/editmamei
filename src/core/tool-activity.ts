@@ -225,6 +225,8 @@ export const MUTATING_TOOLS: ReadonlySet<string> = new Set([
   'make_video',
   // make_sound: renders a track; its preview op only measures (same name-bias).
   'make_sound',
+  // make_font: draws and saves a font; its list and guide ops only read (same name-bias).
+  'make_font',
   'ps_resize_image',
   'ps_crop_document',
   'ps_convert_image_mode',
