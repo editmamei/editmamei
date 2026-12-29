@@ -16,7 +16,8 @@ earlier versions are preserved in the archived wiki repository's
   folder for it. Add photos with the button or drop them on the page, up to 100 MB each, and download any photo to a place you
   choose.
 - **Desktop asks which editor opens a cloud photo.** "Open in..." lists the ones on your computer, out of Photoshop, PhotoCraft
-  and GIMP, when there is more than one. It used to open every photo in your default editor.
+  and GIMP, when there is more than one, and the photo opens in that editor's own window. It used to open every photo in your
+  default editor, and GIMP or PhotoCraft could have it open with no window to see.
 - **Desktop shows the name of your plan** in the corner of the window and on the Account and Plan pages, as your account gives it.
 - **Put a person or a thing from one photo into another in one call.** `place_image` `op=cut_out` takes it out of a file or
   another open photo, which stays as it is, and places it as a layer with a mask you can still change. Editmamei works out

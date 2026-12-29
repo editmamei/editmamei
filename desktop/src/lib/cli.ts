@@ -72,6 +72,9 @@ export async function getStatus(): Promise<StatusReport> {
   return parseJsonOutput<StatusReport>(await invoke<CliOutput>('status_json'));
 }
 
+/** Opens a photo of this computer in the editor's own window. Throws a sentence when it did not. */
+export const openInWindow = (path: string, editor: 'gimp' | 'photocraft') => invoke<void>('open_in_window', { path, editor });
+
 export async function getLicense(): Promise<LicenseReport> {
   return parseJsonOutput<LicenseReport>(await invoke<CliOutput>('license_json'));
 }

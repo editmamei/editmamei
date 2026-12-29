@@ -400,7 +400,9 @@ identifier `com.editmamei.desktop`. A trial needs an identifier of its own (as i
 - **The photos of the account in the window** (`stored.rs`, `src/lib/StoredPhotos.svelte`): the list and the small pictures, asked for by
   this computer with its key, on Windows and a Mac, with a photo folder or without. The window names a photo by its id and gets text
   and pictures, never an address or a token.
-  - "Open in" asks which editor when there is more than one (`OpenIn.svelte`). It opens the file in the photo folder, so what is saved over it goes to the
+  - "Open in" asks which editor when there is more than one (`OpenIn.svelte`). GIMP and PhotoCraft open it in their own window, as a
+    double-click would (`editor_window.rs`), because the engine works in copies of them that may have none. The webview names the
+    editor and the photo, and the program comes from the engine's status report. Photoshop opens it through the engine. It opens the file in the photo folder, so what is saved over it goes to the
     account. Without a photo folder it opens a copy in `~/.editmamei/connect`, and the page says that an edit of it is not in the account.
   - "Download" saves the photo where the person says. The app shows the system's dialog itself, so the window never names a place to
     write to. The bytes go to a file beside it first, which takes the name only once it is whole.

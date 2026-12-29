@@ -6,6 +6,7 @@ mod chats;
 mod cli;
 mod connect;
 mod documents;
+mod editor_window;
 mod engine;
 mod error;
 mod files;
@@ -251,6 +252,7 @@ fn main() {
             remote::remote_stored,
             remote::remote_stored_small,
             remote::remote_stored_file,
+            editor_window::open_in_window,
             remote::remote_stored_save,
             remote::remote_stored_pick,
             remote::remote_stored_add

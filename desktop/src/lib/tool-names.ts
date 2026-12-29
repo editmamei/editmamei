@@ -58,32 +58,23 @@ export function editorAwaitingRestart(i: {
   return i.photocraftFound === true && !has('photocraft') ? 'PhotoCraft' : null;
 }
 
-/** An editor that a photo can be opened in, or why it cannot be now. */
-export interface OpenChoice {
-  editor: EditorName;
-  /** What to do first; null when it can open one. */
-  why: string | null;
-}
-
 /**
- * The editors on this computer that a photo can be opened in, the one the engine drives first. One that the engine does not
- * have until it starts again says so. One that the `editor` setting leaves out is not there at all.
+ * The editors on this computer that a photo can be opened in by hand, the one the engine drives first. GIMP and PhotoCraft
+ * open it in their own window, so the engine need not have them. GIMP is left out when the `editor` setting leaves it out.
  */
-export function openChoices(i: Parameters<typeof drivenEditor>[0] & { pinned: 'auto' | 'photoshop' | 'gimp' }): OpenChoice[] {
+export function openChoices(i: Parameters<typeof drivenEditor>[0] & { pinned: 'auto' | 'photoshop' | 'gimp' }): EditorName[] {
   const driven = drivenEditor(i);
   const found = { Photoshop: i.photoshopFound, GIMP: i.gimpFound, PhotoCraft: i.photocraftFound };
-  const out: OpenChoice[] = [];
-  for (const editor of [driven, ...(['Photoshop', 'PhotoCraft', 'GIMP'] as const).filter((e) => e !== driven)]) {
+  const out = [driven, ...(['Photoshop', 'PhotoCraft', 'GIMP'] as const).filter((e) => e !== driven)].filter((editor) => {
     const id = EDITOR_ID[editor];
-    const has = i.loaded.includes(id) && !i.absent.includes(id);
-    // The engine looks for Photoshop again by itself, and for the others only when it starts.
-    if (has || (found[editor] === true && (!i.loaded.length || (editor === 'Photoshop' && i.loaded.includes(id))))) out.push({ editor, why: null });
-    else if (found[editor] === true && (editor === 'PhotoCraft' || (editor === 'GIMP' && i.pinned !== 'photoshop'))) {
-      out.push({ editor, why: 'Save your open photos, then restart the engine on the Home page to use it.' });
-    }
-  }
-  // Nothing was found: the engine says what is missing better than an empty list.
-  return out.some((c) => !c.why) ? out : [{ editor: driven, why: null }, ...out.filter((c) => c.editor !== driven)];
+    if (i.loaded.includes(id) && !i.absent.includes(id)) return true;
+    if (found[editor] !== true) return false;
+    // The engine opens it in Photoshop, so it has to have that one.
+    if (editor === 'Photoshop') return !i.loaded.length || i.loaded.includes(id);
+    return editor === 'PhotoCraft' || i.pinned !== 'photoshop';
+  });
+  // Nothing was found: trying one says what is missing better than an empty list.
+  return out.length ? out : [driven];
 }
 
 /** The tool that opens a file: the verb when the engine has it, else the editor's own. */
