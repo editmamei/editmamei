@@ -36,6 +36,11 @@ earlier versions are preserved in the archived wiki repository's
   invitations, the Brand Keeper ads and posts for a business, and the Wayfinder menus, schedules and other pages people look
   something up on. Each works in its own way and has styles of its own. The Art Director makes any other design, and a photo
   edit never gets one of the four. In Photoshop, PhotoCraft, GIMP and the Desktop chat.
+- **A new design no longer starts from the same layout each time (Pro).** The plan for a poster, a cover, an ad or a menu offers
+  two or three layouts that fit your words, and starts the next one from others where more of them fit. A layout you describe
+  yourself comes first. To know which ones it offered last, Editmamei keeps their names in a small file on your computer
+  (`~/.editmamei/layouts.json`). The file holds nothing else and is never sent to us. In Photoshop, PhotoCraft, GIMP and the
+  Desktop chat.
 
 ### Changed
 
