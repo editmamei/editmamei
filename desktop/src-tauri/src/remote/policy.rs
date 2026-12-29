@@ -739,6 +739,13 @@ fn rule_for(verb: &str, args: &Map<String, Value>) -> Result<&'static Rule, Stri
     Ok(rule)
 }
 
+/// The name a call saves a font by, as it can be shown.
+pub fn saved_font(verb: &str, args: &Map<String, Value>) -> Option<String> {
+    (verb == "make_font" && args.get("op") == Some(&json!("save")))
+        .then(|| super::place::name(args.get("name")?))
+        .flatten()
+}
+
 /// The steps of a list, each with a verb, an op and fields there are, so that a slip in the last one is heard of before
 /// the first is done.
 fn steps(args: &Map<String, Value>) -> Result<Steps, String> {
@@ -894,16 +901,8 @@ fn decide_by(
     let mut out = args.clone();
     let mut about = op.and_then(Value::as_str).unwrap_or("").to_string();
     // A font that is saved is installed: the person sees which one it was.
-    if verb == "make_font"
-        && about == "save"
-        && let Some(called) = args.get("name").and_then(Value::as_str)
-    {
-        let seen: String = called
-            .chars()
-            .filter(|c| !c.is_control())
-            .take(40)
-            .collect();
-        about = format!("save {}", seen.trim());
+    if let Some(font) = saved_font(verb, args) {
+        about = format!("save {font}");
     }
     let text = |f: &str| match args.get(f) {
         None | Some(Value::Null) => Ok(None),
@@ -1302,9 +1301,19 @@ mod tests {
                 .starts_with("Saving")
         );
         // The person sees which font was put on the computer.
-        assert!(
-            matches!(font(all, save.clone()), Ok(Decision::Run { about, .. }) if about == "save Paper Moon")
-        );
+        let about = |name: Value| {
+            let a = json!({ "op": "save", "font": "f1:B", "name": name });
+            match font(all, a) {
+                Ok(Decision::Run { about, .. }) => about,
+                _ => panic!("not run"),
+            }
+        };
+        assert_eq!(about(json!("Paper Moon")), "save Paper Moon");
+        assert_eq!(about(json!(" Mo\u{202e}on\n\u{200b} ")), "save Moon");
+        assert_eq!(about(json!("x".repeat(500))).len(), "save ".len() + 60);
+        for none in [json!("\u{200b}"), json!(7), Value::Null] {
+            assert_eq!(about(none), "save");
+        }
         assert!(font(no_save, change).is_ok() && font(no_save, words.clone()).is_ok());
         // The words read in a photo tell what is in it.
         assert!(

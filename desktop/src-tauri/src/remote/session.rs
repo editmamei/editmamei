@@ -564,8 +564,10 @@ impl<H: Host> Session<H> {
         let mut unsure = false;
         for (i, (verb, mut args)) in steps.calls.into_iter().enumerate() {
             let left = ms.saturating_sub(began.elapsed().as_millis() as u64);
-            // One that runs over its time costs the open photos in PhotoCraft, so each begins with a good part of it left.
-            if i > 0 && left < ms / 5 * 2 {
+            // One that runs over its time costs the open photos in PhotoCraft, so each begins with a good part of it left. The
+            // engine gives a font 105 of a call's 150 seconds, whenever it begins.
+            let part = if verb == "make_font" { 4 } else { 2 };
+            if i > 0 && left < ms / 5 * part {
                 cut = Some("The time for one call was used up. Do the rest in another call.");
                 break;
             }
@@ -585,7 +587,9 @@ impl<H: Host> Session<H> {
             }
             let file = args.get("file_path").and_then(Value::as_str).unwrap_or("");
             let file = file.rsplit(['/', '\\']).next().unwrap_or("");
-            abouts.push(format!("{verb} {file}").trim_end().to_string());
+            let font = policy::saved_font(&verb, &args).map(|f| format!("save {f}"));
+            let what = font.as_deref().unwrap_or(file);
+            abouts.push(format!("{verb} {what}").trim_end().to_string());
             let on = args.get("document").cloned();
             let (answer, outcome) = self.one(call, verb.clone(), args, left).await;
             let ok = outcome == Outcome::Done;

@@ -157,12 +157,13 @@ describe('small tools', () => {
   it('change nothing of a font when an entry is no change, and say what one looks like', () => {
     const change = (changes: unknown, letters: unknown = []) => toVerbCall({ id: 'c', name: 'change_font', args: { font: 'f1:A', changes, letters } });
     const weight = { setting: 'weight', value: 120 };
-    for (const bad of ['thin', null, ['weight', 120], { setting: 'weight' }, { setting: 'weight', value: 'bold' }, { setting: 'color', value: 1 }]) {
+    for (const bad of ['thin', null, ['weight', 120], { setting: 'weight' }, { setting: 'weight', value: 'bold' }, { setting: 'color', value: 1 }, { setting: null, value: 0.9 }]) {
       const out = change([weight, bad]);
       expect(out.name, JSON.stringify(bad)).toBe('change_font');
       expect(out.invalid).toMatch(/changes must be a list of \{"setting":"weight\|.*"value":"a number"\}.*Nothing was changed/);
     }
     expect(change([weight], [{ letter: 'q' }]).invalid).toContain('letters must be a list of {"letter":"text","is":"text"}');
+    expect(change([], [{ letter: null, is: 'g' }]).invalid).toContain('letters must be a list of');
     expect(change([]).invalid).toBe('change_font needs something in changes or in letters. Nothing was changed.');
     expect(change([], [{ letter: 'x', is: null }]).args).toEqual({ op: 'change', font: 'f1:A', letters: { x: null } });
   });

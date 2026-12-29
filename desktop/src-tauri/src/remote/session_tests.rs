@@ -275,6 +275,7 @@ struct Stage {
     desks: Mutex<Vec<Arc<Desk>>>,
     start_takes: Mutex<Duration>,
     told: Mutex<Vec<String>>,
+    abouts: Mutex<Vec<String>>,
     saved: Mutex<Vec<String>>,
     lost: Mutex<Vec<usize>>,
     outcomes: Mutex<Vec<Outcome>>,
@@ -308,7 +309,9 @@ impl Host for Arc<Stage> {
     }
     fn holds(&self, _: &Arc<Desk>) {}
     fn began(&self, _: &Grant, _: &Arc<watch::Sender<bool>>) {}
-    fn about(&self, _: String) {}
+    fn about(&self, about: String) {
+        self.abouts.lock().unwrap().push(about);
+    }
     fn ended(&self, outcome: Outcome, _: u64) {
         self.outcomes.lock().unwrap().push(outcome);
     }
@@ -396,6 +399,7 @@ fn rig_on(tag: &str, allow: Allow, shop: Option<Arc<Shop>>, open_too: bool) -> R
         desks: Mutex::default(),
         start_takes: Mutex::default(),
         told: Mutex::default(),
+        abouts: Mutex::default(),
         saved: Mutex::default(),
         lost: Mutex::default(),
         outcomes: Mutex::default(),
@@ -2019,6 +2023,39 @@ async fn a_font_from_words_takes_no_photo_and_one_from_a_photo_only_reads_it() {
     assert_eq!(said["result"]["isError"], true, "{said}");
     let said = shop.ask("make_font", words).await;
     assert_ne!(said["result"]["isError"], true, "{said}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_font_is_not_begun_in_steps_without_the_time_it_may_take() {
+    // A call has 180 seconds here, and a font wants four fifths of them.
+    for (first, begun) in [(36_000, true), (36_001, false)] {
+        let mut r = rig("fontsteps", Allow::default());
+        let id = r.open("a.jpg").await;
+        *r.desk.step.lock().unwrap() = Step::After(Duration::from_millis(first));
+        let steps = [
+            step("crop", json!({ "aspect": "4:5", "document": id })),
+            step("make_font", json!({ "op": "draw", "words": "Moon" })),
+        ];
+        let said = r.ask("run_steps", json!({ "steps": steps })).await;
+        assert_eq!(r.last().0 == "make_font", begun, "{said}");
+        assert_eq!(said.to_string().contains("in another call"), !begun);
+        // The photo is still open, in the same engine.
+        assert!(r.stage.lost.lock().unwrap().is_empty());
+        assert_eq!(r.session.photos.lock().unwrap().open.ids().len(), 1);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_person_sees_which_font_a_step_saved() {
+    let mut r = rig("fontname", Allow::default());
+    let save = json!({ "op": "save", "font": "f1:B", "name": "Paper Moon" });
+    let steps = [
+        step("make_font", json!({ "op": "list" })),
+        step("make_font", save),
+    ];
+    r.ask("run_steps", json!({ "steps": steps })).await;
+    let last = r.stage.abouts.lock().unwrap().last().cloned();
+    assert_eq!(last.unwrap(), "make_font, make_font save Paper Moon");
 }
 
 #[tokio::test(start_paused = true)]

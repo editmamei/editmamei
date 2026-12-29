@@ -486,17 +486,17 @@ const entryOf = (s: Schema): Args =>
   Object.fromEntries(
     Object.entries((s.properties ?? {}) as Record<string, Schema>).map(([k, p]) => [
       k,
-      Array.isArray(p.enum) ? p.enum.join('|') : p.type === 'number' ? 'a number' : 'text'
+      Array.isArray(p.enum) ? p.enum.join('|') : p.type === 'number' || p.type === 'integer' ? 'a number' : 'text'
     ])
   );
 
-/** Whether a value is an entry of such a list, with each of its settings there. An empty one is left to the verb. */
+/** Whether a value is an entry of such a list, with each of its settings there. Only what the first one becomes may be null. */
 function isEntry(v: unknown, s: Schema): boolean {
   const properties = (s.properties ?? {}) as Record<string, Schema>;
   if (typeof v !== 'object' || v === null || Array.isArray(v)) return false;
-  return ((s.required ?? []) as string[]).every((k) => {
+  return ((s.required ?? []) as string[]).every((k, i) => {
     const its = Object.prototype.hasOwnProperty.call(v, k) ? (v as Args)[k] : undefined;
-    return its === null || (its !== undefined && !misfit(valueFor(its, properties[k]!), properties[k]!));
+    return (its === null && i > 0) || (its !== undefined && !misfit(valueFor(its, properties[k]!), properties[k]!));
   });
 }
 
