@@ -191,6 +191,41 @@ function asBox(v: unknown): unknown {
   return [x, y, width, height].includes(undefined) ? v : { x, y, width, height };
 }
 
+/** A list or an object sent as its JSON text, read, where the field takes no text. */
+function unquoted(v: unknown, s: Schema): unknown {
+  const types = [s.type ?? []].flat();
+  if (typeof v !== 'string' || !/^\s*[[{]/.test(v) || types.includes('string')) return v;
+  if (!types.includes('array') && !types.includes('object')) return v;
+  try {
+    return JSON.parse(v) as unknown;
+  } catch {
+    return v;
+  }
+}
+
+/** A text box that also says where it goes: its corner is the text's place, its size the box. */
+function placedBox(w: Work): void {
+  const box = asBox(w.args.box);
+  if (!isObject(box)) return;
+  const { x, y, width, height, ...rest } = box;
+  if (![x, y, width].every((n) => typeof n === 'number')) return;
+  if (
+    (height !== undefined && typeof height !== 'number') ||
+    Object.keys(rest).length ||
+    w.args.on_object !== undefined
+  )
+    return;
+  const at = [x, y];
+  const { at: own } = w.args;
+  if (own !== undefined && JSON.stringify(own) !== JSON.stringify(at)) return;
+  const size = Object.fromEntries(
+    Object.entries({ width, height })
+      .filter(([, n]) => n !== undefined)
+      .map(([k, n]) => [k, Math.round(Number(n))])
+  );
+  w.replace({ ...w.args, at, box: size }, `box read as at ${show(at)} and box ${show(size)}`);
+}
+
 /** One value in the form its schema asks for, or as given when no single meaning fits. */
 export function inForm(field: string, v: unknown, s: Schema): unknown {
   const types = [s.type ?? []].flat();
@@ -268,14 +303,23 @@ function formValues(verb: VerbSpec, op: string, w: Work): void {
   // A new layer goes where it would without a group.
   if (verb.name !== 'layer' && !names('group')) w.drop(['group'], 'it names no group');
   if (verb.editField === 'edit' && !names('edit')) w.drop(['edit'], 'it names nothing to re-tune');
+  if (verb.name === 'text' && props.box) {
+    const box = unquoted(w.args.box, props.box);
+    if (box !== w.args.box) w.args = { ...w.args, box };
+    placedBox(w);
+  }
   const { box, min_size_px } = w.args as { box?: { height?: number }; min_size_px?: number };
   if (verb.name === 'text' && Number(min_size_px) >= Number(box?.height))
     w.drop(['min_size_px'], 'no line that tall fits the box');
   for (const k of fieldsOfOp(verb, op)) {
     const s = props[k];
-    const v = w.args[k];
-    if (!s || v === undefined || v === null || k === verb.opField) continue;
-    if (!schemaProblems(v, s, k).length) continue;
+    const given = w.args[k];
+    if (!s || given === undefined || given === null || k === verb.opField) continue;
+    const v = unquoted(given, s);
+    if (!schemaProblems(v, s, k).length) {
+      if (v !== given) w.args = { ...w.args, [k]: v };
+      continue;
+    }
     if (verb.activity === 'mutate' && !DRAWS.has(verb.name) && maybeCorners(v)) continue;
     const to = inForm(k, v, s);
     if (JSON.stringify(to) === JSON.stringify(v) || schemaProblems(to, s, k).length) continue;
@@ -416,17 +460,30 @@ function aboveThat(beside: string, w: Work): void {
   });
 }
 
+/** Where text sits across a box from `at`, by how its lines are aligned. */
+function inBox(at: readonly number[], w: Work): Args {
+  const { align, box } = w.args as { align?: unknown; box?: { width?: number } };
+  const [x, y] = at as [number, number];
+  const width = box?.width;
+  if (width !== undefined && align === 'center')
+    return { to: [x + Math.round(width / 2), y], anchor: 'top' };
+  if (width !== undefined && align === 'right') return { to: [x + width, y], anchor: 'top_right' };
+  return { to: at, anchor: 'top_left' };
+}
+
 /** A place given with a change to a text that is there: it is changed, then moved to that place. */
-function textTo(at: unknown, w: Work): void {
+function textTo(at: readonly number[], w: Work): void {
   const { layer: named } = w.args;
+  const place = inBox(at, w);
   w.asked ??= w.args;
   w.later(without(w.args, ['at']), {
     verb: 'transform_layer',
     op: 'move',
     args: async (made) => {
       const layer = MADE.map((k) => made[k]).find((v) => typeof v === 'string') ?? named;
-      return { ...(layer === undefined ? {} : { layer }), to: at, anchor: 'top_left' };
+      return { ...(layer === undefined ? {} : { layer }), ...place };
     },
+    moves: true,
     told: {
       done: `the text moved to ${show(at)}`,
       lost: `at ${show(at)} (the text is where it was)`,

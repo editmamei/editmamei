@@ -42,6 +42,7 @@ import {
   type Args,
   type SideCall,
 } from './correct/index.js';
+import { restated } from './adapters/util.js';
 import { TakenBack } from './correct/again.js';
 import {
   canReplace,
@@ -1126,9 +1127,14 @@ export class VerbEngine {
               ? parseDoc(made.document, [route.editor], this.router.editors)
               : doc;
           for (const s of w.after) {
-            if (!(await this.beside(s, route.editor, this.context(on, route.editor), made))) {
+            const then = await this.beside(s, route.editor, this.context(on, route.editor), made);
+            if (!then) {
               w.notDone.push(s.told?.lost ?? `${s.verb} ${s.op} after it (it failed)`);
-            } else if (s.told) w.adjusted.push(s.told.done);
+              continue;
+            }
+            if (s.told) w.adjusted.push(s.told.done);
+            if (s.moves && then.bounds && made.bounds)
+              result = restated(result, { bounds: then.bounds });
           }
         }
         if (worked && changesSelection(verb.name, op, args)) {

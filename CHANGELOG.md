@@ -88,6 +88,9 @@ earlier versions are preserved in the archived wiki repository's
 - **Text in PhotoCraft no longer disappears when its letters are too big for its box.** The box now grows with the text, unless you
   give a height in the same call: then the answer says that the text does not fit. In Photoshop, the answer says when none of the
   text shows.
+- **Text changed and moved in one call lands where it should.** Centered text now sits in the middle of the box you give, not with
+  its first letter at the box's left edge, and the answer says where the text is after the move. A box may say where it goes
+  as well as how large it is. In Photoshop, PhotoCraft and GIMP.
 - **A shape in PhotoCraft can be recolored.** `fill` with `op=color` refused every shape, saying it was a gradient.
 - **A shape that hangs over the edge of the canvas goes where you send it in PhotoCraft.** Moves and resizes were worked out from
   the part inside the canvas, so it landed in the wrong place.

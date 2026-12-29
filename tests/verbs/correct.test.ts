@@ -884,6 +884,72 @@ describe('a text changed with a place given', () => {
     }
   });
 
+  it('takes a box that says where it goes, in every form it is written', async () => {
+    const box = { width: 600, height: 200 };
+    for (const given of [
+      { x: 100, y: 50, ...box },
+      [100, 50, 600, 200],
+      '[100, 50, 600, 200]',
+      '{"left": 100, "top": 50, "right": 700, "bottom": 250}',
+    ]) {
+      for (const adapter of [photoshop, gimp, photocraft]) {
+        const args = { op: 'set', layer: 'Title', size_px: 90, box: given };
+        const r = await engineCall(adapter, 'text', args, { main });
+        expect(r.refused, r.text).toBe(false);
+        expect(r.ran[0]!.args.box).toEqual(box);
+        expect(r.ran[1]!.args).toMatchObject({ to: [100, 50], anchor: 'top_left' });
+      }
+    }
+    const made = { op: 'create', text: 'SUMMER', size_px: 90, box: { x: 100, y: 50, ...box } };
+    const c = await engineCall(photocraft, 'text', made, { main });
+    expect(c.main).toMatchObject({ at: [100, 50], box });
+    const two = { ...made, at: [5, 5] };
+    expect((await engineCall(photocraft, 'text', two, { main })).refused).toBe(true);
+  });
+
+  it('sits in its box the way its lines are aligned', async () => {
+    const at = async (align: string) => {
+      const box = { x: 100, y: 50, width: 600, height: 200 };
+      const args = { op: 'set', layer: 'Title', align, box };
+      return (await engineCall(photocraft, 'text', args, { main })).ran[1]!.args;
+    };
+    expect(await at('left')).toMatchObject({ to: [100, 50], anchor: 'top_left' });
+    expect(await at('center')).toMatchObject({ to: [400, 50], anchor: 'top' });
+    expect(await at('right')).toMatchObject({ to: [700, 50], anchor: 'top_right' });
+  });
+
+  it('is answered with where it is after the move', async () => {
+    const was = { x: 0, y: 0, width: 80, height: 40 };
+    const bounds = { ...was, x: 300, y: 50 };
+    const r = await engineCall(photocraft, 'text', change, {
+      main: () => ok({ layer: 'Title', bounds: was }),
+      photo: { 'transform_layer move': { layer: 'Title', bounds } },
+    });
+    expect(r.structured.bounds).toEqual(bounds);
+  });
+
+  it('is found by all of its words where its name holds only the start of them', async () => {
+    const words = 'Furniture, Books, Toys, Tools, Kids Clothes, Kitchen Stuff';
+    const named = words.slice(0, 40);
+    const tree = [{ name: named, kind: 'LayerKind.TEXT', visible: true }];
+    const call = (layer: string) =>
+      engineCall(
+        photocraft,
+        'text',
+        { op: 'set', layer, size_px: 40 },
+        {
+          main: (a) => {
+            if (a.layer !== named)
+              throw new VerbError(`No layer named "${String(a.layer)}".`, 'bad_input');
+            return ok({ layer: named });
+          },
+          photo: { 'inspect layers': { tree } },
+        }
+      );
+    expect((await call(words)).main).toMatchObject({ layer: named });
+    expect((await call(`${words} copy`)).refused).toBe(true);
+  });
+
   it('is answered with the call that moves it when the place is all there is', async () => {
     const { size_px: _, ...only } = change;
     const r = await engineCall(photocraft, 'text', only, { main });

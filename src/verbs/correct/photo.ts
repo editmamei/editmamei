@@ -21,14 +21,21 @@ const loose = (s: string): string =>
 /** What Photoshop and PhotoCraft call the Background once an edit has made it a normal layer. */
 const WAS_BACKGROUND = 'Layer 0';
 
+/** Where PhotoCraft cuts the name it gives a text layer from its words. */
+const NAME_CUT = 40;
+
 /**
- * The one name that differs only in case, spaces or accents, when `name` itself isn't there; for
- * the Background, the layer it has become.
+ * The one name that differs only in case, spaces or accents, when `name` itself isn't there; the
+ * start of its words, for a text named by all of them; for the Background, the layer it has become.
  */
 function meant(name: unknown, names: readonly string[]): string | undefined {
   if (typeof name !== 'string' || names.includes(name)) return undefined;
   const same = [...new Set(names)].filter((n) => loose(n) === loose(name));
   if (same.length === 1) return same[0];
+  if (name.length > NAME_CUT && !/ copy( \d+)?$/.test(name)) {
+    const start = names.filter((n) => n === name.slice(0, NAME_CUT).trimEnd());
+    if (start.length === 1) return start[0];
+  }
   const was = loose(name) === 'background' && names.filter((n) => n === WAS_BACKGROUND);
   return was && was.length === 1 ? WAS_BACKGROUND : undefined;
 }

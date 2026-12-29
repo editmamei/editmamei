@@ -81,6 +81,36 @@ function ink(img: RgbaImage): { left: number; top: number; right: number; bottom
   return b;
 }
 
+describe('PhotoCraft text changed with a box that says where it goes', () => {
+  it(
+    'sits in that box by its alignment, answers where it is, and is found by all of its words',
+    async () => {
+      const box = { x: 200, y: 300, width: 500, height: 120 };
+      const middle = box.x + box.width / 2;
+      const across = {
+        left: (b: ReturnType<typeof ink>) => b.left - box.x,
+        center: (b: ReturnType<typeof ink>) => (b.left + b.right) / 2 - middle,
+        right: (b: ReturnType<typeof ink>) => b.right - (box.x + box.width),
+      };
+      for (const align of ['left', 'center', 'right'] as const) {
+        await withBlank(async (document) => {
+          await add(document, { size_px: 24 });
+          const set = { document, op: 'set', layer: WORDS, size_px: 32, align, box };
+          const r = (await engine.ok('text', set)).structuredContent as Record<string, unknown>;
+          expect(WORDS.startsWith(String(r.layer))).toBe(true);
+          const at = ink(await picture(document, `placed-${align}`));
+          expect(Math.abs(across[align](at))).toBeLessThanOrEqual(8);
+          expect(Math.abs(at.top - box.y)).toBeLessThanOrEqual(12);
+          const told = r.bounds as { x: number; y: number };
+          expect(Math.abs(told.x - at.left)).toBeLessThanOrEqual(3);
+          expect(Math.abs(told.y - at.top)).toBeLessThanOrEqual(3);
+        });
+      }
+    },
+    CALL_TIMEOUT_MS * 6
+  );
+});
+
 describe('PhotoCraft text fit', () => {
   it(
     'fills the box with every word at the largest size that fits, whatever the alignment',
