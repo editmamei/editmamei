@@ -3,6 +3,7 @@
 import { updateCheck, updateCheckAtLaunch, updateInstall, updateSettings, updateSettingsSet } from './cli';
 import type { UpdateInfo, UpdateSettings } from './cli';
 import { errorText } from './errors';
+import { OWN_NAME, type RemoteStatus } from './remote';
 
 export interface UpdateCalls {
   settings: () => Promise<UpdateSettings>;
@@ -141,13 +142,50 @@ export class Updates {
 
 export const updates = new Updates();
 
-/** Whether an install has to ask first: it closes a chat with messages in it. */
-export const needsConfirm = (messages: readonly unknown[]): boolean => messages.length > 0;
+/** An edit is many steps, and the AI app thinks between them. In milliseconds. */
+const BETWEEN_STEPS = 5 * 60_000;
 
-/** What the person is told before an install closes a chat with messages in it. */
-export function restartWarning(chat: { keep: boolean; savedId: string | null }): string {
-  if (chat.keep && chat.savedId) {
-    return 'The app will restart. This chat is saved, so you can open it again afterwards. Install and restart?';
+/** The AI app that works on this computer through remote control, now or a moment ago. */
+export function workingHere(remote: RemoteStatus | null, now = Date.now()): string | null {
+  // Only while it is on: that is what an update stops, and what it brings back.
+  if (!remote || !['starting', 'on', 'waiting'].includes(remote.phase)) return null;
+  if (remote.current) return remote.current.app;
+  // The app itself copies photos after an AI app has saved them.
+  const last = remote.activity.find((e) => e.app !== OWN_NAME);
+  return last && now - (last.at * 1000 + last.ms) < BETWEEN_STEPS ? last.app : null;
+}
+
+/** Whether an install has to ask first: it closes a chat with messages in it, or stops an AI app at work. */
+export const needsConfirm = (messages: readonly unknown[], working: string | null = null): boolean =>
+  messages.length > 0 || working !== null;
+
+/** What becomes of the work of an AI app that an install stops. */
+function remoteWarning(app: string, remote: Pick<RemoteStatus, 'editor' | 'allow'>): string {
+  const photos =
+    remote.editor === 'photoshop'
+      ? 'Its photos stay open in Photoshop.'
+      : remote.allow.save
+        ? 'The app tries to keep the photos that are still open, with their layers.'
+        : 'Photos that are still open are closed without being kept, because Save is switched off.';
+  return `${app} is working on this computer through Remote control, and this stops it. ${photos} Remote control turns on again after the restart.`;
+}
+
+/** What the person is told before an install closes a chat with messages in it, or stops an AI app at work. */
+export function restartWarning(
+  chat: { keep: boolean; savedId: string | null } | null,
+  working: string | null = null,
+  remote: Pick<RemoteStatus, 'editor' | 'allow'> | null = null
+): string {
+  const say: string[] = [];
+  if (working && remote) say.push(remoteWarning(working, remote));
+  const saved = !chat || (chat.keep && chat.savedId);
+  if (chat) {
+    say.push(
+      saved
+        ? 'The app will restart. This chat is saved, so you can open it again afterwards.'
+        : 'This closes your chat. The conversation is not saved.'
+    );
   }
-  return 'This closes your chat. The conversation is not saved. Install and restart anyway?';
+  say.push(saved ? 'Install and restart?' : 'Install and restart anyway?');
+  return say.join(' ');
 }

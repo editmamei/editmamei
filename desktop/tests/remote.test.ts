@@ -128,6 +128,25 @@ describe('the Remote control page', () => {
     expect(remote.plan).toBeNull();
   });
 
+  it('can be left off while it is about to try again by itself', async () => {
+    await plan({ computer: true, storage: true });
+    const page = (trying: boolean) => {
+      remote.status = {
+        available: true,
+        phase: 'off',
+        trying,
+        folders: [],
+        activity: [],
+        allow: { preview: true, edit: true, save: true, receive: false, send: false }
+      } as unknown as RemoteStatus;
+      const { body } = render(Remote);
+      remote.status = null;
+      return body;
+    };
+    expect(page(true)).toContain('data-testid="remote-leave-off"');
+    expect(page(false)).not.toContain('data-testid="remote-leave-off"');
+  });
+
   it('warns about a shared home folder, and only then', async () => {
     await plan({ computer: true, storage: true });
     const page = (whole_home: string | null) => {
@@ -135,6 +154,7 @@ describe('the Remote control page', () => {
         available: true,
         phase: 'off',
         message: null,
+        trying: false,
         kept: null,
         computer: 'STUDIO-PC',
         linked: false,
@@ -220,6 +240,7 @@ describe('the Remote control page', () => {
       available: true,
       phase: 'off',
       message: null,
+      trying: false,
       kept: null,
       computer: 'STUDIO-PC',
       linked,

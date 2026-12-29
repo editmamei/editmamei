@@ -14,7 +14,7 @@ use tauri::Url;
 
 use crate::error::AppError;
 use crate::update_prefs::{self, Launch, UpdateSettings};
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Manager, State};
 use tauri_plugin_updater::{Update, UpdaterExt};
 
 /// The update `update_install` installs: the last one found, which is the one the window shows.
@@ -79,6 +79,9 @@ impl From<&Update> for UpdateInfo {
 
 /// How long the check at launch may take. Not set on the updater itself, whose timeout covers the download too.
 const LAUNCH_LIMIT: Duration = Duration::from_secs(10);
+
+const UNSEEN_TRIES: u32 = 5;
+const UNSEEN_AGAIN: Duration = Duration::from_secs(60);
 
 #[cfg(debug_assertions)]
 fn is_loopback(url: &Url) -> bool {
@@ -150,20 +153,22 @@ pub async fn update_check(
     let found = find(&app).await?;
     let info = found.as_ref().map(UpdateInfo::from);
     pending.0.lock().unwrap().answer(found);
+    crate::remote::newer_version(&app, info.is_some());
     Ok(info)
 }
 
-/// What a check nobody asked for found. Without a yes in `settings` the check is never started. A failure or a slow
-/// answer is the same as no update.
+/// What a check nobody asked for found. Without a yes in `settings` the check is never started, and there is nothing to
+/// find. An error: there was no answer, or not in time.
 async fn quietly<T, E>(
     settings: UpdateSettings,
     limit: Duration,
     check: impl Future<Output = Result<Option<T>, E>>,
-) -> Option<T> {
+) -> Result<Option<T>, ()> {
     if settings.launch != Launch::Check {
-        return None;
+        return Ok(None);
     }
-    tokio::time::timeout(limit, check).await.ok()?.ok()?
+    let answer = tokio::time::timeout(limit, check).await;
+    answer.map_err(|_| ())?.map_err(|_| ())
 }
 
 /// The check when the app opens. The setting is read here, so nothing is asked of the server unless it says so.
@@ -174,12 +179,56 @@ pub async fn update_check_at_launch(
 ) -> Result<Option<UpdateInfo>, AppError> {
     let asked = pending.0.lock().unwrap().asked;
     let settings = update_prefs::current(&app);
-    let Some(found) = quietly(settings, LAUNCH_LIMIT, find(&app)).await else {
+    let found = quietly(settings, LAUNCH_LIMIT, find(&app)).await;
+    if found.as_ref().is_ok_and(Option::is_none) {
+        crate::remote::newer_version(&app, false);
+    }
+    let Ok(Some(found)) = found else {
         return Ok(None);
     };
     let info = UpdateInfo::from(&found);
     let offered = pending.0.lock().unwrap().offer(found, asked);
+    if offered {
+        crate::remote::newer_version(&app, true);
+    }
     Ok(offered.then_some(info))
+}
+
+/// The same check for a start without a window. What it finds is told beside the clock, and the window looks again when
+/// it opens. Right after the person signed in to the computer there is often no network yet.
+pub fn check_unseen(app: &AppHandle) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let unseen = || app.get_webview_window("main").is_none();
+        let ask = || quietly(update_prefs::current(&app), LAUNCH_LIMIT, find(&app));
+        if until_answered(UNSEEN_TRIES, UNSEEN_AGAIN, unseen, ask)
+            .await
+            .is_some()
+        {
+            crate::remote::newer_version(&app, true);
+        }
+    });
+}
+
+/// Asks again as long as there is no answer and it is still `needed`. "Nothing found" is an answer.
+async fn until_answered<T, F: Future<Output = Result<Option<T>, ()>>>(
+    tries: u32,
+    again: Duration,
+    needed: impl Fn() -> bool,
+    ask: impl Fn() -> F,
+) -> Option<T> {
+    for n in 0..tries {
+        if n > 0 {
+            tokio::time::sleep(again).await;
+        }
+        if !needed() {
+            return None;
+        }
+        if let Ok(found) = ask().await {
+            return found;
+        }
+    }
+    None
 }
 
 /// Downloads, verifies and installs the update found by `update_check`, then starts the new
@@ -206,19 +255,21 @@ pub async fn update_install(
             "The update could not be installed. Try again, or download the newest installer.",
         ));
     }
+    crate::remote::update_installed(&app);
     app.request_restart();
     Ok(())
 }
 
 /// Every platform and package installs through the plugin, except an app installed from the .rpm (see `rpm`).
 async fn install(app: &AppHandle, update: &Update) -> Result<(), ()> {
-    #[cfg(target_os = "linux")]
-    if rpm::wanted().await {
-        return rpm::install(update).await;
-    }
+    let as_rpm = cfg!(target_os = "linux") && rpm::wanted().await;
     let bytes = update.download(|_, _| {}, || {}).await.map_err(|_| ())?;
     crate::remote::before_update(app).await;
-    let done = update.install(bytes).map_err(|_| ());
+    let done = if as_rpm {
+        rpm::install(bytes).await
+    } else {
+        update.install(bytes).map_err(|_| ())
+    };
     if done.is_err() {
         crate::remote::resume(app);
     }
@@ -228,9 +279,7 @@ async fn install(app: &AppHandle, update: &Update) -> Result<(), ()> {
 /// The .rpm path. The plugin installs with `rpm -U`, which rpm 6 (Fedora 43 and later) refuses for a package that
 /// carries no rpm signature. `dnf install` of a local file does not check one, so the update goes through dnf: the
 /// plugin's `download` has already verified the update's own signature against the pinned key.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 mod rpm {
-    use super::Update;
     use std::ffi::OsString;
     use std::path::{Path, PathBuf};
 
@@ -316,8 +365,8 @@ mod rpm {
             .unwrap_or(false)
     }
 
-    pub async fn install(update: &Update) -> Result<(), ()> {
-        let bytes = update.download(|_, _| {}, || {}).await.map_err(|_| ())?;
+    /// `bytes`: what `download` gave, so its signature is right.
+    pub async fn install(bytes: Vec<u8>) -> Result<(), ()> {
         tauri::async_runtime::spawn_blocking(move || {
             let dir = TempDir::new()?;
             let package = write_package(dir.path(), &bytes)?;
@@ -420,23 +469,60 @@ mod launch_tests {
             })
             .await;
             assert_eq!(started.get(), starts, "{answer:?} {blocked:?}");
-            assert_eq!(found, starts.then_some(1));
+            assert_eq!(found, Ok(starts.then_some(1)));
         }
     }
 
     #[tokio::test]
-    async fn no_update_a_failure_and_no_answer_are_all_silent() {
+    async fn no_update_is_an_answer_and_a_failure_or_a_slow_one_is_none() {
         let yes = decide(Some(true), None);
         assert_eq!(
             quietly(yes, LIMIT, async { Ok::<Option<i32>, ()>(None) }).await,
-            None
+            Ok(None)
         );
         assert_eq!(
             quietly(yes, LIMIT, async { Err::<Option<i32>, _>("down") }).await,
-            None
+            Err(())
         );
         let never = std::future::pending::<Result<Option<i32>, ()>>();
-        assert_eq!(quietly(yes, Duration::from_millis(20), never).await, None);
+        assert_eq!(
+            quietly(yes, Duration::from_millis(20), never).await,
+            Err(())
+        );
+    }
+
+    #[tokio::test]
+    async fn a_start_without_a_window_asks_until_there_is_an_answer() {
+        const NOW: Duration = Duration::from_millis(1);
+        let asked = Cell::new(0);
+        let on_the = |answers: u32, with: Option<i32>| {
+            asked.set(0);
+            let asked = &asked;
+            move || {
+                asked.set(asked.get() + 1);
+                let n = asked.get();
+                async move { if n < answers { Err(()) } else { Ok(with) } }
+            }
+        };
+        assert_eq!(
+            until_answered(5, NOW, || true, on_the(3, Some(7))).await,
+            Some(7)
+        );
+        assert_eq!(asked.get(), 3);
+        // No update is an answer too.
+        assert_eq!(until_answered(5, NOW, || true, on_the(1, None)).await, None);
+        assert_eq!(asked.get(), 1);
+        assert_eq!(
+            until_answered(5, NOW, || true, on_the(9, Some(7))).await,
+            None
+        );
+        assert_eq!(asked.get(), 5);
+        // A window has opened: that one asks.
+        assert_eq!(
+            until_answered(5, NOW, || asked.get() < 2, on_the(9, Some(7))).await,
+            None
+        );
+        assert_eq!(asked.get(), 2);
     }
 
     #[test]
