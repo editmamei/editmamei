@@ -123,8 +123,8 @@ var fb=L.bounds;var fw=fb[2].as('px')-fb[0].as('px');
 if(fw>0){var ns=T.size.as('pt')*${fit.width}/fw;T.size=Math.max(1,Math.min(1296,ns));}
 var cb=L.bounds;L.translate(${fit.cx}-(cb[0].as('px')+cb[2].as('px'))/2,${fit.cy}-(cb[1].as('px')+cb[3].as('px'))/2);`
     : '';
-  // `shown`: text that doesn't show has no place to be moved back to.
   const [x, y] = fit ? [fit.cx, fit.cy] : create ? (a.at as number[]) : [0, 0];
+  // In the script, `shown` is false for text that doesn't show: it has no place to be moved back to.
   return `${FONT_LOOKUP}
 var doc=app.activeDocument;var res=doc.resolution;
 var ps=${a.font !== undefined ? `findFont(${js(a.font)})` : 'null'};

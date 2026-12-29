@@ -101,7 +101,9 @@ describe('a histogram of a region', () => {
   it('comes without one when only the selected part of it was measured', async () => {
     const args = { region, selected_only: true };
     const r = await engineCall(photoshop, 'get_histogram', args, { main, picture });
+    expect(r.refused).toBe(false);
     expect(r.seen).toEqual([]);
+    expect(r.kinds).not.toContain('image');
   });
 
   it('comes as it was when the picture fails', async () => {

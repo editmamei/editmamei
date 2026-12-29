@@ -264,7 +264,7 @@ describe('text fit on PhotoCraft', () => {
     expect([x, y, width]).toEqual([5, 70, 60]);
     expect(height).toBe(67);
     expect(r.structuredContent.grew).toContain('the box is taller now');
-    expect(r.structuredContent.warning).toContain('past the bottom of the canvas');
+    expect(r.structuredContent).not.toHaveProperty('warning');
   });
 
   it('says so when new text does not show in the height it was given', async () => {

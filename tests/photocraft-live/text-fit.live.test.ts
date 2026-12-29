@@ -159,7 +159,9 @@ describe('PhotoCraft text fit', () => {
       await withBlank(async (document) => {
         const at = { at: [BOX.x, H - 60], size_px: 60, box: { width: 600 } };
         const r = await add(document, at);
-        expect(r.warning).toContain('past the bottom of the canvas');
+        expect(r.grew).toContain('the box is taller now');
+        expect(r.cut_off).toHaveProperty('bottom');
+        expect(r).not.toHaveProperty('warning');
         // The first line shows as far as the canvas goes.
         expect(ink(await picture(document, 'low')).bottom).toBeGreaterThan(H - 60);
       });

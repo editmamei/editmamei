@@ -213,7 +213,7 @@ const DEFAULT_TEXT_PX = 48;
 
 /**
  * A new type layer whose top-left corner is at `at`: point text grows to fit its words; a box
- * (width, and height or down to the canvas bottom) wraps them.
+ * (width, and height or as far down as the words need) wraps them.
  */
 export async function createText(
   pc: PhotoCraftBackend,

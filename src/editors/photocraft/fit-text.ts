@@ -117,14 +117,12 @@ export interface Room {
 const GREW = 'Its box was too low for the text, so the box is taller now.';
 const CUT_OFF =
   'The text does NOT fit its box, so some or all of it does not show: give a wider or taller box, a smaller size_px, or fit true.';
-const PAST_PAGE =
-  'The text runs past the bottom of the canvas, so some of it does not show: place it higher, or give a wider box or a smaller size_px.';
 
 /**
  * Make the box of text that outgrew it as tall as its lines: PhotoCraft draws no line past the box,
  * so bigger letters in a box one line tall vanish. A height the caller gave stays (`mayGrow`
  * false). The tallest box tried is as tall as the page, or twice as tall as it was. Says what was
- * done, and what still doesn't show.
+ * done, and what its box still hides; the engine says what the canvas edge cuts off.
  */
 export async function makeRoom(
   pc: PhotoCraftBackend,
@@ -142,15 +140,11 @@ export async function makeRoom(
     await pc.run('Make room for the text', [s]);
     return infoOf(pc, layer);
   };
-  const page = await pageHeight();
-  const tried = await tall(Math.max(page, box.height * 2));
+  const tried = await tall(Math.max(await pageHeight(), box.height * 2));
   const last = tried.lines?.at(-1);
   if (!last || fitOf(tried) === 'no') return { grew: GREW, cutOff: CUT_OFF };
-  const height = Math.ceil(last.baseline + last.descent) + 1;
-  await tall(height);
-  // The last row is the pixel of room below the letters.
-  const bottom = at.corner[1] + (info.transform?.[3] ?? 1) * (height - 1);
-  return { grew: GREW, ...(bottom > page ? { cutOff: PAST_PAGE } : {}) };
+  await tall(Math.ceil(last.baseline + last.descent) + 1);
+  return { grew: GREW };
 }
 
 /** The different sizes in the text, in document pixels, largest first. */
