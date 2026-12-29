@@ -11,6 +11,7 @@ import { errorResult, type VerbEngine } from '../engine.js';
 import { plansDesign } from '../pro-schemas.js';
 import { VerbError } from '../types.js';
 import { pointsSent, readChecklist } from './checklist.js';
+import type { Checked } from './desk.js';
 
 const SPEC = CORE_VERBS.find((v) => v.name === 'plan_edit')!;
 const given = (v: unknown): boolean => v !== undefined && v !== null && v !== '';
@@ -77,23 +78,53 @@ export async function planEdit(
       const answer = await planned(engine, { ...args, op }, by, plan);
       return joined(answer, list!);
     }
-    const several = Array.isArray(args.documents) && args.documents.length > 0;
-    const checked = several ? undefined : await plans.review(args, by).catch(() => undefined);
+    const { checked, missed } = await checksOf(engine, args, by);
     const reviewed = await plan(without(args, ['checklist']));
-    if (!checked) return reviewed;
-    const check = plans.withChecks({ content: [], structuredContent: {} }, [checked]);
+    if (!checked.length) return reviewed;
+    const check = plans.withChecks(
+      missed.length ? notChecked(missed) : { content: [], structuredContent: {} },
+      checked
+    );
     // The general critique is for an edit without points of its own.
     const general = reviewed.structuredContent?.needs_pro === true;
-    if (general && checked.report.points.length) return check;
+    if (general && checked.some((c) => c.report.points.length)) return check;
     if (!reviewed.isError) return joined(reviewed, check);
     // Without a mindset there is no critique to miss.
-    if (!checked.mindset) return check;
+    if (!checked.some((c) => c.mindset)) return check;
     const failed = without(reviewed.structuredContent ?? {}, ['code', 'message']);
     return joined({ ...reviewed, isError: false, structuredContent: failed }, check);
   } catch (e) {
     if (e instanceof VerbError) return errorResult(e);
     throw e;
   }
+}
+
+/** The most documents one review looks at. */
+const MOST_REVIEWED = 4;
+
+/** The checks of the documents a review names, or of the one it is about, and which of them have none. */
+async function checksOf(
+  { plans }: VerbEngine,
+  args: Args,
+  by: string | undefined
+): Promise<{ checked: Checked[]; missed: string[] }> {
+  const named = Array.isArray(args.documents) ? (args.documents as unknown[]) : [];
+  if (named.length > MOST_REVIEWED) return { checked: [], missed: [] };
+  const checked: Checked[] = [];
+  const missed: string[] = [];
+  for (const document of named.length ? named : [args.document]) {
+    const one = without({ ...args, document }, ['documents']);
+    const c = await plans.review(one, by).catch(() => undefined);
+    // Of several, the picture of each: the places to look at are asked for one photo at a time.
+    if (c) checked.push(named.length > 1 ? { ...c, images: c.images.slice(0, 1) } : c);
+    else if (named.length) missed.push(String(document));
+  }
+  return { checked, missed };
+}
+
+function notChecked(missed: readonly string[]): ToolResult {
+  const warning = `Not checked: ${missed.join(', ')}. It is not open, or has no checklist and no edits.`;
+  return { content: [{ type: 'text', text: warning }], structuredContent: { warning } };
 }
 
 /** Runs what is left of a call, and remembers a mindset it took on. */

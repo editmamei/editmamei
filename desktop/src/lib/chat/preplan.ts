@@ -163,7 +163,7 @@ export const GENERAL_PLAN_PROMPT =
   'for a mindset, say in one line that mindsets need Editmamei Pro, and work from this plan. For a specific change, do exactly what was asked.';
 
 /** What the engine says after a list of its own; beside a plan it is this. */
-const NEXT_IN_PLAN = 'The user asked for these points, so each has to be met; the plan says how to do the rest.';
+const NEXT_IN_PLAN = 'This list is handed in. The user asked for these points, so each has to be met; the plan says how to do the rest.';
 
 /** Runs the tool above. `list`: what the person asked for, which the engine keeps and checks. */
 export async function generalPlan(args: Record<string, unknown>, call: Call, list?: unknown): Promise<Outcome> {

@@ -21,7 +21,7 @@ import {
   type Judged,
   type Report,
 } from './critic.js';
-import { lookOf, PlanKeeper, sameSize, type Photo, type Size } from './keeper.js';
+import { lookOf, PlanKeeper, sameList, sameSize, type Photo, type Size } from './keeper.js';
 
 /** What can be read of a document. `picture`: of all of it, or of a part; none when they are off. */
 export interface PlanSight {
@@ -277,10 +277,13 @@ export class PlanDesk {
     let listed: Listed[] = [];
     for (const [i, { photo, sight, size }] of at.entries()) {
       const known = this.keeper.get(photo);
+      const first = i > 0 ? at[0]!.photo : undefined;
       // The first list is about the photo as it was first seen; a later one, about the photo now.
-      const look = !known?.start || known.list !== undefined || known.mindset;
+      // Handed in again before it was checked, a list is still about the photo as it was then.
+      const there = known?.list && sameList(known.list, points, first) ? known.list : undefined;
+      const look = !there && (!known?.start || known.list !== undefined || known.mindset);
       const now = look ? cellsIn(await sight.picture()) : undefined;
-      const list = this.keeper.keep(photo, points, size, now, at[0]!.photo);
+      const list = there ?? this.keeper.keep(photo, points, size, now, first);
       if (i > 0) continue;
       listed = points.map(({ goal, check, ...p }) => {
         const place = check === 'neutral' ? placeNow({ goal, check, ...p }, list) : undefined;

@@ -165,6 +165,96 @@ describe('several open documents', () => {
     expect(textOf(await save(a))).not.toContain('Next to the first');
   });
 
+  describe('checked together', () => {
+    const DARKER = { goal: 'Darker', check: 'darker' };
+    const review = (documents: unknown, on: (a: Args) => ToolResult = (a) => generalPlan(a.op)) =>
+      planEdit(engine, { op: 'review', documents }, async (a) => on(a));
+    const critics = (r: ToolResult) =>
+      ((r.structuredContent?.critics ?? []) as { document: string; checklist: Args[] }[]).map(
+        (c) => [c.document, c.checklist.map((p) => p.result)]
+      );
+    const pictures = (r: ToolResult) => r.content!.filter((c) => c.type === 'image').length;
+    /** What a mindset's critic says of a photo without one. */
+    const noMindset = (): ToolResult => ({
+      isError: true,
+      content: [{ type: 'text', text: 'has no mindset yet' }],
+      structuredContent: { code: 'failed', message: 'has no mindset yet' },
+    });
+    const both = async () => {
+      const [a, b] = [await open(), await open()];
+      await plan({ documents: [a, b], checklist: [DARKER] });
+      docs.get('2')!.photo = jpeg([90, 90, 90], [90, 90, 90]);
+      await curves(b);
+      return [a, b] as const;
+    };
+
+    it.each([
+      ['no mindsets', undefined],
+      ['a critic that needs a mindset', noMindset],
+    ])('answer for each, with a picture of each, with %s', async (_with, on) => {
+      const [a, b] = await both();
+      const r = await review([a, b], on);
+      expect(r.isError, textOf(r)).toBeFalsy();
+      expect(critics(r)).toEqual([
+        [a, ['not_met']],
+        [b, ['met']],
+      ]);
+      expect(textOf(r)).not.toMatch(/no mindset yet|needs? Editmamei Pro/);
+      expect(pictures(r)).toBe(2);
+    });
+
+    it('name the one that has nothing to check, or is not open', async () => {
+      const [a, b] = await both();
+      const c = await open();
+      const r = await review([a, b, c, 'ps:77'], noMindset);
+      expect(critics(r).map(([id]) => id)).toEqual([a, b]);
+      expect(r.structuredContent!.warning).toContain(`Not checked: ${c}, ps:77.`);
+      expect(textOf(r)).toContain(`Not checked: ${c}, ps:77.`);
+    });
+
+    it('stay with the refusal when none can be checked, and when there are too many', async () => {
+      const [a, b] = await both();
+      expect(await review(['ps:77', 'ps:78'], noMindset)).toEqual(noMindset());
+      expect(await review([a, b, a, b, a], noMindset)).toEqual(noMindset());
+    });
+
+    it('come after what a mindset’s critic says of them', async () => {
+      const [a, b] = await both();
+      const r = await review([a, b], () => did({ compared: true }));
+      expect(r.structuredContent).toMatchObject({ compared: true });
+      expect(textOf(r)).toMatch(/^done\n/);
+      expect(critics(r)).toHaveLength(2);
+    });
+  });
+
+  describe('a list handed in twice', () => {
+    const DARKER = { goal: 'Darker', check: 'darker' };
+    const met = (r: ToolResult) =>
+      (r.structuredContent!.critic as { checklist: Args[] }).checklist.map((p) => p.result);
+    const darkened = async () => {
+      const a = await open();
+      await plan({ document: a, checklist: [DARKER] });
+      docs.get('1')!.photo = jpeg([90, 90, 90], [90, 90, 90]);
+      await curves(a);
+      return a;
+    };
+
+    it('is still about the photo before the edit, until it was checked', async () => {
+      const a = await darkened();
+      await plan({ document: a, checklist: [DARKER] });
+      expect(met(await plan({ op: 'review', document: a }))).toEqual(['met']);
+      // Asked for once more after that, it is about the photo as it is now.
+      await plan({ document: a, checklist: [DARKER] });
+      expect(met(await plan({ op: 'review', document: a }))).toEqual(['not_met']);
+    });
+
+    it('is a new one with another goal', async () => {
+      const a = await darkened();
+      await plan({ document: a, checklist: [{ ...DARKER, goal: 'Darker still' }] });
+      expect(met(await plan({ op: 'review', document: a }))).toEqual(['not_met']);
+    });
+  });
+
   it('refuse one that is not open, and take a last-used one that was closed for none', async () => {
     const a = await open();
     const r = await plan({ document: 'ps:77', checklist: [CUP] });
