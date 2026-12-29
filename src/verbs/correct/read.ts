@@ -75,6 +75,13 @@ export class DocReader {
     return { x, y, width, height };
   }
 
+  /** What a text layer says, where the editor tells it. */
+  async wordsOf(layer: string): Promise<string | undefined> {
+    const r = await this.get('inspect', 'layer', { layer });
+    const said = obj(r?.text).text;
+    return typeof said === 'string' ? said : undefined;
+  }
+
   /** Whether something is selected, and its box where the editor tells it. */
   async selection(): Promise<{ has: boolean; box?: Box } | undefined> {
     const r = await this.get('inspect', 'selection');

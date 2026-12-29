@@ -12,6 +12,15 @@ earlier versions are preserved in the archived wiki repository's
 
 ### Added
 
+- **Every edit starts with a checklist and ends with a check, for everyone.** Your AI hands `plan_edit` a point for each thing
+  you asked, also for a small edit. A review and every save then say which points are met. No Pro needed, in Photoshop,
+  PhotoCraft and GIMP.
+  - Measured points: a thing that should be white or gray, brighter or darker, warmer or cooler, more or less color, a part
+    that must stay as it was, the shape or size of the picture, and the words on a design. Your AI judges the rest by eye.
+  - It also tells of damage nobody asked for: a new color cast, washed-out whites, gray blacks, and text that runs off the
+    page or over other text.
+  - Photos that must match can share one list (`documents`), and each is compared with the first.
+  - It only reports. It never stops a save and never changes the photo.
 - **Home in Editmamei Desktop shows your team.** Eight experts, from the Director to the Producer, each with a card that says
   what it does and how it works on your computer now. A card opens a page with more. One line on top says that everything is
   ready, or what is wrong and the button that fixes it. A new install sees the setup steps there until it is set up. They are

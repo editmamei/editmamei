@@ -60,11 +60,15 @@ import { moves, together, toneIn, ToneWatch, withTone, type Moves } from './corr
 import type { Box } from './correct/read.js';
 import {
   changesSelection,
+  SEEN_PX,
   withLayersListed,
   withPhotoSeen,
   withRegionSeen,
   withSelectionSeen,
 } from './correct/seen.js';
+import { cellsIn } from './plan/cells.js';
+import { PlanDesk, type PlanSight } from './plan/desk.js';
+import type { Size } from './plan/keeper.js';
 import { formatDoc, parseDoc } from './documents.js';
 import { BUILTIN_EDITORS, type EditorSet, isBuiltinEditor } from './editors.js';
 import { guideHint } from './guide-text.js';
@@ -151,7 +155,12 @@ interface Listed {
   doc?: DocRef;
   photo?: string;
   did: Map<string, Set<Moves>>;
+  /** The last photo a step saved. */
+  saved?: { doc: DocRef; photo: string; written?: Size };
 }
+
+/** Calls that leave the photo as it is, whatever else they do. */
+const SAVES_OR_CLOSES = new Set(['export_photo', 'close_photo', 'preview']);
 
 export class VerbEngine {
   readonly router: Router;
@@ -163,6 +172,8 @@ export class VerbEngine {
   private readonly listed = new AsyncLocalStorage<Listed>();
   /** The tones each photo started with, so an edit that washes it out is told. */
   private readonly tones = new ToneWatch();
+  /** What each photo's edit is held to, and how it looked at the start. */
+  readonly plans: PlanDesk;
 
   constructor(private readonly deps: VerbEngineDeps) {
     this.router = new Router(
@@ -171,6 +182,15 @@ export class VerbEngine {
       deps.defaultEditor,
       (editor) => deps.missing?.(editor) ?? false
     );
+    this.plans = new PlanDesk({
+      locate: (args) => this.located(args),
+      key: () => this.keyNow(),
+      nameOf: (doc) => formatDoc(doc, this.router.editors),
+      sight: (doc) => this.sightOf(doc),
+      standing: (photo) => this.tones.standing(photo),
+      strict: () => this.deps.strictCritic?.() === true,
+      offered: () => this.deps.has('plan_edit'),
+    });
   }
 
   /** Where this host's editors run: an example's values are written for one place. */
@@ -227,9 +247,10 @@ export class VerbEngine {
   moveDocument(from: DocRef, to?: DocRef, onlyIn?: string): void {
     for (const d of to ? [from, to] : [from]) {
       const id = `${d.editor}:${d.id}`;
-      this.tones.forgetWhere((k) =>
-        onlyIn === undefined ? k === id || k.startsWith(`${id}:`) : k === `${id}:${onlyIn}`
-      );
+      const gone = (k: string) =>
+        onlyIn === undefined ? k === id || k.startsWith(`${id}:`) : k === `${id}:${onlyIn}`;
+      this.tones.forgetWhere(gone);
+      this.plans.forgetWhere(gone);
     }
     if (!to) return this.forget(from, onlyIn);
     const recents =
@@ -242,7 +263,10 @@ export class VerbEngine {
   /** A conversation ended: drop what it last used. */
   endSession(key: string): void {
     this.sessions.delete(key);
-    this.tones.forgetWhere((k) => k.split(':').slice(2).join(':') === key);
+    const own = (k: string) => k.split(':').slice(2).join(':') === key;
+    this.tones.forgetWhere(own);
+    this.plans.forgetWhere(own);
+    this.plans.endSession(key);
   }
 
   /** Remember the document a conversation used; a call no conversation owns keeps nothing. */
@@ -368,12 +392,55 @@ export class VerbEngine {
     for (const [photo, did] of last.did) {
       if (nested || !last.doc || photo !== last.photo) this.tones.unseen(photo, did);
     }
-    if (!last.doc || nested) return result;
-    const did = last.photo === undefined ? undefined : last.did.get(last.photo);
-    const shown = await this.withLook(result, last.doc, [], last.photo, did);
-    if (shown === result) return result;
-    const document = formatDoc(last.doc, this.router.editors);
-    return { ...shown, structuredContent: { ...shown.structuredContent, document } };
+    if (nested) return result;
+    let shown = result;
+    if (last.doc) {
+      const did = last.photo === undefined ? undefined : last.did.get(last.photo);
+      shown = this.plans.withAsk(
+        await this.withLook(result, last.doc, [], last.photo, did),
+        last.photo
+      );
+      if (shown !== result) {
+        const document = formatDoc(last.doc, this.router.editors);
+        shown = { ...shown, structuredContent: { ...shown.structuredContent, document } };
+      }
+    }
+    if (!last.saved || result.isError) return shown;
+    return this.plans.withCheck(shown, last.saved.doc, last.saved.photo, last.saved.written);
+  }
+
+  /** The document a call names, or the one in use, with the key it is remembered under. */
+  private async located(args: Args): Promise<{ doc: DocRef; photo: string } | undefined> {
+    const { document, editor } = args;
+    const at = await this.target(
+      CORE_VERBS.find((v) => v.name === 'preview')!,
+      {
+        ...(document === undefined ? {} : { document }),
+        ...(editor === undefined ? {} : { editor }),
+      }
+    );
+    const doc = parseDoc(at?.document, this.router.here(), this.router.editors);
+    const photo = doc && this.toneKey(doc, this.keyNow());
+    return doc && photo !== undefined ? { doc, photo } : undefined;
+  }
+
+  /** What can be read of a document for a check of its plan. Undefined when it can't be reached. */
+  private async sightOf(doc: DocRef): Promise<PlanSight | undefined> {
+    const ctx = await this.lookingAt(doc);
+    if (!ctx) return undefined;
+    return {
+      read: this.reader(doc.editor, ctx),
+      picture: async (region) => {
+        if (!this.measuring()) return undefined;
+        try {
+          const look = this.router.available(doc.editor, 'preview', 'default');
+          const seen = await look?.run({ max_px: SEEN_PX, ...(region ? { region } : {}) }, ctx);
+          return seen?.isError ? undefined : seen;
+        } catch {
+          return undefined;
+        }
+      },
+    };
   }
 
   /** Pictures are allowed, so what they show may be measured. */
@@ -402,7 +469,20 @@ export class VerbEngine {
     if (photo !== undefined && (verb.name === 'open_photo' || verb.name === 'new_canvas')) {
       this.tones.forget(photo);
     }
+    const said = result.structuredContent ?? {};
+    const followed = photo !== undefined && !(isNestedCall(verb.name) && !this.listed.getStore());
+    if (followed && !verb.readOnly && !SAVES_OR_CLOSES.has(verb.name)) {
+      const repaired = verb.name === 'retouch' ? repairedAt(op, args, said) : [];
+      await this.plans.follow(verb.name, args, said, doc, photo, looks, repaired);
+    }
+    const written =
+      typeof said.width === 'number' && typeof said.height === 'number'
+        ? { width: said.width, height: said.height }
+        : undefined;
     const list = this.listed.getStore();
+    if (list && followed && verb.name === 'export_photo') {
+      list.saved = { doc, photo, ...(written ? { written } : {}) };
+    }
     if (list) {
       if (looks) {
         Object.assign(list, { doc, photo });
@@ -417,7 +497,13 @@ export class VerbEngine {
         const now = toneIn(result);
         if (now) this.tones.looked(photo, now);
       }
+      if (plain && photo !== undefined && this.measuring()) {
+        this.plans.looked(photo, result);
+      }
       return result;
+    }
+    if (verb.name === 'export_photo' && photo !== undefined) {
+      return this.plans.withCheck(result, doc, photo, written);
     }
     // With selected_only the region's picture would show more than was measured.
     const pictured = args.region !== undefined && args.selected_only !== true;
@@ -433,7 +519,8 @@ export class VerbEngine {
     if (!looks) return told;
     const places =
       verb.name === 'retouch' ? repairedAt(op, args, result.structuredContent ?? {}) : [];
-    return this.withLook(told, doc, places, photo, [did]);
+    const shown = await this.withLook(told, doc, places, photo, [did]);
+    return this.plans.withAsk(shown, photo);
   }
 
   /** The context for reading `doc`, made the one the editor acts on. Undefined when it can't be. */
@@ -492,9 +579,14 @@ export class VerbEngine {
     // A part of the photo says nothing of the whole.
     const now = part || shown === result || photo === undefined ? undefined : toneIn(seen);
     const all = together(did);
-    return now && all
-      ? withTone(shown, this.tones.after(photo!, now, all, this.deps.strictCritic?.() === true))
-      : unmeasured(shown);
+    if (!now || !all) return unmeasured(shown);
+    const strict = this.deps.strictCritic?.() === true;
+    const cells = cellsIn(seen);
+    const cast = cells && this.plans.seen(photo!, cells, all);
+    return withTone(
+      withTone(shown, this.tones.after(photo!, now, all, strict)),
+      cast && `${cast} Keep it only if that look was asked for.`
+    );
   }
 
   async call(verb: VerbSpec, args: Record<string, unknown>): Promise<ToolResult> {
@@ -1242,6 +1334,7 @@ export class VerbEngine {
         this.takenBack.forget(k);
         this.lastEdits.forget(k);
         this.tones.forget(k);
+        this.plans.forget(k);
         // PhotoCraft numbers its photos by their place, so the ones after this are others now.
         const others = produced.editor === 'photocraft';
         if (others) {
@@ -1249,6 +1342,7 @@ export class VerbEngine {
           this.lastEdits.forgetWhere(numbered);
           this.takenBack.forgetWhere(numbered);
           this.tones.forgetWhere(numbered);
+          this.plans.forgetWhere(numbered);
         }
         const list = this.listed.getStore();
         const at = list?.doc;

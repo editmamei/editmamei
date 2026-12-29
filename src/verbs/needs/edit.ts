@@ -245,6 +245,7 @@ export const EDIT: Record<string, VerbNeeds> = {
       { kind: 'one_way', ops: ['plan'], ways: [['my_mindset'], ['mindset']], fix: DROP },
     ],
     alone: [
+      'checklist',
       'sees',
       'count',
       'style',

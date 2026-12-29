@@ -667,6 +667,9 @@ describe('text for where the editors run', () => {
   it('sends open requests and jobs with a look to a mindset, and spelled-out edits to none', () => {
     for (const t of [VERBS_INSTRUCTIONS, verbsInstructions(EditorSet.of([CLOUD]))]) {
       expect(t).toContain(
+        'Before any edit, big or small: plan_edit op=plan with checklist, a point for each thing the person asked.'
+      );
+      expect(t).toContain(
         'leaves taste open ("make it better") or names a job with a look of its own'
       );
       expect(t).toContain('A request that spells out the edits gets exactly those.');
