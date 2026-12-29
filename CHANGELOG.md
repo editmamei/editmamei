@@ -21,6 +21,7 @@ earlier versions are preserved in the archived wiki repository's
     page or over other text.
   - Photos that must match can share one list (`documents`), and each is compared with the first.
   - It only reports. It never stops a save and never changes the photo.
+  - The Desktop chat does it too, in Plan mode and with every model. The list and the check show as their own cards.
 - **Home in Editmamei Desktop shows your team.** Eight experts, from the Director to the Producer, each with a card that says
   what it does and how it works on your computer now. A card opens a page with more. One line on top says that everything is
   ready, or what is wrong and the button that fixes it. A new install sees the setup steps there until it is set up. They are
