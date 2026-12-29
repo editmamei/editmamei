@@ -159,10 +159,11 @@ describe('several open documents', () => {
     docs.get('2')!.photo = jpeg([90, 90, 90], [90, 90, 90]);
     await curves(b);
     await save(a);
-    expect(textOf(await save(b))).toContain(
-      'Next to the first photo of the set this one is darker'
-    );
-    expect(textOf(await save(a))).not.toContain('Next to the first');
+    const beside = textOf(await save(b));
+    expect(beside).toMatch(/goes with the first photo of the set\. \(it is darker/);
+    // Two scenes may look apart, so it is nothing to fix.
+    expect(beside).not.toContain('Fix what is off');
+    expect(textOf(await save(a))).not.toContain('the first photo');
   });
 
   describe('checked together', () => {
@@ -197,7 +198,7 @@ describe('several open documents', () => {
       expect(r.isError, textOf(r)).toBeFalsy();
       expect(critics(r)).toEqual([
         [a, ['not_met']],
-        [b, ['met']],
+        [b, ['met', 'look']],
       ]);
       expect(textOf(r)).not.toMatch(/no mindset yet|needs? Editmamei Pro/);
       expect(pictures(r)).toBe(2);

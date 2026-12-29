@@ -3,7 +3,7 @@
  * for the AI to judge in the picture. It says what is off and corrects nothing itself.
  */
 import type { Box, TextRead } from '../correct/read.js';
-import { changeIn, colorsIn, hueWord, meanLab, median, type Cells, type Lab } from './cells.js';
+import { changeIn, colorsIn, hueWord, median, type Cells, type Lab } from './cells.js';
 import { shapeIn, sizeIn, type Check, type Point } from './checklist.js';
 import { sameSize, type Kept, type Size } from './keeper.js';
 
@@ -29,8 +29,9 @@ export interface Facts {
 
 /** So little color, a white or gray thing reads as white or gray. */
 const NEUTRAL = 5;
-/** The least change, of lightness or of color, that can be seen. */
-const SEEN = 1.5;
+/** Up to here it can't be told that a part changed; after a crop its cells lie a little off. */
+const FAINT = 0.03;
+const FAINT_CROPPED = 0.5;
 /** Up to here a part looks as it did. */
 const SAME = 3;
 /** A crop ends on whole pixels, so its shape is never exact. */
@@ -70,13 +71,22 @@ export function whitenessOf(c: Cells, place: Box): { neutral: boolean; found: st
   return { neutral: false, found: `${color > 12 ? '' : 'slightly '}${hueWord(a, b)}` };
 }
 
-const WAYS: Partial<Record<Check, { read: (l: Lab) => number; up: boolean; word: string }>> = {
-  brighter: { read: (l) => l[0], up: true, word: 'brighter' },
-  darker: { read: (l) => l[0], up: false, word: 'darker' },
-  warmer: { read: (l) => l[2], up: true, word: 'warmer' },
-  cooler: { read: (l) => l[2], up: false, word: 'cooler' },
-  more_color: { read: (l) => Math.hypot(l[1], l[2]), up: true, word: 'more colorful' },
-  less_color: { read: (l) => Math.hypot(l[1], l[2]), up: false, word: 'less colorful' },
+/**
+ * What a change is read from, of each cell and then on average, and from where on it is plain to
+ * see. A photo with strong colors of its own hardly moves toward yellow, but it does toward orange.
+ */
+const LIGHT = { read: (l: Lab) => l[0], seen: 1.5 };
+const WARMTH = { read: (l: Lab) => 0.9 * l[2] + 0.45 * l[1], seen: 1 };
+const COLOR = { read: (l: Lab) => Math.hypot(l[1], l[2]), seen: 0.6 };
+const WAYS: Partial<
+  Record<Check, { read: (l: Lab) => number; seen: number; up: boolean; word: string }>
+> = {
+  brighter: { ...LIGHT, up: true, word: 'brighter' },
+  darker: { ...LIGHT, up: false, word: 'darker' },
+  warmer: { ...WARMTH, up: true, word: 'warmer' },
+  cooler: { ...WARMTH, up: false, word: 'cooler' },
+  more_color: { ...COLOR, up: true, word: 'more colorful' },
+  less_color: { ...COLOR, up: false, word: 'less colorful' },
 };
 
 const plain = (s: string): string =>
@@ -197,10 +207,16 @@ export function judge(p: Point, list: Kept, facts: Facts): Judged {
     return met(by <= SAME, by <= SAME ? 'it looks as before' : 'it has changed');
   }
   const way = WAYS[p.check]!;
-  const by =
-    way.read(meanLab(colorsIn(now, place))) - way.read(meanLab(colorsIn(list.base, place)));
-  const ok = way.up ? by >= SEEN : by <= -SEEN;
-  return met(ok, ok ? `it is ${way.word} than before` : `it is not ${way.word} than before`);
+  const level = (c: Cells): number => {
+    const cells = colorsIn(c, place);
+    return cells.reduce((sum, l) => sum + way.read(l), 0) / cells.length;
+  };
+  const by = (level(now) - level(list.base)) * (way.up ? 1 : -1);
+  if (by >= way.seen) return said('met', `it is ${way.word} than before`);
+  // A small step may be all that was asked for: calling it missing would ask for a stronger edit.
+  return by > (list.cropped ? FAINT_CROPPED : FAINT)
+    ? said('look', `it is a little ${way.word} than before`)
+    : said('not_met', `it is not ${way.word} than before`);
 }
 
 /** What a soft edge may stand past the page unseen, in pixels. */
@@ -240,15 +256,19 @@ export function pageFaults(texts: readonly TextRead[], size: Size | undefined): 
 /** From here on two photos of a set look apart side by side. */
 const APART = 6;
 
-/** How a photo of a set differs from the first, when it can be seen. */
-export function besideFirst(now: Lab, first: Lab): string | undefined {
+/** A photo of a set held against the first, when they look apart. Two scenes may well do. */
+export function besideFirst(now: Lab, first: Lab): Judged | undefined {
   const [light, , warm] = now.map((v, i) => v - first[i]!) as [number, number, number];
   const words = [
     ...(Math.abs(light) >= APART ? [light > 0 ? 'lighter' : 'darker'] : []),
     ...(Math.abs(warm) >= APART ? [warm > 0 ? 'warmer' : 'cooler'] : []),
   ];
   return words.length
-    ? `Next to the first photo of the set this one is ${words.join(' and ')}.`
+    ? {
+        goal: 'It goes with the first photo of the set.',
+        result: 'look',
+        found: `it is ${words.join(' and ')}, which is fine where the scenes differ`,
+      }
     : undefined;
 }
 

@@ -365,9 +365,11 @@ export class PlanDesk {
     };
     const judged = list ? list.points.map((x) => judge(x, list, facts)) : [];
     if (review && size) judged.push(...repaired.map((r) => repairToLookAt(r, size)));
+    const first = list?.first === undefined ? undefined : this.keeper.get(list.first)?.last;
+    const beside = first && now && besideFirst(lookOf(now), lookOf(first));
+    if (beside) judged.push(beside);
     // What was shown since the last edit need not be asked for again.
     const points = review || shownAt !== edits ? judged : judged.filter((j) => j.result !== 'look');
-    const first = list?.first === undefined ? undefined : this.keeper.get(list.first)?.last;
     const problems = [
       // A mindset's own critic judges the light, the color and the page.
       ...(mindset
@@ -376,7 +378,6 @@ export class PlanDesk {
             ...(now ? [...this.deps.standing(photo), this.keeper.cast(photo, strict)] : []),
             ...pageFaults(texts, size),
           ]),
-      first && now && besideFirst(lookOf(now), lookOf(first)),
     ].filter((x) => x !== undefined);
     const report = {
       points,
