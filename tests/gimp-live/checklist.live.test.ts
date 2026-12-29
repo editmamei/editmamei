@@ -23,8 +23,8 @@ describe.skipIf(!install)('a checklist in GIMP', () => {
     engine = await startEngine('gimp-checklist', {
       EDITMAMEI_EDITOR: 'gimp',
       EDITMAMEI_PHOTOCRAFT: 'off',
-      // Off Windows, GIMP and a Flatpak install of it live under the real home.
-      ...(process.platform === 'win32' ? {} : { HOME: homedir() }),
+      // GIMP keeps its profile, and Flatpak its installs, under the real home.
+      ...(process.platform === 'win32' ? { USERPROFILE: homedir() } : { HOME: homedir() }),
     });
     // GIMP starts in the background: the first document waits for it.
     const until = Date.now() + CALL_TIMEOUT_MS;
@@ -42,5 +42,9 @@ describe.skipIf(!install)('a checklist in GIMP', () => {
   });
 
   it('holds an edit to its points', () => editWithChecklist(engine, folder), CALL_TIMEOUT_MS);
-  it('holds a design to its words', () => designWithChecklist(engine, folder), CALL_TIMEOUT_MS);
+  it(
+    'holds a design to its words',
+    () => designWithChecklist(engine, folder, false),
+    CALL_TIMEOUT_MS
+  );
 });

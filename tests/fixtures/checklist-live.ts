@@ -91,7 +91,12 @@ export async function editWithChecklist(engine: LiveEngine, folder: string): Pro
   }
 }
 
-export async function designWithChecklist(engine: LiveEngine, folder: string): Promise<void> {
+/** `smallerCopies`: whether the editor can save a copy smaller than the document. */
+export async function designWithChecklist(
+  engine: LiveEngine,
+  folder: string,
+  smallerCopies = true
+): Promise<void> {
   mkdirSync(folder, { recursive: true });
   await engine.ok('plan_edit', {
     op: 'plan',
@@ -112,16 +117,25 @@ export async function designWithChecklist(engine: LiveEngine, folder: string): P
     await write('Harbor Night', [60, 80], 80);
     await write('Doors at 8', [80, 95], 70);
     await write('By the old lighthouse', [500, 800], 60);
-    const r = await engine.ok('export_photo', {
-      ...on,
-      file_path: join(folder, 'design.png'),
-      long_edge_px: 500,
-      overwrite: true,
-    });
-    expect(results(r)).toEqual(['met', 'not_met', 'met']);
+    const advised = criticOf(await engine.ok('plan_edit', { ...on, op: 'review' })).checklist[2];
+    if (smallerCopies) expect(advised.found).toContain('long_edge_px 500');
+    else {
+      expect(advised).toMatchObject({ result: 'not_met', found: 'it is 800 x 1000' });
+    }
+    const save = (name: string, more: Answer = {}) =>
+      engine.ok('export_photo', {
+        ...on,
+        file_path: join(folder, name),
+        overwrite: true,
+        ...more,
+      });
+    const r = await save('design.png', smallerCopies ? { long_edge_px: 500 } : {});
+    expect(results(r)).toEqual(['met', 'not_met', smallerCopies ? 'met' : 'not_met']);
     const problems = String(criticOf(r).problems);
     expect(problems).toMatch(/"By the old lighthouse" runs \d+ px off the page/);
     expect(problems).toContain('overlap');
+    await engine.ok('resize', { ...on, long_edge_px: 500 });
+    expect(results(await save('small.png'))[2]).toBe('met');
   } finally {
     await engine.call('close_photo', on);
   }

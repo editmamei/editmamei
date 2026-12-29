@@ -184,11 +184,23 @@ describe('a point held against the photo', () => {
     expect(judge(px, list(was), { size }).found).toBe('it is 2000 x 1000');
     // One that is only larger is written smaller, never made smaller itself.
     const large = { size: { width: 2160, height: 2700 } };
-    expect(judge(px, list(was), large)).toMatchObject({
+    expect(judge(px, list(was), { ...large, smallerCopies: true })).toMatchObject({
       result: 'look',
       found: 'save it with long_edge_px 1350',
     });
+    // Some editors save at the size of the document alone.
+    expect(judge(px, list(was), large)).toMatchObject({
+      result: 'not_met',
+      found: 'it is 2160 x 2700',
+    });
     expect(judge(px, list(was), { ...large, written: large.size }).result).toBe('not_met');
+  });
+
+  it('knows which editor saves at full size alone', async () => {
+    const { gimpCore } = await import('@editmamei/verbs/families/core/gimp.ts');
+    const { photoshopCore } = await import('@editmamei/verbs/families/core/photoshop.ts');
+    expect(gimpCore.export_photo!.default!.fullSizeOnly).toBe(true);
+    expect(photoshopCore.export_photo!.default!.fullSizeOnly).toBeUndefined();
   });
 
   it('finds words across layers, whatever their quotes and case', () => {

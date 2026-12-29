@@ -21,6 +21,8 @@ export interface Facts {
   size?: Size;
   /** The size of a file just written, which may be smaller than the document. */
   written?: Size;
+  /** The editor can save a copy smaller than the document. */
+  smallerCopies?: boolean;
   /** The live text of the document. */
   texts?: readonly TextRead[];
 }
@@ -164,8 +166,8 @@ export function judge(p: Point, list: Kept, facts: Facts): Judged {
     // Where a file was written, that file is judged and not the document.
     const is = facts.written ?? size;
     if (!want || !is) return said('look');
-    // The document can stay as large as it is: a save writes the copy smaller.
-    if (!facts.written && savesAs(is, want))
+    // The document can stay as large as it is where a save writes the copy smaller.
+    if (!facts.written && facts.smallerCopies && savesAs(is, want))
       return said('look', `save it with long_edge_px ${Math.max(want.width, want.height)}`);
     return met(sameSize(is, want), `it is ${is.width} x ${is.height}`);
   }

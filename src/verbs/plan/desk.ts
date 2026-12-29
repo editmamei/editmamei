@@ -27,6 +27,8 @@ import { lookOf, PlanKeeper, sameSize, type Photo, type Size } from './keeper.js
 export interface PlanSight {
   read: DocReader;
   picture(region?: Box): Promise<ToolResult | undefined>;
+  /** Whether a save can write a copy smaller than the document. */
+  smallerCopies: boolean;
 }
 
 /** An open document and the key it is remembered under. */
@@ -355,6 +357,7 @@ export class PlanDesk {
       ...(now ? { now } : {}),
       ...(size ? { size } : {}),
       ...(written ? { written } : {}),
+      smallerCopies: sight.smallerCopies,
       texts,
     };
     const judged = list ? list.points.map((x) => judge(x, list, facts)) : [];

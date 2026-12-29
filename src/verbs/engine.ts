@@ -458,8 +458,10 @@ export class VerbEngine {
   private async sightOf(doc: DocRef): Promise<PlanSight | undefined> {
     const ctx = await this.lookingAt(doc);
     if (!ctx) return undefined;
+    const save = this.router.available(doc.editor, 'export_photo', 'default');
     return {
       read: this.reader(doc.editor, ctx),
+      smallerCopies: save?.fullSizeOnly !== true,
       picture: async (region) => {
         if (!this.measuring()) return undefined;
         try {
