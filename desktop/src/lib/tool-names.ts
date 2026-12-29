@@ -1,6 +1,7 @@
 // Which engine tool the app's own screens call, on either surface. The engine's verb surface (Engine 2) has one tool per
 // capability for every editor; an engine without verbs has per-editor tools. Pure, so it is unit tested.
 import type { EditorName } from './chat/types';
+import type { SettingsFile } from './cli';
 import type { PingResult } from './engine.svelte';
 
 type Has = (name: string) => boolean;
@@ -40,6 +41,9 @@ export function drivenEditor(i: {
   return names.find((e) => (e === 'Photoshop' ? found[e] !== false : found[e] === true)) ?? 'Photoshop';
 }
 
+/** Whether the `editor` setting lets the engine have GIMP. */
+const allowsGimp = (pinned: SettingsFile['editor']) => pinned === 'auto' || pinned === 'gimp';
+
 /**
  * An editor that is on this computer but that the engine does not have, because it looks for GIMP and PhotoCraft only
  * when it starts: it was installed since, or that search ran out of time. Null until the engine's `status` has
@@ -50,40 +54,31 @@ export function editorAwaitingRestart(i: {
   absent: readonly string[];
   gimpFound: boolean | null;
   photocraftFound: boolean | null;
-  pinned: 'auto' | 'photoshop' | 'gimp';
+  pinned: SettingsFile['editor'];
 }): EditorName | null {
   if (!i.loaded.length) return null;
   const has = (id: string) => i.loaded.includes(id) && !i.absent.includes(id);
-  if (i.gimpFound === true && !has('gimp') && i.pinned !== 'photoshop') return 'GIMP';
+  if (i.gimpFound === true && !has('gimp') && allowsGimp(i.pinned)) return 'GIMP';
   return i.photocraftFound === true && !has('photocraft') ? 'PhotoCraft' : null;
 }
 
-/** An editor that a photo can be opened in, or why it cannot be now. */
-export interface OpenChoice {
-  editor: EditorName;
-  /** What to do first; null when it can open one. */
-  why: string | null;
-}
-
 /**
- * The editors on this computer that a photo can be opened in, the one the engine drives first. One that the engine does not
- * have until it starts again says so. One that the `editor` setting leaves out is not there at all.
+ * The editors on this computer that a photo can be opened in by hand, the one the engine drives first. GIMP and PhotoCraft
+ * open it in their own window, so the engine need not have them. GIMP is left out when the `editor` setting leaves it out.
  */
-export function openChoices(i: Parameters<typeof drivenEditor>[0] & { pinned: 'auto' | 'photoshop' | 'gimp' }): OpenChoice[] {
+export function openChoices(i: Parameters<typeof drivenEditor>[0] & { pinned: SettingsFile['editor'] }): EditorName[] {
   const driven = drivenEditor(i);
   const found = { Photoshop: i.photoshopFound, GIMP: i.gimpFound, PhotoCraft: i.photocraftFound };
-  const out: OpenChoice[] = [];
-  for (const editor of [driven, ...(['Photoshop', 'PhotoCraft', 'GIMP'] as const).filter((e) => e !== driven)]) {
+  const out = [driven, ...(['Photoshop', 'PhotoCraft', 'GIMP'] as const).filter((e) => e !== driven)].filter((editor) => {
     const id = EDITOR_ID[editor];
-    const has = i.loaded.includes(id) && !i.absent.includes(id);
-    // The engine looks for Photoshop again by itself, and for the others only when it starts.
-    if (has || (found[editor] === true && (!i.loaded.length || (editor === 'Photoshop' && i.loaded.includes(id))))) out.push({ editor, why: null });
-    else if (found[editor] === true && (editor === 'PhotoCraft' || (editor === 'GIMP' && i.pinned !== 'photoshop'))) {
-      out.push({ editor, why: 'Save your open photos, then restart the engine in Settings, under Setup and repair, to use it.' });
-    }
-  }
-  // Nothing was found: the engine says what is missing better than an empty list.
-  return out.some((c) => !c.why) ? out : [{ editor: driven, why: null }, ...out.filter((c) => c.editor !== driven)];
+    if (i.loaded.includes(id) && !i.absent.includes(id)) return true;
+    if (found[editor] !== true) return false;
+    // The engine opens it in Photoshop, so it has to have that one.
+    if (editor === 'Photoshop') return !i.loaded.length || i.loaded.includes(id);
+    return editor === 'PhotoCraft' || allowsGimp(i.pinned);
+  });
+  // Nothing was found: trying one says what is missing better than an empty list.
+  return out.length ? out : [driven];
 }
 
 /** The tool that opens a file: the verb when the engine has it, else the editor's own. */

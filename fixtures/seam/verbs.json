@@ -638,6 +638,7 @@
       "kind": "verb",
       "family": "photos",
       "fields": [
+        "bins",
         "channels",
         "document",
         "editor_options",

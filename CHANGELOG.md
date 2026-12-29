@@ -22,7 +22,11 @@ earlier versions are preserved in the archived wiki repository's
   folder for it. Add photos with the button or drop them on the page, up to 100 MB each, and download any photo to a place you
   choose.
 - **Desktop asks which editor opens a cloud photo.** "Open in..." lists the ones on your computer, out of Photoshop, PhotoCraft
-  and GIMP, when there is more than one. It used to open every photo in your default editor.
+  and GIMP, when there is more than one, and the photo opens in that editor's own window. It used to open every photo in your
+  default editor, and GIMP or PhotoCraft could have it open with no window to see.
+- **Cloud photos work on several computers of one account in Editmamei Desktop.** Adding a second computer used to end them on
+  the first, with advice to check its clock. Now each keeps its photos. Remote control is on one computer at a time: turn it
+  on where you want it, and Desktop names the computer it leaves and asks first.
 - **Desktop shows the name of your plan** in the corner of the window and on the Account and Plan pages, as your account gives it.
 - **Put a person or a thing from one photo into another in one call.** `place_image` `op=cut_out` takes it out of a file or
   another open photo, which stays as it is, and places it as a layer with a mask you can still change. Editmamei works out
@@ -50,6 +54,9 @@ earlier versions are preserved in the archived wiki repository's
 
 ### Changed
 
+- **A histogram shows what it measured, in a shorter answer.** `get_histogram` with a region now comes with a small picture of
+  that region and its average color, so your AI can see that it measured the plate and not the table. The histogram has 32
+  counts; `bins` 256 gives one per level. In Photoshop, PhotoCraft and GIMP.
 - **Edits in the Desktop chat look natural.** "Make it better" or "warmer" is now a small step, without the hard contrast,
   halos and neon color it could bring. Ask for a strong look and you still get one.
 - **`select` with `mode=subject` takes the whole subject in PhotoCraft.** It used to be found by color and contrast, which
@@ -76,6 +83,22 @@ earlier versions are preserved in the archived wiki repository's
 
 - **GIMP finds a font you install while it is open.** It read the fonts once, when it started, so new text could not use the font
   until the next start.
+- **The dropdowns in Desktop's mindset builder stay inside the window.** Long choices wrap onto more lines, where they used to run
+  past the edge.
+- **Desktop says why it is not let in.** When another computer has taken Remote control over, or this one was taken out of your
+  account, the page says so and has a button to go on. You don't have to forget the computer first any more.
+- **Text in PhotoCraft no longer disappears when its letters are too big for its box.** The box now grows with the text, unless you
+  give a height in the same call: then the answer says that the text does not fit. In Photoshop, the answer says when none of the
+  text shows.
+- **Text changed and moved in one call lands where it should.** Centered text now sits in the middle of the box you give, not with
+  its first letter at the box's left edge, and the answer says where the text is after the move. A box may say where it goes
+  as well as how large it is. In Photoshop, PhotoCraft and GIMP.
+- **A shape in PhotoCraft can be recolored.** `fill` with `op=color` refused every shape, saying it was a gradient.
+- **A shape that hangs over the edge of the canvas goes where you send it in PhotoCraft.** Moves and resizes were worked out from
+  the part inside the canvas, so it landed in the wrong place.
+- **PhotoCraft names the sides of a box.** Where a layer or a selection is came back as four bare numbers, which an AI could read
+  as two corners. It now says x, y, width and height, as in Photoshop.
+- **A hazy edit is noticed sooner.** The note that an edit turned the blacks gray stayed silent for some edits that looked hazy.
 - **What a photo cuts off at its edge is selected right up to that edge in PhotoCraft.** A strip a few pixels wide was left
   out.
 - **`replace_last` no longer takes back the wrong step.** After an edit that failed half way it could undo what that edit had
@@ -86,6 +109,8 @@ earlier versions are preserved in the archived wiki repository's
   instead.
 - **The usage statistics count edits made in PhotoCraft.** The totals a session reports (edits made, files saved) left them
   out. Nothing new is sent; [the privacy page](docs/privacy.md) lists every field.
+- **Desktop finds the GIMP you chose.** With a GIMP path in your settings, the app could say that GIMP is not on your computer
+  while your AI was editing in it.
 
 ## [Editmamei Desktop 0.12.5] — 2026-12-27
 

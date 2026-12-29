@@ -3229,9 +3229,15 @@ class TestFontFolders(unittest.TestCase):
         self.assertIn(os.path.join('H', 'Library', 'Fonts'), lib.font_dirs('darwin', {}, 'H'))
         self.assertIn(os.path.join('H', '.local', 'share', 'fonts'),
                       lib.font_dirs('linux', {}, 'H'))
-        moved = lib.font_dirs('linux', {'XDG_DATA_HOME': 'X'}, 'H')
-        self.assertIn(os.path.join('X', 'fonts'), moved)
-        self.assertNotIn(os.path.join('H', '.local', 'share', 'fonts'), moved)
+        usual = lib.font_dirs('linux', {}, 'H')
+        data = os.path.abspath('X')
+        self.assertEqual(lib.font_dirs('linux', {'XDG_DATA_HOME': data}, 'H'),
+                         usual + [os.path.join(data, 'fonts')])
+        # A relative one counts for nothing, and the usual one is not listed twice.
+        self.assertEqual(lib.font_dirs('linux', {'XDG_DATA_HOME': 'X'}, 'H'), usual)
+        home = os.path.abspath('H')
+        same = lib.font_dirs('linux', {'XDG_DATA_HOME': os.path.join(home, '.local', 'share')}, home)
+        self.assertEqual(same, lib.font_dirs('linux', {}, home))
 
     def test_a_folder_changes_its_date_when_a_font_comes_or_goes(self):
         with tempfile.TemporaryDirectory() as d:
@@ -3279,12 +3285,14 @@ class TestFontWatch(unittest.TestCase):
         self.dates = {'fonts': 1}
         self.reads = 0
         self.fails = False
+        self.answer = None
         self.watch = lib.FontWatch(lambda: dict(self.dates), self.refresh)
 
     def refresh(self):
         self.reads += 1
         if self.fails:
             raise RuntimeError('no')
+        return self.answer
 
     def test_reads_again_only_after_a_change(self):
         self.assertFalse(self.watch.check())
@@ -3299,8 +3307,11 @@ class TestFontWatch(unittest.TestCase):
         self.fails = True
         self.assertFalse(self.watch.check())
         self.fails = False
+        self.answer = False
+        self.assertFalse(self.watch.check())
+        self.answer = True
         self.assertTrue(self.watch.check())
-        self.assertEqual(self.reads, 2)
+        self.assertEqual(self.reads, 3)
 
 
 class TestTextValidation(unittest.TestCase):

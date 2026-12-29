@@ -237,12 +237,20 @@ export interface ResolveBootEditorsOptions {
 }
 
 /**
+ * The GIMP path the person configured: `EDITMAMEI_GIMP_PATH`, else the `gimp_path` setting. An empty
+ * variable counts as unset, as it does in `detectGimp`, so the setting still applies.
+ */
+export function configuredGimpPath(
+  settings: Pick<Settings, 'gimp_path'>,
+  env: Record<string, string | undefined> = process.env
+): string | undefined {
+  return env.EDITMAMEI_GIMP_PATH || settings.gimp_path || undefined;
+}
+
+/**
  * The whole boot-time editor decision, in one testable, mostly-pure
  * function: applies the `EDITMAMEI_EDITOR` env override onto the loaded
- * settings, resolves a `gimp_path` override (`EDITMAMEI_GIMP_PATH` wins over
- * the settings field, mirroring how `detectGimp` itself already treats that
- * env var — and, like `detectGimp`, treats an EMPTY string as unset rather
- * than as an override to nothing, so the settings field still applies) into
+ * settings, turns the configured GIMP path (`configuredGimpPath`) into
  * a `detectGimp` override, runs `detectEditors`, and folds the result
  * through `resolveEditorRegistration`. `src/index.ts` calls this directly
  * instead of inlining the wiring so the whole decision can be exercised with
@@ -253,11 +261,7 @@ export async function resolveBootEditors(
 ): Promise<EditorRegistrationDecision> {
   const env = opts.env ?? process.env;
   const effectiveSettings = applyEditorEnvOverride(opts.settings, env);
-  const envGimpPath = env.EDITMAMEI_GIMP_PATH;
-  const gimpPathOverride =
-    envGimpPath && envGimpPath.length > 0
-      ? envGimpPath
-      : (effectiveSettings.gimp_path ?? undefined);
+  const gimpPathOverride = configuredGimpPath(effectiveSettings, env);
   const detectGimpOverride = gimpPathOverride
     ? (o?: DetectGimpOptions) =>
         detectGimp({ ...o, env: { ...(o?.env ?? env), EDITMAMEI_GIMP_PATH: gimpPathOverride } })

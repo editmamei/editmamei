@@ -31,13 +31,13 @@ export const LOOK_CONVERSIONS: Record<string, Conversion> = {
   ps_get_histogram(a) {
     if (!only(a, ['channel'])) return undefined;
     const ch = PS_CHANNEL[String(a.channel ?? 'composite')];
-    return ch ? to('get_histogram', { channels: [ch] }) : undefined;
+    return ch ? to('get_histogram', { channels: [ch], bins: 256 }) : undefined;
   },
   gimp_get_histogram(a) {
     // The verb reads at full resolution and has no selection-channel field.
     if (!only(a, ['image', 'channels', 'exact', 'region'])) return undefined;
     const { exact: _exact, ...rest } = a;
-    return to('get_histogram', withDocument('gimp', rest));
+    return to('get_histogram', { ...withDocument('gimp', rest), bins: 256 });
   },
   ps_compare_regions(a) {
     if (

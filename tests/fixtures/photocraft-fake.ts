@@ -95,6 +95,8 @@ export interface FakeLayerSeed {
   kind?: string;
   /** [x, y, width, height] of its pixels. Default the whole 100 x 80 document. */
   bounds?: number[];
+  /** A shape layer's fill: a color, or a gradient as PhotoCraft describes it. */
+  fill?: unknown;
   children?: FakeLayerSeed[];
 }
 
@@ -174,7 +176,9 @@ export interface FakeLayer {
   xmp?: string;
   children?: FakeLayer[];
   /** A type layer's words, size in points and box, laid out by `layOut`. */
-  type?: { text: string; size: number; box?: number[] };
+  type?: { text: string; size: number; box?: number[]; align?: string };
+  /** A shape layer's fill. */
+  shapeFill?: unknown;
 }
 
 /**
@@ -228,11 +232,22 @@ const withoutFilterMasks = (list: FakeLayer[]): FakeLayer[] =>
     ...(l.children ? { children: withoutFilterMasks(l.children) } : {}),
   }));
 
+/** The list with each shape's box cut off at the canvas edge, as doc_inspect gives it. */
+const cutShapes = (list: FakeLayer[], [, , width, height]: number[]): FakeLayer[] =>
+  list.map((l) => {
+    if (l.children) return { ...l, children: cutShapes(l.children, [0, 0, width!, height!]) };
+    if (l.kind !== 'Shape' || !l.bounds) return l;
+    const [x, y, w, h] = l.bounds as [number, number, number, number];
+    const [x0, y0] = [Math.max(0, x), Math.max(0, y)];
+    const size = [Math.min(width!, x + w) - x0, Math.min(height!, y + h) - y0];
+    return { ...l, bounds: size.every((v) => v > 0) ? [x0, y0, ...size] : [0, 0, 0, 0] };
+  });
+
 /** Commands that read, or change no History row. */
 const NO_HISTORY =
-  /^(history\.(newSnapshot|deleteSnapshot|selectState)|channel\.target|type\.(info|fonts))/;
+  /^(history\.(newSnapshot|deleteSnapshot|selectState)|channel\.target|type\.(info|fonts)|shape\.info)/;
 /** Commands that leave PhotoCraft's change counter alone. */
-const NO_REVISION = /^(history\.(newSnapshot|deleteSnapshot)|type\.(info|fonts))$/;
+const NO_REVISION = /^(history\.(newSnapshot|deleteSnapshot)|type\.(info|fonts)|shape\.info)$/;
 /** PhotoCraft's History: the 50 states it keeps, and the row before them. */
 const HISTORY_ROWS = 51;
 
@@ -255,6 +270,7 @@ export function fakePhotoCraft(opts: FakeOptions = {}) {
     hasMask: s.hasMask ?? false,
     ...(s.clipped ? { clipped: true } : {}),
     ...(s.adjustment ? { adjustment: { kind: s.adjustment, params: {} } } : {}),
+    ...(s.fill !== undefined ? { shapeFill: s.fill } : {}),
     ...(s.children ? { children: s.children.map(make) } : { bounds: s.bounds ?? [0, 0, 100, 80] }),
   });
   const background: FakeLayer = {
@@ -857,10 +873,16 @@ export function fakePhotoCraft(opts: FakeOptions = {}) {
         if (params.text !== undefined) l.type.text = String(params.text);
         if (params.box !== undefined) l.type.box = params.box as number[];
         if (params.size !== undefined) l.type.size = Number(params.size);
+        if (params.align !== undefined) {
+          const align = String(params.align);
+          l.type.align = align[0]!.toUpperCase() + align.slice(1);
+        }
         return null;
       }
       case 'type.info': {
-        const t = layerOf(Number(params.layer))?.type;
+        const l = layerOf(Number(params.layer));
+        if (l?.kind === 'Type') l.type ??= { text: l.name, size: 12 };
+        const t = l?.type;
         if (!t) throw new Error('not a type layer');
         return {
           text: t.text,
@@ -868,6 +890,7 @@ export function fakePhotoCraft(opts: FakeOptions = {}) {
           pxPerPt: (opts.ppi ?? 72) / 72,
           transform: [1, 0, 0, 1, t.box?.[0] ?? 0, t.box?.[1] ?? 0],
           runs: [{ start: 0, end: t.text.length, style: { size_pt: t.size } }],
+          paragraphs: [{ style: { align: t.align ?? 'Left' } }],
           shape: t.box ? { Box: { x: 0, y: 0, width: t.box[2], height: t.box[3] } } : 'Point',
           lines: layOut(t, (opts.ppi ?? 72) / 72),
         };
@@ -943,6 +966,25 @@ export function fakePhotoCraft(opts: FakeOptions = {}) {
         insertAbove(l);
         state.hasSelection = false;
         return { layer: l.id };
+      }
+      case 'shape.info': {
+        const l = layerOf(Number(params.layer));
+        if (l?.kind !== 'Shape') throw new Error('the target must be a shape layer');
+        const [x, y, w, h] = l.bounds as [number, number, number, number];
+        const corners = [
+          [x, y],
+          [x + w, y],
+          [x + w, y + h],
+          [x, y + h],
+        ];
+        const knots = corners.map((p) => ({ anchor: p, in: p, out: p }));
+        return { fill: l.shapeFill ?? '#000000', stroke: null, path: { subpaths: [{ knots }] } };
+      }
+      case 'shape.edit': {
+        const l = layerOf(Number(params.layer));
+        if (l?.kind !== 'Shape') throw new Error('the target must be a shape layer');
+        if (params.fill !== undefined) l.shapeFill = params.fill;
+        return null;
       }
       case 'layer.fill.solidColor.set': {
         const l = layerOf(targetOf(params));
@@ -1057,7 +1099,7 @@ export function fakePhotoCraft(opts: FakeOptions = {}) {
               selectionBounds: state.hasSelection ? (opts.selected ?? [0, 0, 10, 10]) : null,
               history: state.history.slice(0, state.current + 1),
               revision: state.revision,
-              layers: withoutFilterMasks(state.layers),
+              layers: cutShapes(withoutFilterMasks(state.layers), state.view),
               activeLayer: state.activeLayer,
               selectedLayers: state.selectedLayers,
               channels: { alpha: state.alpha.map((name, i) => ({ name, index: 3 + i })) },

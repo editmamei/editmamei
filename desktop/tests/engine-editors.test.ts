@@ -6,7 +6,8 @@ const found = { photoshop: false, gimp: false, photocraft: true };
 const getStatus = vi.fn(async () => ({
   editors: { photoshop: { found: found.photoshop }, gimp: { found: found.gimp }, photocraft: { found: found.photocraft } }
 }));
-vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(async () => null) }));
+const invoke = vi.fn(async (..._: unknown[]): Promise<unknown> => null);
+vi.mock('@tauri-apps/api/core', () => ({ invoke: (...a: unknown[]) => invoke(...a) }));
 vi.mock('../src/lib/cli', async (original) => ({
   ...(await original<object>()),
   getStatus: () => getStatus(),
@@ -96,27 +97,35 @@ describe('Open in', () => {
   });
 
   it('asks the engine what it has when that is not known, and leaves out an editor that is not there', async () => {
-    // The status report alone has GIMP too. Only the engine knows that it has not loaded it.
     found.gimp = true;
     await engine.lookAgain();
     engine.loadedEditors = [];
     callTool.mockClear();
     const choices = await engine.openChoices();
     expect(callTool).toHaveBeenCalledTimes(1);
-    expect(choices.map((c) => [c.editor, c.why === null])).toEqual([['PhotoCraft', true], ['GIMP', false]]);
+    expect(choices).toEqual(['PhotoCraft', 'GIMP']);
   });
 
   it('opens the file in the editor that was picked, whichever one the engine drives', async () => {
     await engine.runPing();
     expect(engine.editor).toBe('PhotoCraft');
     callTool.mockClear();
-    await engine.openFile('/Users/sample/beach.jpg', 'GIMP');
+    await engine.openFile('/Users/sample/beach.jpg', 'Photoshop');
     const [call] = callTool.mock.calls[0] as unknown as [{ name: string; arguments: unknown }];
-    expect(call).toMatchObject({ name: 'open_photo', arguments: { file_path: '/Users/sample/beach.jpg', editor: 'gimp' } });
+    expect(call).toMatchObject({ name: 'open_photo', arguments: { file_path: '/Users/sample/beach.jpg', editor: 'photoshop' } });
+  });
+
+  it.each([['GIMP', 'gimp'], ['PhotoCraft', 'photocraft']] as const)('opens it in the window of %s, not in the engine', async (name, editor) => {
+    invoke.mockClear();
+    await engine.openFile('/Users/sample/beach.jpg', name);
+    expect(invoke.mock.calls).toEqual([['open_in_window', { path: '/Users/sample/beach.jpg', editor }]]);
+    expect(callTool).not.toHaveBeenCalled();
+    invoke.mockRejectedValueOnce(new Error(`${name} was not found on this computer.`));
+    await expect(engine.openFile('/Users/sample/beach.jpg', name)).rejects.toThrow('was not found');
   });
 
   it('says why when the photo did not open', async () => {
-    callTool.mockResolvedValueOnce({ content: [{ type: 'text', text: 'GIMP is not running.' }], isError: true } as never);
-    await expect(engine.openFile('/Users/sample/beach.jpg', 'GIMP')).rejects.toThrow('GIMP is not running.');
+    callTool.mockResolvedValueOnce({ content: [{ type: 'text', text: 'Photoshop is not running.' }], isError: true } as never);
+    await expect(engine.openFile('/Users/sample/beach.jpg', 'Photoshop')).rejects.toThrow('Photoshop is not running.');
   });
 });

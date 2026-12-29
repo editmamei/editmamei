@@ -423,7 +423,7 @@ export const photocraftAdjust: AdapterBindings = {
         r.recolored
           ? `Recolored "${r.name}" to ${String(a.color)}.`
           : `Filled "${r.name}" with ${String(a.color)}.`,
-        { layer: r.name, recolored: r.recolored }
+        { layer: r.name, color: a.color, ...(r.recolored ? { recolored: true } : {}) }
       );
     }),
     color_layer: direct(async (a, ctx) => {

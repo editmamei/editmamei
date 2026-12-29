@@ -62,6 +62,8 @@ describe('what an edit did to them', () => {
 
   it('says blacks that turned gray, not blacks that were gray', () => {
     expect(watch().after('a', toneOf(hazy)!, 'tones')).toContain('blacks have turned gray');
+    expect(watch().after('a', toneOf(jpeg(41, 0))!, 'tones')).toContain('blacks have turned gray');
+    expect(watch().after('a', toneOf(jpeg(23, 0))!, 'tones')).toBeUndefined();
     const foggy = new ToneWatch();
     foggy.looked('a', toneOf(hazy)!);
     expect(foggy.after('a', toneOf(hazy)!, 'tones')).toBeUndefined();

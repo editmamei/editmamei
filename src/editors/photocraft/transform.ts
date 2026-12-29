@@ -5,7 +5,7 @@
  */
 import { PhotoCraftError, type PhotoCraftBackend } from '../../backends/photocraft/backend.js';
 import { readActive } from './inspect.js';
-import { findWorkLayer, layerState, pick, type FoundLayer } from './layers.js';
+import { findWorkLayer, layerState, pick, wholeShape, type FoundLayer } from './layers.js';
 import { openNew } from './open-photo.js';
 import {
   channels,
@@ -115,8 +115,12 @@ export async function transformLayer(
   ];
   const keep = `editmamei-keep-${process.pid}-${++kept}`;
   await pc.run(label, wholeLayer(Boolean(d.hasSelection), inner, keep));
-  const after = (await layerState(pc)).all.find((x) => x.id === l.id);
-  return { name: l.name, bounds: after?.bounds ?? null };
+  const s = await layerState(pc);
+  const after = s.all.find((x) => x.id === l.id);
+  return {
+    name: l.name,
+    bounds: after ? (await wholeShape(pc, after, s.size)).bounds : null,
+  };
 }
 
 function boxOf(l: FoundLayer): Box {

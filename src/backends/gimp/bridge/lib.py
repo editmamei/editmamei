@@ -3564,9 +3564,14 @@ def font_dirs(platform, env, home):
                 os.path.join(local, 'Microsoft', 'Windows', 'Fonts')]
     if platform == 'darwin':
         return ['/Library/Fonts', os.path.join(home, 'Library', 'Fonts')]
-    data = env.get('XDG_DATA_HOME') or os.path.join(home, '.local', 'share')
-    return ['/usr/share/fonts', '/usr/local/share/fonts', os.path.join(data, 'fonts'),
-            os.path.join(home, '.fonts')]
+    dirs = ['/usr/share/fonts', '/usr/local/share/fonts',
+            os.path.join(home, '.local', 'share', 'fonts'), os.path.join(home, '.fonts'),
+            # Where a Flatpak finds the fonts of the system and of the user.
+            '/run/host/fonts', '/run/host/user-fonts']
+    # Beside the usual folder, not in its place: in a Flatpak it is the app's own.
+    data = env.get('XDG_DATA_HOME') or ''
+    own = os.path.join(data, 'fonts')
+    return dirs + [own] if os.path.isabs(data) and own not in dirs else dirs
 
 
 # How far below a font folder its subfolders are looked at (Linux packages use two), and how many
@@ -3611,7 +3616,9 @@ class FontWatch:
         if dates == self._seen:
             return False
         try:
-            self._refresh()
+            # GIMP says False for one that failed.
+            if self._refresh() is False:
+                return False
         except Exception:  # noqa: BLE001 - whatever GIMP raises, the fonts it has still work
             return False
         self._seen = dates
