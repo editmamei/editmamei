@@ -96,14 +96,16 @@ interface Way {
   ofColor: boolean;
   up: boolean;
   word: string;
+  /** The word for the other way. */
+  other: string;
 }
 const WAYS: Partial<Record<Check, Way>> = {
-  brighter: { ...LIGHT, up: true, word: 'brighter' },
-  darker: { ...LIGHT, up: false, word: 'darker' },
-  warmer: { ...WARMTH, up: true, word: 'warmer' },
-  cooler: { ...WARMTH, up: false, word: 'cooler' },
-  more_color: { ...COLOR, up: true, word: 'more colorful' },
-  less_color: { ...COLOR, up: false, word: 'less colorful' },
+  brighter: { ...LIGHT, up: true, word: 'brighter', other: 'darker' },
+  darker: { ...LIGHT, up: false, word: 'darker', other: 'brighter' },
+  warmer: { ...WARMTH, up: true, word: 'warmer', other: 'cooler' },
+  cooler: { ...WARMTH, up: false, word: 'cooler', other: 'warmer' },
+  more_color: { ...COLOR, up: true, word: 'more colorful', other: 'less colorful' },
+  less_color: { ...COLOR, up: false, word: 'less colorful', other: 'more colorful' },
 };
 
 const plain = (s: string): string =>
@@ -236,9 +238,11 @@ export function judge(p: Point, list: Kept, facts: Facts): Judged {
   if (Math.min(...steps) >= way.seen + (list.cropped ? CROPPED_MORE : 0))
     return said('met', `it is ${way.word} than before`);
   // A small step may be all that was asked for: calling it missing would ask for a stronger edit.
-  return Math.max(...steps) > (list.cropped ? FAINT_CROPPED : FAINT)
-    ? said('look', `it is a little ${way.word} than before`)
-    : said('not_met', `it is not ${way.word} than before`);
+  if (Math.max(...steps) > (list.cropped ? FAINT_CROPPED : FAINT))
+    return said('look', `it is a little ${way.word} than before`);
+  // The wrong way is said as such: more of the same edit would take it further off.
+  const back = Math.max(...steps) <= -(way.seen + (list.cropped ? CROPPED_MORE : 0));
+  return said('not_met', `it is ${back ? way.other : `not ${way.word}`} than before`);
 }
 
 /** What a soft edge may stand past the page unseen, in pixels. */
