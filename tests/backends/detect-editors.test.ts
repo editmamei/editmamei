@@ -405,7 +405,7 @@ describe('moduleToolFitsEditors', () => {
   });
 
   it('keeps the editor-neutral tools on every boot', () => {
-    for (const name of ['make_graphic', 'make_video', 'make_sound', 'list_folder'])
+    for (const name of ['make_graphic', 'make_video', 'make_sound', 'make_font', 'list_folder'])
       expect(moduleToolFitsEditors(name, false)).toBe(true);
   });
 

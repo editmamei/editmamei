@@ -394,6 +394,8 @@ export const TOOL_TIERS: Record<string, Tier> = {
   make_graphic: 'pro',
   make_video: 'pro',
   make_sound: 'pro',
+  // Held back at 'dev' until it is promoted.
+  make_font: 'dev',
   ps_plan_edit: 'pro',
   ps_edit_photo_set: 'pro',
   ps_my_mindset: 'pro',
