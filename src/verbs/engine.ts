@@ -354,9 +354,10 @@ export class VerbEngine {
     try {
       const doc = parseDoc(document, this.router.here(), this.router.editors);
       return doc ? this.plans.asked(this.photoKey(doc, this.keyNow())) : [];
-    } catch {
+    } catch (e) {
       // An id of no editor here has no list.
-      return [];
+      if (e instanceof VerbError) return [];
+      throw e;
     }
   }
 

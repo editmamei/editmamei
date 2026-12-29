@@ -1,5 +1,5 @@
 /** Checklists where several documents are open: each keeps its own, and an answer names whose it is. */
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ToolResult } from '@editmamei/core/tool-registry.ts';
 import { VerbEngine } from '@editmamei/verbs/engine.ts';
 import { generalPlan } from '@editmamei/verbs/general-plan.ts';
@@ -28,6 +28,8 @@ describe('several open documents', () => {
   let engine: VerbEngine;
   let chat: string | undefined;
   let next: number;
+  /** Whether the editor's documents belong to one conversation, so that two can use one id. */
+  let ownDocuments = false;
   /** Runs while the engine reads a document's size. */
   let meanwhile: (() => Promise<unknown>) | undefined;
 
@@ -46,6 +48,7 @@ describe('several open documents', () => {
     docs = new Map();
     chat = 'one';
     next = 1;
+    ownDocuments = false;
     meanwhile = undefined;
     const run = (f: (a: Args, d: Doc, ctx: BindContext) => ToolResult) => ({
       run: async (a: Args, ctx: BindContext) => {
@@ -59,6 +62,7 @@ describe('several open documents', () => {
     const adapter: EditorAdapter = {
       editor,
       presenceTool: 'there',
+      documentsPerConversation: () => ownDocuments,
       listDocuments: async () => [...docs.keys()].map((id) => ({ id, name: id, active: false })),
       bindings: {
         open_photo: { default: opens },
@@ -162,6 +166,29 @@ describe('several open documents', () => {
     await plan({ document: a, checklist: [{ goal: 'Darker', check: 'darker' }] });
     expect(engine.askedChecks(a)).toEqual(['darker']);
     for (const none of ['ps:99', 'nowhere:1', '']) expect(engine.askedChecks(none)).toEqual([]);
+  });
+
+  it('say it of the list of this conversation where two have a document with one id', async () => {
+    start('photocraft');
+    ownDocuments = true;
+    const a = await open();
+    await plan({ document: a, checklist: [CUP] });
+    chat = 'two';
+    expect(engine.askedChecks(a)).toEqual([]);
+    await plan({ document: a, checklist: [{ goal: 'Brighter', check: 'brighter' }] });
+    expect(engine.askedChecks(a)).toEqual(['brighter']);
+    chat = 'one';
+    expect(engine.askedChecks(a)).toEqual(['neutral']);
+    chat = undefined;
+    expect(engine.askedChecks(a)).toEqual([]);
+  });
+
+  it('does not take a fault for a photo that nothing was asked of', async () => {
+    const a = await open();
+    vi.spyOn(engine.plans, 'asked').mockImplementation(() => {
+      throw new TypeError('broken');
+    });
+    expect(() => engine.askedChecks(a)).toThrow('broken');
   });
 
   it('share one list, also when they are named in one text, and are held against the first', async () => {
