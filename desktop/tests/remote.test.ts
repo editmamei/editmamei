@@ -590,7 +590,7 @@ describe('the Remote control page', () => {
     const input = (body: string, id: string) => new RegExp(`<input[^>]*data-testid="${id}"[^>]*>`).exec(body)?.[0] ?? '';
     const craft = page({});
     // The setting is where an editor is named, not the description.
-    const intro = (body: string) => /<h1.*?<\/h1>\s*(?:<!--.*?-->)*\s*<p[^>]*>(.*?)<\/p>/s.exec(body)?.[1];
+    const intro = (body: string) => /<p[^>]*>([^<]*)<\/p>/.exec(body.slice(body.indexOf('</h1>')))?.[1];
     expect(intro(craft)).toContain('the software on this computer does the editing');
     expect(input(craft, 'remote-editor-photocraft')).toContain('checked');
     expect(input(craft, 'remote-editor-photoshop')).not.toContain('checked');
