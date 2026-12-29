@@ -38,6 +38,20 @@ export interface Facts {
 
 /** So little color, a white or gray thing reads as white or gray. */
 const NEUTRAL = 5;
+/** From here on a color is most likely a thing's own, and not that of the light on a white one. */
+const OWN_COLOR = 36;
+/** A strong color with at most this share of the light of what is beside it is another thing. */
+const DARKER = 0.7;
+/** The least share of a place that a white thing in it takes up. */
+const LEAST = 0.25;
+/** From this share of a place on, a strong color in it may be the thing itself. */
+const A_PART = 0.1;
+/** Up to here a color is slight; from here on a part of a white thing is seen to have one. */
+const TINTED = 12;
+/** From this share of it on, a white thing is colored in part. */
+const IN_PART = 1 / 3;
+/** What is this much darker than the light parts, in steps of lightness, is their shadow. */
+const SHADOW = 15;
 /** Up to here it can't be told that a part changed; after a crop its cells lie a little off. */
 const FAINT = 0.03;
 const FAINT_CROPPED = 0.5;
@@ -62,9 +76,12 @@ export function placeNow(p: Point, list: Kept): Box | undefined {
   return width > 0 && height > 0 ? { x: left, y: top, width, height } : undefined;
 }
 
-/** The color of the light half of a place: what is white or gray there, without its shadows. */
-function whiteOf(c: Cells, place: Box): Lab {
-  const all = colorsIn(c, place);
+const colorOf = (l: Lab): number => Math.hypot(l[1], l[2]);
+/** The light a lightness stands for, as a share of white's. */
+const lightOf = (lightness: number): number => ((lightness + 16) / 116) ** 3;
+
+/** The middle color of the light half of these, so without their shadows. */
+function middleOfLight(all: readonly Lab[]): Lab {
   const middle = median(all.map((l) => l[0]));
   const light = all.filter((l) => l[0] >= middle);
   return [
@@ -74,12 +91,52 @@ function whiteOf(c: Cells, place: Box): Lab {
   ];
 }
 
-/** How a place reads as white or gray: its color in a word, or that it has none. */
-export function whitenessOf(c: Cells, place: Box): { neutral: boolean; found: string } {
-  const [, a, b] = whiteOf(c, place);
-  const color = Math.hypot(a, b);
-  if (color <= NEUTRAL) return { neutral: true, found: 'without a color' };
-  return { neutral: false, found: `${color > 12 ? '' : 'slightly '}${hueWord(a, b)}` };
+/**
+ * A place without the other things in it, such as the tea in a white cup and the table around it.
+ * They have a strong color and are clearly darker. A strong color as light as what is beside it
+ * stays: that is the yellow cup next to a white plate.
+ */
+function withoutOthers(all: readonly Lab[]): readonly Lab[] {
+  const calm = all.filter((l) => colorOf(l) <= OWN_COLOR);
+  if (calm.length < all.length * LEAST) return all;
+  const most = DARKER * lightOf(middleOfLight(calm)[0]);
+  return all.filter((l) => colorOf(l) <= OWN_COLOR || lightOf(l[0]) > most);
+}
+
+/** The colors that a place has a part of, the largest first. */
+function partsOf(all: readonly Lab[]): string {
+  const counts = new Map<string, number>();
+  for (const [, a, b] of all.filter((l) => colorOf(l) > TINTED))
+    counts.set(hueWord(a, b), (counts.get(hueWord(a, b)) ?? 0) + 1);
+  const words = [...counts].sort((x, y) => y[1] - x[1]);
+  const large = words.filter(([, n]) => n >= all.length * A_PART);
+  return (large.length ? large : words.slice(0, 1)).map(([word]) => word).join(' and ');
+}
+
+/**
+ * How a place reads as white or gray: its color in a word, or that it has none. With a colored part
+ * in it the colors can't tell a white cup of tea from a red cup on a white table, or a white cup on
+ * a yellow cloth from one that is yellow on a side, so that is one to look at. So is a place that
+ * has a color only without its darker things: a small bright thing can then outweigh a white one.
+ */
+export function whitenessOf(c: Cells, place: Box): { result: Verdict; found: string } {
+  const all = colorsIn(c, place);
+  const own = withoutOthers(all);
+  const middle = middleOfLight(own);
+  const color = colorOf(middle);
+  const unsure = { result: 'look' as const, found: `partly ${partsOf(all)}` };
+  if (color > NEUTRAL) {
+    if (colorOf(middleOfLight(all)) <= NEUTRAL) return unsure;
+    const slightly = color > TINTED ? '' : 'slightly ';
+    return { result: 'not_met', found: `${slightly}${hueWord(middle[1], middle[2])}` };
+  }
+  const seen = own.filter((l) => l[0] >= middle[0] - SHADOW);
+  const has = (cells: readonly Lab[], over: number, share: number): boolean =>
+    cells.filter((l) => colorOf(l) > over).length >= cells.length * share;
+  // Of all of it too: a dark, dull thing is no shadow of the light one beside it.
+  if (has(seen, TINTED, IN_PART) || has(all, TINTED, IN_PART) || has(all, OWN_COLOR, A_PART))
+    return unsure;
+  return { result: 'met', found: 'without a color' };
 }
 
 /**
@@ -216,8 +273,10 @@ export function judge(p: Point, list: Kept, facts: Facts): Judged {
   }
   if (!now || p.check === 'look' || (p.region && !place)) return said('look');
   if (p.check === 'neutral') {
-    const { neutral, found } = whitenessOf(now, place!);
-    return met(neutral, `it is ${found}`);
+    const { result, found } = whitenessOf(now, place!);
+    return result === 'look'
+      ? said(result, `its place is ${found}: that may be the thing itself, or something by it`)
+      : said(result, `it is ${found}`);
   }
   if (!list.base || list.lost) return said('look');
   if (p.check === 'kept') {

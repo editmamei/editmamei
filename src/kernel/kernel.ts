@@ -77,6 +77,8 @@ export interface KernelDeps {
   verbTarget?: HostApi['verbTarget'];
   /** HostApi.verbHistorySpan: count a document's history around a whole call (the verbs module). */
   verbHistorySpan?: HostApi['verbHistorySpan'];
+  /** HostApi.askedChecks: what a document's checklist is checked for (the verbs module). */
+  askedChecks?: HostApi['askedChecks'];
   /** HostApi.verbAvailable: whether an editor runs a verb's op here (the verbs module). */
   verbAvailable?: HostApi['verbAvailable'];
   /** Handed to modules as `HostApi.teamSettings`. */
@@ -99,6 +101,7 @@ export class Kernel {
   private readonly verbTarget?: HostApi['verbTarget'];
   private readonly verbHistorySpan?: HostApi['verbHistorySpan'];
   private readonly verbAvailable?: HostApi['verbAvailable'];
+  private readonly askedChecks?: HostApi['askedChecks'];
   private readonly teamSettings?: HostApi['teamSettings'];
   private readonly sessionId: string;
   private readonly logger: Logger;
@@ -143,6 +146,7 @@ export class Kernel {
     this.verbTarget = deps.verbTarget;
     this.verbHistorySpan = deps.verbHistorySpan;
     this.verbAvailable = deps.verbAvailable;
+    this.askedChecks = deps.askedChecks;
     this.teamSettings = deps.teamSettings;
     this.sessionId = deps.sessionId;
     this.logger = deps.logger;
@@ -200,6 +204,7 @@ export class Kernel {
       ...(this.verbTarget ? { verbTarget: this.verbTarget } : {}),
       ...(this.verbHistorySpan ? { verbHistorySpan: this.verbHistorySpan } : {}),
       ...(this.verbAvailable ? { verbAvailable: this.verbAvailable } : {}),
+      ...(this.askedChecks ? { askedChecks: this.askedChecks } : {}),
       ...(this.teamSettings ? { teamSettings: this.teamSettings } : {}),
       connection: this.connection,
       executeScript: (innerBody, timeoutMs) => runScript(this.connection, innerBody, timeoutMs),

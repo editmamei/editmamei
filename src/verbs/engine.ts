@@ -349,6 +349,18 @@ export class VerbEngine {
   /** Documents whose history is counted around a whole call by openSpan, not by the calls inside. */
   private readonly spans = new Map<string, object>();
 
+  /** How each point of a document's checklist is checked, in the current call's conversation. */
+  askedChecks(document: string): readonly string[] {
+    try {
+      const doc = parseDoc(document, this.router.here(), this.router.editors);
+      return doc ? this.plans.asked(this.photoKey(doc, this.keyNow())) : [];
+    } catch (e) {
+      // An id of no editor here has no list.
+      if (e instanceof VerbError) return [];
+      throw e;
+    }
+  }
+
   /**
    * Count a document's history for undo around more than the verb call's own work: from now until
    * the returned end(), everything on the document is one verb call, including what an interceptor

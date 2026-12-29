@@ -296,6 +296,16 @@ export interface HostApi {
   verbAvailable?(editor: string, verb: string, op?: string): boolean;
 
   /**
+   * How each point of the document's checklist is checked ("darker", "neutral", ...), in the
+   * order of the list; empty when it has none, or when no such document is known. `document` is a verb
+   * document id ("ps:1234"). A module that changes a photo on its own reads it first, so it doesn't
+   * work against what was asked for. Read it before anything is awaited: the list is the current
+   * conversation's. A point about a part of the photo is not told apart from one about all of it.
+   * Additive-optional like `hasTool?` (does not raise `KERNEL_ABI`).
+   */
+  askedChecks?(document: string): readonly string[];
+
+  /**
    * Absolute path of the render helper (the `editmamei-render-*` program that draws graphics,
    * video frames and sound), or undefined when none is installed. Additive-optional like `hasTool?`
    * (does not raise `KERNEL_ABI`): a module checks for the method before calling it.
