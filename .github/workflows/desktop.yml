@@ -3,7 +3,7 @@
 #
 # The checks (app, render helper, panel isolation) run on pull requests to `dev`, on pushes to `dev` and to `feat/desktop-*`
 # branches, weekly, and by hand; the render helper and the macOS jobs only when the change reaches their code (the
-# `changes` job), except in the weekly and by-hand runs, which run every check. On a pull request the macOS checks run on
+# `changes` job), except in the weekly and by-hand runs, which leave none of these out. On a pull request the macOS checks run on
 # Intel runners only, because Apple Silicon runners can sit unassigned until GitHub cancels the job and fails the run.
 # Pushes to `dev` and the weekly run leave Apple Silicon out too: apple-silicon-nightly.yml runs its checks there every
 # night (`only: apple-silicon`). Pushes to `feat/desktop-*` and runs by hand include it. The installers and the Nix jobs run only for `feat/desktop-*` pushes and by hand. Nothing here publishes anything: the installers
@@ -39,7 +39,7 @@ on:
       - 'package.json'
       - 'package-lock.json'
       - '.github/workflows/desktop.yml'
-  # Weekly, every check in full: a new stable Rust (its lints run with -D warnings) or a new runner image shows up here,
+  # Weekly, every check in full but the Apple Silicon ones: a new stable Rust (its lints run with -D warnings) or a new runner image shows up here,
   # not in the next unrelated pull request that happens to touch the render helper.
   schedule:
     - cron: '23 5 * * 1'

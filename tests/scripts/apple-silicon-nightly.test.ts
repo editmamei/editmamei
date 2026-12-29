@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import {
+  END_MIN,
   LAST_START_MIN,
   RETRY_MIN,
   RUNS,
@@ -21,8 +22,13 @@ const neverRan = (name: string): Job => ({ name, conclusion: 'cancelled', runner
 describe('judge', () => {
   const red = { conclusion: 'failure' };
 
-  it('a green run passed, whatever its jobs say', () => {
-    expect(judge({ conclusion: 'success' }, [ran('a', 'success')]).state).toBe('passed');
+  it('a green run passed only when a check ran', () => {
+    const green = { conclusion: 'success' };
+    expect(judge(green, [ran('changes', 'success'), ran('mac', 'success')]).state).toBe('passed');
+    expect(judge(green, [ran('changes', 'success'), ran('mac', 'skipped')])).toEqual({
+      state: 'failed',
+      jobs: ['the run is green, but no check ran'],
+    });
   });
 
   it('a job that never got a runner is not a failure', () => {
@@ -32,10 +38,10 @@ describe('judge', () => {
     });
   });
 
-  it('a failed job wins over one that never got a runner', () => {
+  it('a failed job wins over one that never got a runner, and both are named', () => {
     expect(judge(red, [neverRan('mac'), ran('tests', 'failure')])).toEqual({
       state: 'failed',
-      jobs: ['tests'],
+      jobs: ['mac: not tested, no runner came', 'tests'],
     });
   });
 
@@ -131,6 +137,96 @@ describe('follow', () => {
     };
     expect(await follow(RUN, w.deps)).toMatchObject({ state: 'passed', attempts: 2 });
     expect(w.calls.filter((c) => c === 'again 7')).toHaveLength(1);
+  });
+
+  it('starts no attempt after the last start, and one exactly on it', async () => {
+    // The first attempt ends after `took` minutes; the second would start RETRY_MIN later.
+    const starts = async (took: number) => {
+      const w = world([[neverRan('mac')], [ran('mac', 'success')]]);
+      const real = w.deps.github.run;
+      w.deps.github.run = async () =>
+        w.deps.clock.now() < took * MINUTE ? { ...(await real()), status: 'queued' } : real();
+      await follow(RUN, w.deps);
+      return w.startedAt.length;
+    };
+    const lastEnd = LAST_START_MIN - RETRY_MIN;
+    expect(await starts(lastEnd - 1)).toBe(2);
+    expect(await starts(lastEnd)).toBe(2);
+    expect(await starts(lastEnd + 1)).toBe(1);
+  });
+
+  it('reports a run that never ends before the job itself runs out of time', async () => {
+    const w = world([[ran('mac', 'success')]]);
+    const real = w.deps.github.run;
+    w.deps.github.run = async () => ({ ...(await real()), status: 'in_progress' });
+    expect(await follow(RUN, w.deps)).toMatchObject({
+      state: 'failed',
+      jobs: ['no result when the night ended'],
+      url: 'https://example.invalid/7',
+    });
+    expect(w.deps.clock.now() / MINUTE).toBeLessThanOrEqual(END_MIN + 1);
+  });
+
+  it('reports a run whose new attempt never shows up', async () => {
+    const w = world([[neverRan('mac')]]);
+    w.deps.github.again = async () => {};
+    expect(await follow(RUN, w.deps)).toMatchObject({
+      state: 'failed',
+      jobs: ['no result when the night ended'],
+    });
+  });
+
+  it('a GitHub that does not answer for a while is not a failed check', async () => {
+    const w = world([[ran('mac', 'success')]]);
+    const { run, jobs } = w.deps.github;
+    let faults = 0;
+    w.deps.github.run = async () => {
+      if (faults++ < 10) throw new Error('answered 503');
+      return run();
+    };
+    w.deps.github.jobs = async () => {
+      if (faults++ < 13) throw new Error('answered 502');
+      return jobs();
+    };
+    expect(await follow(RUN, w.deps)).toMatchObject({ state: 'passed', attempts: 1 });
+  });
+
+  it('goes on when a new attempt started though the request for it seemed to fail', async () => {
+    const w = world([[neverRan('mac')], [ran('mac', 'success')]]);
+    const { again } = w.deps.github;
+    w.deps.github.again = async (id) => {
+      await again(id);
+      throw new Error('answered 403');
+    };
+    expect(await follow(RUN, w.deps)).toMatchObject({ state: 'passed', attempts: 2 });
+  });
+
+  it('asks for a new attempt again when GitHub was down for the first request', async () => {
+    const w = world([[neverRan('mac')], [ran('mac', 'success')]]);
+    const { again, run } = w.deps.github;
+    let down = 2;
+    w.deps.github.again = async (id) => {
+      if (down > 0) throw new Error('answered 503');
+      return again(id);
+    };
+    w.deps.github.run = async () => {
+      if (down < 2 && down-- > 0) throw new Error('answered 503');
+      return run();
+    };
+    const sleep = w.deps.clock.sleep;
+    w.deps.clock.sleep = async (ms) => {
+      if (ms === RETRY_MIN * MINUTE && down === 2) down = 1;
+      await sleep(ms);
+    };
+    expect(await follow(RUN, w.deps)).toMatchObject({ state: 'passed', attempts: 2 });
+  });
+
+  it('breaks when every request for a new attempt is refused', async () => {
+    const w = world([[neverRan('mac')]]);
+    w.deps.github.again = async () => {
+      throw new Error('answered 403');
+    };
+    await expect(follow(RUN, w.deps)).rejects.toThrow('answered 403');
   });
 
   it('starts a staggered run later', async () => {
@@ -251,6 +347,20 @@ describe('the workflows around the script', () => {
     }
   });
 
+  it('every Apple Silicon job has a time limit of 45 minutes at most', () => {
+    for (const { workflow } of RUNS) {
+      const text = read(workflow);
+      const jobs = text.slice(text.indexOf('\njobs:\n')).split(/\n {2}(?=[a-z][a-z0-9-]*:\n)/);
+      const macs = jobs.filter((j) => /macos-15"|macos-15\n|macos-15'|macos-latest\n/.test(j));
+      const run = macs.filter((j) => !j.startsWith('build:') && !j.startsWith('changes:'));
+      expect(run.length, workflow).toBeGreaterThan(0);
+      for (const j of run) {
+        const limit = Number(j.match(/\n {4}timeout-minutes: (\d+)\n/)?.[1] ?? 360);
+        expect(limit, `${workflow} ${j.slice(0, 30)}`).toBeLessThanOrEqual(45);
+      }
+    }
+  });
+
   it('runs every night, may start runs, and outlasts the last attempt', () => {
     const nightly = read('apple-silicon-nightly.yml');
     expect(nightly).toMatch(/\n {2}schedule:\n {4}- cron: '\d+ \d+ \* \* \*'\n/);
@@ -258,7 +368,9 @@ describe('the workflows around the script', () => {
     expect(nightly).not.toMatch(/continue-on-error/);
     const limit = Number(nightly.match(/timeout-minutes: (\d+)/)![1]);
     // The slowest run may wait 15 minutes for a runner and then take its whole time limit.
-    expect(limit).toBeGreaterThanOrEqual(LAST_START_MIN + 15 + 45);
+    expect(END_MIN).toBeGreaterThanOrEqual(LAST_START_MIN + 15 + 45);
+    // Past END_MIN come one more minute and the retries of the last calls.
+    expect(limit).toBeGreaterThanOrEqual(END_MIN + 10);
     expect(limit).toBeLessThanOrEqual(360);
   });
 });

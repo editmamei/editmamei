@@ -115,6 +115,14 @@ describe('the qa-review status', () => {
     }
   });
 
+  it('reads a comment typed on the web, with CRLF line ends, the same way', async () => {
+    const crlf = (body: string) => body.replace(/\n/g, '\r\n');
+    const good = await last({ comments: [{ body: crlf(review(HEAD)) }] });
+    expect(good.state).toBe('success');
+    const empty = review(HEAD).replace(/^Exercised:.*$/m, 'Exercised:');
+    expect((await last({ comments: [{ body: crlf(empty) }] })).state).toBe('failure');
+  });
+
   it('fails on a review by someone without write access', async () => {
     const s = await last({ comments: [{ body: review(HEAD) }], permission: 'read' });
     expect(s.state).toBe('failure');
@@ -141,7 +149,7 @@ describe('the qa-review status', () => {
 describe('the QA review workflow', () => {
   const header = workflow.slice(0, workflow.indexOf('    steps:\n'));
 
-  it('queues its runs on the job and cancels none', () => {
+  it('queues its runs on the job and never cancels the one that runs', () => {
     expect(header).toMatch(
       /\n {4}concurrency:\n {6}group: qa-review-\$\{\{ .* \}\}\n {6}cancel-in-progress: false\n/
     );

@@ -34,29 +34,43 @@ export const POLL_MIN = 1;
 export const RETRY_MIN = 20;
 /** No attempt starts later than this after the night began. */
 export const LAST_START_MIN = 270;
+/**
+ * When the script stops waiting and reports what it has. It leaves the last attempt time to wait
+ * for a runner and run to its limit, and comes before the job's own limit, which would end the
+ * script without a report.
+ */
+export const END_MIN = 340;
 
 const MINUTE = 60_000;
 
 /**
  * What a finished run means: 'passed', 'no-runner', or 'failed' with the jobs to name.
  * A job that never got a runner is cancelled and has no runner name. One that was cancelled while
- * it ran (by hand, or past its time limit) is a failure.
+ * it ran (by hand, or past its time limit) is a failure. A green run passed only when a job other
+ * than `changes` ran: skipped jobs leave a run green with nothing tested.
  */
 export function judge(run, jobs) {
-  if (run.conclusion === 'success') return { state: 'passed', jobs: [] };
+  if (run.conclusion === 'success') {
+    return jobs.some((j) => j.conclusion === 'success' && j.name !== 'changes')
+      ? { state: 'passed', jobs: [] }
+      : { state: 'failed', jobs: ['the run is green, but no check ran'] };
+  }
   const bad = jobs.filter((j) => j.conclusion !== 'success' && j.conclusion !== 'skipped');
   const waiting = bad.filter((j) => j.conclusion === 'cancelled' && !j.runner_name);
   if (bad.length > 0 && waiting.length === bad.length) {
     return { state: 'no-runner', jobs: waiting.map((j) => j.name) };
   }
-  const failed = bad.filter((j) => !waiting.includes(j));
+  if (bad.length === 0) return { state: 'failed', jobs: [`the run ended ${run.conclusion}`] };
   return {
     state: 'failed',
-    jobs: failed.length > 0 ? failed.map((j) => j.name) : [`the run ended ${run.conclusion}`],
+    jobs: bad.map((j) => (waiting.includes(j) ? `${j.name}: not tested, no runner came` : j.name)),
   };
 }
 
-/** Starts one workflow and follows it until it passes, fails, or the night is over. */
+/**
+ * Starts one workflow and follows it until it passes, fails, or the night is over. A GitHub that
+ * does not answer says nothing about the checks, so it is asked again until END_MIN.
+ */
 export async function follow({ workflow, inputs, startMin }, { github, ref, clock, log }) {
   const began = clock.now();
   const minutes = () => (clock.now() - began) / MINUTE;
@@ -64,21 +78,52 @@ export async function follow({ workflow, inputs, startMin }, { github, ref, cloc
 
   const id = await github.start(workflow, ref, inputs);
   log(`${workflow}: started run ${id}`);
-  for (let attempt = 1; ; attempt++) {
-    let run;
-    do {
+  let url = '';
+  let attempt = 1;
+  /** The run and its jobs once attempt `attempt` or a later one is over; null when the night is. */
+  const finished = async () => {
+    while (minutes() < END_MIN) {
       await clock.sleep(POLL_MIN * MINUTE);
-      run = await github.run(id);
-      // A run keeps its earlier result for a moment after its jobs are started again.
-    } while (run.status !== 'completed' || run.run_attempt < attempt);
+      try {
+        const run = await github.run(id);
+        url = run.html_url;
+        // A run keeps its earlier result for a moment after its jobs are started again.
+        if (run.status === 'completed' && run.run_attempt >= attempt) {
+          return { run, jobs: await github.jobs(id) };
+        }
+      } catch (err) {
+        log(`${workflow}: ${err.message}; asking again`);
+      }
+    }
+    return null;
+  };
 
-    const result = judge(run, await github.jobs(id));
+  for (;;) {
+    const over = await finished();
+    if (!over) {
+      const jobs = ['no result when the night ended'];
+      return { workflow, url, attempts: attempt, state: 'failed', jobs };
+    }
+    attempt = over.run.run_attempt;
+    const result = judge(over.run, over.jobs);
     log(`${workflow}: attempt ${attempt}: ${[result.state, ...result.jobs].join(', ')}`);
     if (result.state !== 'no-runner' || minutes() + RETRY_MIN > LAST_START_MIN) {
-      return { workflow, url: run.html_url, attempts: attempt, ...result };
+      return { workflow, url, attempts: attempt, ...result };
     }
-    await clock.sleep(RETRY_MIN * MINUTE);
-    await github.again(id);
+    for (;;) {
+      await clock.sleep(RETRY_MIN * MINUTE);
+      try {
+        await github.again(id);
+        break;
+      } catch (err) {
+        log(`${workflow}: ${err.message}`);
+        // The request may have arrived though its answer did not: then the run is going again.
+        const run = await github.run(id).catch(() => null);
+        if (run && (run.status !== 'completed' || run.run_attempt > attempt)) break;
+        if (minutes() + RETRY_MIN > LAST_START_MIN) throw err;
+      }
+    }
+    attempt += 1;
   }
 }
 

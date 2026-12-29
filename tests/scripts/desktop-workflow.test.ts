@@ -277,6 +277,12 @@ describe('desktop workflow: the jobs follow the changes job, and run in full wit
     }
   });
 
+  it('remote control on a Mac runs exactly when the macOS panel leg does', () => {
+    expect(workflow).toMatch(
+      /\n {4}name: remote control \(macos\)\n {4}needs: changes\n {4}if: .*contains\(needs\.changes\.outputs\.panel \|\| 'macos', 'macos'\) \}\}\n/
+    );
+  });
+
   it('the panel matrix falls back to all three platforms', () => {
     expect(workflow).toContain(
       `include: \${{ fromJSON(needs.changes.outputs.panel || '${ALL_THREE}') }}`

@@ -163,7 +163,7 @@ jobs:
     # step below runs alone, first, specifically to measure that -- see its own comment.
     name: gimp-live (macos, advisory)
     # By hand only; apple-silicon-nightly.yml starts it every night. Not on pull requests or this workflow's own schedule:
-    # runner for about ten minutes.
+    # GitHub often has no Apple Silicon runner free, and then marks the whole run as failed.
     if: github.event_name == 'workflow_dispatch'
     runs-on: macos-latest
     timeout-minutes: 25

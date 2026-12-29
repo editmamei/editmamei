@@ -68,7 +68,8 @@ jobs:
     # reads the head and the comments when it starts, so the last to report has
     # seen the newest state. It must not cancel the running one: a pull request
     # and its review comment often arrive seconds apart, and GitHub reports every
-    # cancelled run to its author. On the job, not the workflow, so a comment the
+    # cancelled run to its author. Only a third event within seconds still
+    # replaces the one that waits. On the job, not the workflow, so a comment the
     # `if` below turns away never takes a place in the queue.
     concurrency:
       group: qa-review-${{ github.event.pull_request.number || github.event.issue.number }}

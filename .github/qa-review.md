@@ -5,8 +5,8 @@ check enforces the *recording*: it passes only when the pull request carries a
 comment in the format below, stamped with the pull request's current head SHA,
 posted by someone with write access. This file is the canonical instruction set.
 Until then the check waits, which blocks the merge. It fails only when a review
-comment needs correcting: a missing or wrong line, or an author without write
-access. This page is where a reviewer, human or agent, starts.
+comment needs correcting: a missing or wrong line, or a collaborator who has no
+write access. This page is where a reviewer, human or agent, starts.
 
 Be clear about what the gate proves. It proves a structured review was recorded
 for exactly this code, and nothing more. It cannot tell a rigorous review from a
@@ -78,8 +78,8 @@ Field rules, with the machine-checked parts marked:
 
 The comment must come from an account holding write or admin permission on
 this repository — verified against the collaborators API, not inferred from
-who is allowed to comment. A review posted by anyone else is ignored, however
-well-formed.
+who is allowed to comment. A review posted by anyone else never satisfies the
+check, however well-formed.
 
 Everything the workflow checks mechanically is listed above; if you change the
 format here, change the parser in `.github/workflows/qa-review.yml` in the same

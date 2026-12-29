@@ -14,7 +14,7 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: apple-silicon-nightly
+  group: apple-silicon-nightly-${{ github.ref }}
   cancel-in-progress: false
 
 permissions:
@@ -25,7 +25,7 @@ jobs:
   night:
     name: every Apple Silicon check
     runs-on: ubuntu-latest
-    # Longer than the last attempt can start (LAST_START_MIN in the script) plus the slowest run.
+    # Later than END_MIN in the script, so the script always gets to report.
     timeout-minutes: 355
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0

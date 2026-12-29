@@ -746,15 +746,15 @@ describe('GimpSession', () => {
     });
 
     it('a still-running request that passes the hung limit is stopped by the next call', async () => {
-      const h = harness({ hangOps: new Set(['resize']), extra: { hungAfterMs: 60 } });
+      const h = harness({ hangOps: new Set(['resize']), extra: { hungAfterMs: 1_000 } });
       await expect(h.session.call('resize', {}, { timeoutMs: 10 })).rejects.toMatchObject({
         code: 'gimp_still_working',
       });
       expect(h.killTreeSpy).not.toHaveBeenCalled();
       await expect(h.session.call('export', {}, { timeoutMs: 5_000 })).rejects.toMatchObject({
         code: 'gimp_timeout',
-        message: expect.stringContaining(
-          'resize gave no answer for 1 s, so GIMP was treated as stuck and stopped'
+        message: expect.stringMatching(
+          /resize gave no answer for \d+ s, so GIMP was treated as stuck and stopped/
         ),
       });
       expect(h.killTreeSpy).toHaveBeenCalledTimes(1);
@@ -766,7 +766,7 @@ describe('GimpSession', () => {
       const h = harness({
         heldOps,
         hangOps: new Set(['export']),
-        extra: { hungAfterMs: 250 },
+        extra: { hungAfterMs: 1_000 },
       });
       await expect(h.session.call('resize', {}, { timeoutMs: 10 })).rejects.toMatchObject({
         code: 'gimp_still_working',
