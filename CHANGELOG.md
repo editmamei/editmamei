@@ -65,6 +65,8 @@ earlier versions are preserved in the archived wiki repository's
   out.
 - **`replace_last` no longer takes back the wrong step.** After an edit that failed half way it could undo what that edit had
   left behind instead of your assistant's last finished one. It now changes nothing and says why.
+- **A license key that is no longer active is called that.** `editmamei activate`, `editmamei license` and the Plan and license
+  page in Desktop used to show an error number, or to blame the internet connection. They now say where to find the key to use.
 - **Remote control plans a new poster, flyer or ad while photos are open.** It used to refuse, or to plan the open photo
   instead.
 - **The usage statistics count edits made in PhotoCraft.** The totals a session reports (edits made, files saved) left them

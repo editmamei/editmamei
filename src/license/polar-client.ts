@@ -59,9 +59,17 @@ export class PolarLicenseError extends Error {
      * status was coded `invalid_license`, so a caller could not tell a busy
      * endpoint from a bad key, and `withRetry` below would have had nothing to
      * branch on. Definitive refusals keep their existing codes unchanged.
+     *
+     * `license_inactive` is a key the server knows and no longer accepts. A key it
+     * does not know stays `invalid_license`.
      */
     readonly code:
-      'invalid_license' | 'seat_limit_reached' | 'transient' | 'network' | 'not_configured',
+      | 'invalid_license'
+      | 'license_inactive'
+      | 'seat_limit_reached'
+      | 'transient'
+      | 'network'
+      | 'not_configured',
     /** From a 429/503 Retry-After header when the server supplied one (ms). */
     readonly retryAfterMs?: number
   ) {
@@ -351,10 +359,30 @@ export class PolarLicenseClient {
         this.retryAfterMsOf(res)
       );
     }
-    throw new PolarLicenseError(
-      `License check failed (HTTP ${res.status}).`,
-      res.status,
-      'invalid_license'
-    );
+    // A revoked key: 403 on activate, 404 on validate.
+    if ((res.status === 403 || res.status === 404) && /no longer active/i.test(text)) {
+      throw new PolarLicenseError(
+        'This license key is no longer active. If your plan changed, your newest purchase email ' +
+          'has the key to use.',
+        res.status,
+        'license_inactive'
+      );
+    }
+    throw new PolarLicenseError(refusalText(path, res.status, text), res.status, 'invalid_license');
   }
+}
+
+/**
+ * What an answer that is neither a full license nor an inactive key means for the
+ * person. Only on `activate` does a 404 speak of the key: the other two endpoints
+ * answer it for a missing activation as well.
+ */
+function refusalText(path: string, status: number, body: string): string {
+  if (/key has expired/i.test(body)) {
+    return 'This license key has expired. Renew it, then activate again.';
+  }
+  if (status === 404 && path.endsWith('/activate')) {
+    return 'The license server does not know this key. Copy it again from your purchase email.';
+  }
+  return `License check failed (HTTP ${status}).`;
 }

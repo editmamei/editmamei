@@ -11,9 +11,9 @@
   import { PRO_ADDS } from '../lib/gating';
   import { chat } from '../lib/chat/chat.svelte';
   import { engine } from '../lib/engine.svelte';
-  import { activationSentence, formatDate, licenseReasonSentence, proUnlocked } from '../lib/guidance';
+  import { activationFailure, formatDate, licenseNote, proUnlocked } from '../lib/guidance';
 
-  let lic = $state<LicenseReport | null>(null);
+  let lic = $state<LicenseReport | null>(edition.license);
   let loadError = $state('');
   let key = $state('');
   let busy = $state(false);
@@ -23,6 +23,8 @@
   let confirming = $state(false);
 
   let upgradeError = $state('');
+  const who = $derived({ signedIn: link.linked, proOn: edition.isPro, fromAccount: pro.fromAccount });
+  const licNote = $derived(lic?.activated ? licenseNote(lic, who) : null);
 
   async function refresh() {
     loadError = '';
@@ -86,9 +88,7 @@
         message = {
           at: 'activate',
           ok: false,
-          text:
-            activationSentence(out.stderr || out.stdout) ??
-            'The key was not accepted. Check that you pasted all of it, then try again.'
+          text: activationFailure(out.stderr || out.stdout, who)
         };
       }
     } catch (err) {
@@ -235,8 +235,8 @@
       <dt class="text-brand-light">Unlocked</dt>
       <dd class="font-medium">{lic.entitled ? 'Yes' : 'No'}</dd>
     </dl>
-    {#if !lic.entitled}
-      <p class="mt-2 text-sm text-terracotta-ink" data-testid="license-reason">{licenseReasonSentence(lic.reason)}</p>
+    {#if licNote}
+      <p class="mt-2 text-sm text-terracotta-ink" data-testid="license-reason">{licNote}</p>
     {/if}
     {#if lic.offline}
       <p class="mt-2 text-xs text-brand-light">Offline: showing the last saved check.</p>
