@@ -49,7 +49,7 @@ export const TEAM: readonly Expert[] = [
     id: 'critic',
     name: 'Critic',
     job: 'Checks the result and says what to fix.',
-    adds: 'With a mindset, it also holds the look against what the mindset wants, and gives your AI the corrections to make.'
+    adds: 'With a mindset, it also corrects the light and color of a photo where they miss what the mindset wants, as changes you can take out.'
   },
   {
     id: 'designer',
@@ -154,9 +154,12 @@ export function doesNow(id: ExpertId, c: TeamContext): { line: string; more: str
           'When a photo is saved, and when you ask for a check, goes through the list of what you asked for and says what is still open.',
           'Measures what can be measured, like brightness, the shape of the picture or the words on a design. Your AI judges the rest by eye.',
           `${pro ? 'Without a mindset, says' : 'Says'} so when an edit gives the photo a new color cast, washes out whites or turns blacks gray, and when text runs off the page or over other text.`,
-          pro
-            ? 'With a mindset, holds the light, the color and the page against what the mindset wants, and gives your AI the corrections to make.'
-            : 'It only reports: it never stops a save and never changes the photo.'
+          ...(pro
+            ? [
+                'With a mindset, corrects the light and color of a photo where they miss what the mindset wants. Each correction is a change of its own named "Critic", which you can take out.',
+                'A design gets a critique from its mindset, and no corrections.'
+              ]
+            : ['It only reports: it never stops a save and never changes the photo.'])
         ]
       };
     case 'designer': {
@@ -188,7 +191,7 @@ export function doesNow(id: ExpertId, c: TeamContext): { line: string; more: str
         more: [
           ...(edits ? ['Edits a set of photos, like a trip or a wedding, so they look like one.', 'From your AI app, runs the same steps on every photo in a folder.'] : []),
           'Finds photos in a folder by name, date, camera or stars, and shows them small in one picture to choose from.',
-          ...(c.editor ? ['When photos should match, compares each with the first, and says when one looks lighter, darker, warmer or cooler.'] : [])
+          ...(c.editor ? ['When you ask for photos that match, compares each with the first, and says when one looks lighter, darker, warmer or cooler.'] : [])
         ]
       };
     }

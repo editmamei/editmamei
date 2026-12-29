@@ -123,11 +123,11 @@ describe('what each expert does now', () => {
         const critic = doesNow('critic', c);
         expect(critic.line).toBe('Checks the edit against what you asked.');
         expect(critic.more.join(' ')).toContain('Your AI judges the rest by eye');
-        // The check corrects nothing and is no promise. What it says of a look is the mindset's.
+        // The check is no promise, and only a mindset's critic corrects anything.
         expect(JSON.stringify(said(c)), `${plan} ${editor}`).not.toMatch(/guarantee|checks everything|(fixes|corrects) it for you/i);
-        expect(critic.more.join(' ').includes('corrections')).toBe(plan === 'pro');
+        expect(/corrects the light/.test(critic.more.join(' '))).toBe(plan === 'pro');
+        expect(/only reports/.test(critic.more.join(' '))).toBe(plan === 'free');
       }
-    expect(doesNow('critic', ctx()).more.at(-1)).toContain('It only reports');
   });
 
   it('claims no check of a page or of a set without a photo editor', () => {
