@@ -218,10 +218,24 @@ describe('a point held against the photo', () => {
       return [result, said];
     };
 
-    it('judges the cup, not the tea in it or the table around it', () => {
-      expect(found(place([WHITE, 45], [TEA, 30], [WOOD, 25]))[0]).toBe('met');
+    it('does not call a white cup colored for the tea in it or the table around it', () => {
+      const [result, said] = found(place([WHITE, 45], [TEA, 30], [WOOD, 25]));
+      expect(result).toBe('look');
+      expect(said).toMatch(/^it is without a color, apart from a (yellow|orange) part$/);
       // Most of the light half is tea here.
-      expect(found(place([[200, 200, 200], 30], [[175, 165, 80], 70]))[0]).toBe('met');
+      expect(found(place([[200, 200, 200], 30], [[175, 165, 80], 70]))[0]).toBe('look');
+    });
+
+    it.each([
+      ['red', [190, 35, 35]],
+      ['blue', [40, 70, 170]],
+      ['green', [40, 120, 60]],
+      ['orange', [225, 120, 30]],
+      ['yellow', [235, 200, 40]],
+    ] as [string, Rgb][])('never passes a %s cup on a light table', (_, color) => {
+      for (const share of [90, 74, 60, 50, 30])
+        for (const table of [GRAY, WHITE, [200, 200, 200]] as Rgb[])
+          expect(found(place([color, share], [table, 100 - share]))[0]).not.toBe('met');
     });
 
     it.each([
@@ -309,11 +323,29 @@ describe('a point held against the photo', () => {
       expect(said).toMatch(/yellow|orange/);
     });
 
-    it('says when only a part of it has a color', () => {
-      expect(found(place([WHITE, 40], [PALE, 35], [GRAY, 25]))).toEqual([
-        'not_met',
-        'it is yellow in part',
+    it('passes a white cup with a small colored print on it', () => {
+      expect(found(place([WHITE, 91], [[190, 35, 35], 9]))).toEqual([
+        'met',
+        'it is without a color',
       ]);
+      expect(found(place([WHITE, 90], [[190, 35, 35], 10]))[0]).toBe('look');
+    });
+
+    it('leaves a white cup on a cream cloth, or one with a colored side, to the eye', () => {
+      const part = ['look', 'it is without a color, apart from a yellow part'];
+      expect(found(place([WHITE, 60], [PALE, 40]))).toEqual(part);
+      expect(found(place([WHITE, 40], [PALE, 20], [GRAY, 40]))).toEqual(part);
+      expect(found(place([WHITE, 41], [PALE, 19], [GRAY, 40]))[0]).toBe('met');
+    });
+
+    it('sees a yellow cup beside its tea and a white saucer', () => {
+      const [result, said] = found(place([DEEP, 30], [TEA, 40], [WHITE, 30]));
+      expect(result).not.toBe('met');
+      expect(said).toMatch(/yellow/);
+    });
+
+    it('is sure of a red cup that fills its place', () => {
+      expect(found(place([[190, 35, 35], 80], [WHITE, 20]))[0]).toBe('not_met');
     });
   });
 
