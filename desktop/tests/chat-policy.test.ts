@@ -227,6 +227,18 @@ describe('plan mode', () => {
   });
 });
 
+describe('what the person sees', () => {
+  it('sends a before and after to the comparison the chat shows in full, and never writes a stand-in for a picture', async () => {
+    const { systemPrompt } = await import('../src/lib/chat/prompt');
+    for (const editor of ['Photoshop', 'GIMP', null] as const) {
+      const p = systemPrompt({ canSeeImages: true, editor });
+      expect(p).toContain('Never write [image]');
+      // Only the verbs have it: with one editor's older tools there is no compare to name.
+      expect(p.includes('compare op=before_after with include_previews=true')).toBe(editor === null);
+    }
+  });
+});
+
 describe('how strong an edit is', () => {
   it('asks for a natural photo, with small amounts, and for more only when the person does', async () => {
     const { systemPrompt } = await import('../src/lib/chat/prompt');

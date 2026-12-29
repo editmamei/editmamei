@@ -106,9 +106,18 @@
     if (chat.messages !== shown) {
       shown = chat.messages;
       following = true;
+      lastTop = 0;
     }
     if (following) void tick().then(() => list?.scrollTo({ top: list.scrollHeight }));
   });
+
+  /**
+   * A picture gets its height only once it loads, after the move to the end. A view that is above its last known place
+   * was moved by the person, and their scroll is not heard yet.
+   */
+  function onPicture(e: Event) {
+    if (e.target instanceof HTMLImageElement && following && list.scrollTop >= lastTop) list.scrollTo({ top: list.scrollHeight });
+  }
 
   /** Files waiting to go with the next message. */
   let attached = $state<Attachment[]>([]);
@@ -264,7 +273,8 @@
   }
 </script>
 
-<div class="-m-8 flex h-[calc(100%+4rem)] flex-col" data-testid="chat">
+<!-- Edge to edge in the page's padding; at the top only when no notice is above it. -->
+<div class="-mx-8 -mb-8 flex min-h-80 flex-1 flex-col first:-mt-8" data-testid="chat">
   <!-- Narrow: the title with Chats and New chat on one row, the model and modes below. Wide: one row, as before. -->
   <header class="@container border-b border-prompt-border bg-prompt px-6 py-3">
     <div class="flex flex-wrap items-center gap-x-4 gap-y-2">
@@ -336,9 +346,10 @@
   <div
     bind:this={list}
     onscroll={() => {
-      following = follows(lastTop, list);
+      following = follows(lastTop, list, following);
       lastTop = list.scrollTop;
     }}
+    onloadcapture={onPicture}
     class="min-h-0 flex-1 overflow-y-auto px-6 py-4 [overflow-anchor:none]"
     data-testid="chat-messages"
   >

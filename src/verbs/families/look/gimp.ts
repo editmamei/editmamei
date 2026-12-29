@@ -100,7 +100,26 @@ const beforeAfter = bind('gimp_compare', async (a, ctx) => {
     a.region
   );
   const images = (r.content ?? []).filter((c) => c.type === 'image');
-  return images.length ? { ...out, content: [...images, ...(out.content ?? [])] } : out;
+  // What the pictures do not show: a filter GIMP could not draw, or no pictures because previews are off.
+  const notes = [
+    ...(typeof s.warning === 'string' ? [s.warning] : []),
+    ...(s.previews_withheld === true
+      ? ['No pictures: previews to the AI are turned off in the settings.']
+      : []),
+  ];
+  return {
+    ...out,
+    content: [
+      ...images,
+      ...(out.content ?? []),
+      ...notes.map((text) => ({ type: 'text' as const, text })),
+    ],
+    structuredContent: {
+      ...out.structuredContent,
+      ...(typeof s.warning === 'string' ? { warning: s.warning } : {}),
+      ...(s.previews_withheld === true ? { previews_withheld: true } : {}),
+    },
+  };
 });
 
 const selectionPreview = bind(

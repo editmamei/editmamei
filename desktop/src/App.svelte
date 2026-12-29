@@ -110,12 +110,13 @@
 
 <div class="flex h-full">
   <Sidebar current={nav.current} onselect={openScreen} />
-  <main bind:this={main} class="flex-1 overflow-y-auto bg-paper p-8">
+  <!-- The chat takes the height that the notices above it leave, so its message box stays in the window. -->
+  <main bind:this={main} class="flex-1 overflow-y-auto bg-paper p-8 {nav.current === 'chat' ? 'flex flex-col' : ''}">
     <UpdateBanner showUpdate={!(nav.current === 'settings' && nav.section === 'about')} />
     <ProNotice />
     {#if engine.moduleReady && moduleLater !== engine.moduleReady}
       <div
-        class="mx-auto mb-6 flex max-w-5xl items-center justify-between gap-4 rounded-xl border border-ochre bg-cream p-3 text-sm"
+        class="mx-auto mb-6 flex w-full max-w-5xl items-center justify-between gap-4 rounded-xl border border-ochre bg-cream p-3 text-sm"
         data-testid="module-ready"
       >
         <span>A new Pro module (v{engine.moduleReady}) is downloaded. Restart the engine to start using it.</span>

@@ -115,6 +115,13 @@ earlier versions are preserved in the archived wiki repository's
   exposure: above 1 brightens, as in levels. In GIMP, where levels does it, the gamma was turned around too.
 - **GIMP finds a font you install while it is open.** It read the fonts once, when it started, so new text could not use the font
   until the next start.
+- **A notice above the Desktop chat no longer hides the message box.** The chat took the height of the whole window, so it covered
+  the end of the notice and you had to scroll down to type.
+- **Before and after pictures show in the Desktop chat.** Ask to compare in GIMP or PhotoCraft, and both pictures are there side by
+  side. They used to be only in the list of steps, while the answer said "[image]". The pair shows what adjustments and live
+  filters did; a crop or a retouch is in both.
+- **A comparison in GIMP says what its pictures don't show.** `compare` now tells when a filter could not be drawn, and when there
+  are no pictures because previews are turned off.
 - **The dropdowns in Desktop's mindset builder stay inside the window.** Long choices wrap onto more lines, where they used to run
   past the edge.
 - **Desktop says why it is not let in.** When another computer has taken Remote control over, or this one was taken out of your

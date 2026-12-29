@@ -76,6 +76,12 @@ describe('the conversation layout', () => {
     expect(stepsCountText(s)).toBe("5 steps · 1 didn't work");
     expect(stepsCountText({ count: 1, failed: 0 })).toBe('1 step');
   });
+
+  it('pictures a comparison by the photo as it is now, not as it was', () => {
+    const images = ['before', 'after'].map((data) => ({ data, mimeType: 'image/jpeg' }));
+    const [row] = conversationItems([tool('a'), tool('b', { name: 'compare', images })]);
+    expect(row.kind === 'steps' && stepsSummary(row.steps).image?.data).toBe('after');
+  });
 });
 
 describe('the folded row on screen', () => {
@@ -143,6 +149,15 @@ describe('the folded row on screen', () => {
     expect(follows(1500, at(1299.5, 1800))).toBe(true);
     // The content got shorter and the view sits at its very end: still following.
     expect(follows(1500, at(1300, 1800))).toBe(true);
+  });
+
+  it('keeps following when a picture grew the content before the move to the end was heard', () => {
+    const at = (scrollTop: number, scrollHeight: number) => ({ scrollHeight, clientHeight: 500, scrollTop });
+    expect(follows(1400, at(1500, 2400), true)).toBe(true);
+    expect(follows(1500, at(1500, 2400), true)).toBe(true);
+    // Any move up is still the person's, and one who was reading further up is not taken to the end.
+    expect(follows(1500, at(1499, 2400), true)).toBe(false);
+    expect(follows(1400, at(1500, 2400), false)).toBe(false);
   });
 
   it('shows a notice as a card with the screen\u2019s next step, told which notice is the newest', () => {

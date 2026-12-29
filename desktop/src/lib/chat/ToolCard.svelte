@@ -4,6 +4,7 @@
   import type { CardAnswers } from './approvals';
   import { cardLabel, describeCall, isLookup } from './describe';
   import { summarize } from './results';
+  import { thumbnail } from './steps';
   import { alwaysAsks, pathArgLines } from './tools';
   import type { ChatMsg, EditorName } from './types';
 
@@ -23,6 +24,7 @@
   } = $props();
   const plain = $derived(describeCall(call.name, call.args, { doc, editor }));
   const label = $derived(cardLabel(call.name, call.args, { doc, editor }));
+  const small = $derived(thumbnail(call));
   /**
    * Moves the keyboard to the card when it appears, not to a button, so a stray Enter or Space cannot approve a call.
    * Tab then reaches Details, Allow, Allow for this chat (when offered) and Deny, in that order.
@@ -157,9 +159,9 @@
     {#if !failed}
       <span class="min-w-0 flex-1 truncate text-brand-light">{summary}</span>
     {/if}
-    {#if call.images.length}
+    {#if small}
       <img
-        src={`data:${call.images[0].mimeType};base64,${call.images[0].data}`}
+        src={`data:${small.mimeType};base64,${small.data}`}
         alt="Result preview"
         class="h-8 w-8 shrink-0 rounded object-cover"
       />
