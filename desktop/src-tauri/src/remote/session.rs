@@ -343,7 +343,8 @@ impl<H: Host> Session<H> {
         args: &Map<String, Value>,
     ) -> Result<(), String> {
         let names = policy::names_a_photo(verb);
-        let about = names && (verb != "inspect" || args.contains_key("document"));
+        let none = policy::about_no_photo(verb, args);
+        let about = names && !none && (verb != "inspect" || args.contains_key("document"));
         match editor.documents(ASK).await {
             Some(open) => self.now_open(&open),
             // What it is about may be another photo by now. A call that only asks what is open says why it cannot.
@@ -352,7 +353,7 @@ impl<H: Host> Session<H> {
             }
             None => {}
         }
-        if !names {
+        if !names || none {
             return Ok(());
         }
         let theirs: Option<Photo> = {

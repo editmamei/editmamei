@@ -48,6 +48,7 @@ export const DESCRIBED_ARGS: Record<string, string[]> = {
   load_tools: ['families'],
   tool_guide: ['tool', 'query'],
   make_graphic: ['op'],
+  make_font: ['op', 'document', 'font', 'name'],
   new_canvas: ['width', 'height']
 };
 
@@ -235,6 +236,18 @@ export function describeCall(
     case 'make_graphic':
       if (op === 'build') return 'Build the design as layers';
       return op === 'preview' ? 'Lay out the design and look at it' : 'Make a graphic';
+    case 'make_font': {
+      const font = str(args.font);
+      const name = str(args.name);
+      if (op === 'guide') return 'Read how to make a font';
+      if (op === 'list') return 'List your fonts';
+      if (op === 'draw') return args.document === undefined ? 'Draw three versions of a font' : `Draw a font from the lettering in ${doc}`;
+      if (op === 'change') return `Change the font${font ? ` ${font}` : ''} and compare it with how it was`;
+      if (op === 'save') return `Save the font${name || font ? ` ${name ?? font}` : ''} and make it ready to use on this computer`;
+      if (op === 'delete') return `Delete ${font ? `your font ${font}` : 'one of your fonts'} from this computer`;
+      // Not one it knows: the card shows the tool's name, never a harmless line.
+      return null;
+    }
     case 'new_canvas':
     case 'blank_canvas': {
       const w = typeof args.width === 'number' ? args.width : undefined;

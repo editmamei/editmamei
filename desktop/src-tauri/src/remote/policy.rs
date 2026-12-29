@@ -23,6 +23,9 @@ struct Rule {
     /// Ops of it that only look, whatever the switch says.
     #[serde(default)]
     look_ops: Vec<String>,
+    /// Ops of it under a second switch.
+    #[serde(default)]
+    op_needs: HashMap<String, Need>,
     fields: Vec<String>,
     #[serde(default)]
     ops: Vec<String>,
@@ -611,12 +614,14 @@ pub fn unfinished_file(name: &str, output: &Path) -> Option<PathBuf> {
     })
 }
 
-/// Whether a call of this verb may change an open photo.
+/// Whether a call of this verb may change an open photo. A font is drawn beside the photos, and one with lettering in it
+/// is only read.
 pub fn edits(verb: &str) -> bool {
-    policy()
-        .verbs
-        .get(verb)
-        .is_some_and(|r| r.needs == Some(Need::Edit))
+    verb != "make_font"
+        && policy()
+            .verbs
+            .get(verb)
+            .is_some_and(|r| r.needs == Some(Need::Edit))
 }
 
 /// Whether this call may change an open photo: one that only lists does not.
@@ -655,7 +660,7 @@ pub fn shows_photos(verb: &str, args: &Map<String, Value>) -> bool {
 }
 
 /// Whether a call of a verb that takes a `document` is about none: it looks a way of editing up by its words, lists the
-/// skies there are, names several photos in a list, or plans a design that does not exist yet.
+/// skies there are, names several photos in a list, plans a design that does not exist yet, or makes a font from words.
 pub fn about_no_photo(verb: &str, args: &Map<String, Value>) -> bool {
     let op = args.get("op").and_then(Value::as_str);
     !args.contains_key("document")
@@ -668,6 +673,8 @@ pub fn about_no_photo(verb: &str, args: &Map<String, Value>) -> bool {
                         && !args.contains_key("documents"))
             }
             "replace_sky" => op == Some("list_skies"),
+            // The photo with the lettering is always named: the font tool never takes the one that is open.
+            "make_font" => true,
             _ => false,
         }
 }
@@ -829,10 +836,10 @@ fn decide_by(
     shared: &Shared,
 ) -> Result<Decision, String> {
     let op = args.get("op");
-    let looks = op
-        .and_then(Value::as_str)
-        .is_some_and(|o| rule.look_ops.iter().any(|l| l == o));
-    if let Some(need) = [rule.needs, rule.also]
+    let named = op.and_then(Value::as_str);
+    let looks = named.is_some_and(|o| rule.look_ops.iter().any(|l| l == o));
+    let own = named.and_then(|o| rule.op_needs.get(o).copied());
+    if let Some(need) = [rule.needs, rule.also, own]
         .into_iter()
         .flatten()
         .find(|n| !shared.allow.has(*n))
@@ -1243,6 +1250,67 @@ mod tests {
         off.allow.edit = false;
         let a = json!({ "op": "preview", "html": "x", "width": 10, "height": 10 });
         assert!(decide("make_graphic", a.as_object().unwrap(), &off).is_err());
+    }
+
+    #[test]
+    fn a_font_is_drawn_with_edits_on_saved_with_saving_on_and_never_deleted() {
+        let p = place("font");
+        let font = |allow: Allow, a: Value| {
+            let shared = Shared {
+                allow,
+                ..p.shared.clone()
+            };
+            decide("make_font", a.as_object().unwrap(), &shared)
+        };
+        let all = Allow::default();
+        let (no_edit, no_save, no_preview) = (
+            Allow { edit: false, ..all },
+            Allow { save: false, ..all },
+            Allow {
+                preview: false,
+                ..all
+            },
+        );
+        let words = json!({ "op": "draw", "words": "Paper Moon", "styles": [{ "start": "rounded", "soft": 30 }] });
+        let photo = json!({ "op": "draw", "document": "pc:3", "whose": "mine" });
+        let change = json!({ "op": "change", "font": "f1:B", "style": { "weight": 90 } });
+        let save = json!({ "op": "save", "font": "f1:B", "name": "Paper Moon" });
+        let list = json!({ "op": "list" });
+        for a in [&words, &photo, &change, &save, &list] {
+            assert!(font(all, a.clone()).is_ok(), "{a}");
+        }
+        for a in [&words, &photo, &change, &save] {
+            assert!(font(no_edit, a.clone()).is_err(), "{a}");
+        }
+        assert!(font(no_edit, list.clone()).is_ok());
+        assert!(font(no_edit, json!({ "op": "guide" })).is_ok());
+        assert!(
+            font(no_save, save.clone())
+                .unwrap_err()
+                .starts_with("Saving")
+        );
+        assert!(font(no_save, change).is_ok() && font(no_save, words.clone()).is_ok());
+        // The words read in a photo tell what is in it.
+        assert!(
+            font(no_preview, photo.clone())
+                .unwrap_err()
+                .starts_with("Seeing")
+        );
+        assert!(font(no_preview, words.clone()).is_ok());
+        for bad in [
+            json!({ "op": "delete", "font": "Paper Moon" }),
+            json!({ "op": "draw", "document": "ps:3" }),
+            json!({ "op": "draw", "document": null }),
+            json!({ "op": "draw", "file_path": at(&p, "Photos/a.jpg") }),
+            json!({ "op": "save", "font": "f1:B", "name": "x", "output_path": "C:/x.otf" }),
+        ] {
+            assert!(font(all, bad.clone()).is_err(), "{bad}");
+        }
+        assert!(!edits("make_font"));
+        assert!(!changes("make_font", photo.as_object().unwrap()));
+        assert!(about_no_photo("make_font", words.as_object().unwrap()));
+        assert!(!about_no_photo("make_font", photo.as_object().unwrap()));
+        assert!(names_a_photo("make_font") && !makes_a_photo("make_font"));
     }
 
     #[test]

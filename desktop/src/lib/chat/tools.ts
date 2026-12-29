@@ -644,6 +644,31 @@ export function pathArgLines(args: Record<string, unknown>): string[] {
 }
 
 /**
+ * What the ops of a tool that no single annotation fits ask for, null for none. Drawing a font changes no photo and no
+ * file; a saved one is installed on the computer. An op that is not here goes by the tool's own annotations.
+ */
+const OP_NEEDS: Readonly<Record<string, Readonly<Record<string, ApprovalNeed | null>>>> = {
+  make_font: {
+    guide: null,
+    list: null,
+    draw: null,
+    change: null,
+    save: { destructive: false, everyTime: false },
+  },
+};
+
+/** The need of a call that names one of those ops and carries nothing that is a file or an option of an editor's own tool. */
+function opNeed(
+  name: string | undefined,
+  args: Record<string, unknown> | undefined
+): ApprovalNeed | null | undefined {
+  const ops = name !== undefined && Object.hasOwn(OP_NEEDS, name) ? OP_NEEDS[name] : undefined;
+  const op = args?.op;
+  if (!ops || typeof op !== 'string' || !Object.hasOwn(ops, op)) return undefined;
+  return args!.editor_options === undefined && pathArgLines(args!).length === 0 ? ops[op] : undefined;
+}
+
+/**
  * null when the tool is annotated read-only and reaches nowhere else; otherwise the user must approve each call.
  * With the call's arguments, a call that carries a file or folder is asked about every time, whatever the tool: a tool that
  * only sometimes takes a path (a LUT, a map, a sky image) stays allowable for the chat until a call actually has one.
@@ -654,6 +679,8 @@ export function approvalNeed(
   tool: Partial<Pick<ToolInfo, 'name' | 'annotations' | 'inputSchema'>> | undefined,
   args?: Record<string, unknown>
 ): ApprovalNeed | null {
+  const own = opNeed(tool?.name, args);
+  if (own !== undefined) return own;
   const a = tool?.annotations;
   const destructive = a?.destructiveHint === true;
   // `editor_options` hands the editor's own tool arguments this app has not checked: a call with any asks every time.
@@ -773,6 +800,10 @@ export const LOCAL_LIGHT_VIEWS: Record<string, LightView> = {
   },
   make_sound: {
     note: 'Call op=guide first: it gives the track contract (a Tone.js script), the kit and style recipes. Preview before you render.',
+  },
+  // The cut description loses the question that has to come first.
+  make_font: {
+    note: 'Call op=guide first: it gives the starting styles and settings. With a photo (document), ask the person whose lettering it is before op=draw, and pass their answer as whose.',
   },
   // Image and layer ids are both small numbers, and a compose build reports a new image's id.
   gimp_add_adjustment: {

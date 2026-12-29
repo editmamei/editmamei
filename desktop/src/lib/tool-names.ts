@@ -92,7 +92,7 @@ export function openTool(has: Has, editor: EditorName): string {
  * per-editor names. The mindset verbs (`my_mindset`, `plan_edit`) prove nothing: the engine always lists those.
  */
 export const PRO_MARKERS = [
-  'make_graphic', 'make_video', 'make_sound', 'mark_up',
+  'make_graphic', 'make_video', 'make_sound', 'make_font', 'mark_up',
   'ps_my_mindset', 'gimp_my_mindset', 'ps_plan_edit', 'gimp_plan_edit'
 ] as const;
 

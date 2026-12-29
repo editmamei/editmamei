@@ -39,7 +39,7 @@ describe('edition', () => {
   it('knows each marker tool, for both editors', () => {
     for (const t of PRO_MARKERS) expect(proToolsPresent([t])).toBe(true);
     expect([...PRO_MARKERS].sort()).toEqual(
-      ['make_graphic', 'make_video', 'make_sound', 'mark_up', 'ps_my_mindset', 'gimp_my_mindset', 'ps_plan_edit', 'gimp_plan_edit'].sort()
+      ['make_graphic', 'make_video', 'make_sound', 'make_font', 'mark_up', 'ps_my_mindset', 'gimp_my_mindset', 'ps_plan_edit', 'gimp_plan_edit'].sort()
     );
     expect(proToolsPresent(['ps_mark_up'])).toBe(false);
   });

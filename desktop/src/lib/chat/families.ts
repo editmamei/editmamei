@@ -209,6 +209,7 @@ export const FAMILY_OVERRIDES: Record<string, FamilyId> = {
   make_graphic: 'design',
   make_video: 'design',
   make_sound: 'design',
+  make_font: 'design',
   // An older module's names for make_graphic and make_video.
   ps_compose: 'design',
   ps_make_video: 'design',

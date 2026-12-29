@@ -99,6 +99,31 @@ describe('the engine that serves another device', () => {
     expect(guard().problem('develop', raw)).toBeDefined();
   });
 
+  it('draws a font with edits on, saves it with saving on, and deletes none', () => {
+    const font = (allowed: string, args: object) =>
+      guard(allowed).problem('make_font', { ...args });
+    const all = 'preview,edit,save';
+    const words = { op: 'draw', styles: [{ start: 'rounded' }] };
+    const photo = { op: 'draw', document: 'pc:1', whose: 'mine' };
+    const change = { op: 'change', font: 'f1:B', style: { weight: 90 } };
+    const save = { op: 'save', font: 'f1:B', name: 'Paper Moon' };
+    for (const args of [words, photo, change, save]) {
+      expect(font(all, args), args.op).toBeUndefined();
+      expect(font('preview,save', args), args.op).toBeDefined();
+    }
+    for (const op of ['guide', 'list']) expect(font('look', { op }), op).toBeUndefined();
+    expect(font('preview,edit', save)).toContain('Saving');
+    expect(font('preview,edit', change)).toBeUndefined();
+    // The words read in a photo tell what is in it.
+    expect(font('edit,save', photo)).toContain('Previews');
+    expect(font('edit,save', words)).toBeUndefined();
+    expect(font(all, { op: 'delete', font: 'Paper Moon' })).toBeDefined();
+    expect(font(all, { ...words, file_path: join(photos, 'a.jpg') })).toBeDefined();
+    expect(guard(all).runs('make_font', 'delete')).toBe(false);
+    expect(guard('preview,edit').runs('make_font', 'save')).toBe(false);
+    expect(guard('preview,edit').runs('make_font', 'draw')).toBe(true);
+  });
+
   it('takes the name of a drawn path for no file, in that verb alone', () => {
     const path = join(root, 'Private');
     expect(guard().problem('path', { op: 'fill', path: 'Sail' })).toBeUndefined();
@@ -333,6 +358,7 @@ describe('the engine that serves another device', () => {
           photos?: string[];
           documents?: string[];
           also?: string;
+          op_needs?: Record<string, string>;
           read_each?: string;
           read_folder?: string;
           write_folder?: string;
@@ -359,6 +385,7 @@ describe('the engine that serves another device', () => {
         name
       ).toEqual([]);
       expect(v.also, name).toBe(mine.also);
+      expect(v.op_needs ?? {}, name).toEqual(mine.ops ?? {});
       expect(v.read_each, name).toBe(mine.files?.from);
       expect(v.write_folder ?? v.new_folder, name).toBe(mine.files?.to);
       expect(v.documents, name).toEqual(mine.documents ? ['documents'] : undefined);
@@ -629,6 +656,21 @@ describe('the server under the guard', () => {
         new RemoteGuard('look,preview', [], undefined, docs).problem('make_graphic', page)
       ).toBeDefined();
       expect(guard().problem('layer', { op: 'set', photos: {} })).toBeDefined();
+    });
+
+    it('reads the lettering of a photo it may reach, and draws from words with none', () => {
+      const docs = new RemoteDocuments(false, [3], '77');
+      const font = (more: object, d = docs) =>
+        new RemoteGuard('preview,edit,save', [], undefined, d).problem('make_font', {
+          op: 'draw',
+          ...more,
+        });
+      expect(font({ styles: [{ start: 'marker' }] })).toBeUndefined();
+      expect(font({ document: 'ps:3', whose: 'mine' })).toBeUndefined();
+      for (const document of ['ps:4', 'gimp:3', 4, null, ''])
+        expect(font({ document, whose: 'mine' }), String(document)).toBeDefined();
+      expect(font({ document: 'ps:4', whose: 'mine' }, new RemoteDocuments(true))).toBeUndefined();
+      expect(font({ op: 'save', font: 'f1:B', name: 'Paper Moon' })).toBeUndefined();
     });
 
     it('plans only for photos it may reach, and goes on with the hero a set opened', async () => {

@@ -1022,6 +1022,39 @@
     "photos"
    ]
   },
+  "make_font": {
+   "needs": "edit",
+   "look_ops": [
+    "guide",
+    "list"
+   ],
+   "op_needs": {
+    "save": "save"
+   },
+   "fields": [
+    "op",
+    "styles",
+    "words",
+    "document",
+    "region",
+    "whose",
+    "photo_text",
+    "font",
+    "style",
+    "letters",
+    "name"
+   ],
+   "ops": [
+    "guide",
+    "draw",
+    "change",
+    "save",
+    "list"
+   ],
+   "field_needs": {
+    "document": "preview"
+   }
+  },
   "plan_edit": {
    "needs": "edit",
    "look_ops": [

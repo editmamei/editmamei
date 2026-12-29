@@ -1984,6 +1984,44 @@ async fn a_new_design_is_planned_without_the_photos_that_are_open() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_font_from_words_takes_no_photo_and_one_from_a_photo_only_reads_it() {
+    let (mut shop, desk) = in_photoshop("fontshop", true);
+    let theirs = desk.open("C:/x/sign.psd");
+    let words = json!({ "op": "draw", "styles": [{ "start": "marker" }] });
+    for r in [&mut rig("fontpc", Allow::default()), &mut shop] {
+        let id = r.open("a.jpg").await;
+        // Not the photo that is open, nor the one that a step before it opened.
+        let said = r.ask("make_font", words.clone()).await;
+        assert_ne!(said["result"]["isError"], true, "{said}");
+        assert_eq!(r.last(), ("make_font".into(), Value::Null));
+        let file = r.session.shared.folders[0].join("b.jpg");
+        let steps = [
+            step("open_photo", json!({ "file_path": file })),
+            step("make_font", words.clone()),
+        ];
+        r.ask("run_steps", json!({ "steps": steps })).await;
+        assert_eq!(r.last(), ("make_font".into(), Value::Null));
+        let photo = json!({ "op": "draw", "document": id, "whose": "mine" });
+        let said = r.ask("make_font", photo).await;
+        assert_ne!(said["result"]["isError"], true, "{said}");
+        assert_eq!(r.unsaved(), 0);
+    }
+    // The person's own photo, open there before.
+    let id = shop.number(&theirs).await.unwrap();
+    let photo = json!({ "op": "draw", "document": id, "whose": "mine" });
+    let said = shop.ask("make_font", photo.clone()).await;
+    assert_ne!(said["result"]["isError"], true, "{said}");
+    assert_eq!(shop.last(), ("make_font".into(), json!(theirs)));
+    assert!(desk.marks.lock().unwrap().is_empty());
+    // A dialog in Photoshop is in the way of reading a photo there, and of nothing else.
+    desk.busy.store(true, Ordering::SeqCst);
+    let said = shop.ask("make_font", photo).await;
+    assert_eq!(said["result"]["isError"], true, "{said}");
+    let said = shop.ask("make_font", words).await;
+    assert_ne!(said["result"]["isError"], true, "{said}");
+}
+
+#[tokio::test(start_paused = true)]
 async fn the_folder_for_a_batch_is_made_in_the_output_folder() {
     let mut r = rig("batchdir", Allow::default());
     let shared = r.session.shared.clone();
