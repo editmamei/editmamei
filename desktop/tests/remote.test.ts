@@ -114,7 +114,7 @@ describe('the Remote control page', () => {
       }
     });
 
-    it('never has a dead button: it names what is missing and asks for it', () => {
+    it('does not disable the button for a missing folder: it names what is missing and asks for it', () => {
       const button = (body: string) => /<button[^>]*data-testid="remote-on"[^>]*>[^]*?<\/button>/.exec(body)?.[0] ?? '';
       const need = (body: string) => /data-testid="remote-need"[^>]*>(.*?)<\/span>/s.exec(body)?.[1];
       for (const has of [false, true]) {
@@ -173,6 +173,8 @@ describe('the Remote control page', () => {
     it('says when the settings can be changed', () => {
       const note = (over: Partial<RemoteStatus>) => /data-testid="remote-settings-note"[^>]*>(.*?)<\/p>/s.exec(page(over))?.[1];
       expect(note({ ...ready, remote: true })).toContain('works without a change');
+      expect(note({ ...ready, remote: true })).toContain('The editor and what AI apps may do can be changed only while');
+      expect(note({ ...ready, remote: true, has_photoshop: false })).toContain('What AI apps may do can be changed only while');
       expect(note({ ...ready, remote: true, phase: 'on' })).toContain('the editor');
       expect(note({ ...ready, remote: true, phase: 'on', has_photoshop: false })).not.toContain('the editor');
     });
@@ -414,7 +416,7 @@ describe('the Remote control page', () => {
     });
 
     describe('with folders still to choose', () => {
-      type Answer = Partial<RemoteStatus> | Error;
+      type Answer = Partial<RemoteStatus> | Included | Error;
       const press = async (start: Partial<RemoteStatus>, answers: Record<string, Answer>) => {
         remote.status = status({ remote: true, folders: [], output: null, whole_home: null, ...start });
         vi.mocked(invoke).mockClear();
@@ -434,6 +436,16 @@ describe('the Remote control page', () => {
         expect(await press({}, { ...folder, ...output, ...on })).toEqual(['remote_add_folder', 'remote_choose_output', 'remote_turn_on']);
         expect(await press({ folders: ['C:\\Photos'] }, { ...output, ...on })).toEqual(['remote_choose_output', 'remote_turn_on']);
         expect(await press({ folders: ['C:\\Photos'], output: 'C:\\Done' }, on)).toEqual(['remote_turn_on']);
+        expect(vi.mocked(invoke).mock.calls).toEqual([['remote_turn_on', { takeOver: false }]]);
+      });
+
+      it('takes it from no other computer without asking, also the first time', async () => {
+        const elsewhere = { remote_included: { computer: true, storage: true, remote_on: 'Sample PC' } };
+        expect(await press({ remote: false }, { ...folder, ...output, ...on, ...elsewhere })).toEqual(['remote_add_folder', 'remote_choose_output', 'remote_included']);
+        expect(remote.takesOver?.from).toBe('Sample PC');
+        expect(remote.status?.phase).toBe('off');
+        await remote.takeOver(true);
+        expect(vi.mocked(invoke).mock.calls.at(-1)).toEqual(['remote_turn_on', { takeOver: true }]);
       });
 
       it('stays off when a window is closed or a folder is refused', async () => {
@@ -449,6 +461,11 @@ describe('the Remote control page', () => {
         const whole_home = 'C:\\Users\\sample';
         expect(await press({}, { remote_add_folder: { folders: [whole_home], whole_home }, ...output, ...on })).toEqual(['remote_add_folder', 'remote_choose_output']);
         expect(remote.error).toContain('whole home folder');
+        // Finished photos in it share it as well.
+        expect(await press({ folders: ['C:\\Photos'] }, { remote_choose_output: { output: whole_home, whole_home }, ...on })).toEqual(['remote_choose_output']);
+        expect(remote.error).toContain('whole home folder');
+        // It was shared before, so the note was on the page.
+        expect(await press({ folders: [whole_home], whole_home }, { ...output, ...on })).toEqual(['remote_choose_output', 'remote_turn_on']);
         expect(await press({ folders: [whole_home], output: 'C:\\Done', whole_home }, on)).toEqual(['remote_turn_on']);
         expect(remote.error).toBe('');
       });

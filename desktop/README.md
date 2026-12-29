@@ -316,7 +316,7 @@ can always be turned off. The code is in `src-tauri/src/remote/`.
 
 - **The page is the steps** (`screens/Remote.svelte`): folders, where finished photos go, turning it on, and the chat on the other device. Once this
   computer has remote control and it is on, its state is on top with the chat's steps under it, and the settings follow. While it is off, the folders
-  are above the button and the other settings under it. The button is never dead: it asks for a folder that is missing, then turns it on. The steps quote the
+  are above the button and the other settings under it. A missing folder does not disable the button: it asks for the folder, then turns it on. The steps quote the
   buttons of Editmamei Chat, so new words there are changed here too. The code to scan (`lib/ChatCode.svelte`) is a drawing of the chat's address.
 - **Signed out**, the page is a faded picture of itself with the sign-in under it (`lib/Preview.svelte`), on a computer where the page
   was shown before. Cloud photos does the same on every computer, and shows no photos of the account until someone signs in. A computer

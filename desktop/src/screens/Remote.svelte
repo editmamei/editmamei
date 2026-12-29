@@ -11,6 +11,8 @@
   const s = $derived(remote.status);
   const off = $derived(s?.phase === 'off');
   const need = $derived(s ? missing(s) : []);
+  /** The same as text, which changes only when something else is missing. The list is a new one at every status. */
+  const lacking = $derived(need.map((n) => n.command).join());
   const here = placeNames();
   const editor = $derived(s?.editor === 'photoshop' ? 'Photoshop' : 'PhotoCraft');
   /** Someone who sets it up goes through all the steps. Once this computer has remote control, what they came for is on top. */
@@ -20,9 +22,9 @@
   const lost = $derived(!!s && settingUp && s.has_key && (!!s.message || !!s.kept));
 
   // Opened for the person where something is missing, and never closed for them. The steps ask for the folders themselves.
-  let sharedOpen = $state(untrack(() => need.length > 0 && !settingUp));
+  let sharedOpen = $state(untrack(() => !!lacking && !settingUp));
   $effect(() => {
-    if (need.length && !settingUp) sharedOpen = true;
+    if (lacking && !settingUp) sharedOpen = true;
   });
 
   let away = $state<HTMLElement>();
