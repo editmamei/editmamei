@@ -250,6 +250,9 @@ Someone who is signed in does not have to paste their license key (`src-tauri/sr
 The Chat screen talks to Editmamei AI once the user is signed in, or to a model the user brings. All provider HTTP happens in Rust
 (`src-tauri/src/ai.rs`); the webview never sees an API key and never fetches a provider, so `connect-src` stays `ipc:` only.
 
+A picture a tool returns stays small, in its step. Two kinds show in full in the conversation (`picturesToShow` in `lib/chat/steps.ts`):
+the letters of a font, and the before and after of `compare`.
+
 - **Editmamei AI on the account** (`src-tauri/src/account_ai.rs`, `lib/chat/account-ai.ts`): signing in brings two models, Inkling
   and Claude Haiku, with no key. `account_chat` posts to one of two fixed addresses with the account's sign-in, which the window
   never sees; `account_credits` reads the credits. The window decides what an answer means: wait and ask again, or end the turn

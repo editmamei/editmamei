@@ -110,6 +110,14 @@
     if (following) void tick().then(() => list?.scrollTo({ top: list.scrollHeight }));
   });
 
+  /**
+   * A picture gets its height only once it loads, after the move to the end. A view that is above its last known place
+   * was moved by the person, and their scroll is not heard yet.
+   */
+  function onPicture(e: Event) {
+    if (e.target instanceof HTMLImageElement && following && list.scrollTop >= lastTop) list.scrollTo({ top: list.scrollHeight });
+  }
+
   /** Files waiting to go with the next message. */
   let attached = $state<Attachment[]>([]);
   /** Why the last file could not be attached; '' when nothing went wrong. */
@@ -337,9 +345,10 @@
   <div
     bind:this={list}
     onscroll={() => {
-      following = follows(lastTop, list);
+      following = follows(lastTop, list, following);
       lastTop = list.scrollTop;
     }}
+    onloadcapture={onPicture}
     class="min-h-0 flex-1 overflow-y-auto px-6 py-4 [overflow-anchor:none]"
     data-testid="chat-messages"
   >

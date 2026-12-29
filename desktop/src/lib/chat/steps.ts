@@ -72,6 +72,9 @@ export function picturesToShow(m: Tool): ShownPicture[] {
     : m.images.map((image) => ({ image }));
 }
 
+/** The small picture of a call: of a comparison, the photo as it is now. */
+export const thumbnail = (m: Tool): ImagePart | undefined => m.images.at(m.name === COMPARE ? -1 : 0);
+
 /** What a folded row shows. */
 export interface StepsSummary {
   count: number;
@@ -82,7 +85,7 @@ export interface StepsSummary {
   asking: boolean;
   /** The newest call, which the row names. */
   newest: Tool;
-  /** The newest picture a call returned: of a comparison, the photo as it is now. */
+  /** The newest picture a call returned. */
   image?: ImagePart;
 }
 
@@ -96,7 +99,7 @@ export function stepsSummary(steps: readonly Step[]): StepsSummary {
     running: tools.some((t) => t.pending),
     asking: tools.some((t) => t.approval?.state === 'asking'),
     newest: tools[tools.length - 1],
-    image: pictured?.images.at(pictured.name === COMPARE ? -1 : 0)
+    image: pictured && thumbnail(pictured)
   };
 }
 
@@ -123,10 +126,13 @@ export const atEnd = (v: ScrollPlace): boolean => v.scrollHeight - v.scrollTop -
  * After a scroll, whether the view keeps up with new messages. Any move up leaves the end, even a small one still
  * inside FOLLOW_SLACK, so a reply that streams fast can't pull the person back down; reaching the end again follows.
  * A move up that leaves the view at the very end is the content getting shorter (a row folded), not the person.
+ * `was`: whether it kept up before this scroll. It then still does without a move up: the content can have grown (a
+ * picture that loaded) between the move to the end and the word of it.
  */
-export function follows(lastTop: number, v: ScrollPlace): boolean {
+export function follows(lastTop: number, v: ScrollPlace, was = false): boolean {
   const atVeryEnd = v.scrollHeight - v.scrollTop - v.clientHeight < 1;
-  return atEnd(v) && (v.scrollTop >= lastTop || atVeryEnd);
+  const movedUp = v.scrollTop < lastTop;
+  return atVeryEnd || (!movedUp && (was || atEnd(v)));
 }
 
 /** The row's count: "3 steps", "3 steps · 1 didn't work". */

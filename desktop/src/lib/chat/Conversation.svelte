@@ -52,7 +52,7 @@
         <figure>
           <img
             src={`data:${p.image.mimeType};base64,${p.image.data}`}
-            alt={p.caption ?? cardLabel(m.name, m.args, { doc, editor })}
+            alt={`${p.caption ? `${p.caption}: ` : ''}${cardLabel(m.name, m.args, { doc, editor })}`}
             class="w-full rounded-lg border border-prompt-border bg-white"
             data-testid="step-picture"
           />

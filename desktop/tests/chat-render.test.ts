@@ -100,12 +100,13 @@ describe('model text renders inert', () => {
 });
 
 describe('the chat screen', () => {
-  it('takes the height that is left under a notice, not the whole window', () => {
+  it('takes the height that is left under a notice, and keeps up with a picture that loads', () => {
     const read = (f: string) => readFileSync(resolve(__dirname, '../src', f), 'utf8');
     const root = /<div class="([^"]*)" data-testid="chat">/.exec(read('screens/Chat.svelte'))?.[1].split(' ') ?? [];
     expect(root).toEqual(expect.arrayContaining(['flex-1', 'first:-mt-8']));
     expect(root).not.toContain('-m-8');
     expect(root.filter((c) => /^h-/.test(c))).toEqual([]);
+    expect(read('screens/Chat.svelte')).toContain('onloadcapture={onPicture}');
     expect(read('App.svelte')).toMatch(/<main [^>]*nav\.current === 'chat' \? 'flex flex-col'/);
   });
 
@@ -160,8 +161,10 @@ describe('Conversation', () => {
     };
     const pair = shown([preview, compare()]);
     expect(pair.split('data-testid="step-picture"').length - 1).toBe(2);
-    expect(pair).toMatch(/QkVGT1JF"[^>]*alt="Before"[\s\S]*QUZURVI="[^>]*alt="After"/);
-    expect(shown([preview, compare({ images: [images[0]] })])).not.toMatch(/Before|After/);
+    expect(pair).toMatch(/QkVGT1JF"[^>]*alt="Before: [\s\S]*QUZURVI="[^>]*alt="After: /);
+    const one = shown([preview, compare({ images: [images[0]] })]);
+    expect(one.split('data-testid="step-picture"').length - 1).toBe(1);
+    expect(one).not.toMatch(/Before|After/);
     for (const none of [{ images: [] }, { isError: true }, { pending: true }]) {
       expect(shown([preview, compare(none)]), JSON.stringify(none)).not.toContain('step-picture');
     }

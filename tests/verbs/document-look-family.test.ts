@@ -207,6 +207,32 @@ describe('compare', () => {
     expect(Object.keys(sc(r)).sort()).toEqual(['a', 'b', 'difference', 'luminance_weights']);
   });
 
+  it('says in GIMP what a before and after does not show, and nothing when it shows all', async () => {
+    const run = async (more: Record<string, unknown>) => {
+      const { ctx } = harness('gimp', '4', () => ({
+        content: [{ type: 'text', text: 'ok' }],
+        structuredContent: { before: READ, after: BRIGHTER, ...more },
+      }));
+      const r = await gimpLook.compare!.before_after!.run(
+        { op: 'before_after', include_previews: true },
+        ctx
+      );
+      const text = (r.content ?? []).map((c) => ('text' in c ? c.text : '')).join('\n');
+      return { text, data: sc(r) };
+    };
+    const warning = 'WARNING: blur could not be rendered.';
+    const odd = await run({ warning });
+    expect(odd.text).toContain(warning);
+    expect(odd.data.warning).toBe(warning);
+    const off = await run({ previews_withheld: true });
+    expect(off.text).toContain('No pictures: previews to the AI are turned off');
+    expect(off.data.previews_withheld).toBe(true);
+    const fine = await run({});
+    expect(fine.text).not.toMatch(/WARNING|No pictures/);
+    expect(Object.keys(fine.data)).not.toEqual(expect.arrayContaining(['warning']));
+    expect(Object.keys(fine.data)).not.toEqual(expect.arrayContaining(['previews_withheld']));
+  });
+
   it('measures a layer against a region in Photoshop, as a region and offsets', async () => {
     const { calls, ctx } = harness('photoshop', '1', () => ({
       content: [{ type: 'text', text: 'Off by 4 px.' }],

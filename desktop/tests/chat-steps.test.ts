@@ -151,6 +151,15 @@ describe('the folded row on screen', () => {
     expect(follows(1500, at(1300, 1800))).toBe(true);
   });
 
+  it('keeps following when a picture grew the content before the move to the end was heard', () => {
+    const at = (scrollTop: number, scrollHeight: number) => ({ scrollHeight, clientHeight: 500, scrollTop });
+    expect(follows(1400, at(1500, 2400), true)).toBe(true);
+    expect(follows(1500, at(1500, 2400), true)).toBe(true);
+    // Any move up is still the person's, and one who was reading further up is not taken to the end.
+    expect(follows(1500, at(1499, 2400), true)).toBe(false);
+    expect(follows(1400, at(1500, 2400), false)).toBe(false);
+  });
+
   it('shows a notice as a card with the screen\u2019s next step, told which notice is the newest', () => {
     const { body } = render(ConversationTest, {
       props: {
