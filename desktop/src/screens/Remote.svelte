@@ -19,10 +19,10 @@
   /** It lost remote control: why, and what became of open photos, comes before the steps to get it again. */
   const lost = $derived(!!s && settingUp && s.has_key && (!!s.message || !!s.kept));
 
-  // Opened for the person where something is missing, and never closed for them.
-  let sharedOpen = $state(untrack(() => !!need));
+  // Opened for the person where something is missing, and never closed for them. The steps ask for the folders themselves.
+  let sharedOpen = $state(untrack(() => !!need && !settingUp));
   $effect(() => {
-    if (need) sharedOpen = true;
+    if (need && !settingUp) sharedOpen = true;
   });
 
   let away = $state<HTMLElement>();

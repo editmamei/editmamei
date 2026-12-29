@@ -121,7 +121,7 @@ describe('the Remote control page', () => {
       }
     });
 
-    it('never hides what went wrong, what became of open photos, or a question', () => {
+    it('never hides what went wrong or what became of open photos', () => {
       const said = { ...ready, message: 'It could not start.', kept: 'One photo was kept.', added: 'An old computer was taken out.', trying: true };
       const steps = [{}, { has_key: true, linked: true }, { phase: 'sign_in' as const }];
       const top = [{ remote: true, has_key: true }, { remote: true, has_key: true, phase: 'on' as const }];

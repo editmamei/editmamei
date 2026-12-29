@@ -210,7 +210,8 @@ Direct launcher test: piping `initialize` + `tools/list` into the installed `edi
 - **An install is set up** (`isSetUp` in `lib/guidance.ts`) once it had an editor on the computer and one AI to ask, in the chat or in an AI app.
   That is kept in the window's storage. From then on Home shows one line in place of the steps, also when something is wrong later.
 - **Things to ask for** (`lib/team/asks.ts`) may name only what this plan and this editor can do, so none leads to a refusal. A click opens the
-  chat with the words in its box (`lib/chat/ask.ts`) and sends nothing.
+  chat with the words in its box (`lib/chat/ask.ts`) and sends nothing. They are plain text while the chat cannot answer, and left out while
+  the engine is not running.
 - An expert's page is part of Home: it is not counted in the usage statistics, so `screen_mindsets` stays 0.
 - **Settings on the pages** (`lib/team/settings.ts`) are kept under `team` in `~/.editmamei/settings.json`, and the engine reads them at
   every call (`src/team`). A page shows one only where it does something on this plan and editor. On Pro, those marked `followed` also
