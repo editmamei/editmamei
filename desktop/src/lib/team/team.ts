@@ -155,7 +155,11 @@ export function doesNow(id: ExpertId, c: TeamContext): { line: string; more: str
       if (pro && c.has('make_graphic')) {
         return {
           line: 'Lays out finished pages.',
-          more: ['Lays out posters, cards, ads and menus from your words and photos.', ...(c.editor ? [inEditor] : [])]
+          more: [
+            'Lays out posters, cards, ads and menus from your words and photos.',
+            ...(c.has('make_font') ? ['Makes a font of your own, from your words or a photo of your handwriting.'] : []),
+            ...(c.editor ? [inEditor] : [])
+          ]
         };
       }
       if (!c.editor) return { line: NEEDS_EDITOR, more: [] };

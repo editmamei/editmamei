@@ -210,6 +210,9 @@ describe('license wording', () => {
       'Unlocked: layouts (compose a page or a post) and video (make a short video or a GIF).'
     );
   });
+  it('names fonts when the font tool is there', () => {
+    expect(proUnlocked((t) => t === 'make_font')).toBe('Unlocked: fonts (make one from your words or your handwriting).');
+  });
   it('names sound when the sound tool is there', () => {
     expect(proUnlocked((t) => t === 'make_video' || t === 'make_sound')).toBe(
       'Unlocked: video (make a short video or a GIF) and sound (make music or sound effects).'

@@ -28,6 +28,19 @@ describe('approvalNeed', () => {
     expect(approvalNeed(tool({}, name))).toEqual({ destructive: false, everyTime: true });
   });
 
+  it('goes by the step for the font tool: drawing asks nothing, saving asks, deleting asks every time', () => {
+    const font = { ...tool({ readOnlyHint: false, destructiveHint: true, openWorldHint: false }), name: 'make_font' };
+    for (const op of ['guide', 'list', 'draw', 'change']) expect(approvalNeed(font, { op }), op).toBeNull();
+    expect(approvalNeed(font, { op: 'save', font: 'f1:B', name: 'Paper Moon' })).toEqual({ destructive: false, everyTime: false });
+    const every = { destructive: true, everyTime: true };
+    for (const args of [undefined, {}, { op: 'delete' }, { op: 'Draw' }, { op: ['draw'] }, { op: 'constructor' }, { params: { op: 'delete' } }])
+      expect(approvalNeed(font, args as never), JSON.stringify(args)).toEqual(every);
+    // Nothing that names a file or reaches an editor's own tool goes by the step.
+    expect(approvalNeed(font, { op: 'draw', file_path: 'C:/x.jpg' })).toEqual(every);
+    expect(approvalNeed(font, { op: 'draw', editor_options: { op: 'delete' } })).toEqual(every);
+    expect(approvalNeed({ ...font, name: 'make_sound' }, { op: 'draw' })).toEqual(every);
+  });
+
   it('treats a tool the engine does not list as a write', () => {
     expect(approvalNeed(undefined)).toEqual({ destructive: false, everyTime: false });
   });

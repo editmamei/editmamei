@@ -460,6 +460,8 @@ describe('small tools', () => {
     Object.fromEntries(
       Object.entries(settings).map(([k, s]) => {
         if (Array.isArray(s.enum)) return [k, s.enum[0]];
+        const items = s.items as { type?: string; properties?: Record<string, Record<string, unknown>> } | undefined;
+        if (items?.type === 'object') return [k, [sample(items.properties ?? {})]];
         if (s.type === 'array') return [k, [[0, 0], [10, 0], [10, 10]]];
         if (s.type === 'string') return [k, '#3a7bd5'];
         return [k, typeof s.minimum === 'number' ? Math.max(s.minimum, 1) : 1];
@@ -472,7 +474,8 @@ describe('small tools', () => {
     for (const [name, tool] of Object.entries(SMALL_TOOLS)) {
       const call = toVerbCall({ id: 'c', name, args: sample(tool.settings) });
       expect(call.invalid, name).toBeUndefined();
-      expect(ALL_VERB_NAMES, `${name} calls ${call.name}`).toContain(call.name);
+      // The tools for whole pieces are the Pro module's, under names of their own.
+      expect([...ALL_VERB_NAMES, ...PRO_MARKERS], `${name} calls ${call.name}`).toContain(call.name);
       const schema = verbs.get(call.name) as { properties?: Record<string, { enum?: unknown[] }> } | undefined;
       // A verb only the Pro module supplies has no source here.
       if (!schema?.properties) continue;

@@ -172,6 +172,30 @@ describe('tool cards in plain words', () => {
     expect(cardLabel('new_canvas', {})).toBe('Start a blank canvas');
   });
 
+  it('name each step of making a font, and give no harmless line to one they do not know', () => {
+    const font = (args: Record<string, unknown>) => cardLabel('make_font', args, { doc: 'sign.jpg', editor: 'GIMP' });
+    expect(font({ op: 'draw', words: 'Paper Moon' })).toBe('Draw three versions of a font');
+    expect(font({ op: 'draw', document: 'ps:3', whose: 'mine' })).toBe('Draw a font from the lettering in sign.jpg');
+    expect(font({ op: 'change', font: 'f1:B' })).toBe('Change the font f1:B and compare it with how it was');
+    expect(font({ op: 'save', font: 'f1:B', name: 'Paper Moon' })).toBe('Save the font Paper Moon and make it ready to use on this computer');
+    expect(font({ op: 'save', font: 'Paper Moon' })).toBe('Save the font Paper Moon and make it ready to use on this computer');
+    expect(font({ op: 'delete', font: 'Paper Moon' })).toBe('Delete your font Paper Moon from this computer');
+    expect(font({ op: 'list' })).toBe('List your fonts');
+    expect(font({ op: 'send' })).toBe('Make font');
+    // A chat in a browser names no editor, and may be about no computer.
+    expect(cardLabel('make_font', { op: 'save', font: 'f1:B', name: 'Paper Moon' })).toBe('Save the font Paper Moon and make it ready to use');
+    expect(cardLabel('make_font', { op: 'delete', font: 'Paper Moon' })).toBe('Delete your font Paper Moon');
+  });
+
+  it('name the small font tools as the tool they stand for', () => {
+    const at = { doc: 'sign.jpg', editor: 'GIMP' as const };
+    expect(cardLabel('draw_font', { first: 'tall' }, at)).toBe('Draw three versions of a font');
+    expect(cardLabel('font_from_photo', { whose: 'mine' }, at)).toBe('Draw a font from the lettering in sign.jpg');
+    expect(cardLabel('change_font', { font: 'f1:B' }, at)).toBe('Change the font f1:B and compare it with how it was');
+    expect(cardLabel('save_font', { font: 'f1:B', name: 'Paper Moon' }, at)).toBe('Save the font Paper Moon and make it ready to use on this computer');
+    expect(cardLabel('my_fonts', {}, at)).toBe('List your fonts');
+  });
+
   it('leave out the text of a look-up that worked, and show a failed step whole', () => {
     const guide = render(ToolCard, { props: { call: tool('g', { name: 'tool_guide', args: { tool: 'fill' }, text: '# fill: Fill Paint a color' }) } }).body;
     const row = guide.slice(0, guide.indexOf('</summary>'));

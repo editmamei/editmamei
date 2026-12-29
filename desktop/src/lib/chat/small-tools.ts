@@ -15,6 +15,8 @@ export interface SmallTool {
   verb: string;
   /** The verb's arguments, from the small tool's. */
   to: (a: Args) => Args;
+  /** What a call still lacks though each setting is filled in, in the tool's own words; undefined for nothing. */
+  missing?: (a: Args) => string | undefined;
   /**
    * Offered only where adjustments are live filters on a layer, with no step-by-step undo (GIMP): true; only where they are layers of their own: false; left out: everywhere.
    */
@@ -63,6 +65,42 @@ const BACKGROUNDS = new Map([
   ['black', '#000000'],
   ['transparent', 'transparent']
 ]);
+
+/** The looks a font can start from, by make_font's own names for them. */
+const FONT_LOOKS = [
+  'plain', 'hairline', 'heavy', 'narrow', 'wide', 'rounded', 'elegant', 'blocky', 'leaning',
+  'marker', 'felt-tip', 'crayon', 'fine-liner', 'chisel', 'dip-pen', 'tall',
+  'brush', 'even-script', 'bold-brush', 'wedding', 'upright-script', 'dry-brush',
+  'geometric', 'geometric-light', 'geometric-bold', 'geometric-contrast', 'geometric-round'
+];
+/** The kinds of letters a photo can be read as, and the look that stands for each. */
+const LETTER_KINDS = new Map([
+  ['as_in_photo', undefined],
+  ['handwritten', 'marker'],
+  ['joined', 'brush'],
+  ['clean', 'plain'],
+  ['capitals', 'geometric']
+]);
+const FONT_SETTINGS = [
+  'weight', 'width', 'slant', 'room', 'contrast', 'square', 'soft', 'open',
+  'thin', 'wobble', 'bounce', 'rough', 'taper', 'swing', 'waist', 'point'
+];
+const shownWords = str('The words to show it in, up to 60 letters: theirs if they said any, like the name on the sign.');
+const list = (properties: Record<string, Schema>, description: string): Schema => ({
+  type: 'array',
+  description,
+  items: { type: 'object', properties, required: Object.keys(properties), additionalProperties: false }
+});
+/** A list of pairs as an object, less what is no pair. */
+const pairs = (v: unknown, key: string, value: string, as: (v: unknown) => unknown = (x) => x): Args =>
+  Object.fromEntries(
+    (Array.isArray(v) ? v : []).flatMap((p: unknown) => {
+      const pair = (typeof p === 'object' && p !== null ? p : {}) as Args;
+      return typeof pair[key] === 'string' && pair[value] !== undefined ? [[pair[key], as(pair[value])]] : [];
+    })
+  );
+const some = (key: string, v: Args): Args => (Object.keys(v).length ? { [key]: v } : {});
+const said = (key: string, v: unknown): Args => (typeof v === 'string' && v.trim() ? { [key]: v } : {});
 
 export const SMALL_TOOLS: Readonly<Record<string, SmallTool>> = {
   look: { description: 'See the whole photo as it is now.', settings: {}, verb: 'preview', to: () => ({ max_px: 1024 }) },
@@ -316,6 +354,82 @@ export const SMALL_TOOLS: Readonly<Record<string, SmallTool>> = {
     },
     verb: 'new_canvas',
     to: (a) => ({ width: a.width, height: a.height, fill: BACKGROUNDS.get(String(a.background)) ?? '#ffffff' })
+  },
+  draw_font: {
+    description:
+      'Make a font of their own from a description: draws three versions, A, B and C, in one picture. Pick three looks that fit what they said. ' +
+      'Even letters: plain, hairline (very thin), heavy, narrow (headlines), wide, rounded (friendly), elegant (thick and thin), blocky (sporty), leaning. ' +
+      'By hand: marker, felt-tip, crayon (a child), fine-liner (neat notes), chisel, dip-pen (old), tall. ' +
+      'Joined: brush, even-script, bold-brush, wedding (fine, long loops), upright-script, dry-brush. Capitals only: geometric and its kinds.',
+    settings: { first: str('Look A.', FONT_LOOKS), second: str('Look B.', FONT_LOOKS), third: str('Look C.', FONT_LOOKS), words: shownWords },
+    verb: 'make_font',
+    to: (a) => ({ op: 'draw', styles: [...new Set([a.first, a.second, a.third])].map((start) => ({ start })), ...said('words', a.words) })
+  },
+  font_from_photo: {
+    description:
+      'Make a font from the handwriting or lettering in the open photo: draws three versions, A, B and C, in one picture. ' +
+      'Ask whose lettering it is first, unless they said so.',
+    settings: {
+      document: str('The id of the open photo.'),
+      whose: str(
+        'What they said: mine; permission (its maker agreed); someone_else (it only guides the style); brand (a logo or company lettering, which is refused).',
+        ['mine', 'permission', 'someone_else', 'brand']
+      ),
+      photo_text: str('What the lettering in the photo says, line by line, with its own capitals. "" if you cannot read it.'),
+      letters: str('The kind of letters: as_in_photo unless it came out as the wrong kind.', [...LETTER_KINDS.keys()]),
+      words: shownWords
+    },
+    verb: 'make_font',
+    to: (a) => {
+      const start = LETTER_KINDS.get(String(a.letters));
+      return {
+        op: 'draw',
+        ...said('document', a.document),
+        whose: a.whose,
+        ...said('photo_text', a.photo_text),
+        ...(start ? { styles: [{ start }] } : {}),
+        ...said('words', a.words)
+      };
+    }
+  },
+  change_font: {
+    description:
+      'Change one version of a font, and see it below how it was. All letters have weight (25 hairline, 88 regular, 150 heavy), width (0.7 narrow, 1 normal, 1.35 wide), slant (degrees, plus leans forward) and room (space between letters, 1 normal). ' +
+      'Even letters also have contrast (0 to 0.7, thick and thin), square (0.56 round to 0.86), soft (round corners, 0 to 56) and open (0 to 1). ' +
+      'Handwritten and joined ones have thin (light strokes, 0.15 to 1), wobble (0 steady to 2), bounce (0 to 1.5), rough (0 to 0.25) and taper (0 to 0.9), joined ones swing (long loops, 0 to 1). ' +
+      'Capitals have contrast, soft, waist (0.34 to 0.66) and point (0 to 1).',
+    settings: {
+      font: str('The version, like "f1:B", or the name of a saved font.'),
+      changes: list(
+        { setting: str('What changes.', FONT_SETTINGS), value: num('Its new value.') },
+        'Only what changes, from the numbers the version has now. [] for none.'
+      ),
+      letters: list(
+        { letter: str('The letter as it was read.'), is: str('What it really is. "" to have it drawn new.') },
+        'For a font from a photo, letters that were read wrong. [] for none.'
+      )
+    },
+    verb: 'make_font',
+    missing: (a) =>
+      (a.changes as unknown[]).length || (a.letters as unknown[]).length ? undefined : 'change_font needs something in changes or in letters.',
+    to: (a) => ({
+      op: 'change',
+      font: a.font,
+      ...some('style', pairs(a.changes, 'setting', 'value', (v) => valueFor(v, { type: 'number' }))),
+      ...some('letters', pairs(a.letters, 'letter', 'is', (v) => v || null))
+    })
+  },
+  save_font: {
+    description: 'Keep the version they picked as a font they can use by its name, in designs and in text. Only once they said which one.',
+    settings: { font: str('The version, like "f1:B".'), name: str('The name of the font: theirs, or a short one you suggest.') },
+    verb: 'make_font',
+    to: (a) => ({ op: 'save', font: a.font, name: a.name })
+  },
+  my_fonts: {
+    description: 'List the fonts they made and saved.',
+    settings: {},
+    verb: 'make_font',
+    to: () => ({ op: 'list' })
   }
 };
 
@@ -367,6 +481,25 @@ export const smallToolNames = (specs: readonly ToolSpec[]): string[] => specs.ma
 const valueFor = (v: unknown, s: Schema): unknown =>
   (s.type === 'number' || s.type === 'integer') && typeof v === 'string' && /^-?\d+(\.\d+)?$/.test(v.trim()) ? Number(v) : v;
 
+/** An entry of a list of settings, with what each of them takes. */
+const entryOf = (s: Schema): Args =>
+  Object.fromEntries(
+    Object.entries((s.properties ?? {}) as Record<string, Schema>).map(([k, p]) => [
+      k,
+      Array.isArray(p.enum) ? p.enum.join('|') : p.type === 'number' || p.type === 'integer' ? 'a number' : 'text'
+    ])
+  );
+
+/** Whether a value is an entry of such a list, with each of its settings there. Only what the first one becomes may be null. */
+function isEntry(v: unknown, s: Schema): boolean {
+  const properties = (s.properties ?? {}) as Record<string, Schema>;
+  if (typeof v !== 'object' || v === null || Array.isArray(v)) return false;
+  return ((s.required ?? []) as string[]).every((k, i) => {
+    const its = Object.prototype.hasOwnProperty.call(v, k) ? (v as Args)[k] : undefined;
+    return (its === null && i > 0) || (its !== undefined && !misfit(valueFor(its, properties[k]!), properties[k]!));
+  });
+}
+
 /** What a value must be to fit its setting, or undefined when it fits. Ranges are left to the verb. */
 function misfit(v: unknown, s: Schema): string | undefined {
   if (s.type === 'number' || s.type === 'integer') {
@@ -377,7 +510,12 @@ function misfit(v: unknown, s: Schema): string | undefined {
     if (typeof v !== 'string') return 'text';
     return Array.isArray(s.enum) && !s.enum.includes(v) ? `one of ${s.enum.join(', ')}` : undefined;
   }
-  if (s.type === 'array') return Array.isArray(v) ? undefined : 'a list';
+  if (s.type === 'array') {
+    if (!Array.isArray(v)) return 'a list';
+    const items = s.items as Schema | undefined;
+    if (items?.type !== 'object' || v.every((x) => isEntry(x, items))) return undefined;
+    return `a list of ${JSON.stringify(entryOf(items))}`;
+  }
   return undefined;
 }
 
@@ -416,6 +554,8 @@ export function asVerbCall(tool: SmallTool, call: ToolCall): ToolCall {
         .filter(Boolean)
         .join(' ')} Nothing was changed. Send the call again with every setting filled in.`
     };
+  const missing = tool.missing?.(args);
+  if (missing) return { ...call, invalid: `${missing} Nothing was changed.` };
   return { ...call, name: tool.verb, args: tool.to(args) };
 }
 
@@ -435,4 +575,4 @@ export function smallToolsFor(
 
 /** For the system prompt with small tools on: a plan, a guide or a tool's answer speaks in verbs, which these replace. */
 export const SMALL_TOOLS_NOTE =
-  'Plans, guides and tool answers may name tools you do not have. Use yours: preview is look (or look_closer); get_histogram is brightness_numbers; add_adjustment type=levels, curves, exposure, vibrance, black_and_white or color_balance are your levels, curves, exposure, color_strength, black_and_white and color_balance; type=clarity is clarity_and_dehaze; type=hue_saturation is shift_color; develop is tone_and_color; select mode=... is your select tools; retouch is remove_selected; crop is crop or crop_to_shape; transform_image op=rotate is straighten, or turn_photo for a quarter or half turn, and op=flip is mirror_photo; smart_sharpen is sharpen; layer op=set is change_layer; new_canvas is blank_canvas. Skip steps none of your tools can do.';
+  'Plans, guides and tool answers may name tools you do not have. Use yours: preview is look (or look_closer); get_histogram is brightness_numbers; add_adjustment type=levels, curves, exposure, vibrance, black_and_white or color_balance are your levels, curves, exposure, color_strength, black_and_white and color_balance; type=clarity is clarity_and_dehaze; type=hue_saturation is shift_color; develop is tone_and_color; select mode=... is your select tools; retouch is remove_selected; crop is crop or crop_to_shape; transform_image op=rotate is straighten, or turn_photo for a quarter or half turn, and op=flip is mirror_photo; smart_sharpen is sharpen; layer op=set is change_layer; new_canvas is blank_canvas; make_font is draw_font, font_from_photo, change_font, save_font and my_fonts. Skip steps none of your tools can do.';

@@ -110,7 +110,7 @@ import type { EditmameiModule } from '../kernel/host-api.js';
 const MAKES_A_DOCUMENT = new Set(['open_photo', 'new_canvas', LAYOUT_TOOL, 'edit_set']);
 
 /** Verbs that go on for as long as they are given: Desktop ends the engine of a call that runs over its time. */
-const ENDED_BY_DESKTOP = new Set([LAYOUT_TOOL, 'batch', 'edit_set']);
+const ENDED_BY_DESKTOP = new Set([LAYOUT_TOOL, 'batch', 'edit_set', 'make_font']);
 
 /**
  * How long one of those may take for another device. The call itself has 150 s there, less what the look at Photoshop before it takes, and
@@ -1527,7 +1527,9 @@ export class EditmameiServer {
     } catch (error) {
       this.logger.error(`Tool execution failed: ${name}`, error);
       const failed = toolErrorResult('Error', error);
-      return remoteDocuments() && this.remoteGuard ? this.remoteGuard.withoutPaths(failed) : failed;
+      return this.remoteGuard && (remoteDocuments() || REMOTE_VERBS[name]?.ownFolder)
+        ? this.remoteGuard.withoutPaths(failed)
+        : failed;
     }
   }
 

@@ -48,6 +48,7 @@ export const DESCRIBED_ARGS: Record<string, string[]> = {
   load_tools: ['families'],
   tool_guide: ['tool', 'query'],
   make_graphic: ['op'],
+  make_font: ['op', 'document', 'font', 'name'],
   new_canvas: ['width', 'height']
 };
 
@@ -235,6 +236,29 @@ export function describeCall(
     case 'make_graphic':
       if (op === 'build') return 'Build the design as layers';
       return op === 'preview' ? 'Lay out the design and look at it' : 'Make a graphic';
+    case 'draw_font':
+    case 'font_from_photo':
+      return describeCall('make_font', { op: 'draw', ...(base === 'draw_font' ? {} : { document: '' }) }, ctx);
+    case 'change_font':
+      return describeCall('make_font', { op: 'change', font: args.font }, ctx);
+    case 'save_font':
+      return describeCall('make_font', { op: 'save', font: args.font, name: args.name }, ctx);
+    case 'my_fonts':
+      return describeCall('make_font', { op: 'list' }, ctx);
+    case 'make_font': {
+      // Where no editor is named there may be no computer either: a chat in a browser.
+      const here = ctx.editor ? ' on this computer' : '';
+      const font = str(args.font);
+      const name = str(args.name);
+      if (op === 'guide') return 'Read how to make a font';
+      if (op === 'list') return 'List your fonts';
+      if (op === 'draw') return args.document === undefined ? 'Draw three versions of a font' : `Draw a font from the lettering in ${doc}`;
+      if (op === 'change') return `Change the font${font ? ` ${font}` : ''} and compare it with how it was`;
+      if (op === 'save') return `Save the font${name || font ? ` ${name ?? font}` : ''} and make it ready to use${here}`;
+      if (op === 'delete') return `Delete ${font ? `your font ${font}` : 'one of your fonts'}${here && ' from this computer'}`;
+      // Not one it knows: the card shows the tool's name, never a harmless line.
+      return null;
+    }
     case 'new_canvas':
     case 'blank_canvas': {
       const w = typeof args.width === 'number' ? args.width : undefined;

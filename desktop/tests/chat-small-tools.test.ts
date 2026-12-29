@@ -20,6 +20,7 @@ const VERBS = [
   'manage_filters',
   'new_canvas',
   'make_graphic',
+  'make_font',
   'export_photo'
 ].map(spec);
 
@@ -106,7 +107,24 @@ const CASES: Record<string, [Record<string, unknown>, string, Record<string, unk
   delete_layer: [{ layer: 'Warm' }, 'layer', { op: 'delete', layer: 'Warm' }],
   undo: [{ steps: 2 }, 'history', { op: 'undo', steps: 2 }],
   remove_adjustment: [{ filter_id: 3515 }, 'manage_filters', { op: 'remove', filter_id: 3515 }],
-  blank_canvas: [{ width: 1080, height: 1350, background: 'transparent' }, 'new_canvas', { width: 1080, height: 1350, fill: 'transparent' }]
+  blank_canvas: [{ width: 1080, height: 1350, background: 'transparent' }, 'new_canvas', { width: 1080, height: 1350, fill: 'transparent' }],
+  draw_font: [
+    { first: 'marker', second: 'crayon', third: 'brush', words: 'Rosa & Finn' },
+    'make_font',
+    { op: 'draw', styles: [{ start: 'marker' }, { start: 'crayon' }, { start: 'brush' }], words: 'Rosa & Finn' }
+  ],
+  font_from_photo: [
+    { document: 'ps:7', whose: 'mine', photo_text: 'Dear Finn', letters: 'as_in_photo', words: 'Rosa' },
+    'make_font',
+    { op: 'draw', document: 'ps:7', whose: 'mine', photo_text: 'Dear Finn', words: 'Rosa' }
+  ],
+  change_font: [
+    { font: 'f1:B', changes: [{ setting: 'weight', value: 120 }, { setting: 'slant', value: '-4' }], letters: [{ letter: 'q', is: 'g' }, { letter: 'x', is: '' }] },
+    'make_font',
+    { op: 'change', font: 'f1:B', style: { weight: 120, slant: -4 }, letters: { q: 'g', x: null } }
+  ],
+  save_font: [{ font: 'f2:B', name: 'Rosa Marker' }, 'make_font', { op: 'save', font: 'f2:B', name: 'Rosa Marker' }],
+  my_fonts: [{}, 'make_font', { op: 'list' }]
 };
 
 describe('small tools', () => {
@@ -121,6 +139,38 @@ describe('small tools', () => {
     const angle = (turn: string) => toVerbCall({ id: 'c', name: 'turn_photo', args: { turn } }).args;
     expect(angle('right')).toEqual({ op: 'rotate', angle_degrees: 90 });
     expect(angle('upside_down')).toEqual({ op: 'rotate', angle_degrees: 180 });
+  });
+
+  it('leave out of a font what was left empty', () => {
+    const args = (name: string, given: Record<string, unknown>) => toVerbCall({ id: 'c', name, args: given }).args;
+    // The same look twice is one look: the font tool fills the free place with another take on it.
+    expect(args('draw_font', { first: 'tall', second: 'tall', third: 'tall', words: ' ' })).toEqual({ op: 'draw', styles: [{ start: 'tall' }] });
+    const photo = { document: '', whose: 'someone_else', photo_text: '', letters: 'joined', words: '' };
+    expect(args('font_from_photo', photo)).toEqual({ op: 'draw', whose: 'someone_else', styles: [{ start: 'brush' }] });
+    expect(args('change_font', { font: 'f1:A', changes: [{ setting: 'width', value: 0.9 }], letters: [] })).toEqual({
+      op: 'change',
+      font: 'f1:A',
+      style: { width: 0.9 }
+    });
+  });
+
+  it('change nothing of a font when an entry is no change, and say what one looks like', () => {
+    const change = (changes: unknown, letters: unknown = []) => toVerbCall({ id: 'c', name: 'change_font', args: { font: 'f1:A', changes, letters } });
+    const weight = { setting: 'weight', value: 120 };
+    for (const bad of ['thin', null, ['weight', 120], { setting: 'weight' }, { setting: 'weight', value: 'bold' }, { setting: 'color', value: 1 }, { setting: null, value: 0.9 }]) {
+      const out = change([weight, bad]);
+      expect(out.name, JSON.stringify(bad)).toBe('change_font');
+      expect(out.invalid).toMatch(/changes must be a list of \{"setting":"weight\|.*"value":"a number"\}.*Nothing was changed/);
+    }
+    expect(change([weight], [{ letter: 'q' }]).invalid).toContain('letters must be a list of {"letter":"text","is":"text"}');
+    expect(change([], [{ letter: null, is: 'g' }]).invalid).toContain('letters must be a list of');
+    expect(change([]).invalid).toBe('change_font needs something in changes or in letters. Nothing was changed.');
+    expect(change([], [{ letter: 'x', is: null }]).args).toEqual({ op: 'change', font: 'f1:A', letters: { x: null } });
+  });
+
+  it('have no way to delete a font', () => {
+    const ops = Object.values(SMALL_TOOLS).filter((t) => t.verb === 'make_font').map((t) => t.to({ op: 'delete' }).op);
+    expect(ops).toEqual(['draw', 'draw', 'change', 'save', 'list']);
   });
 
   it('refuse a call missing a setting, naming every one it needs, and change nothing', () => {

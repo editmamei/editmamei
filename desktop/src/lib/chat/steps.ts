@@ -46,6 +46,13 @@ export function conversationItems(messages: readonly ChatMsg[]): ConversationIte
   return out;
 }
 
+/** Calls that ask the person to choose by eye: which letters they like. The last three are the small tools for the first. */
+const TO_CHOOSE_FROM: ReadonlySet<string> = new Set(['make_font', 'draw_font', 'font_from_photo', 'change_font']);
+
+/** The picture an answer is about, which shows in full and stays in view when its row of steps is folded. */
+export const pictureToShow = (m: Tool): ImagePart | undefined =>
+  !m.pending && !m.isError && TO_CHOOSE_FROM.has(m.name) ? m.images[0] : undefined;
+
 /** What a folded row shows. */
 export interface StepsSummary {
   count: number;

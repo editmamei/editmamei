@@ -21,6 +21,8 @@ interface RemoteRule {
   also?: RemoteNeed;
   /** Ops that only read, so they need nothing switched on. */
   look?: readonly string[];
+  /** Ops that need a second thing allowed. */
+  ops?: Readonly<Record<string, RemoteNeed>>;
   /** Ops that never run here. */
   never?: readonly string[];
   /** What its `file_path` or `path` names. A verb without one takes neither field. */
@@ -116,6 +118,15 @@ export const REMOTE_VERBS: Readonly<Record<string, RemoteRule>> = {
     files: { ops: ['start'], from: 'sources', to: 'out' },
   },
   make_graphic: { need: 'edit', photos: true },
+  // Saving a font installs it for the person. Lettering in an open photo is read, and nothing in the photo changes.
+  make_font: {
+    need: 'edit',
+    look: ['guide', 'list'],
+    ops: { save: 'save' },
+    never: ['delete'],
+    fields: { document: 'preview' },
+    ownFolder: true,
+  },
   export_photo: { need: 'save', path: 'write' },
 };
 
@@ -306,7 +317,8 @@ export class RemoteGuard {
     op: string | undefined
   ): Exclude<RemoteNeed, 'look'> | undefined {
     if (op !== undefined && rule.look?.includes(op)) return undefined;
-    return [rule.need, rule.also].find(
+    const own = op !== undefined && Object.hasOwn(rule.ops ?? {}, op) ? rule.ops![op] : undefined;
+    return [rule.need, rule.also, own].find(
       (n): n is Exclude<RemoteNeed, 'look'> =>
         n !== undefined && n !== 'look' && !this.allowed.has(n)
     );
@@ -362,6 +374,8 @@ export class RemoteGuard {
     }
     if (verb === 'replace_sky' && args.op === 'list_skies' && args.document === undefined)
       return undefined;
+    // With no document it draws from words, and never takes the photo that is open.
+    if (verb === 'make_font' && args.document === undefined) return undefined;
     if (args.document === undefined) return 'Open a photo first, or say which one with document.';
     const id = photoshopId(args.document);
     const unreachable = this.unreachable(args.document);

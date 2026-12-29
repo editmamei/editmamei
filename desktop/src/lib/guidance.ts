@@ -224,6 +224,7 @@ export function proUnlocked(has: (tool: string) => boolean): string {
   if (hasMindsets(has)) unlocked.push('mindsets (your own editing styles)');
   if (has('mark_up')) unlocked.push('mark-up (draw on a photo to point at a change)');
   if (has('make_graphic')) unlocked.push('layouts (compose a page or a post)');
+  if (has('make_font')) unlocked.push('fonts (make one from your words or your handwriting)');
   if (has('make_video')) unlocked.push('video (make a short video or a GIF)');
   if (has('make_sound')) unlocked.push('sound (make music or sound effects)');
   if (unlocked.length > 0) return `Unlocked: ${list(unlocked)}.`;
