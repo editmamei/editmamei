@@ -8,7 +8,7 @@ import { checkVerbArgs } from '../check-args.js';
 import type { Args } from '../correct/work.js';
 import { without } from '../correct/work.js';
 import { errorResult, type VerbEngine } from '../engine.js';
-import { plansDesign } from '../pro-schemas.js';
+import { PLAN_EDIT_INPUT, plansDesign } from '../pro-schemas.js';
 import { VerbError } from '../types.js';
 import { pointsSent, readChecklist, type Point } from './checklist.js';
 import type { Checked } from './desk.js';
@@ -48,7 +48,11 @@ export function documentsIn(v: unknown): unknown {
  * The rules of a job come with a mindset, so what is left to say of one is what every mindset suits.
  */
 const saysItAll = (job: unknown, points: readonly Point[]): boolean =>
-  job !== 'design' && points.length > 0 && points.every((p) => p.check !== 'look');
+  PHOTO_JOBS.includes(job) && points.length > 0 && points.every((p) => p.check !== 'look');
+const JOBS = (PLAN_EDIT_INPUT.properties?.job as { enum?: unknown[] } | undefined)?.enum ?? [];
+const PHOTO_JOBS = JOBS.filter((j) => j !== 'design');
+const WITH_A_LOOK =
+  'Only if the person also wants a look that suits the job: plan_edit op=plan with job, without checklist, lists the mindsets.';
 
 /** Runs the call. `plan`: what plans and reviews without the list. */
 export async function planEdit(
@@ -70,7 +74,7 @@ export async function planEdit(
     const more =
       given(sent.mindset) ||
       given(sent.my_mindset) ||
-      (given(sent.job) && !(listed && saysItAll(sent.job, points)));
+      (given(sent.job) && !(op === 'plan' && listed && saysItAll(sent.job, points)));
     let list: ToolResult | undefined;
     let args: Args = {
       ...sent,
@@ -91,7 +95,10 @@ export async function planEdit(
     }
     if (op !== 'review') {
       // The list says it all where nothing else is asked for.
-      if (op === 'plan' && !more) return list!;
+      if (op === 'plan' && !more) {
+        const hint: ToolResult = { content: [{ type: 'text', text: WITH_A_LOOK }] };
+        return given(sent.job) ? joined(list!, hint) : list!;
+      }
       const answer = await planned(engine, { ...args, op }, by, plan);
       return joined(answer, list!);
     }

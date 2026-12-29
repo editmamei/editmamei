@@ -158,14 +158,30 @@ describe('several open documents', () => {
     expect(asked).toEqual([]);
     expect(alone.structuredContent).not.toHaveProperty('guidance');
     expect((alone.structuredContent!.checklist as unknown[]).length).toBe(2);
-    expect(await plans({ job: 'portrait', checklist: [CUP], subjekt: [1, 2, 3, 4] })).toMatchObject(
-      { isError: true }
-    );
+    expect(textOf(alone)).toMatch(/Make these edits and nothing else.*lists the mindsets/s);
+    const b = await open();
+    for (const args of [
+      { job: 'food', checklist: JSON.stringify([CUP]) },
+      { job: 'food', checklist: [CUP], op: undefined },
+      { job: 'food', checklist: [CUP], document: undefined, documents: [a, b] },
+    ])
+      expect((await plans(args)).structuredContent).not.toHaveProperty('guidance');
+    expect(asked).toEqual([]);
+    expect(textOf(await plans({ checklist: [CUP] }))).not.toContain('lists the mindsets');
+    const misspelled = await plans({ job: 'portrait', checklist: [CUP], subjekt: [1, 2, 3, 4] });
+    expect(misspelled).toMatchObject({
+      isError: true,
+      structuredContent: { code: 'unsupported_field' },
+    });
+    expect(textOf(misspelled)).toContain('subjekt');
     for (const args of [
       { job: 'portrait', checklist: [CUP, LOOK] },
       { job: 'portrait', checklist: [{ goal: 'It looks nicer' }] },
       { job: 'portrait' },
       { job: 'design', checklist: [TITLE] },
+      { job: 'Design', checklist: [TITLE] },
+      { job: 'wedings', checklist: [CUP] },
+      { op: 'find', request: 'nicer', job: 'portrait', checklist: [CUP] },
       { mindset: 'documentarian', checklist: [CUP] },
       { my_mindset: 'mine', job: 'portrait', checklist: [CUP] },
     ]) {

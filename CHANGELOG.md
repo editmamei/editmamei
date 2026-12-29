@@ -12,8 +12,8 @@ earlier versions are preserved in the archived wiki repository's
 
 ### Changed
 
-- **An edit that you describe exactly takes less of your AI.** When every point of the checklist can be measured, Editmamei no
-  longer sends the list of all mindsets with it, so there is less to read at each step.
+- **An edit of a named kind of photo that you describe exactly takes less of your AI.** When every point of its checklist can be
+  measured, planning it no longer sends the list of all mindsets too.
 
 ## [Editmamei Desktop 0.12.6] — 2026-12-29
 
