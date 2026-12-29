@@ -12,8 +12,8 @@ earlier versions are preserved in the archived wiki repository's
 
 ### Fixed
 
-- **The check that a thing is white judges that thing.** What is in it or around it, like a drink in a cup or the table under
-  it, no longer counts as its color.
+- **A red cup on a light table no longer passes as white.** When part of a place that should be white has a clear color, the
+  check now asks for a look instead of saying that the point is met.
 
 ## [Editmamei Desktop 0.12.6] — 2026-12-29
 
