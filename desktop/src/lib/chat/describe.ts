@@ -32,6 +32,8 @@ export const DESCRIBED_ARGS: Record<string, string[]> = {
   layer_mask: ['op'],
   plan_with_mindset: ['op', 'design', 'document', 'subject', 'story'],
   general_plan: ['design', 'document'],
+  edit_checklist: ['documents'],
+  check_edit: ['documents'],
   plan_edit: ['op', 'mindset', 'my_mindset', 'job', 'ids', 'document'],
   my_mindset: ['op', 'name', 'default'],
   transform_canvas: ['op', 'degrees', 'orientation'],
@@ -77,6 +79,9 @@ export function cardLabel(name: string, args: Record<string, unknown>, ctx: { do
 export function baseName(path: string): string {
   return path.split(/[\\/]/).filter(Boolean).pop() ?? path;
 }
+
+/** Several photos in words, or undefined for one or none. */
+const many = (v: unknown): string | undefined => (Array.isArray(v) && v.length > 1 ? `${v.length} photos` : undefined);
 
 const str = (v: unknown): string | undefined => (typeof v === 'string' && v.trim() ? v.trim() : undefined);
 
@@ -164,6 +169,10 @@ export function describeCall(
       if (op === 'review') return `Review the edit on ${doc}`;
       if ((args.design === true || args.design === 'true') && !args.document) return 'Plan a design with a mindset';
       return args.subject || args.story ? `Mark the subject of ${doc}` : `Plan an edit for ${doc} with a mindset`;
+    case 'edit_checklist':
+      return `List what you asked for on ${many(args.documents) ?? doc}`;
+    case 'check_edit':
+      return `Check the edit on ${many(args.documents) ?? doc}`;
     case 'general_plan':
       return args.design === true || args.design === 'true' ? 'Plan a design' : `Plan an edit for ${doc}`;
     case 'plan_edit': {

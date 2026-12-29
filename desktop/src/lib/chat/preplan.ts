@@ -162,17 +162,29 @@ export const GENERAL_PLAN_PROMPT =
   'follow the plan it returns. Do the same, with design true, before you make a new poster, flyer or other page. When the user asks ' +
   'for a mindset, say in one line that mindsets need Editmamei Pro, and work from this plan. For a specific change, do exactly what was asked.';
 
-/** Runs the tool above. */
-export async function generalPlan(args: Record<string, unknown>, call: Call): Promise<Outcome> {
+/** What the engine says after a list of its own; beside a plan it is this. */
+const NEXT_IN_PLAN = 'The user asked for these points, so each has to be met; the plan says how to do the rest.';
+
+/** Runs the tool above. `list`: what the person asked for, which the engine keeps and checks. */
+export async function generalPlan(args: Record<string, unknown>, call: Call, list?: unknown): Promise<Outcome> {
   const design = args.design === true || args.design === 'true';
   const document = str(args.document)?.slice(0, 80);
-  const raw = await call(PLAN_VERB, { op: 'plan', ...(design ? { job: DESIGN_JOB } : {}), ...(document ? { document } : {}) });
+  const photo = document ? { document } : {};
+  const checklist = isEmpty(list) ? {} : { checklist: list };
+  const raw = await call(PLAN_VERB, { op: 'plan', ...(design ? { job: DESIGN_JOB, ...checklist } : {}), ...photo });
   const plan = outcomeFromResult(raw);
-  return plan.isError ? plan : { ...plan, text: fullText(raw) || plan.text };
+  if (plan.isError) return plan;
+  const text = fullText(raw) || plan.text;
+  if (design || isEmpty(list)) return { ...plan, text };
+  // The engine takes a photo's list as a call of its own, and then says to make these edits and nothing else.
+  const listed = await call(PLAN_VERB, { op: 'plan', ...checklist, ...photo });
+  const next = (listed.structuredContent as { next?: unknown } | undefined)?.next;
+  const said = fullText(listed) || outcomeFromResult(listed).text;
+  return { ...plan, text: `${typeof next === 'string' ? said.replace(next, () => NEXT_IN_PLAN) : said}\n\n${text}` };
 }
 
-type Raw = { content?: unknown; structuredContent?: unknown; isError?: boolean };
-type Call = (name: string, args: Record<string, unknown>) => Promise<Raw>;
+export type Raw = { content?: unknown; structuredContent?: unknown; isError?: boolean };
+export type Call = (name: string, args: Record<string, unknown>) => Promise<Raw>;
 
 interface Pick {
   mindset: string;
@@ -206,7 +218,7 @@ export class LastPlan {
 const str = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : undefined);
 
 /** A field left empty ("", null, [] or {}), as some models fill in what they don't use: the same as not given. */
-const isEmpty = (v: unknown) => v === undefined || v === null || v === '' || (typeof v === 'object' && Object.keys(v as object).length === 0);
+export const isEmpty = (v: unknown) => v === undefined || v === null || v === '' || (typeof v === 'object' && Object.keys(v as object).length === 0);
 
 const refuse = (text: string): Outcome => ({ text, images: [], isError: true });
 
@@ -261,6 +273,7 @@ export function callPlanner(planner: string, given: Record<string, unknown>, cal
  * `story` on a photo `lastPlan` already planned for the same request, it only marks them. op=review reviews the edit.
  * A design is planned without a photo unless one is named: then that document is the design, already open.
  * Where a photo's words ask for no mindset, `first` is the one that plans, if the person set one.
+ * `list`: what the person asked for; it goes with the plan, and not again when only the subject is marked.
  * With `goAhead` (Edit mode: the person asked for the edit) the plan carries on where it would first wait for a yes.
  */
 export async function planWithMindset(
@@ -269,7 +282,8 @@ export async function planWithMindset(
   call: Call,
   lastPlan: LastPlan,
   goAhead = false,
-  first?: string
+  first?: string,
+  list?: unknown
 ): Promise<Outcome> {
   const args = Object.fromEntries(Object.entries(given).filter(([, v]) => !isEmpty(v)));
   const verb = planner === PLAN_VERB;
@@ -349,6 +363,7 @@ export async function planWithMindset(
 
   const planWith = ({ mindset, style, job, own }: Pick): Promise<Raw> => {
     const planArgs: Record<string, unknown> = { op: 'plan', ...(own ? { my_mindset: own } : { mindset }), ...photoArgs, ...marks };
+    if (!before && !isEmpty(list)) planArgs.checklist = list;
     if (style) planArgs.style = style;
     if (job) planArgs.job = job;
     return goAhead ? planGoingAhead(planner, planArgs, call) : call(planner, planArgs);
@@ -388,7 +403,7 @@ export async function planWithMindset(
 export const MAX_PLAN_TEXT = 40_000;
 
 /** A result's text parts joined, cut only at MAX_PLAN_TEXT. */
-function fullText(raw: Raw): string {
+export function fullText(raw: Raw): string {
   const content = Array.isArray(raw.content) ? (raw.content as Record<string, unknown>[]) : [];
   const text = content
     .map((c) => (c?.type === 'text' && typeof c.text === 'string' ? c.text : ''))

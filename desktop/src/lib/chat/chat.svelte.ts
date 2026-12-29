@@ -36,6 +36,7 @@ import {
 } from './models';
 import { COMPACT_NOTICE, ContextBudget } from './compact';
 import { METERED_MAX_FAILURES, METERED_MAX_STEPS, runTurn, type ToolRun, type TurnEnd } from './loop';
+import { CHECK_SPEC, CHECK_TOOL, checkEdit, checklistPrompt, engineList, keepList, LIST_TOOL, listSpec, withList } from './checklist';
 import { GENERAL_PLAN_PROMPT, GENERAL_PLAN_SPEC, GENERAL_PLAN_TOOL, HIDDEN_FOR_APP_PLANNING, LastPlan, MINDSET_PROMPT, MINDSET_TOOL, MINDSET_TOOL_SPEC, MINDSET_TOOL_SPEC_VERBS, PLAN_VERB, callPlanner, generalPlan, planWithMindset, plannerOf } from './preplan';
 import { chatExportDir, chatWorkDir, exportDirLine, userHome, workDirLine, workFolderLine } from './workdir';
 import { composeMessage, type Attachment } from './attachments';
@@ -69,6 +70,9 @@ import { HistoryKeeper, restoreChat } from './history';
 import { chatLoad, chatSave, historyPrefs } from './history.svelte';
 import type { ChatMsg, Provider, ToolCall, Usage } from './types';
 import { bump, chatTarget, countRun, lastReplyError, reportRun, type ModelRef } from '../telemetry';
+
+/** The app's own tools for planning and checking an edit: they change no photo, so they run without asking and in Plan mode. */
+const APP_PLANNING: ReadonlySet<string> = new Set([MINDSET_TOOL, GENERAL_PLAN_TOOL, LIST_TOOL, CHECK_TOOL]);
 
 class ChatStore {
   messages = $state<ChatMsg[]>([]);
@@ -545,8 +549,7 @@ class ChatStore {
   }
 
   async needsApproval(call: ToolCall): Promise<ApprovalNeed | null> {
-    // The app's own planning tools only read the photo and plan; they change nothing.
-    if (call.name === MINDSET_TOOL || call.name === GENERAL_PLAN_TOOL) return null;
+    if (APP_PLANNING.has(call.name)) return null;
     return this.policy.check(call);
   }
 
@@ -558,6 +561,11 @@ class ChatStore {
   /** The engine gives a general plan here: without Pro, on an engine that has the planning verb. */
   private get plansInGeneral(): boolean {
     return edition.value === 'free' && !!engine.verbSurface && engine.hasTool(PLAN_VERB);
+  }
+
+  /** The engine's schema of an edit's checklist, or null when it keeps none: then the chat has no tools for one. */
+  private get listSchema(): Record<string, unknown> | null {
+    return engine.verbSurface ? engineList(engine.tools) : null;
   }
 
   approve(call: ToolCall, signal: AbortSignal): Promise<boolean> {
@@ -578,21 +586,29 @@ class ChatStore {
 
   private async runTool(call: ToolCall, signal: AbortSignal, runMode: WorkMode = this.workMode): Promise<ToolRun> {
     if (isChatDenied(call.name)) throw new Error(`"${call.name}" is not available in the chat.`);
+    const plain = (name: string, args: Record<string, unknown>) => engine.proxyCall({ name, arguments: args }, signal);
+    if (call.name === LIST_TOOL || call.name === CHECK_TOOL) {
+      if (!this.listSchema) throw new Error(`"${call.name}" is not available in the chat.`);
+      return call.name === LIST_TOOL ? keepList(call.args, plain) : checkEdit(call.args, plain);
+    }
+    const { checklist: given, ...asked } = call.args;
+    const checklist = this.listSchema ? given : undefined;
     if (call.name === MINDSET_TOOL) {
       const planner = this.appPlanner();
       if (!planner) throw new Error(`"${call.name}" is not available in the chat.`);
       return planWithMindset(
-        call.args,
+        asked,
         planner,
-        (name, args) => engine.proxyCall({ name, arguments: args }, signal),
+        plain,
         this.lastPlan,
         isEditing(runMode, this.workMode),
-        engine.team?.mindset
+        engine.team?.mindset,
+        checklist
       );
     }
     if (call.name === GENERAL_PLAN_TOOL) {
       if (!this.plansInGeneral) throw new Error(`"${call.name}" is not available in the chat.`);
-      return generalPlan(call.args, (name, args) => engine.proxyCall({ name, arguments: args }, signal));
+      return generalPlan(asked, plain, checklist);
     }
     // The turn's own mode, or Plan if the person switched to it mid-turn: every tool is offered in both modes, so this
     // is what keeps Plan mode look-only.
@@ -601,10 +617,9 @@ class ChatStore {
         `Plan mode is on, so "${call.name}" was not run: it can change the photo. Describe this step in the plan instead; the user switches to Edit to carry it out.`
       );
     }
-    const send = (name: string, args: Record<string, unknown>) => engine.proxyCall({ name, arguments: args }, signal);
     const raw = await (call.name === PLAN_VERB
-      ? callPlanner(call.name, call.args, send, isEditing(runMode, this.workMode))
-      : send(call.name, call.args));
+      ? callPlanner(call.name, call.args, plain, isEditing(runMode, this.workMode))
+      : plain(call.name, call.args));
     const outcome = outcomeFromResult(raw);
     if (!outcome.isError) await this.policy.ran(call);
     const panelUri = engine.tools.find((t) => t.name === call.name)?.panelUri;
@@ -695,6 +710,7 @@ class ChatStore {
       let appPlans = false;
       let inGeneral = false;
       let small = false;
+      let checklist = '';
       // A model without tool support would answer 400 to a request that lists tools: send none.
       if (!this.warning) {
         const saved = provider.id === 'openai-compatible';
@@ -708,6 +724,15 @@ class ChatStore {
         ];
         inGeneral = this.plansInGeneral;
         if (inGeneral) specs = [...specs, GENERAL_PLAN_SPEC];
+        // Every edit gets a checklist and a check, on every plan and with every model.
+        const list = this.listSchema;
+        if (list) {
+          specs = specs.map((s) => (s.name === MINDSET_TOOL || s.name === GENERAL_PLAN_TOOL ? withList(s, list) : s));
+          specs = [...specs, listSpec(list), CHECK_SPEC];
+          checklist = checklistPrompt(
+            appPlans ? MINDSET_TOOL : inGeneral ? GENERAL_PLAN_TOOL : specs.some((s) => s.name === PLAN_VERB) ? PLAN_VERB : null
+          );
+        }
         // Editmamei AI's open models fill in only the settings a tool requires: they get small tools, each one action with
         // every setting required, in place of the verbs those replace (small-tools.ts).
         const withSmall = smallToolsFor(specs, {
@@ -722,7 +747,7 @@ class ChatStore {
             engine.tools.map((t) => t.name),
             engine.photoshopFound
           ),
-          extraCore: [...(appPlans ? [MINDSET_TOOL] : []), ...(inGeneral ? [GENERAL_PLAN_TOOL] : []), ...withSmall.alwaysLoaded],
+          extraCore: [...(appPlans ? [MINDSET_TOOL] : []), ...(inGeneral ? [GENERAL_PLAN_TOOL] : []), ...(checklist ? [LIST_TOOL, CHECK_TOOL] : []), ...withSmall.alwaysLoaded],
           verbFamilies: engine.verbSurface ? verbFamilies(engine.tools) : undefined
         });
       }
@@ -747,7 +772,9 @@ ${SMALL_TOOLS_NOTE}` : '') + (appPlans ? `
 
 ${MINDSET_PROMPT}` : '') + (inGeneral ? `
 
-${GENERAL_PLAN_PROMPT}` : '') + (workDir ? `
+${GENERAL_PLAN_PROMPT}` : '') + (checklist ? `
+
+${checklist}` : '') + (workDir ? `
 
 ${workDirLine(workDir)}` : '') + `
 
@@ -760,7 +787,7 @@ ${exportDirLine(saveDir)}` : ''),
           runTool: (c, s) => this.runTool(c, s, mode),
           // A call Plan mode refuses is never asked about: runTool turns it down straight away.
           needsApproval: (c) =>
-            c.name !== MINDSET_TOOL && c.name !== GENERAL_PLAN_TOOL && planRefuses(engine.tools.find((t) => t.name === c.name), mode, this.workMode) ? null : this.needsApproval(c),
+            !APP_PLANNING.has(c.name) && planRefuses(engine.tools.find((t) => t.name === c.name), mode, this.workMode) ? null : this.needsApproval(c),
           approve: (c, s) => this.approve(c, s),
           onUsage: (u) => {
             this.contextTokens = contextUsed(u);
