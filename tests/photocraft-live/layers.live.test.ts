@@ -337,6 +337,17 @@ describe('every setting of an adjustment does something and reads back', () => {
   );
   setting('exposure offset', { type: 'exposure', exposure: 0, offset: 0.1 }, { offset: 0.1 });
   setting('exposure gamma', { type: 'exposure', exposure: 0, gamma: 2 }, { gamma: 2 });
+  for (const type of ['exposure', 'levels']) {
+    live(
+      `${type} gamma above 1 brightens`,
+      async (d) => {
+        await d.ok('add_adjustment', { type, gamma: 1.5 });
+        const [now] = await d.at(LEFT);
+        now!.forEach((v, i) => expect(v).toBeGreaterThan(BROWN[i]! + 4));
+      },
+      false
+    );
+  }
   setting(
     'vibrance saturation',
     { type: 'vibrance', vibrance: 0, saturation: 60 },

@@ -108,6 +108,8 @@ earlier versions are preserved in the archived wiki repository's
 
 ### Fixed
 
+- **Opening the shadows with exposure no longer darkens the photo.** The description of `gamma` had it the wrong way round for
+  exposure: above 1 brightens, as in levels. In GIMP, where levels does it, the gamma was turned around too.
 - **GIMP finds a font you install while it is open.** It read the fonts once, when it started, so new text could not use the font
   until the next start.
 - **The dropdowns in Desktop's mindset builder stay inside the window.** Long choices wrap onto more lines, where they used to run

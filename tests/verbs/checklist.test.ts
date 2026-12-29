@@ -147,6 +147,12 @@ describe('where the points of a checklist are', () => {
     expect(placesOfPreview([{ goal: 'Warmer', check: 'warmer' }], large)).toBeUndefined();
   });
 
+  it('is not misled by a place that is the whole photo', () => {
+    const said = placesOfPreview(at([80, 60, 740, 500], [0, 0, 4096, 2048]), large);
+    expect(said).toContain('every other region lies in its first 1024 x 512');
+    expect(placesOfPreview(at([0, 0, 4096, 2048]), large)).toBeUndefined();
+  });
+
   it('says nothing of a photo hardly larger than its preview', () => {
     const place = at([10, 10, 90, 90]);
     expect(placesOfPreview(place, { width: 1535, height: 900 })).toBeUndefined();
@@ -208,6 +214,24 @@ describe('a point held against the photo', () => {
       expect(judge(p, from, { now: cells(yes), size }).result).toBe('met');
       expect(judge(p, from, { now: cells(no), size }).result).toBe('not_met');
       expect(judge(p, from, { now: cells(at), size }).result).toBe('not_met');
+    }
+  );
+
+  it.each([
+    ['brighter', 'darker', [90, 90, 90]],
+    ['darker', 'brighter', [190, 190, 190]],
+    ['warmer', 'cooler', [130, 150, 175]],
+    ['cooler', 'warmer', [170, 150, 120]],
+    ['more_color', 'less colorful', [175, 150, 130]],
+    ['less_color', 'more colorful', [210, 130, 70]],
+  ] as [Point['check'], string, Rgb][])(
+    'says of %s that it went the wrong way',
+    (check, way, to) => {
+      const from = check.endsWith('color') ? ([190, 140, 100] as Rgb) : GRAY;
+      const got = judge({ goal: check, check }, list(cells(from)), { now: cells(to), size });
+      expect(got).toMatchObject({ result: 'not_met', found: `it is ${way} than before` });
+      const same = judge({ goal: check, check }, list(cells(from)), { now: cells(from), size });
+      expect(same.found).toMatch(/^it is not /);
     }
   );
 

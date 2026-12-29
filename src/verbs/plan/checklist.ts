@@ -155,22 +155,26 @@ export const forEmptyPage = (points: readonly Point[]): Point[] =>
 const PREVIEW = 1024;
 /** From this many times the preview on, a place read off it is far from the one that was meant. */
 const FAR_LARGER = 1.5;
+/** A place with this share of both sides is the whole photo. */
+const WHOLE = 0.9;
 
 /**
  * What to say when every place of a list lies where a preview's pixels would put it: they may well
- * have been read off the preview.
+ * have been read off the preview. A place that is the whole photo tells nothing of the others.
  */
 export function placesOfPreview(
   points: readonly Point[],
   size: { width: number; height: number }
 ): string | undefined {
   const by = Math.max(size.width, size.height) / PREVIEW;
-  const places = points.flatMap((p) => (p.region ? [p.region] : []));
+  const whole = (r: NonNullable<Point['region']>): boolean =>
+    r[2] - r[0] >= WHOLE * size.width && r[3] - r[1] >= WHOLE * size.height;
+  const places = points.flatMap((p) => (p.region && !whole(p.region) ? [p.region] : []));
   if (by < FAR_LARGER || !places.length) return undefined;
   if (!places.every((r) => r[2] * by <= size.width + by && r[3] * by <= size.height + by)) {
     return undefined;
   }
-  return `The photo is ${size.width} x ${size.height} pixels, and every region lies in its first ${Math.round(size.width / by)} x ${Math.round(size.height / by)}. If you read them off a preview, multiply them by the photo's width over the preview's, and send the checklist again before you edit. If they are the photo's own pixels, go on.`;
+  return `The photo is ${size.width} x ${size.height} pixels, and every ${places.length === points.filter((p) => p.region).length ? '' : 'other '}region lies in its first ${Math.round(size.width / by)} x ${Math.round(size.height / by)}. If you read them off a preview, multiply them by the photo's width over the preview's, and send the checklist again before you edit. If they are the photo's own pixels, go on.`;
 }
 
 /** The points of a list as they were sent: an array, one point, JSON, or a line for each. */

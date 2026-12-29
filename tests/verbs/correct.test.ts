@@ -1036,10 +1036,11 @@ describe('another way to the same', () => {
     const alone = { type: 'exposure', gamma: 1.25 };
     const a = await engineCall(gimp, 'add_adjustment', alone, { main: () => ok() });
     expect(a.ran).toHaveLength(1);
-    expect(a.ran[0]).toMatchObject({ op: 'levels', args: { gamma: 0.8 } });
+    expect(a.ran[0]).toMatchObject({ op: 'levels', args: { gamma: 1.25 } });
     const both = { ...alone, exposure: 0.5 };
     const b = await engineCall(gimp, 'add_adjustment', both, { main: () => ok() });
     expect(b.ran.map((x) => x.op)).toEqual(['exposure', 'levels']);
+    expect(b.ran[1]).toMatchObject({ args: { gamma: 1.25 } });
     expect(b.adjusted.join()).toContain('gamma done');
     const c = await engineCall(gimp, 'add_adjustment', both, {
       main: () => ok(),
