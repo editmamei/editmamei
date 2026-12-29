@@ -121,6 +121,23 @@ describe('Conversation', () => {
     expect(body).toContain('<strong>now</strong>');
     expect(body).not.toMatch(/<b>|<img/i);
   });
+
+  it('shows the picture of a font in full, outside the folded steps, and no other picture', () => {
+    const images = [{ mimeType: 'image/png', data: 'QUJD' }];
+    const step = (callId: string, name: string, more: object = {}): ChatMsg => ({
+      role: 'tool', callId, name, args: { op: 'draw' }, text: 'ok', images, isError: false, ...more
+    });
+    const pictures = (messages: ChatMsg[]) => {
+      const { body } = render(ConversationTest, { props: { messages } });
+      return { body, count: body.split('data-testid="step-picture"').length - 1 };
+    };
+    for (const name of ['make_font', 'draw_font', 'font_from_photo', 'change_font']) expect(pictures([step('a', name)]).count, name).toBe(1);
+    const folded = pictures([step('a', 'preview'), step('b', 'make_font'), step('c', 'make_font')]);
+    expect(folded.count).toBe(2);
+    expect(folded.body.indexOf('data-testid="step-picture"')).toBeGreaterThan(folded.body.lastIndexOf('</details>'));
+    expect(pictures([step('a', 'preview'), step('b', 'make_graphic'), step('c', 'save_font')]).count).toBe(0);
+    expect(pictures([step('a', 'make_font', { isError: true }), step('b', 'make_font', { pending: true })]).count).toBe(0);
+  });
 });
 
 describe('markdown tree', () => {

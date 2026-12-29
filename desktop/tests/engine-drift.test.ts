@@ -472,7 +472,8 @@ describe('small tools', () => {
     for (const [name, tool] of Object.entries(SMALL_TOOLS)) {
       const call = toVerbCall({ id: 'c', name, args: sample(tool.settings) });
       expect(call.invalid, name).toBeUndefined();
-      expect(ALL_VERB_NAMES, `${name} calls ${call.name}`).toContain(call.name);
+      // The tools for whole pieces are the Pro module's, under names of their own.
+      expect([...ALL_VERB_NAMES, ...PRO_MARKERS], `${name} calls ${call.name}`).toContain(call.name);
       const schema = verbs.get(call.name) as { properties?: Record<string, { enum?: unknown[] }> } | undefined;
       // A verb only the Pro module supplies has no source here.
       if (!schema?.properties) continue;
