@@ -152,6 +152,18 @@ describe('several open documents', () => {
     expect(goals(await save(b))).toEqual(['Brighter']);
   });
 
+  it('say what each list is checked for, by the id of its document', async () => {
+    const [a, b, c] = [await open(), await open(), await open()];
+    await plan({ document: a, checklist: [CUP, { goal: 'Nicer' }] });
+    await plan({ document: b, checklist: [{ goal: 'Brighter', check: 'brighter' }] });
+    expect(engine.askedChecks(a)).toEqual(['neutral', 'look']);
+    expect(engine.askedChecks(b)).toEqual(['brighter']);
+    expect(engine.askedChecks(c)).toEqual([]);
+    await plan({ document: a, checklist: [{ goal: 'Darker', check: 'darker' }] });
+    expect(engine.askedChecks(a)).toEqual(['darker']);
+    for (const none of ['ps:99', 'nowhere:1', '']) expect(engine.askedChecks(none)).toEqual([]);
+  });
+
   it('share one list, also when they are named in one text, and are held against the first', async () => {
     const [a, b] = [await open(), await open()];
     const kept = await plan({ documents: JSON.stringify([a, b]), checklist: [CUP] });

@@ -1076,6 +1076,7 @@ export class EditmameiServer {
       verbAvailable: (editor, verb, op) =>
         (this.remoteGuard?.runs(verb, op) ?? true) &&
         (this.verbsModule?.available(editor, verb, op) ?? false),
+      askedChecks: (document) => this.verbsModule?.askedChecks(document) ?? [],
       teamSettings: () => readTeam(),
     });
     this.moduleLifecycle.setKernel(this.kernel);

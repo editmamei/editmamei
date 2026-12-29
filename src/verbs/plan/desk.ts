@@ -193,6 +193,11 @@ export class PlanDesk {
     this.keeper.forget(photo);
   }
 
+  /** How each point of a photo's list is checked. */
+  asked(photo: string): readonly string[] {
+    return this.keeper.get(photo)?.list?.points.map((p) => p.check) ?? [];
+  }
+
   forgetWhere(test: (photo: string) => boolean): void {
     this.keeper.forgetWhere(test);
   }
