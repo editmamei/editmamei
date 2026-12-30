@@ -1,22 +1,23 @@
 // Editmamei AI on the person's account: what each answer of the service does to the turn.
 import { describe, expect, it, vi } from 'vitest';
 import {
-  ACCOUNT_MODELS,
   accountProvider,
   askAccount,
   DAY_CAP_TEXT,
   DOWN_TEXT,
   MODEL_BUSY_TEXT,
+  MODEL_GONE_TEXT,
   queuedText,
   RATE_TEXT,
   SIGNED_OUT_TEXT,
   TOO_LONG_TEXT,
-  type AccountAnswer,
-  type AccountModelId
+  type AccountAnswer
 } from '../src/lib/chat/account-ai';
 import { PAY_TEXT } from '../src/lib/chat/credits';
 import { TurnHalt } from '../src/lib/chat/loop';
 import { CancelledError } from '../src/lib/chat/types';
+import type { AccountModel } from '../src/lib/chat/account-models';
+import { MODELS, type ListedId } from './account-list';
 
 const ok = (body: unknown = { fine: true }): AccountAnswer => ({ status: 200, body, credits_left: 41.5 });
 const refused = (status: number, code: string, more: object = {}): AccountAnswer => ({
@@ -27,13 +28,13 @@ const refused = (status: number, code: string, more: object = {}): AccountAnswer
 
 /** A service that gives these answers in turn, the last one again and again; an Error is thrown. */
 function service(...answers: (AccountAnswer | unknown)[]) {
-  const asked: { id: string; model: AccountModelId; body: unknown }[] = [];
+  const asked: { id: string; model: string; body: unknown }[] = [];
   const waits: number[] = [];
   const cancelled: string[] = [];
-  const on = { left: vi.fn(), waiting: vi.fn(), signedOut: vi.fn() };
+  const on = { left: vi.fn(), waiting: vi.fn(), signedOut: vi.fn(), gone: vi.fn() };
   const io = {
-    chat: async (id: string, model: AccountModelId, body: unknown) => {
-      asked.push({ id, model, body });
+    chat: async (id: string, model: AccountModel, body: unknown) => {
+      asked.push({ id, model: model.id, body });
       const a = answers.length > 1 ? answers.shift() : answers[0];
       if (typeof a === 'object' && a && 'status' in a) return a as AccountAnswer;
       throw a;
@@ -46,8 +47,8 @@ function service(...answers: (AccountAnswer | unknown)[]) {
   };
   return { io, on, asked, waits, cancelled };
 }
-const ask = (s: ReturnType<typeof service>, signal = new AbortController().signal, model: AccountModelId = 'inkling') =>
-  askAccount(model, { q: 1 }, signal, s.io, s.on);
+const ask = (s: ReturnType<typeof service>, signal = new AbortController().signal, model: ListedId = 'inkling') =>
+  askAccount(MODELS[model], { q: 1 }, signal, s.io, s.on);
 
 describe('askAccount', () => {
   it('gives back the answer and tells how many credits are left', async () => {
@@ -72,6 +73,18 @@ describe('askAccount', () => {
     expect((e as Error).message).toBe(text);
     expect(s.asked).toHaveLength(1);
     expect(s.waits).toEqual([]);
+  });
+
+  it('says the model is gone, and tells the app so, when it is no longer offered', async () => {
+    const s = service(refused(404, 'unknown_model'));
+    const e = await ask(s).catch((x: unknown) => x);
+    expect(e).toBeInstanceOf(TurnHalt);
+    expect((e as Error).message).toBe(MODEL_GONE_TEXT);
+    expect(s.on.gone).toHaveBeenCalledOnce();
+    expect(s.asked).toHaveLength(1);
+    const other = service(refused(402, 'no_credits'));
+    await ask(other).catch(() => undefined);
+    expect(other.on.gone).not.toHaveBeenCalled();
   });
 
   it('says to start a new chat when one holds more pictures than the service takes', async () => {
@@ -165,13 +178,13 @@ describe('askAccount', () => {
   });
 });
 
-describe('the two models', () => {
+describe('the models', () => {
   const messages = [{ role: 'user' as const, text: 'Warm this up' }];
   const signal = () => new AbortController().signal;
 
   it('asks Inkling in the shape the service reads', async () => {
     const s = service(ok({ choices: [{ message: { role: 'assistant', content: 'Done.' }, finish_reason: 'stop' }] }));
-    const r = await accountProvider('inkling', s.io, s.on).complete({ system: 'S', messages, tools: [], signal: signal(), onText: () => {} });
+    const r = await accountProvider(MODELS.inkling, s.io, s.on).complete({ system: 'S', messages, tools: [], signal: signal(), onText: () => {} });
     expect(r.text).toBe('Done.');
     expect(s.asked[0].model).toBe('inkling');
     expect(s.asked[0].body).toMatchObject({ model: 'editmamei-ai' });
@@ -189,7 +202,7 @@ describe('the two models', () => {
           : { choices: [{ message: { role: 'assistant', content: 'Done.' }, finish_reason: 'stop' }] };
     const s = service(ok(reply));
     const withPdf = [{ role: 'user' as const, text: 'Follow this.\n\nbrief.pdf:\nWarm tones', documents: [pdf] }];
-    await accountProvider(model, s.io, s.on).complete({ system: 'S', messages: withPdf as never, tools: [], signal: signal(), onText: () => {} });
+    await accountProvider(MODELS[model], s.io, s.on).complete({ system: 'S', messages: withPdf as never, tools: [], signal: signal(), onText: () => {} });
     const sent = JSON.stringify(s.asked[0].body);
     expect(sent).toContain('Warm tones');
     expect(sent).not.toContain('JVBERi0x');
@@ -202,7 +215,7 @@ describe('the two models', () => {
     const s = service(ok({ choices: [{ message: { role: 'assistant', content: 'Done.' }, finish_reason: 'stop' }] }));
     const ask = async (count: number) => {
       const photos = [{ role: 'user' as const, text: 'Match these', images: Array.from({ length: count }, (_, i) => jpeg(i)) }];
-      await accountProvider('inkling', s.io, s.on).complete({ system: 'S', messages: photos, tools: [], signal: signal(), onText: () => {} });
+      await accountProvider(MODELS.inkling, s.io, s.on).complete({ system: 'S', messages: photos, tools: [], signal: signal(), onText: () => {} });
       const sent = JSON.stringify(s.asked.at(-1)!.body);
       return { photos: sent.match(/data:image\/jpeg/g)?.length, told: /You see the first 4 of these \d images/.exec(sent)?.[0] };
     };
@@ -214,13 +227,26 @@ describe('the two models', () => {
   it('names Editmamei AI, not the company behind the model, when a request is refused', async () => {
     const s = service(refused(400, 'invalid_request'));
     await expect(
-      accountProvider('haiku', s.io, s.on).complete({ system: 'S', messages, tools: [], signal: signal(), onText: () => {} })
+      accountProvider(MODELS.haiku, s.io, s.on).complete({ system: 'S', messages, tools: [], signal: signal(), onText: () => {} })
     ).rejects.toThrow(/^Editmamei AI answered with status 400\. about invalid_request/);
+  });
+
+  it('asks each model by its name and at its effort in the list, and for none where the list has none', async () => {
+    const s = service(ok({ content: [{ type: 'text', text: 'Done.' }], stop_reason: 'end_turn' }));
+    const go = (model: AccountModel) =>
+      accountProvider(model, s.io, s.on).complete({ system: 'S', messages, tools: [], signal: signal(), onText: () => {} });
+    await go({ ...MODELS.haiku, effort: 'low' });
+    expect(s.asked[0].body).toMatchObject({ model: 'claude-haiku-5-5', output_config: { effort: 'low' } });
+    const l = service(ok({ status: 'completed', output: [{ type: 'message', content: [{ type: 'output_text', text: 'Done.' }] }] }));
+    const { effort: _, ...plain } = MODELS.luna;
+    await accountProvider({ ...plain, id: 'nova', model: 'nova-1' }, l.io, l.on).complete({ system: 'S', messages, tools: [], signal: signal(), onText: () => {} });
+    expect(l.asked[0]).toMatchObject({ model: 'nova', body: { model: 'nova-1' } });
+    expect(JSON.stringify(l.asked[0].body)).not.toContain('"effort"');
   });
 
   it('asks Claude Haiku to think hard', async () => {
     const s = service(ok({ content: [{ type: 'text', text: 'Done.' }], stop_reason: 'end_turn' }));
-    const r = await accountProvider('haiku', s.io, s.on).complete({ system: 'S', messages, tools: [], signal: signal(), onText: () => {} });
+    const r = await accountProvider(MODELS.haiku, s.io, s.on).complete({ system: 'S', messages, tools: [], signal: signal(), onText: () => {} });
     expect(r.text).toBe('Done.');
     expect(s.asked[0].model).toBe('haiku');
     expect(s.asked[0].body).toMatchObject({ output_config: { effort: 'high' } });
@@ -231,17 +257,16 @@ describe('GPT-6 Luna', () => {
   const thought = { type: 'reasoning', id: 'r1', summary: [], encrypted_content: 'sealed' };
   const said = (text: string, more: object[] = []) => ok({ status: 'completed', output: [...more, { type: 'message', content: [{ type: 'output_text', text }] }] });
   const run = (s: ReturnType<typeof service>, messages: unknown) =>
-    accountProvider('luna', s.io, s.on).complete({ system: 'S', messages: messages as never, tools: [], signal: new AbortController().signal, onText: () => {} });
+    accountProvider(MODELS.luna, s.io, s.on).complete({ system: 'S', messages: messages as never, tools: [], signal: new AbortController().signal, onText: () => {} });
   const first = { role: 'user', text: 'Warm this up' };
   /** The chat with one answer in it, which kept `extra`. */
   const after = (extra: object | undefined) => [first, { role: 'assistant', text: 'Done.', toolCalls: [], extra, extraFrom: 'editmamei-ai' }, { role: 'user', text: 'Warmer' }];
 
-  it('is asked on the Responses API, and is in the picker', async () => {
+  it('is asked on the Responses API', async () => {
     const s = service(said('Done.'));
     expect((await run(s, [first])).text).toBe('Done.');
     expect(s.asked[0].model).toBe('luna');
     expect(s.asked[0].body).toMatchObject({ instructions: 'S', input: [{ role: 'user', content: 'Warm this up' }], reasoning: { effort: 'high' }, include: ['reasoning.encrypted_content'] });
-    expect(ACCOUNT_MODELS.map((m) => m.id)).toEqual(['inkling', 'haiku', 'luna']);
   });
 
   it('gets its own thinking back, and never that of another model', async () => {
@@ -251,7 +276,7 @@ describe('GPT-6 Luna', () => {
     expect(JSON.stringify(s.asked[1].body)).toContain('sealed');
     await run(s, after({ ...extra, responses_reasoning_model: 'another' }));
     expect(JSON.stringify(s.asked[2].body)).not.toContain('sealed');
-    await accountProvider('inkling', s.io, s.on)
+    await accountProvider(MODELS.inkling, s.io, s.on)
       .complete({ system: 'S', messages: after(extra) as never, tools: [], signal: new AbortController().signal, onText: () => {} })
       .catch(() => undefined);
     expect(s.asked[3].model).toBe('inkling');
@@ -263,7 +288,7 @@ describe('GPT-6 Luna', () => {
     const s = service(said('Done.', [thought]), claude, said('Done.'));
     const { extra } = await run(s, [first]);
     const chat = after(extra);
-    const r = await accountProvider('haiku', s.io, s.on).complete({ system: 'S', messages: chat as never, tools: [], signal: new AbortController().signal, onText: () => {} });
+    const r = await accountProvider(MODELS.haiku, s.io, s.on).complete({ system: 'S', messages: chat as never, tools: [], signal: new AbortController().signal, onText: () => {} });
     expect(r.text).toBe('Warmer.');
     expect(JSON.stringify(s.asked[1].body)).not.toContain('sealed');
     await run(s, [...chat, { role: 'assistant', text: r.text, toolCalls: [], extra: r.extra, extraFrom: r.extraFrom }, first]);
@@ -312,7 +337,7 @@ describe('GPT-6 Luna', () => {
       { role: 'assistant', text: '', toolCalls: [{ id: `c${n}`, name: 'preview', args: { n } }] },
       { role: 'tool', callId: `c${n}`, name: 'preview', text: 'ok', images: [{ data: `AAA${n}`, mimeType: 'image/jpeg' }], isError: false }
     ];
-    await accountProvider('luna', s.io, s.on, 'chat-1').complete({
+    await accountProvider(MODELS.luna, s.io, s.on, 'chat-1').complete({
       system: 'S',
       messages: [first, ...[1, 2, 3, 4, 5, 6].flatMap(step)] as never,
       tools: [{ name: 'preview', description: 'Shows it', inputSchema: { type: 'object', properties: {} } }],

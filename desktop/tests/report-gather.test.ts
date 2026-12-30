@@ -9,6 +9,8 @@ vi.mock('@tauri-apps/api/core', () => ({
 
 import { chat } from '../src/lib/chat/chat.svelte';
 import { aiSettings } from '../src/lib/chat/settings.svelte';
+import { accountModels } from '../src/lib/account-models.svelte';
+import { MENU } from './account-list';
 import { connectLinkState as link } from '../src/lib/connect-state.svelte';
 import { edition } from '../src/lib/edition.svelte';
 import { engine } from '../src/lib/engine.svelte';
@@ -33,6 +35,7 @@ beforeEach(() => {
   aiSettings.editmameiModel = 'inkling';
   aiSettings.providerId = '';
   chat.providers = [];
+  accountModels.menu = MENU;
   link.status = null;
   link.error = '';
 });

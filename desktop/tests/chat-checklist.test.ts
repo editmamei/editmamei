@@ -9,6 +9,8 @@ import { chat } from '../src/lib/chat/chat.svelte';
 import { describeCall } from '../src/lib/chat/describe';
 import { GENERAL_PLAN_SPEC, LastPlan, MINDSET_TOOL_SPEC_VERBS, generalPlan, planWithMindset } from '../src/lib/chat/preplan';
 import { aiSettings } from '../src/lib/chat/settings.svelte';
+import { accountModels } from '../src/lib/account-models.svelte';
+import { MENU } from './account-list';
 import { connectLinkState } from '../src/lib/connect-state.svelte';
 import { edition } from '../src/lib/edition.svelte';
 import { engine } from '../src/lib/engine.svelte';
@@ -193,6 +195,7 @@ describe('the chat', () => {
     connectLinkState.status = { linked: true, message: null } as never;
     aiSettings.provider = 'editmamei';
     aiSettings.approvals = 'risky';
+    accountModels.menu = MENU;
   });
   afterEach(() => vi.restoreAllMocks());
 

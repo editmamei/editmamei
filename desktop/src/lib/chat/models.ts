@@ -1,6 +1,6 @@
 // The AI providers a person has set up (the cards in Settings > AI providers) and the models switched on for each
 // (the choices in the chat's model picker).
-import { ACCOUNT_MODELS, isAccountModel, type AccountModelId } from './account-ai';
+import { isAccountModelId, type AccountModel } from './account-models';
 import { formatTokens } from './context';
 import type { ProviderKind } from './settings.svelte';
 import { isLocalBase, type ModelInfo, type ProviderModel, type SavedProvider } from './openai';
@@ -17,6 +17,8 @@ export interface ModelEntry {
   name: string;
   /** The models switched on for the chat. */
   models: string[];
+  /** Their names, where the provider's own list gives them. */
+  labels?: Record<string, string>;
   /** One plain line about whether it can be used now. */
   status: string;
   /** The status is a good one (shown in the stronger colour). */
@@ -32,6 +34,8 @@ export interface ModelChoice {
   /** The provider's name, the picker's group heading. */
   group: string;
   model: string;
+  /** The model's name for people. */
+  label: string;
   /** The provider's card says it can be used now. */
   ok: boolean;
 }
@@ -39,6 +43,8 @@ export interface ModelChoice {
 export interface ModelsInput {
   /** The person is signed in to their Editmamei account. */
   signedIn: boolean;
+  /** The models of Editmamei AI, as the service listed them last; null when the app never had the list. */
+  accountModels: readonly AccountModel[] | null;
   ollamaAdded: boolean;
   ollamaChosen: string[];
   ollamaLoaded: boolean;
@@ -58,9 +64,10 @@ export function configuredModels(i: ModelsInput): ModelEntry[] {
       value: 'editmamei',
       kind: 'editmamei',
       name: 'Editmamei AI',
-      models: ACCOUNT_MODELS.map((m) => m.id),
-      status: 'Uses your Editmamei credits',
-      ok: true,
+      models: (i.accountModels ?? []).map((m) => m.id),
+      labels: Object.fromEntries((i.accountModels ?? []).map((m) => [m.id, m.label])),
+      status: i.accountModels ? 'Uses your Editmamei credits' : 'Its models could not be loaded yet',
+      ok: !!i.accountModels?.length,
     });
   }
   if (i.ollamaAdded) {
@@ -111,6 +118,7 @@ export function modelChoices(entries: ModelEntry[]): ModelChoice[] {
       provider: e.value,
       group: e.name,
       model,
+      label: modelLabel(model, e.labels?.[model]),
       ok: e.ok,
     }))
   );
@@ -133,11 +141,11 @@ export function choiceValue(
 export function parseChoice(
   value: string
 ):
-  | { kind: 'editmamei'; model: AccountModelId }
+  | { kind: 'editmamei'; model: string }
   | { kind: Exclude<ProviderCardKind, 'editmamei'>; id?: string; model?: string }
   | null {
   const own = /^editmamei:(.+)$/.exec(value)?.[1];
-  if (isAccountModel(own)) return { kind: 'editmamei', model: own };
+  if (isAccountModelId(own)) return { kind: 'editmamei', model: own };
   const saved = /^saved:([0-9a-fA-F]{16})(?::([\s\S]+))?$/.exec(value);
   if (saved) return { kind: 'saved', id: saved[1], ...(saved[2] ? { model: saved[2] } : {}) };
   const m = /^(ollama|anthropic)(?::([\s\S]+))?$/.exec(value);
@@ -197,7 +205,6 @@ export function infoChips(info: ModelInfo): string[] {
 /** Names a model id can't spell out on its own. */
 const KNOWN_LABELS: Record<string, string> = {
   'editmamei-ai': 'Editmamei AI',
-  ...Object.fromEntries(ACCOUNT_MODELS.map((m) => [m.id, m.label])),
 };
 /** Words written in capitals in a model's name. */
 const CAPITALS = new Set(['ai', 'gpt', 'vl', 'oss', 'llm', 'moe', 'hd', 'xl']);

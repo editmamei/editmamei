@@ -304,7 +304,7 @@
         {#each chat.entries as e (e.value)}
           {#if e.models.length}
             <optgroup label={e.name}>
-              {#each chat.choices.filter((c) => c.provider === e.value) as c (c.value)}<option value={c.value} title={c.model}>{modelLabel(c.model)}</option>{/each}
+              {#each chat.choices.filter((c) => c.provider === e.value) as c (c.value)}<option value={c.value} title={c.model}>{c.label}</option>{/each}
             </optgroup>
           {/if}
         {/each}

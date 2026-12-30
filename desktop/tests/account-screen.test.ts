@@ -11,11 +11,13 @@ import Account from '../src/screens/Account.svelte';
 import Sidebar from '../src/lib/Sidebar.svelte';
 import SignIn from '../src/lib/SignIn.svelte';
 import { account } from '../src/lib/account.svelte';
+import { accountModels } from '../src/lib/account-models.svelte';
 import { connectLinkState as link } from '../src/lib/connect-state.svelte';
 import { chat } from '../src/lib/chat/chat.svelte';
 import { aiSettings } from '../src/lib/chat/settings.svelte';
 import { engine } from '../src/lib/engine.svelte';
 import { signIn, signOut } from '../src/lib/sign-in';
+import { LIST, MENU } from './account-list';
 
 const status = (linked: boolean, message: string | null = null) => ({ linked, message }) as never;
 /** The page's HTML without the comments Svelte leaves between its parts. */
@@ -40,6 +42,7 @@ beforeEach(() => {
   link.error = '';
   link.linking = false;
   account.clear();
+  accountModels.menu = MENU;
   aiSettings.provider = 'ollama';
 });
 
@@ -186,6 +189,7 @@ describe('signing in', () => {
         connect_link: status(true),
         connect_status: status(true),
         connect_unlink: status(false),
+        account_models: { status: 200, body: LIST, credits_left: null },
         account_credits: { status: 200, body: { credits_left: 250, credits }, credits_left: null },
         providers_list: [],
         ollama_list: [],
@@ -196,13 +200,29 @@ describe('signing in', () => {
       return all[cmd] ?? null;
     });
 
-  it('sets the chat up with Inkling when it has no model, and reads the credits', async () => {
+  it('sets the chat up with the model the service starts people on when it has none, and reads the credits', async () => {
     answers();
     await signIn();
-    expect(chat.choice).toBe('editmamei:inkling');
+    expect(chat.choice).toBe('editmamei:haiku');
     expect(chat.blocker).toBe('');
     await vi.waitFor(() => expect(account.left).toBe(250));
     expect(account.credits?.of).toBe(250);
+  });
+
+  it('keeps the model of Editmamei AI someone had before', async () => {
+    answers();
+    aiSettings.provider = 'editmamei';
+    aiSettings.editmameiModel = 'inkling';
+    await signIn();
+    expect(chat.choice).toBe('editmamei:inkling');
+  });
+
+  it('picks nothing while the list of models cannot be had, and says so', async () => {
+    accountModels.menu = null;
+    answers({ account_models: new Error('offline') });
+    await signIn();
+    expect(aiSettings.provider).toBe('ollama');
+    expect(chat.entries.find((e) => e.kind === 'editmamei')).toMatchObject({ models: [], ok: false });
   });
 
   it('keeps a model the person already chose', async () => {

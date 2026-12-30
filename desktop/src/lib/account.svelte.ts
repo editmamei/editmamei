@@ -10,7 +10,7 @@ import { connectLinkState as link } from './connect-state.svelte';
 export const openAccountPage = (page: 'credits' | 'settings') => invoke<void>('open_account_page', { page });
 
 export const tauriAccountIO = (): AccountIO => ({
-  chat: (id, model, body) => invoke<AccountAnswer>('account_chat', { id, model, body }),
+  chat: (id, model, body) => invoke<AccountAnswer>('account_chat', { id, api: model.api, model: model.id, body }),
   cancel: (id) => void invoke('ai_cancel', { id }),
   wait: (ms, signal) =>
     new Promise((resolve, reject) => {

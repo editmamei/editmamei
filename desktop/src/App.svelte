@@ -8,6 +8,7 @@
   import FromConnect from './screens/FromConnect.svelte';
   import Remote from './screens/Remote.svelte';
   import { connectLinkState as link } from './lib/connect-state.svelte';
+  import { accountModels } from './lib/account-models.svelte';
   import { remote } from './lib/remote-state.svelte';
   import { forgetStored } from './lib/adding.svelte';
   import Account from './screens/Account.svelte';
@@ -40,7 +41,10 @@
   onMount(() => void updates.start());
 
   onMount(() => remote.start());
-  onMount(() => void link.refresh().then(() => pro.start()));
+  onMount(() => void link.refresh().then(() => {
+    void accountModels.refresh();
+    return pro.start();
+  }));
   // Another person may have signed in, with another plan, or this one has just got Pro.
   $effect(() => {
     void link.linked;

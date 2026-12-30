@@ -9,6 +9,8 @@ vi.mock('@tauri-apps/api/core', () => ({ invoke: (cmd: string, args?: unknown) =
 import { askInChat, takeAsk } from '../src/lib/chat/ask';
 import { chat } from '../src/lib/chat/chat.svelte';
 import { aiSettings } from '../src/lib/chat/settings.svelte';
+import { accountModels } from '../src/lib/account-models.svelte';
+import { MENU } from './account-list';
 import { connectLinkState as link } from '../src/lib/connect-state.svelte';
 import { edition } from '../src/lib/edition.svelte';
 import { engine } from '../src/lib/engine.svelte';
@@ -215,6 +217,8 @@ function be(plan: 'free' | 'pro'): void {
 }
 
 beforeEach(() => {
+  accountModels.menu = MENU;
+  aiSettings.editmameiModel = 'haiku';
   invoke.mockReset().mockResolvedValue(null);
   chat.clear();
   link.status = { linked: true, message: null } as never;

@@ -1,8 +1,9 @@
 //! Editmamei AI on the person's own account: once they are signed in (connect.rs) the chat has models with no key to
 //! paste, and their Editmamei credits pay for them.
 //!
-//! - The sign-in goes to one fixed address, `ai.editmamei.com`, and to four of its routes. The window names a model and
-//!   gives a body; the address, the headers and the token are set here, and the token never reaches the window.
+//! - The sign-in goes to one fixed address, `ai.editmamei.com`, and to five of its routes. The window names a kind of
+//!   request and a model of the service's list, and gives a body; the address, the headers and the token are set here,
+//!   and the token never reaches the window.
 //! - The window gets each answer with its status: it decides what to say, and when to ask again after a "busy".
 //! - Stop ends the wait, not a request already sent: the service finishes it and charges what it used, and a request that
 //!   was not sent yet never is.
@@ -26,19 +27,32 @@ const LIVE_BASE: &str = "https://ai.editmamei.com";
 const MAX_ANSWER_BYTES: usize = 4 * 1024 * 1024;
 /// Longer than an answer takes: one this app gave up on is charged all the same. Stop is there before that.
 const CHAT_TIMEOUT: Duration = Duration::from_secs(600);
-const CREDITS_TIMEOUT: Duration = Duration::from_secs(15);
+/// For the small answers: the credits and the list of models.
+const SHORT_TIMEOUT: Duration = Duration::from_secs(15);
 /// What the person has left after an answer.
 const CREDITS_LEFT: &str = "x-editmamei-credits-left";
 /// The longest version tag the service reads.
 const MAX_APP_TAG: usize = 16;
 
-/// The models a signed-in person has, by the names the window uses.
+/// Names the model of a request, by its id in the service's list.
+const PICKED: &str = "x-editmamei-model";
+
+/// The kinds of request a model takes, by the names the service's list uses. Each has its one fixed route.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case")]
-pub enum AccountModel {
-    Inkling,
-    Haiku,
-    Luna,
+pub enum AccountApi {
+    Chat,
+    Messages,
+    Responses,
+}
+
+/// An id of the service's list: it goes into a header, so nothing else does.
+fn is_model_id(id: &str) -> bool {
+    id.len() <= 28
+        && id.starts_with(|c: char| c.is_ascii_lowercase())
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
 }
 
 /// One answer of the service, whatever its status.
@@ -53,26 +67,41 @@ struct Ask {
     path: &'static str,
     /// The JSON body and the beta features it asks for; none for a GET.
     body: Option<(Vec<u8>, Option<String>)>,
+    /// The model picked, for a chat request.
+    model: Option<String>,
     timeout: Duration,
 }
 
 /// The request for a model's body from the window: known fields only, as for the person's own providers.
-fn chat_ask(model: AccountModel, body: &Value) -> Result<Ask, String> {
-    let (path, fields, betas) = match model {
-        AccountModel::Inkling => ("/v1/chat/completions", chat_body(body)?, None),
-        AccountModel::Haiku => {
+fn chat_ask(api: AccountApi, model: &str, body: &Value) -> Result<Ask, String> {
+    if !is_model_id(model) {
+        return Err("This is not a model of Editmamei AI.".into());
+    }
+    let (path, fields, betas) = match api {
+        AccountApi::Chat => ("/v1/chat/completions", chat_body(body)?, None),
+        AccountApi::Messages => {
             let (fields, betas) = anthropic_body(body)?;
             ("/v1/messages", fields, betas)
         }
-        AccountModel::Luna => ("/v1/responses", responses_body(body)?, None),
+        AccountApi::Responses => ("/v1/responses", responses_body(body)?, None),
     };
     let bytes = serde_json::to_vec(&Value::Object(fields))
         .map_err(|_| "The request could not be encoded.".to_string())?;
     Ok(Ask {
         path,
         body: Some((bytes, betas)),
+        model: Some(model.to_string()),
         timeout: CHAT_TIMEOUT,
     })
+}
+
+fn get(path: &'static str) -> Ask {
+    Ask {
+        path,
+        body: None,
+        model: None,
+        timeout: SHORT_TIMEOUT,
+    }
 }
 
 /// Which release of the app asks. It says nothing about the person or the computer.
@@ -141,6 +170,9 @@ impl AccountAi {
                 }
                 None => http.get(self.at(ask.path)),
             };
+            if let Some(model) = &ask.model {
+                req = req.header(PICKED, model.as_str());
+            }
             req = req
                 .timeout(ask.timeout)
                 .bearer_auth(&token)
@@ -222,12 +254,13 @@ where
 /// What the person has left, and what the account page shows beside it.
 #[tauri::command]
 pub async fn account_credits(app: AppHandle) -> Result<Answer, AppError> {
-    let ask = Ask {
-        path: "/v1/credits",
-        body: None,
-        timeout: CREDITS_TIMEOUT,
-    };
-    sent(app, ask, Arc::default()).await
+    sent(app, get("/v1/credits"), Arc::default()).await
+}
+
+/// The models the person can pick, as the service lists them. The window checks each entry.
+#[tauri::command]
+pub async fn account_models(app: AppHandle) -> Result<Answer, AppError> {
+    sent(app, get("/v1/models"), Arc::default()).await
 }
 
 /// One model request, paid for with the person's credits. `ai_cancel` with the same id stops waiting for it.
@@ -236,12 +269,13 @@ pub async fn account_chat(
     app: AppHandle,
     state: State<'_, AiState>,
     id: String,
-    model: AccountModel,
+    api: AccountApi,
+    model: String,
     body: Value,
 ) -> Result<Answer, AppError> {
     // Before the body is encoded, which takes a moment with photos in it: a Stop in that time counts.
     let reg = state.register(&id)?;
-    let out = match chat_ask(model, &body) {
+    let out = match chat_ask(api, &model, &body) {
         Ok(ask) => stoppable(reg, |stopped| sent(app, ask, stopped)).await,
         Err(e) => Err(e.into()),
     };
@@ -260,11 +294,7 @@ mod tests {
     }
 
     fn credits() -> Ask {
-        Ask {
-            path: "/v1/credits",
-            body: None,
-            timeout: CREDITS_TIMEOUT,
-        }
+        get("/v1/credits")
     }
 
     fn hello() -> Value {
@@ -292,33 +322,55 @@ mod tests {
     }
 
     #[test]
-    fn the_window_names_a_model_and_never_an_address() {
-        let m = |s: &str| serde_json::from_value::<AccountModel>(json!(s)).ok();
-        assert_eq!(m("inkling"), Some(AccountModel::Inkling));
-        assert_eq!(m("haiku"), Some(AccountModel::Haiku));
-        assert_eq!(m("https://evil.example"), None);
-        assert_eq!(
-            chat_ask(AccountModel::Inkling, &hello()).unwrap().path,
-            "/v1/chat/completions"
-        );
-        assert_eq!(
-            chat_ask(AccountModel::Haiku, &hello()).unwrap().path,
-            "/v1/messages"
-        );
-        assert!(chat_ask(AccountModel::Haiku, &json!({"model": "x"})).is_err());
-        assert_eq!(m("luna"), Some(AccountModel::Luna));
-        assert_eq!(
-            chat_ask(AccountModel::Luna, &question()).unwrap().path,
-            "/v1/responses"
-        );
-        assert!(chat_ask(AccountModel::Luna, &hello()).is_err());
+    fn the_window_names_a_kind_of_request_and_never_an_address() {
+        let api = |s: &str| serde_json::from_value::<AccountApi>(json!(s)).ok();
+        let path = |a, body: &Value| chat_ask(a, "some_model1", body).map(|ask| ask.path);
+        for (name, body, route) in [
+            ("chat", hello(), "/v1/chat/completions"),
+            ("messages", hello(), "/v1/messages"),
+            ("responses", question(), "/v1/responses"),
+        ] {
+            assert_eq!(path(api(name).unwrap(), &body).unwrap(), route);
+        }
+        for odd in ["https://evil.example", "/v1/credits", "Chat", ""] {
+            assert_eq!(api(odd), None);
+        }
+        assert!(path(AccountApi::Messages, &json!({"model": "x"})).is_err());
+        assert!(path(AccountApi::Responses, &hello()).is_err());
+    }
+
+    #[test]
+    fn only_an_id_of_the_list_goes_into_the_request() {
+        for id in ["a", "nova", "nova_2", &"a".repeat(28)] {
+            let ask = chat_ask(AccountApi::Chat, id, &hello()).unwrap();
+            assert_eq!(ask.model.as_deref(), Some(id));
+        }
+        let long = "a".repeat(29);
+        for odd in [
+            "",
+            "Nova",
+            "2nova",
+            "no va",
+            "nova\r\nx-a: b",
+            "n\u{f6}va",
+            "nova-2",
+            &long,
+        ] {
+            assert!(
+                chat_ask(AccountApi::Chat, odd, &hello()).is_err(),
+                "{odd:?}"
+            );
+        }
     }
 
     #[test]
     fn only_known_fields_and_known_betas_are_sent() {
         let mut body = hello();
         body["betas"] = json!(["thinking-display-updates-2026-08-18", "made-up-2026-01-01"]);
-        let (bytes, betas) = chat_ask(AccountModel::Haiku, &body).unwrap().body.unwrap();
+        let (bytes, betas) = chat_ask(AccountApi::Messages, "haiku", &body)
+            .unwrap()
+            .body
+            .unwrap();
         let sent: Value = serde_json::from_slice(&bytes).unwrap();
         assert!(sent.get("secret_field").is_none() && sent.get("betas").is_none());
         assert_eq!(sent["stream"], false);
@@ -326,7 +378,7 @@ mod tests {
             betas.as_deref(),
             Some("thinking-display-updates-2026-08-18")
         );
-        let (bytes, betas) = chat_ask(AccountModel::Inkling, &body)
+        let (bytes, betas) = chat_ask(AccountApi::Chat, "inkling", &body)
             .unwrap()
             .body
             .unwrap();
@@ -336,7 +388,10 @@ mod tests {
         let mut asked = question();
         asked["store"] = json!(true);
         asked["tools"] = json!([{"type": "web_search"}, {"type": "function", "name": "preview"}]);
-        let (bytes, betas) = chat_ask(AccountModel::Luna, &asked).unwrap().body.unwrap();
+        let (bytes, betas) = chat_ask(AccountApi::Responses, "luna", &asked)
+            .unwrap()
+            .body
+            .unwrap();
         let sent: Value = serde_json::from_slice(&bytes).unwrap();
         assert!(sent.get("secret_field").is_none() && betas.is_none());
         assert_eq!(
@@ -354,12 +409,26 @@ mod tests {
         let f = fake().await;
         let (connect, _) = linked(&f).await;
         let ai = AccountAi::new(f.base.parse().unwrap());
-        let ask = chat_ask(AccountModel::Luna, &question()).unwrap();
+        let ask = chat_ask(AccountApi::Responses, "luna", &question()).unwrap();
         let out = ai.ask(&connect, &ask, &go()).await.unwrap();
         assert_eq!((out.status, out.credits_left), (200, Some(41.5)));
         let s = f.state.lock().unwrap();
         assert_eq!(s.ai_auth, vec!["Bearer at1"]);
         assert_eq!(s.ai_paths, vec!["/v1/responses"]);
+        assert_eq!(s.ai_models, vec!["luna"]);
+    }
+
+    #[tokio::test]
+    async fn the_list_is_read_with_the_sign_in_and_names_no_model() {
+        let f = fake().await;
+        let (connect, _) = linked(&f).await;
+        let ai = AccountAi::new(f.base.parse().unwrap());
+        let out = ai.ask(&connect, &get("/v1/models"), &go()).await.unwrap();
+        assert_eq!(out.status, 200);
+        let s = f.state.lock().unwrap();
+        assert_eq!(s.ai_auth, vec!["Bearer at1"]);
+        assert_eq!(s.ai_paths, vec!["/v1/models"]);
+        assert_eq!(s.ai_models, vec![""]);
     }
 
     #[tokio::test]
@@ -367,7 +436,7 @@ mod tests {
         let f = fake().await;
         let (connect, _) = linked(&f).await;
         let ai = AccountAi::new(f.base.parse().unwrap());
-        let ask = chat_ask(AccountModel::Inkling, &hello()).unwrap();
+        let ask = chat_ask(AccountApi::Chat, "inkling", &hello()).unwrap();
         let out = ai.ask(&connect, &ask, &go()).await.unwrap();
         assert_eq!((out.status, out.credits_left), (200, Some(41.5)));
         assert!(!serde_json::to_string(&out).unwrap().contains("at1"));
@@ -385,7 +454,7 @@ mod tests {
             json!({"error": {"code": "model_busy", "wait_ms": 4000, "people": 3}}),
         ));
         let ai = AccountAi::new(f.base.parse().unwrap());
-        let ask = chat_ask(AccountModel::Haiku, &hello()).unwrap();
+        let ask = chat_ask(AccountApi::Messages, "haiku", &hello()).unwrap();
         let out = ai.ask(&connect, &ask, &go()).await.unwrap();
         assert_eq!(out.status, 429);
         assert_eq!(out.body["error"]["wait_ms"], 4000);

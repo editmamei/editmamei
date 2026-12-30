@@ -2,25 +2,12 @@
 // credits pay. The requests go through Rust (account_ai.rs), which holds the sign-in; this decides what an answer means:
 // wait and ask again, or end the turn with a sentence.
 import { errorCode, errorText } from '../errors';
+import type { AccountModel } from './account-models';
 import { anthropicProvider } from './anthropic';
 import { PAY_TEXT, type PayProblem } from './credits';
 import { TurnHalt } from './loop';
-import { EDITMAMEI_AI_BASE, EDITMAMEI_AI_MAX_IMAGES, LUNA_OPTIONS, openaiProvider, promptCacheFor } from './openai';
+import { EDITMAMEI_AI_BASE, openaiProvider, promptCacheFor, type ReasoningSetting } from './openai';
 import { CancelledError, type ChatMsg, type Provider } from './types';
-
-/** The models, in the picker's order. The first is the one a new sign-in starts on. */
-export const ACCOUNT_MODELS = [
-  { id: 'inkling', label: 'Inkling' },
-  { id: 'haiku', label: 'Claude Haiku' },
-  { id: 'luna', label: 'GPT-6 Luna' }
-] as const;
-export type AccountModelId = (typeof ACCOUNT_MODELS)[number]['id'];
-export const isAccountModel = (id: unknown): id is AccountModelId => ACCOUNT_MODELS.some((m) => m.id === id);
-
-/** Claude Haiku as the core knows it: which request features it takes. The service sets the model itself. */
-const HAIKU = 'claude-haiku-5-5';
-/** How much Claude thinks here; the core asks for medium. */
-const HAIKU_EFFORT = 'high';
 
 /** One answer of the service, whatever its status. */
 export interface AccountAnswer {
@@ -31,7 +18,7 @@ export interface AccountAnswer {
 
 /** The way to the service: the Rust commands in the app, fakes in the tests. */
 export interface AccountIO {
-  chat(id: string, model: AccountModelId, body: unknown): Promise<AccountAnswer>;
+  chat(id: string, model: AccountModel, body: unknown): Promise<AccountAnswer>;
   cancel(id: string): void;
   /** Waits, or rejects at once when the signal fires. */
   wait(ms: number, signal: AbortSignal): Promise<void>;
@@ -45,21 +32,24 @@ export interface AccountEvents {
   waiting(people: number | null): void;
   /** The sign-in is over. */
   signedOut(): void;
+  /** The model is no longer offered. */
+  gone(): void;
 }
 
 export const SIGNED_OUT_TEXT = 'Your sign-in has ended. Sign in again to keep editing.';
 export const MODEL_BUSY_TEXT =
-  'Inkling is very busy right now. Say "continue" to pick up where this stopped, or switch to Claude Haiku at the top of the chat.';
+  'This model is very busy right now. Say "continue" to pick up where this stopped, or choose another model at the top of the chat.';
 export const RATE_TEXT = 'Editmamei AI is busy right now. Say "continue" in a minute to pick up where this stopped.';
 export const DAY_CAP_TEXT = 'Editmamei AI has reached its limit for today. Try again tomorrow, or choose another AI provider.';
 export const TOO_LONG_TEXT = 'This is more than Editmamei AI can read at once. Start a new chat, or attach less.';
+export const MODEL_GONE_TEXT = 'This model is not available any more. Choose another one at the top of the chat, then say "continue".';
 export const DOWN_TEXT = 'Editmamei AI is not available right now. Try again in a few minutes.';
 
 /** What the chat says while an answer waits for its turn. */
 export const queuedText = (people: number): string =>
   people > 1
-    ? `Busy right now. ${people} people are sharing Inkling, so this takes a little longer`
-    : 'Inkling is busy. Your edit goes on in a moment';
+    ? `Busy right now. ${people} people are sharing this model, so this takes a little longer`
+    : 'This model is busy. Your edit goes on in a moment';
 
 /** Refusals that pass by themselves, and how long to wait before each new try. */
 const PASSING: Record<string, readonly number[]> = {
@@ -88,21 +78,22 @@ function refusalOf(body: unknown): Refusal {
 }
 
 /** How a refusal that will not pass by waiting ends the turn. */
-function ending(model: AccountModelId, status: number, r: Refusal): Error {
+function ending(model: AccountModel, status: number, r: Refusal): Error {
   if (Object.hasOwn(PAY_TEXT, r.code)) return new TurnHalt(PAY_TEXT[r.code as PayProblem], r.code);
   if (r.code === 'model_busy') return new TurnHalt(MODEL_BUSY_TEXT, r.code);
+  if (r.code === 'unknown_model') return new TurnHalt(MODEL_GONE_TEXT, r.code);
   if (r.code === 'rate_limited') return new TurnHalt(RATE_TEXT, r.code);
   if (r.code === 'day_cap') return new TurnHalt(DAY_CAP_TEXT, r.code);
   // Too many pictures in one chat has the code of any refused request, and every later message would be refused as well.
   if (r.code === 'too_long' || (status === 400 && r.message === 'Too many images.')) return new TurnHalt(TOO_LONG_TEXT, r.code);
   if (status >= 500) return new Error(DOWN_TEXT);
   // The core reads the status and the words after it: a part of the request that was refused is left out and asked again.
-  return new Error(`${model === 'haiku' ? 'Anthropic' : 'Editmamei AI'} answered with status ${status}. ${r.message}`.trim());
+  return new Error(`${model.api === 'messages' ? 'Anthropic' : 'Editmamei AI'} answered with status ${status}. ${r.message}`.trim());
 }
 
 /** One model request on the person's account: its answer, after any wait the service asks for. */
 export async function askAccount(
-  model: AccountModelId,
+  model: AccountModel,
   body: unknown,
   signal: AbortSignal,
   io: AccountIO,
@@ -141,7 +132,10 @@ export async function askAccount(
       let again: number | undefined;
       if (r.code !== 'model_busy') again = PASSING[r.code]?.[(tries[r.code] = (tries[r.code] ?? 0) + 1) - 1];
       else if (inLine < IN_LINE_MS) inLine += again = turnIn(r.wait_ms);
-      if (again === undefined) throw ending(model, a.status, r);
+      if (again === undefined) {
+        if (r.code === 'unknown_model') on.gone();
+        throw ending(model, a.status, r);
+      }
       if (r.code === 'model_busy') {
         waiting = true;
         on.waiting(typeof r.people === 'number' ? r.people : 0);
@@ -157,16 +151,19 @@ export async function askAccount(
   }
 }
 
-/** The request at this app's effort; one that asks for none stays so (the core leaves it out for a model that refused it). */
-const thinkingHard = (body: unknown): unknown =>
-  typeof body === 'object' && body && 'output_config' in body ? { ...body, output_config: { effort: HAIKU_EFFORT } } : body;
+/** The request at the list's effort; one that asks for none stays so (the core leaves it out for a model that refused it). */
+const thinkingAt = (effort: string | undefined, body: unknown): unknown =>
+  effort && typeof body === 'object' && body && 'output_config' in body ? { ...body, output_config: { effort } } : body;
 
 /** The service takes text and images. A PDF's text is in the message already, so the file itself stays out. */
 const withoutFiles = (messages: ChatMsg[]): ChatMsg[] =>
   messages.map((m) => (m.role === 'user' && m.documents ? { ...m, documents: undefined } : m));
 
-/** The chat's model on the person's account. `chat` names this chat alone: Luna's calls of one chat find what is cached of it by this. */
-export function accountProvider(model: AccountModelId, io: AccountIO, on: AccountEvents, chat?: string): Provider {
+/**
+ * A model of the person's account, as the service lists it (account-models.ts). `chat` names this chat alone: a model on the
+ * Responses API finds what is cached of the chat by it.
+ */
+export function accountProvider(model: AccountModel, io: AccountIO, on: AccountEvents, chat?: string): Provider {
   const core = coreProvider(model, io, on, chat);
   return {
     ...core,
@@ -184,23 +181,26 @@ export function accountProvider(model: AccountModelId, io: AccountIO, on: Accoun
 
 const CLAUDE_SAID = 'Anthropic answered with status ';
 
-function coreProvider(model: AccountModelId, io: AccountIO, on: AccountEvents, chat?: string): Provider {
-  if (model === 'haiku')
-    return anthropicProvider({ chat: (_id, body, signal) => askAccount('haiku', thinkingHard(body), signal, io, on) }, HAIKU);
-  if (model === 'luna')
-    return openaiProvider(
-      { chat: (_id, _provider, body, signal) => askAccount('luna', body, signal, io, on) },
-      { ...LUNA_OPTIONS, providerId: 'editmamei-ai', ...(chat ? { cache: { key: chat } } : {}) }
-    );
+function coreProvider(model: AccountModel, io: AccountIO, on: AccountEvents, chat?: string): Provider {
+  const ask = (body: unknown, signal: AbortSignal) => askAccount(model, body, signal, io, on);
+  if (model.api === 'messages')
+    return anthropicProvider({ chat: (_id, body, signal) => ask(thinkingAt(model.effort, body), signal) }, model.model);
   return openaiProvider(
-    { chat: (_id, _provider, body, signal) => askAccount('inkling', body, signal, io, on) },
+    { chat: (_id, _provider, body, signal) => ask(body, signal) },
     {
       providerId: 'editmamei-ai',
-      model: 'editmamei-ai',
-      sendsImages: true,
+      model: model.model,
+      sendsImages: model.maxImages > 0,
       // The newest previews stay in place: cache-friendly, and the model keeps its "before".
-      maxImages: EDITMAMEI_AI_MAX_IMAGES,
-      cache: promptCacheFor(EDITMAMEI_AI_BASE, 'editmamei-ai')
+      maxImages: model.maxImages,
+      ...(model.api === 'responses'
+        ? {
+            api: 'responses',
+            ...(model.effort ? { reasoning: model.effort as ReasoningSetting } : {}),
+            takesAll: true,
+            ...(chat ? { cache: { key: chat } } : {})
+          }
+        : { cache: promptCacheFor(EDITMAMEI_AI_BASE, model.model) })
     }
   );
 }

@@ -1,5 +1,6 @@
 // Signing in and out from any screen. One sign-in covers the cloud photos, Editmamei AI and the person's Pro plan.
 import { account } from './account.svelte';
+import { accountModels } from './account-models.svelte';
 import { forgetStored } from './adding.svelte';
 import { chat } from './chat/chat.svelte';
 import { connectLinkState as link } from './connect-state.svelte';
@@ -16,7 +17,9 @@ export async function signIn(): Promise<void> {
   account.clear();
   void account.refresh();
   void pro.ask();
-  await chat.chooseIfNone('editmamei:inkling');
+  await accountModels.refresh(true);
+  // Without the list the person picks once it is there.
+  if (accountModels.menu?.start) await chat.chooseIfNone(`editmamei:${accountModels.menu.start}`);
 }
 
 /**

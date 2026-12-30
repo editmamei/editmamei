@@ -17,6 +17,8 @@ import Mindsets from '../src/screens/Mindsets.svelte';
 import { account } from '../src/lib/account.svelte';
 import { chat } from '../src/lib/chat/chat.svelte';
 import { aiSettings } from '../src/lib/chat/settings.svelte';
+import { accountModels } from '../src/lib/account-models.svelte';
+import { MENU } from './account-list';
 import { connectLinkState as link } from '../src/lib/connect-state.svelte';
 import { edition } from '../src/lib/edition.svelte';
 import { engine } from '../src/lib/engine.svelte';
@@ -58,6 +60,7 @@ const sidebar = () => html(Sidebar, { current: 'chat', onselect: () => {} });
 beforeEach(() => {
   invoke.mockReset().mockResolvedValue(null);
   account.clear();
+  accountModels.menu = MENU;
   chat.clear();
   link.status = { linked: true, message: null } as never;
   aiSettings.provider = 'editmamei';

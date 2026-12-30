@@ -285,7 +285,7 @@ describe('the chat in a report', () => {
   });
 
   it('keeps only our own model names for an Editmamei AI key', async () => {
-    for (const [model, sent] of [['editmamei-ai', 'editmamei-ai'], ['haiku', 'haiku'], ['house-model', 'custom']]) {
+    for (const [model, sent] of [['editmamei-ai', 'editmamei-ai'], ['haiku', 'custom'], ['house-model', 'custom']]) {
       expect(await chatFacts(byAddress, { base_url: EM_KEY, model }, true, rule)).toMatchObject({ provider: 'editmamei-ai-key', model: sent });
     }
   });

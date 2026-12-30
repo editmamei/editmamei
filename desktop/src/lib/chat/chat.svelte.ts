@@ -3,10 +3,12 @@ import { errorText } from '../errors';
 import { engine } from '../engine.svelte';
 import { updates } from '../updates.svelte';
 import { account, tauriAccountIO } from '../account.svelte';
+import { accountModels } from '../account-models.svelte';
 import { connectLinkState as link } from '../connect-state.svelte';
 import { edition } from '../edition.svelte';
 import { toolsOnPlan } from '../gating';
-import { accountProvider } from './account-ai';
+import { accountProvider, MODEL_GONE_TEXT } from './account-ai';
+import type { AccountModel } from './account-models';
 import { sanitizeBlocks } from '../panel-host';
 import { anthropicProvider } from './anthropic';
 import { anthropicKeyIsSet, tauriAnthropicIO } from './anthropic-tauri';
@@ -40,7 +42,7 @@ import { CHECK_SPEC, CHECK_TOOL, checkEdit, checklistPrompt, engineList, keepLis
 import { GENERAL_PLAN_PROMPT, GENERAL_PLAN_SPEC, GENERAL_PLAN_TOOL, HIDDEN_FOR_APP_PLANNING, LastPlan, MINDSET_PROMPT, MINDSET_TOOL, MINDSET_TOOL_SPEC, MINDSET_TOOL_SPEC_VERBS, PLAN_VERB, callPlanner, generalPlan, planWithMindset, plannerOf } from './preplan';
 import { chatExportDir, chatWorkDir, exportDirLine, userHome, workDirLine, workFolderLine } from './workdir';
 import { composeMessage, type Attachment } from './attachments';
-import { ANTHROPIC_CONTEXT, cacheNote, contextUsed, contextWindow, meterDetail, meterShare, meterText } from './context';
+import { cacheNote, contextUsed, contextWindow, meterDetail, meterShare, meterText } from './context';
 import { ollamaList, ollamaProvider, ollamaShow, setAllowRemote, tauriOllamaIO, type OllamaModelInfo } from './ollama';
 import { noteModeChange, systemPrompt } from './prompt';
 import { outcomeFromResult } from './results';
@@ -193,7 +195,7 @@ class ChatStore {
   get contextMeter(): { text: string; detail: string; share: number | null } | null {
     if (this.contextTokens === null || this.contextFrom !== this.modelKey) return null;
     const known = this.usingAccount
-      ? aiSettings.editmameiModel === 'haiku' ? ANTHROPIC_CONTEXT : undefined
+      ? this.accountModel?.context
       : this.savedInfo.context_window;
     const window = contextWindow(aiSettings.provider, aiSettings.numCtx, known);
     return {
@@ -263,9 +265,14 @@ class ChatStore {
     return aiSettings.provider === 'openai-compatible' && !!this.saved && isEditmameiAiBase(this.saved.base_url);
   }
 
-  /** Whether an open model of Editmamei AI answers: it gets the short tool list, small tools and the app's planning. Claude and GPT-6 Luna do not. */
+  /** The model of Editmamei AI the chat is set to, while the service offers it. */
+  private get accountModel(): AccountModel | undefined {
+    return this.usingAccount ? accountModels.find(aiSettings.editmameiModel) : undefined;
+  }
+
+  /** Whether a model answers that gets the short tool list, small tools and the app's planning: an open model of Editmamei AI. */
   get usingOpenModel(): boolean {
-    return this.usingEditmameiKey || (this.usingAccount && aiSettings.editmameiModel === 'inkling');
+    return this.usingEditmameiKey || this.accountModel?.tools === 'small';
   }
 
   /** Whether Editmamei AI answers at all, on the account or through a key: a turn then has a tighter step cap and pauses on a tool that keeps failing. */
@@ -275,7 +282,7 @@ class ChatStore {
 
   /** What the chat waits to hear before it can say whether it is ready. */
   get checking(): boolean {
-    if (this.usingAccount) return this.signInUnknown;
+    if (this.usingAccount) return this.signInUnknown || (link.linked && !accountModels.menu && !accountModels.failed);
     if (!this.keysRead || (aiSettings.provider === 'ollama' && !this.ollamaLoaded)) return true;
     // Without a model: until everything that could bring one has answered, so nobody's own setup looks lost.
     return !this.entries.length && (!this.ollamaLoaded || this.signInUnknown);
@@ -336,6 +343,7 @@ class ChatStore {
   get entries(): ModelEntry[] {
     return configuredModels({
       signedIn: link.linked,
+      accountModels: accountModels.menu && accountModels.models,
       ollamaAdded: aiSettings.ollamaAdded,
       ollamaChosen: aiSettings.ollamaChosen,
       ollamaLoaded: this.ollamaLoaded,
@@ -398,6 +406,9 @@ class ChatStore {
       if (this.checking) return 'Checking your sign-in...';
       return 'Sign in to your Editmamei account to use Editmamei AI.';
     }
+    if (this.usingAccount && !accountModels.menu) {
+      return this.checking ? 'Looking for your AI...' : 'The models of Editmamei AI could not be loaded. Check your internet connection. The app tries again in a moment.';
+    }
     if (!this.choiceValid) {
       if (this.checking) return 'Looking for your AI...';
       if (!this.entries.length) return 'Sign in to use Editmamei AI, or add an AI provider in Settings → AI providers.';
@@ -454,7 +465,7 @@ class ChatStore {
     }
     // After the keys and not waited for: on a Mac the keychain may ask the person first, and while it does, no other
     // key can be read. Their own keys and Ollama don't depend on the answer.
-    const signIn = link.refresh();
+    const signIn = link.refresh().then(() => accountModels.refresh());
     if (seq !== this.refreshSeq) return;
     this.keySet = keySet;
     this.providers = providers;
@@ -512,10 +523,13 @@ class ChatStore {
 
   private provider(): Provider {
     if (this.usingAccount) {
-      return accountProvider(aiSettings.editmameiModel, tauriAccountIO(), {
+      const model = this.accountModel;
+      if (!model) throw new Error(MODEL_GONE_TEXT);
+      return accountProvider(model, tauriAccountIO(), {
         left: account.listen(),
         waiting: (people) => (this.sharing = people),
-        signedOut: () => void link.refresh()
+        signedOut: () => void link.refresh(),
+        gone: () => void accountModels.refresh(true)
       }, this.cacheKey);
     }
     if (aiSettings.provider === 'openai-compatible') {

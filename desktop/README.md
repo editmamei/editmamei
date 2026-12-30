@@ -253,11 +253,15 @@ The Chat screen talks to Editmamei AI once the user is signed in, or to a model 
 A picture a tool returns stays small, in its step. Two kinds show in full in the conversation (`picturesToShow` in `lib/chat/steps.ts`):
 the letters of a font, and the before and after of `compare`.
 
-- **Editmamei AI on the account** (`src-tauri/src/account_ai.rs`, `lib/chat/account-ai.ts`): signing in brings three models,
-  Inkling, Claude Haiku and GPT-6 Luna, with no key. `account_chat` posts to one of three fixed addresses, one per API (Chat Completions,
-  Messages, Responses), with the account's sign-in, which the window never sees; `account_credits` reads the credits. The
-  window decides what an answer means: wait and ask again, or end the turn with a sentence. Signing in picks Inkling only
-  when the chat has no model that works; a saved Editmamei AI key keeps working.
+- **Editmamei AI on the account** (`src-tauri/src/account_ai.rs`, `lib/chat/account-ai.ts`): signing in brings its models,
+  with no key. Which ones, their names, their order and the one a new person starts on come from the service: `account_models` reads
+  the list (`lib/account-models.svelte.ts`) when the app opens, at sign-in and when the chat opens, and the last list stays for when
+  the service can't be reached. No model is named in the app, so one is added, renamed or taken away without an update. A model whose
+  API the app doesn't know is left out, the list never carries an address, and a model that was taken away is never replaced: the chat
+  asks for another. `account_chat` posts to one of three fixed addresses, one per API (Chat Completions,
+  Messages, Responses), with the account's sign-in, which the window never sees, and names the model in a header; `account_credits` reads the credits. The
+  window decides what an answer means: wait and ask again, or end the turn with a sentence. Signing in picks the list's
+  start model only when the chat has no model that works; a saved Editmamei AI key keeps working.
 - **Ollama**: base URL setting, loopback only (`127.0.0.1`, `localhost`, `::1`) unless "Allow another host" is on. A
   request to this computer never uses a proxy (`client` in `ai.rs`, for every provider). Commands:
   `ollama_list` (`/api/tags`), `ollama_show` (`/api/show` capabilities: `vision`, `tools`, `thinking`), `ollama_chat` (streams
