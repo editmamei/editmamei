@@ -22,6 +22,8 @@ earlier versions are preserved in the archived wiki repository's
 - **The chat no longer asks for file access because of a path's or a layer's name.**
 - **Home says that GIMP is still starting,** instead of saying that it is closed, and turns to ready by itself.
 - **Check again shows that it is looking.**
+- **`editmamei-engine` starts from a terminal on Linux.** The copy that the packages put in `/usr/bin` could not find the
+  engine.
 
 ## [Editmamei Desktop 0.12.7] — 2026-12-30
 
