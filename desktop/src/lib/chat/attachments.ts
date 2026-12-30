@@ -148,27 +148,59 @@ export async function fromPath(path: string): Promise<Attachment> {
 /** The longer side of a small picture, as the account's own are. */
 const SMALL_SIDE = 512;
 
-/** A small picture of a photo on this computer, as an address an `img` can show; null when it can't be drawn here. */
-export async function smallPicture(path: string): Promise<string | null> {
+/** A photo as something that can be drawn, and its size. WebKit reads a HEIC as a picture of the page only. */
+async function drawable(photo: Blob): Promise<{ from: ImageBitmap | HTMLImageElement; width: number; height: number; end: () => void }> {
   try {
-    const a = await invoke<ReadAttachment>('read_attachment', { path });
-    if (a.kind !== 'image' || !a.data) return null;
-    const bitmap = await createImageBitmap(new Blob([bytesOf(a.data)], { type: a.mime }));
+    const from = await createImageBitmap(photo);
+    return { from, width: from.width, height: from.height, end: () => from.close() };
+  } catch {
+    const url = URL.createObjectURL(photo);
+    const end = () => URL.revokeObjectURL(url);
     try {
-      if (bitmap.width * bitmap.height > MAX_PIXELS) return null;
-      const scale = Math.min(1, SMALL_SIDE / Math.max(bitmap.width, bitmap.height));
-      const canvas = new OffscreenCanvas(Math.max(1, Math.round(bitmap.width * scale)), Math.max(1, Math.round(bitmap.height * scale)));
+      const from = new Image();
+      from.src = url;
+      await from.decode();
+      return { from, width: from.naturalWidth, height: from.naturalHeight, end };
+    } catch (e) {
+      end();
+      throw e;
+    }
+  }
+}
+
+/** A small picture of a photo, as an address an `img` can show; null when it can't be drawn here. */
+export async function smallOf(photo: Blob): Promise<string | null> {
+  try {
+    const { from, width, height, end } = await drawable(photo);
+    try {
+      if (!width || !height || width * height > MAX_PIXELS) return null;
+      const scale = Math.min(1, SMALL_SIDE / Math.max(width, height));
+      // A canvas of the page: not every WebKit has another.
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.round(width * scale));
+      canvas.height = Math.max(1, Math.round(height * scale));
       const ctx = canvas.getContext('2d');
       if (!ctx) return null;
       // A JPEG has no transparency.
       ctx.fillStyle = 'white';
       ctx.fillRect(0, 0, canvas.width, canvas.height);
-      ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-      const jpeg = await canvas.convertToBlob({ type: 'image/jpeg', quality: 0.8 });
+      ctx.drawImage(from, 0, 0, canvas.width, canvas.height);
+      const jpeg = await new Promise<Blob | null>((done) => canvas.toBlob(done, 'image/jpeg', 0.8));
+      if (!jpeg) return null;
       return `data:image/jpeg;base64,${base64Of(new Uint8Array(await jpeg.arrayBuffer()))}`;
     } finally {
-      bitmap.close();
+      end();
     }
+  } catch {
+    return null;
+  }
+}
+
+/** A small picture of a photo on this computer; null when it can't be read or drawn here. */
+export async function smallPicture(path: string): Promise<string | null> {
+  try {
+    const a = await invoke<ReadAttachment>('read_attachment', { path });
+    return a.kind === 'image' && a.data ? await smallOf(new Blob([bytesOf(a.data)], { type: a.mime })) : null;
   } catch {
     return null;
   }

@@ -2177,6 +2177,38 @@ pub async fn remote_stored_small(app: AppHandle, id: String) -> Result<String, A
     Ok(stored::small(&me(&connect, &who, &key), &id).await?)
 }
 
+/// A photo whose small picture the account lacks, for the window to draw one.
+#[tauri::command]
+pub async fn remote_stored_whole(
+    app: AppHandle,
+    id: String,
+) -> Result<tauri::ipc::Response, AppError> {
+    let out = app.state::<RemoteState>().signed_out.subscribe();
+    while_signed_in(out, async {
+        let (connect, who) = as_computer(&app).await?;
+        let key = DeviceKey::from_text(&who.key)?;
+        let photo = stored::whole(&me(&connect, &who, &key), &id).await?;
+        Ok(tauri::ipc::Response::new(photo))
+    })
+    .await
+}
+
+/// Keeps the small picture that the window drew with its photo in the account.
+#[tauri::command]
+pub async fn remote_stored_draw(
+    app: AppHandle,
+    id: String,
+    picture: String,
+) -> Result<(), AppError> {
+    let out = app.state::<RemoteState>().signed_out.subscribe();
+    while_signed_in(out, async {
+        let (connect, who) = as_computer(&app).await?;
+        let key = DeviceKey::from_text(&who.key)?;
+        Ok(stored::draw(&me(&connect, &who, &key), &id, &picture).await?)
+    })
+    .await
+}
+
 /// Where a photo is opened from.
 enum Place {
     Here(PathBuf),

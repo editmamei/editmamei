@@ -5,6 +5,8 @@ import { render } from 'svelte/server';
 const invoke = vi.hoisted(() => vi.fn());
 const listConnectPhotos = vi.hoisted(() => vi.fn());
 vi.mock('@tauri-apps/api/core', () => ({ invoke, Channel: class {} }));
+const smallPicture = vi.hoisted(() => vi.fn());
+vi.mock('../src/lib/chat/attachments', async (original) => ({ ...(await original<object>()), smallPicture }));
 vi.mock('../src/lib/connect', async (original) => ({ ...(await original<object>()), listConnectPhotos }));
 
 import { ApprovalPolicy } from '../src/lib/chat/approvals';
@@ -50,6 +52,7 @@ beforeEach(() => {
     if (a instanceof Error) throw a;
     return typeof a === 'function' ? a(args) : (a ?? null);
   });
+  smallPicture.mockReset().mockResolvedValue(null);
   listConnectPhotos.mockReset().mockResolvedValue({ downloads: [], uploads: [] });
   link.status = { linked: true, message: null };
   remote.status = { available: true, linked: true } as never;
@@ -309,6 +312,21 @@ describe('adding a photo', () => {
     answers.remote_stored_add = new Error('It is over 100 MB.');
     await expect(run('add_to_cloud_photos', { file_path: '/me/boat.jpg' })).rejects.toThrow('over 100 MB');
     expect((await run('add_to_cloud_photos', {})).isError).toBe(true);
+  });
+
+  it('gives the account a small picture of it, unless the person signed out meanwhile', async () => {
+    answers.remote_stored_add = id(9);
+    smallPicture.mockResolvedValue('data:small');
+    await run('add_to_cloud_photos', { file_path: '/me/boat.jpg' });
+    expect(invoke).toHaveBeenCalledWith('remote_stored_draw', { id: id(9), picture: 'data:small' });
+    invoke.mockClear();
+    smallPicture.mockImplementation(async () => {
+      cloud.forget();
+      return 'data:small';
+    });
+    await run('add_to_cloud_photos', { file_path: '/me/boat.jpg' });
+    expect(invoke).toHaveBeenCalledWith('remote_stored_add', expect.anything());
+    expect(invoke).not.toHaveBeenCalledWith('remote_stored_draw', expect.anything());
   });
 
   it('is not said to be stopped once it is on its way', async () => {

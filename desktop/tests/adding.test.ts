@@ -97,15 +97,16 @@ describe('adding photos to the account', () => {
     expect(adding.added).toBe(1);
   });
 
-  it('shows the small picture that was made here, until the account is another', async () => {
+  it('shows the small picture that was made here, and gives it to the account', async () => {
     smallPicture.mockResolvedValue('data:image/jpeg;base64,AAAA');
     const all = adding.add(['/p/a.jpg']);
     await until(1);
     asked[0]!.done('7');
     await all;
-    const photo = { id: '7', small: false } as StoredPhoto;
+    const photo = { id: '7', name: 'a.psd', small: false } as StoredPhoto;
+    expect(invoke).toHaveBeenCalledWith('remote_stored_draw', { id: '7', picture: 'data:image/jpeg;base64,AAAA' });
     expect(stored.pictured(photo)).toBe(true);
-    expect(await stored.picture('7')).toBe('data:image/jpeg;base64,AAAA');
+    expect(await stored.picture(photo)).toBe('data:image/jpeg;base64,AAAA');
     stored.clear();
     expect(stored.pictured(photo)).toBe(false);
   });

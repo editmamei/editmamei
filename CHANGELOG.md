@@ -20,6 +20,11 @@ earlier versions are preserved in the archived wiki repository's
   one shows up by itself. When the model you use is taken away, the chat asks you to choose another and never switches by itself.
 - **The chat in Editmamei Desktop starts new people on Claude Haiku.** The model you already picked stays.
 
+### Fixed
+
+- **Cloud photos in Editmamei Desktop shows far fewer photos without a picture.** The app now makes the missing small picture of a JPEG,
+  PNG or WebP of up to 40 MB, on a Mac of a HEIC too, and your account keeps it, so the web page shows it as well.
+
 ## [2.2.1] — 2026-12-30
 
 ### Changed

@@ -24,6 +24,8 @@ const ASK: Duration = Duration::from_secs(30);
 const PAGE: usize = 48;
 const MAX_PAGE: usize = 1024 * 1024;
 const MAX_SMALL: usize = 256 * 1024;
+/// The most a photo may weigh to be fetched only for a small picture of it, as on the web page.
+const MAX_DRAWN: u64 = 40 * 1000 * 1000;
 /// The most a stored photo can weigh: the web page adds larger ones than this computer can.
 const MAX_STORED: u64 = 2 * 1024 * 1024 * 1024;
 /// The most one request can carry to the account.
@@ -141,6 +143,8 @@ pub async fn page(me: &Me<'_>, after: Option<&str>) -> Result<Page, String> {
     Ok(page)
 }
 
+const JPEG_URL: &str = "data:image/jpeg;base64,";
+
 /// The small picture of a photo, as an address the window can draw.
 pub async fn small(me: &Me<'_>, id: &str) -> Result<String, String> {
     const NONE: &str = "That photo has no small picture.";
@@ -151,7 +155,48 @@ pub async fn small(me: &Me<'_>, id: &str) -> Result<String, String> {
     if !jpeg.starts_with(&[0xff, 0xd8, 0xff]) {
         return Err(NONE.into());
     }
-    Ok(format!("data:image/jpeg;base64,{}", STANDARD.encode(jpeg)))
+    Ok(format!("{JPEG_URL}{}", STANDARD.encode(jpeg)))
+}
+
+/// A whole photo, for the window to draw a small picture of: the account has none of it.
+pub async fn whole(me: &Me<'_>, id: &str) -> Result<Vec<u8>, String> {
+    if !is_id(id) {
+        return Err(why(No::Refused(404)));
+    }
+    let (mut res, len) = me.begin(id, MAX_DRAWN).await.map_err(why)?;
+    let mut all = Vec::with_capacity(len as usize);
+    while let Some(b) = photos::piece(&mut res).await? {
+        all.extend_from_slice(&b);
+        if all.len() as u64 > len {
+            break;
+        }
+    }
+    if all.len() as u64 != len {
+        return Err(CUT.into());
+    }
+    Ok(all)
+}
+
+/// Gives the account the small picture that the window drew of a photo. One that is there already stays.
+pub async fn draw(me: &Me<'_>, id: &str, picture: &str) -> Result<(), String> {
+    const NOT: &str = "That is not a small picture of a photo.";
+    let jpeg = picture
+        .strip_prefix(JPEG_URL)
+        .filter(|b| b.len() <= MAX_SMALL.div_ceil(3) * 4)
+        .and_then(|b| STANDARD.decode(b).ok())
+        .filter(|b| b.len() <= MAX_SMALL && b.starts_with(&[0xff, 0xd8, 0xff]));
+    let (Some(jpeg), true) = (jpeg, is_id(id)) else {
+        return Err(NOT.into());
+    };
+    let ask = me.ask_at(reqwest::Method::PUT, &format!("{PATH}/{id}/small"), "")?;
+    let res = photos::carrying(ask.timeout(ASK), jpeg.into())
+        .send()
+        .await
+        .map_err(|_| UNREACHED.to_string())?;
+    match res.status().as_u16() {
+        200 => Ok(()),
+        _ => Err(why(refusal(res).await)),
+    }
 }
 
 fn why(no: No) -> String {
@@ -440,6 +485,55 @@ mod tests {
     }
 
     const JPEG: &[u8] = b"\xff\xd8\xff\xe0 the bytes of a photo";
+
+    #[tokio::test]
+    async fn a_whole_photo_comes_to_be_drawn_or_not_at_all() {
+        let answers = vec![
+            answer(200, "Beach.jpg", JPEG.len(), JPEG),
+            answer(200, "Beach.jpg", JPEG.len() + 5, JPEG),
+            answer(200, "Beach.jpg", MAX_DRAWN as usize + 1, JPEG),
+            answer(404, "", 0, b""),
+        ];
+        let a = account("stored-whole", answers).await;
+        assert_eq!(whole(&a.me(), ID).await.unwrap(), JPEG);
+        assert_eq!(whole(&a.me(), ID).await, Err(CUT.into()));
+        // By what it says it weighs, before any of it is read.
+        let large = whole(&a.me(), ID).await.unwrap_err();
+        assert!(large.contains("too large"), "{large}");
+        let gone = "That photo is not in your account any more.";
+        assert_eq!(whole(&a.me(), ID).await, Err(gone.into()));
+        assert_eq!(whole(&a.me(), "../folder").await, Err(gone.into()));
+        let seen = a.seen.lock().unwrap();
+        assert_eq!(seen.len(), 4);
+        assert_eq!(seen[0].first, format!("GET /desktop/photos/{ID} HTTP/1.1"));
+    }
+
+    #[tokio::test]
+    async fn the_account_gets_the_small_picture_that_was_drawn_here() {
+        let answers = vec![answer(200, "", 0, b""), answer(405, "", 0, b"")];
+        let a = account("stored-draw", answers).await;
+        let url = |b: &[u8]| format!("{JPEG_URL}{}", STANDARD.encode(b));
+        draw(&a.me(), ID, &url(JPEG)).await.unwrap();
+        // An account that does not take one from a computer.
+        assert!(draw(&a.me(), ID, &url(JPEG)).await.is_err());
+        let mut huge = JPEG.to_vec();
+        huge.resize(MAX_SMALL + 1, 0);
+        let png = format!("data:image/png;base64,{}", STANDARD.encode(JPEG));
+        for bad in [url(b"<svg>"), url(&huge), png, String::new()] {
+            assert!(draw(&a.me(), ID, &bad).await.is_err());
+        }
+        assert!(draw(&a.me(), "../folder", &url(JPEG)).await.is_err());
+        let seen = a.seen.lock().unwrap();
+        assert_eq!(seen.len(), 2);
+        let path = format!("/desktop/photos/{ID}/small");
+        assert_eq!(seen[0].first, format!("PUT {path} HTTP/1.1"));
+        assert_eq!(seen[0].body, JPEG);
+        let signed = claims(&seen[0].proof);
+        assert_eq!(
+            (&signed["htm"], &signed["htu"]),
+            (&json!("PUT"), &json!(path))
+        );
+    }
 
     fn in_dir(dir: &Path) -> Vec<String> {
         let mut all: Vec<String> = std::fs::read_dir(dir)

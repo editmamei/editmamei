@@ -468,8 +468,11 @@ identifier `com.editmamei.desktop`. A trial needs an identifier of its own (as i
   - "Download" saves the photo where the person says. The app shows the system's dialog itself, so the window never names a place to
     write to. The bytes go to a file beside it first, which takes the name only once it is whole.
   - "Add photos", or a drop on the page, adds files one at a time (`adding.svelte.ts`), up to 100 MB each. Only a file that is a photo
-    by its name and its first bytes goes. The account has no small picture of a photo that a computer added, so the page draws one
-    of a JPEG, PNG or WebP itself and has it until the app closes.
+    by its name and its first bytes goes. The page draws a small picture of a JPEG, PNG or WebP
+    and the account keeps it.
+  - A photo without a small picture gets one when the page shows it: the window gets the whole photo, up to 40 MB, draws one and gives it
+    to the account. After an account took none, no more are fetched until the app starts again or the account changes. A HEIC works on a
+    Mac only, since the webview of Windows does not read one. TIFFs, raw files and PSDs get none here.
   - Signing out, or taking this computer out of the account, ends a photo that is on its way, from any page (`end_stored`).
 - **What was done** (`activity.rs`): a list on this computer only, which the person can clear. Open photos that could not be kept
   are on it too, so that it is still said after the app was closed.
