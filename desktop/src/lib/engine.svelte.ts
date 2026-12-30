@@ -267,6 +267,7 @@ class EngineSession {
     return editorAwaitingRestart({
       loaded: this.loadedEditors,
       absent: this.absentEditors,
+      photoshopFound: this.photoshopFound,
       gimpFound: this.gimpFound,
       photocraftFound: this.photocraftFound,
       pinned: this.pinnedEditor

@@ -153,7 +153,7 @@ export function photoCraftAllowed(
  *
  * The rule is deliberately asymmetric between the two editors:
  *
- *   - **Photoshop tools register unless the pin explicitly says 'gimp'** (or
+ *   - **Photoshop tools register unless the pin names another editor** (or
  *     the OS has no Photoshop build; see `photoshopCanRun`).
  *     There is no Photoshop presence check feeding this decision (see the
  *     file doc comment) — a detection false negative can never remove the

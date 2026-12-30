@@ -11,6 +11,7 @@
   import { isLinux } from '../guidance';
   import EngineTwo from './EngineTwo.svelte';
   import EditorRow from './EditorRow.svelte';
+  import { isMissing } from '../default-editor';
   import { editorPinOptions } from '../editor-pin';
   import { engine } from '../engine.svelte';
   import { openPrivacyPage } from '../telemetry';
@@ -85,6 +86,9 @@
   async function load() {
     try {
       settings = await getSettings();
+      // The rest of the app follows the file, also after a reset or a change made elsewhere.
+      engine.pinnedEditor = settings.editor;
+      engine.defaultEditor = settings.default_editor ?? 'auto';
       error = '';
       errorDetail = '';
     } catch (e) {
@@ -289,6 +293,16 @@
       : 'Saved. Every file the chat opens now asks first.';
   }
 
+  const pinOptions = $derived(
+    editorPinOptions({
+      photoshopFound: engine.photoshopFound,
+      gimpFound: engine.gimpFound,
+      photocraftFound: engine.photocraftFound,
+      linux,
+      saved: settings?.editor ?? 'auto'
+    })
+  );
+
   async function setEditor(value: string) {
     saving = 'editor';
     try {
@@ -409,13 +423,8 @@
     <EditorRow
       label="Editors to use"
       help="Which editors Editmamei may work in. The one a photo opens in is the default editor, below. A new choice counts once the engine starts again: Restart engine is under Setup and repair."
-      options={editorPinOptions({
-        photoshopFound: engine.photoshopFound,
-        gimpFound: engine.gimpFound,
-        photocraftFound: engine.photocraftFound,
-        linux,
-        saved: settings.editor
-      })}
+      options={pinOptions}
+      missing={isMissing(pinOptions, settings.editor) ? 'It is not on this computer now, so nothing can be edited until you choose another one or install it.' : ''}
       value={settings.editor}
       testid="editors-to-use"
       save={setEditor}

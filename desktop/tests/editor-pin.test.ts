@@ -1,6 +1,11 @@
 // "Editors to use" in Settings, and what each choice does to the rest of the app.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { render } from 'svelte/server';
+
+const invoke = vi.fn(async (..._: unknown[]): Promise<unknown> => ({ code: 0, stdout: '', stderr: '' }));
+vi.mock('@tauri-apps/api/core', () => ({ invoke: (...a: unknown[]) => invoke(...a) }));
+
+import { engine } from '../src/lib/engine.svelte';
 import { leftOutNote } from '../src/lib/default-editor';
 import { editorPinOptions } from '../src/lib/editor-pin';
 import EditorRow from '../src/lib/settings/EditorRow.svelte';
@@ -79,6 +84,21 @@ describe.each([
     const waiting = editorAwaitingRestart({ ...found, loaded: ['photoshop'], absent: [], pinned });
     expect(waiting).toBe(({ auto: 'GIMP', photoshop: null, gimp: 'GIMP', photocraft: 'PhotoCraft' } as const)[pinned]);
   });
+});
+
+it('asks for a restart when Photoshop is allowed again, and never for one the engine started with', () => {
+  const i = { photoshopFound: true, gimpFound: false, photocraftFound: false, pinned: 'auto' } as const;
+  expect(editorAwaitingRestart({ ...i, loaded: ['gimp'], absent: ['gimp'] })).toBe('Photoshop');
+  expect(editorAwaitingRestart({ ...i, loaded: ['photoshop'], absent: ['photoshop'] })).toBeNull();
+});
+
+it('saves the choice through the engine’s command, and keeps the old one when that fails', async () => {
+  await engine.setEditorPin('photocraft');
+  expect(invoke).toHaveBeenCalledWith('config_set', { key: 'editor', value: 'photocraft' });
+  expect(engine.pinnedEditor).toBe('photocraft');
+  invoke.mockResolvedValueOnce({ code: 1, stdout: '', stderr: 'no' });
+  await expect(engine.setEditorPin('gimp')).rejects.toThrow('no');
+  expect(engine.pinnedEditor).toBe('photocraft');
 });
 
 it('names PhotoCraft, not Photoshop, when it alone may be used and was not found', () => {

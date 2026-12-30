@@ -56,6 +56,7 @@ const loadedBy = (s: Inside) =>
 beforeEach(() => {
   vi.stubEnv('EDITMAMEI_PHOTOCRAFT', '');
   vi.stubEnv('EDITMAMEI_EDITOR', '');
+  vi.stubEnv('EDITMAMEI_PHOTOCRAFT_CLI', '');
   photoCraft.installed = true;
 });
 afterEach(() => {
@@ -114,5 +115,18 @@ describe('a pin on PhotoCraft where it is not installed', () => {
     expect(status.structuredContent.editors.filter((e) => e.loaded)).toEqual([
       expect.objectContaining({ editor: 'photocraft', not_running: 'absent' }),
     ]);
+  });
+
+  it('answers an ordinary call with what is missing', async () => {
+    photoCraft.installed = false;
+    const server = await boot('photocraft', 'win32');
+    const out = (await server.toolRegistry
+      .get('new_canvas')!
+      .handler({ width: 10, height: 10 })) as {
+      isError?: boolean;
+      content: { text?: string }[];
+    };
+    expect(out.isError).toBe(true);
+    expect(out.content[0]!.text).toContain('PhotoCraft was not found on this computer');
   });
 });

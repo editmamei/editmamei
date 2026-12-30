@@ -95,7 +95,8 @@ editor only:
   If PhotoCraft isn't found, `status` says so and every call fails.
 
 `EDITMAMEI_PHOTOCRAFT` overrides this for PhotoCraft: set to `auto`, `headless` or `bridge` it loads
-PhotoCraft whatever `editor` says, and `off` leaves it out.
+PhotoCraft whatever `editor` says, and `off` leaves it out. `off` with `editor` set to `photocraft`
+leaves no editor at all.
 
 The env var wins over the settings file for the current run, same as `gimp_path`.
 

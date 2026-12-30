@@ -1091,9 +1091,9 @@ export class EditmameiServer {
     this.moduleLifecycle.setKernel(this.kernel);
     // The registration matrix (see resolveEditorRegistration): ceModule loads
     // when ps_* should register, gimpModule when gimp_* should — either,
-    // both, or (the "neither detected" fallback) ceModule alone. Never
-    // neither: a totally empty built-in surface would be strictly worse than
-    // ps_*'s own clear "Photoshop not running" failure mode.
+    // both, or (the "neither detected" fallback) ceModule alone. Neither only
+    // when the pin names PhotoCraft, which then loads even where it isn't found:
+    // an empty surface could not say what is missing.
     const builtins: EditmameiModule[] = [
       // First, so what the person set comes last in an answer.
       createTeamModule({
@@ -1117,6 +1117,11 @@ export class EditmameiServer {
       this.logger.warn('PhotoCraft was not found on this computer, and no other editor may load.');
       this.photoCraftNotFound = true;
       photoCraft = photoCraftConfigFromEnv({ ...process.env, EDITMAMEI_PHOTOCRAFT: 'auto' });
+    }
+    if (!photoCraft && !this.editorOpts.registerPhotoshop && !this.editorOpts.registerGimp) {
+      this.logger.warn(
+        'No editor is loaded: the `editor` setting allows only PhotoCraft, and EDITMAMEI_PHOTOCRAFT=off leaves it out. Change one of the two.'
+      );
     }
     if (photoCraft) {
       this.logger.info(`PhotoCraft: ${photoCraft.mode}, ${photoCraft.cli}`);

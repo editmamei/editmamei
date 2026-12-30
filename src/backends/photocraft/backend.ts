@@ -6,7 +6,7 @@
  *
  *  - auto:     `photocraft-cli mcp --when-closed headless` with read/write roots: the open
  *              PhotoCraft window when the person lets agents use it, otherwise headless. The
- *              default, used whenever PhotoCraft is installed (see detect.ts).
+ *              default, used when PhotoCraft is installed (see detect.ts) and the `editor` pin allows it.
  *  - bridge:   `photocraft-cli mcp --bridge 127.0.0.1:<port> --control-token-file <file>`,
  *              driving the PhotoCraft window the person has open (`photocraft --control <port>`).
  *  - headless: `photocraft-cli mcp --headless` with read/write roots, no window.
@@ -17,7 +17,6 @@
  * on a mismatch instead of sending a guess.
  */
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { delimiter, isAbsolute, join, resolve } from 'node:path';
@@ -144,7 +143,8 @@ export function photoCraftSwitch(env: Record<string, string | undefined>): 'on' 
 
 /**
  * The configuration, or null when PhotoCraft is not used. With `EDITMAMEI_PHOTOCRAFT` unset,
- * PhotoCraft is used when it is installed (mode `auto`), as GIMP is; `off` turns it off.
+ * PhotoCraft is used when it is installed (mode `auto`), as GIMP is; `off` turns it off. Whether the
+ * `editor` pin allows it is decided before this (`photoCraftAllowed`).
  *
  * Unless the settings name them, PhotoCraft may read from the home folder and write only to
  * `Pictures/Editmamei`: the engine hands these folders to PhotoCraft when it starts it, so they
@@ -217,7 +217,7 @@ function localFolder(setting: string, value: string, platform: string): boolean 
   return !problem;
 }
 
-/** `photocraft-cli` where PhotoCraft's packages put it, else its bare name (found on PATH). */
+/** `photocraft-cli` where PhotoCraft's packages put it, else its bare name (which is never started, see `cliToStart`). */
 export function defaultCliPath(env: Record<string, string | undefined>): string {
   return (
     findPhotoCraftCli({ env })?.command ??
@@ -924,29 +924,39 @@ function normalizeSession(s: SessionShape | undefined): {
   return { active: typeof s?.active === 'number' ? s.active : null, documents };
 }
 
+/**
+ * The configuration with a full path to start. A bare name means PhotoCraft was not found, so it is
+ * looked for again (it may be installed since) and never started by that name: Windows looks in the
+ * folder the server was started in before PATH.
+ */
+export function cliToStart(
+  config: PhotoCraftConfig,
+  find: () => PhotoCraftCli | null = findPhotoCraftCli
+): PhotoCraftConfig {
+  if (isAbsolute(config.cli)) {
+    if (existsSync(config.cli)) return config;
+    throw new PhotoCraftError(`photocraft-cli was not found at ${config.cli}.`, 'not_configured');
+  }
+  const cli = find();
+  if (!cli) {
+    throw new PhotoCraftError(
+      'PhotoCraft was not found on this computer. Install it, or set EDITMAMEI_PHOTOCRAFT_CLI to the full path of photocraft-cli.',
+      'not_configured'
+    );
+  }
+  return { ...config, cli: cli.command, cliPrefixArgs: cli.prefixArgs };
+}
+
 /** Spawn `photocraft-cli mcp …` and connect an MCP client to it over stdio. */
-async function openStdioLink(config: PhotoCraftConfig): Promise<PhotoCraftLink> {
+async function openStdioLink(given: PhotoCraftConfig): Promise<PhotoCraftLink> {
+  let config = given;
   if (config.mode === 'bridge' && !config.port) {
     throw new PhotoCraftError(
       'EDITMAMEI_PHOTOCRAFT_PORT is not set: bridge mode needs the port PhotoCraft was started with (photocraft --control <port>).',
       'not_configured'
     );
   }
-  if (isAbsolute(config.cli) && !existsSync(config.cli)) {
-    throw new PhotoCraftError(`photocraft-cli was not found at ${config.cli}.`, 'not_configured');
-  }
-  if (!isAbsolute(config.cli)) {
-    const probe = spawnSync(config.cli, [...(config.cliPrefixArgs ?? []), '--version'], {
-      encoding: 'utf8',
-      timeout: 10_000,
-    });
-    if (probe.error) {
-      throw new PhotoCraftError(
-        'photocraft-cli is not on PATH; set EDITMAMEI_PHOTOCRAFT_CLI to its full path.',
-        'not_configured'
-      );
-    }
-  }
+  config = cliToStart(config);
   // PhotoCraft refuses a write folder that doesn't exist; the default one is made on first use.
   if (config.mode !== 'bridge' && config.writeRoot) {
     try {

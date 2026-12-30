@@ -49,12 +49,13 @@ const allows = (pinned: SettingsFile['editor'], editor: EditorName) => pinned ==
 
 /**
  * An editor that is on this computer but that the engine does not have, because it looks for GIMP and PhotoCraft only
- * when it starts: it was installed since, or that search ran out of time. Null until the engine's `status` has
+ * when it starts: it was installed since, that search ran out of time, or the `editor` setting allows it only since. Null until the engine's `status` has
  * answered, and for an editor the `editor` setting leaves out.
  */
 export function editorAwaitingRestart(i: {
   loaded: readonly string[];
   absent: readonly string[];
+  photoshopFound?: boolean | null;
   gimpFound: boolean | null;
   photocraftFound: boolean | null;
   pinned: SettingsFile['editor'];
@@ -62,7 +63,9 @@ export function editorAwaitingRestart(i: {
   if (!i.loaded.length) return null;
   const has = (id: string) => i.loaded.includes(id) && !i.absent.includes(id);
   if (i.gimpFound === true && !has('gimp') && allows(i.pinned, 'GIMP')) return 'GIMP';
-  return i.photocraftFound === true && !has('photocraft') && allows(i.pinned, 'PhotoCraft') ? 'PhotoCraft' : null;
+  if (i.photocraftFound === true && !has('photocraft') && allows(i.pinned, 'PhotoCraft')) return 'PhotoCraft';
+  // The engine finds Photoshop again by itself, unless it started without it.
+  return i.photoshopFound === true && !i.loaded.includes('photoshop') && allows(i.pinned, 'Photoshop') ? 'Photoshop' : null;
 }
 
 /**
