@@ -83,13 +83,20 @@ path falls back to the normal auto-detect search rather than failing outright.
 ### Pinning the editor
 
 By default (`editor: "auto"` in settings, or no `EDITMAMEI_EDITOR` env var), Editmamei offers
-Photoshop always, and adds GIMP too if GIMP is found. To force one editor:
+Photoshop always, and adds GIMP and [PhotoCraft](photocraft.md) too if they are found. To use one
+editor only:
 
 - `editmamei config set editor gimp` (or `EDITMAMEI_EDITOR=gimp`): use only GIMP, even
   if Photoshop is also installed. If GIMP isn't found, the tools still register and report
   `gimp_not_installed` on every call, rather than vanishing.
 - `editmamei config set editor photoshop` (or `EDITMAMEI_EDITOR=photoshop`): use only Photoshop,
   regardless of what's installed.
+- `editmamei config set editor photocraft` (or `EDITMAMEI_EDITOR=photocraft`): use only PhotoCraft.
+  If PhotoCraft isn't found, `status` says so and every call fails.
+
+`EDITMAMEI_PHOTOCRAFT` overrides this for PhotoCraft: set to `auto`, `headless` or `bridge` it loads
+PhotoCraft whatever `editor` says, and `off` leaves it out. `off` with `editor` set to `photocraft`
+leaves no editor at all.
 
 The env var wins over the settings file for the current run, same as `gimp_path`.
 

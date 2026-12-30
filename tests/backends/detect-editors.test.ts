@@ -15,6 +15,7 @@ import {
   resolveEditorRegistration,
   resolveBootEditors,
   moduleToolFitsEditors,
+  photoCraftAllowed,
   EDITOR_NEUTRAL_TOOLS,
   type DetectEditorsResult,
 } from '@editmamei/backends/detect-editors.ts';
@@ -98,6 +99,7 @@ describe('resolveEditorRegistration', () => {
     expect(resolveEditorRegistration(FOUND, 'auto')).toEqual({
       registerPhotoshop: true,
       registerGimp: true,
+      registerPhotoCraft: true,
       gimpInstall: SAMPLE_INSTALL,
       gimpDetectionTimedOut: false,
     });
@@ -107,6 +109,7 @@ describe('resolveEditorRegistration', () => {
     expect(resolveEditorRegistration(NOT_FOUND, 'auto')).toEqual({
       registerPhotoshop: true,
       registerGimp: false,
+      registerPhotoCraft: true,
       gimpInstall: null,
       gimpDetectionTimedOut: false,
     });
@@ -116,6 +119,7 @@ describe('resolveEditorRegistration', () => {
     expect(resolveEditorRegistration(TIMED_OUT, 'auto')).toEqual({
       registerPhotoshop: true,
       registerGimp: false,
+      registerPhotoCraft: true,
       gimpInstall: null,
       // 'auto' never registers gimp_* with a null install in the first
       // place, so there is nothing for GimpBackend to retry — always false
@@ -129,6 +133,7 @@ describe('resolveEditorRegistration', () => {
       expect(resolveEditorRegistration(detected, 'photoshop')).toEqual({
         registerPhotoshop: true,
         registerGimp: false,
+        registerPhotoCraft: false,
         gimpInstall: null,
         gimpDetectionTimedOut: false,
       });
@@ -140,6 +145,7 @@ describe('resolveEditorRegistration', () => {
       expect(resolveEditorRegistration(detected, 'photocraft')).toEqual({
         registerPhotoshop: false,
         registerGimp: false,
+        registerPhotoCraft: true,
         gimpInstall: null,
         gimpDetectionTimedOut: false,
       });
@@ -150,12 +156,14 @@ describe('resolveEditorRegistration', () => {
     expect(resolveEditorRegistration(NOT_FOUND, 'gimp')).toEqual({
       registerPhotoshop: false,
       registerGimp: true,
+      registerPhotoCraft: false,
       gimpInstall: null,
       gimpDetectionTimedOut: false,
     });
     expect(resolveEditorRegistration(FOUND, 'gimp')).toEqual({
       registerPhotoshop: false,
       registerGimp: true,
+      registerPhotoCraft: false,
       gimpInstall: SAMPLE_INSTALL,
       gimpDetectionTimedOut: false,
     });
@@ -165,6 +173,7 @@ describe('resolveEditorRegistration', () => {
     expect(resolveEditorRegistration(TIMED_OUT, 'gimp')).toEqual({
       registerPhotoshop: false,
       registerGimp: true,
+      registerPhotoCraft: false,
       gimpInstall: null,
       gimpDetectionTimedOut: true,
     });
@@ -176,6 +185,7 @@ describe('resolveEditorRegistration', () => {
       expect(resolveEditorRegistration(FOUND, 'gimp', false)).toEqual({
         registerPhotoshop: true,
         registerGimp: false,
+        registerPhotoCraft: false,
         gimpInstall: null,
         gimpDetectionTimedOut: false,
       });
@@ -199,16 +209,18 @@ describe('resolveEditorRegistration', () => {
     }
   });
 
-  it("photoshopCanRun: false turns 'auto' into the 'gimp' pin, including its timeout flag and its fallback", () => {
-    expect(resolveEditorRegistration(NOT_FOUND, 'auto', true, false)).toEqual(
-      resolveEditorRegistration(NOT_FOUND, 'gimp')
-    );
-    expect(resolveEditorRegistration(TIMED_OUT, 'auto', true, false)).toEqual(
-      resolveEditorRegistration(TIMED_OUT, 'gimp')
-    );
+  it("photoshopCanRun: false turns 'auto' into the 'gimp' pin, including its timeout flag and its fallback, and keeps PhotoCraft", () => {
+    for (const detected of [NOT_FOUND, TIMED_OUT]) {
+      expect(resolveEditorRegistration(detected, 'auto', true, false)).toEqual({
+        ...resolveEditorRegistration(detected, 'gimp'),
+        registerPhotoCraft: true,
+      });
+    }
     const warnSpy = vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => {});
     try {
       expect(resolveEditorRegistration(FOUND, 'auto', false, false).registerPhotoshop).toBe(true);
+      expect(resolveEditorRegistration(FOUND, 'auto', false, false).registerPhotoCraft).toBe(true);
+      expect(resolveEditorRegistration(FOUND, 'gimp', false, false).registerPhotoCraft).toBe(false);
     } finally {
       warnSpy.mockRestore();
     }
@@ -220,6 +232,17 @@ describe('resolveEditorRegistration', () => {
         resolveEditorRegistration(FOUND, pin)
       );
     }
+  });
+
+  it('lets PhotoCraft load on auto and on its own pin, unless EDITMAMEI_PHOTOCRAFT says otherwise', () => {
+    const pins = ['auto', 'photoshop', 'gimp', 'photocraft'] as const;
+    const allowed = (env: Record<string, string>) => pins.map((p) => photoCraftAllowed(p, env));
+    expect(allowed({})).toEqual([true, false, false, true]);
+    expect(allowed({ EDITMAMEI_PHOTOCRAFT: ' ' })).toEqual([true, false, false, true]);
+    for (const on of ['auto', 'headless', 'bridge', '1'])
+      expect(allowed({ EDITMAMEI_PHOTOCRAFT: on })).toEqual([true, true, true, true]);
+    for (const off of ['off', '0', 'false', 'NO'])
+      expect(allowed({ EDITMAMEI_PHOTOCRAFT: off })).toEqual([false, false, false, false]);
   });
 
   it("defaults the pin to 'auto' when omitted", () => {
@@ -270,6 +293,7 @@ describe('resolveBootEditors', () => {
     expect(result).toEqual({
       registerPhotoshop: true,
       registerGimp: true,
+      registerPhotoCraft: true,
       gimpInstall: SAMPLE_INSTALL,
       gimpDetectionTimedOut: false,
     });
@@ -361,6 +385,7 @@ describe('resolveBootEditors', () => {
     expect(await boot('linux')).toEqual({
       registerPhotoshop: false,
       registerGimp: true,
+      registerPhotoCraft: true,
       gimpInstall: SAMPLE_INSTALL,
       gimpDetectionTimedOut: false,
     });
@@ -381,6 +406,7 @@ describe('resolveBootEditors', () => {
     expect(result).toEqual({
       registerPhotoshop: false,
       registerGimp: true,
+      registerPhotoCraft: false,
       gimpInstall: null,
       gimpDetectionTimedOut: true,
     });

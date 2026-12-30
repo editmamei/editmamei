@@ -66,8 +66,10 @@ class EngineSession {
   loadedEditors = $state<string[]>([]);
   /** The loaded ones that the engine did not find on this computer, from the same answer. */
   absentEditors = $state<string[]>([]);
+  /** The loaded ones that did not answer, from the same answer. */
+  private closedEditors = $state<string[]>([]);
   /** The saved `editor` setting: which editors the engine loads. */
-  private pinnedEditor = $state<SettingsFile['editor']>('auto');
+  pinnedEditor = $state<SettingsFile['editor']>('auto');
   /** The saved `default_editor` setting: which loaded editor a verb call goes to when nothing else decides it. */
   defaultEditor = $state<DefaultEditorSetting>('auto');
   /** What the person set for their team; null while it is not known, and on an engine without those settings. */
@@ -98,6 +100,9 @@ class EngineSession {
     this.moduleReady = null;
     this.loadedEditors = [];
     this.absentEditors = [];
+    this.closedEditors = [];
+    // It was about the engine before this start.
+    this.ping = null;
     this.teamFollowed = [];
     try {
       this.logUnsub ??= await onEngineLog((l) => {
@@ -179,7 +184,8 @@ class EngineSession {
         absent: this.absentEditors,
         photoshopFound: this.photoshopFound,
         gimpFound: this.gimpFound,
-        photocraftFound: this.photocraftFound
+        photocraftFound: this.photocraftFound,
+        pinned: this.pinnedEditor
       });
     }
     return prefersGimp(this.toolNames, this.photoshopFound) ? 'GIMP' : 'Photoshop';
@@ -217,6 +223,12 @@ class EngineSession {
   async setDefaultEditor(value: DefaultEditorSetting): Promise<void> {
     await setConfig('default_editor', value);
     this.defaultEditor = value;
+  }
+
+  /** Saves which editors the engine may load (`config set editor`). */
+  async setEditorPin(value: SettingsFile['editor']): Promise<void> {
+    await setConfig('editor', value);
+    this.pinnedEditor = value;
   }
 
   /** Saves one setting of the team; 'auto' takes it away. The engine reads it at its next call. */
@@ -261,6 +273,7 @@ class EngineSession {
     return editorAwaitingRestart({
       loaded: this.loadedEditors,
       absent: this.absentEditors,
+      photoshopFound: this.photoshopFound,
       gimpFound: this.gimpFound,
       photocraftFound: this.photocraftFound,
       pinned: this.pinnedEditor
@@ -268,28 +281,28 @@ class EngineSession {
   }
 
   /**
-   * What keeps every edit from happening, or null: also while it is not known. An editor that answers wins over a status
-   * report that missed it, so a report without one counts only once the engine was asked too.
+   * What keeps every edit from happening, or null: also while it is not known, because the status report or the engine has
+   * not answered, or failed to. An editor that answers wins over a report that missed it, and one that is only closed counts
+   * as here.
    */
   get missingEditor(): MissingEditor | null {
-    if (!this.ping || editorConnected(this.ping) || this.photoshopFound === null || this.gimpFound === null) return null;
-    const none = noEditorIn({
-      photoshop: { found: this.photoshopFound },
-      gimp: { found: this.gimpFound },
-      photocraft: { found: this.photocraftFound === true }
-    });
-    if (none) return 'none';
-    const works = this.loadedEditors.some((e) => !this.absentEditors.includes(e));
-    if (works) return null;
-    if (this.awaitingRestart) return 'restart';
+    if (!this.ping || this.ping.isError || this.photoshopFound === null || this.gimpFound === null) return null;
+    const here = this.loadedEditors.filter((e) => !this.absentEditors.includes(e));
+    if (editorConnected(this.ping) || here.some((e) => !this.closedEditors.includes(e))) return null;
     const found = { photoshop: this.photoshopFound, gimp: this.gimpFound, photocraft: this.photocraftFound };
+    if (noEditorIn({ photoshop: { found: found.photoshop }, gimp: { found: found.gimp }, photocraft: { found: found.photocraft === true } })) return 'none';
+    if (here.length || !this.loadedEditors.length) return null;
+    if (this.awaitingRestart) return 'restart';
     return this.pinnedEditor !== 'auto' && found[this.pinnedEditor] === false ? 'left-out' : null;
   }
 
-  /** Finds out whether there is an editor to work in, for a screen that needs one (`missingEditor` has the answer). */
+  /**
+   * Finds out whether there is an editor to work in, for a screen that needs one (`missingEditor` has the answer). The
+   * engine is asked when the report or the `editor` setting leaves room for there being none.
+   */
   async lookForEditor(): Promise<void> {
     await this.checkEditors();
-    if (!this.ping && this.photoshopFound === false) await this.runPing();
+    if (!this.ping && (this.photoshopFound === false || this.pinnedEditor !== 'auto')) await this.runPing();
   }
 
   /** Looks for the editors again ("Check again"), and asks the engine about the one it drives. */
@@ -381,6 +394,11 @@ class EngineSession {
         if (editors) {
           this.loadedEditors = editors.filter((e) => e.loaded).map((e) => e.editor);
           this.absentEditors = editors.filter((e) => e.not_running === 'absent').map((e) => e.editor);
+          const silent = (res.structuredContent as { unreachable?: unknown } | undefined)?.unreachable;
+          const names = Array.isArray(silent) ? silent.map(String) : [];
+          this.closedEditors = Object.entries(EDITOR_ID)
+            .filter(([label]) => names.some((n) => n.startsWith(`${label}:`)))
+            .map(([, id]) => id);
         }
         this.ping = pingFromStatus({ isError: !!res.isError, text, data: (res.structuredContent ?? null) as Record<string, unknown> | null }, this.editor);
       } else {

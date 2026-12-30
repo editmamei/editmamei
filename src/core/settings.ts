@@ -175,7 +175,7 @@ export function isInstallId(v: unknown): v is string {
   return typeof v === 'string' && /^[0-9a-f]{32}$/.test(v);
 }
 
-const EDITOR_PINS: readonly EditorPin[] = ['auto', 'photoshop', 'gimp', 'photocraft'];
+export const EDITOR_PINS: readonly EditorPin[] = ['auto', 'photoshop', 'gimp', 'photocraft'];
 export const DEFAULT_EDITORS: readonly DefaultEditor[] = ['photoshop', 'gimp', 'photocraft'];
 
 /** The `default_editor` value in `raw`, or undefined for anything else. */

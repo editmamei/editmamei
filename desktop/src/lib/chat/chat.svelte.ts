@@ -423,7 +423,7 @@ class ChatStore {
     return (!updates.installing && this.editorBlocker) || this.aiBlocker;
   }
 
-  /** No editor to work in: every message would cost something, and no edit could happen. */
+  /** No editor to work in: a message would use the model for an edit that cannot happen. */
   private get editorBlocker(): string {
     const missing = engine.missingEditor;
     return missing ? missingEditorText(missing, engine.awaitingRestart) : '';
@@ -764,7 +764,7 @@ class ChatStore {
       await engine.checkEditors();
       // A message sent before the app knew: nothing goes to the model without an editor.
       await engine.lookForEditor();
-      if (this.editorBlocker) throw new Error('This was not sent: there is no photo editor to work in yet.');
+      if (this.editorBlocker) throw new Error('There is no photo editor to work in yet, so the AI has not seen this message. It goes along with your next one.');
       const provider = this.provider();
       this.turnOpen = this.usingOpenModel;
       const hosted = provider.id !== 'ollama';

@@ -20,6 +20,7 @@
  */
 
 import { detectGimp, type GimpInstall, type DetectGimpOptions } from './gimp/detect.js';
+import { photoCraftSwitch } from './photocraft/backend.js';
 import { applyEditorEnvOverride, type EditorPin, type Settings } from '../core/settings.js';
 import { TOOL_TIERS, isToolAllowedInEdition, type Tier } from '../core/tool-tiers.js';
 import { SCRIPT_TOOL } from '../core/tool-activity.js';
@@ -111,6 +112,8 @@ export async function detectEditors(opts: DetectEditorsOptions = {}): Promise<De
 export interface EditorRegistrationDecision {
   registerPhotoshop: boolean;
   registerGimp: boolean;
+  /** Whether PhotoCraft may load (see `photoCraftAllowed`). Absent counts as true. */
+  registerPhotoCraft?: boolean;
   /** Handed to `GimpBackend` when `registerGimp` — `null` when pinned to 'gimp' but nothing was actually found. */
   gimpInstall: GimpInstall | null;
   /**
@@ -131,13 +134,26 @@ export interface EditorRegistrationDecision {
 }
 
 /**
+ * Whether the `editor` pin lets PhotoCraft load: 'auto' and 'photocraft' do. `EDITMAMEI_PHOTOCRAFT`
+ * overrides the pin: switched on by hand it loads, `off` leaves it out.
+ */
+export function photoCraftAllowed(
+  pin: EditorPin,
+  env: Record<string, string | undefined> = {}
+): boolean {
+  const byHand = photoCraftSwitch(env);
+  if (byHand !== 'unset') return byHand === 'on';
+  return pin === 'auto' || pin === 'photocraft';
+}
+
+/**
  * Turn a `detectEditors()` result plus the `editor` pin into the boot
  * decision `src/index.ts` hands `EditmameiServer`. Pure and synchronous —
  * `detectEditors` already did the only I/O this needs.
  *
  * The rule is deliberately asymmetric between the two editors:
  *
- *   - **Photoshop tools register unless the pin explicitly says 'gimp'** (or
+ *   - **Photoshop tools register unless the pin names another editor** (or
  *     the OS has no Photoshop build; see `photoshopCanRun`).
  *     There is no Photoshop presence check feeding this decision (see the
  *     file doc comment) — a detection false negative can never remove the
@@ -151,6 +167,9 @@ export interface EditorRegistrationDecision {
  *     a silently empty tool surface).
  *   - **Pin 'photoshop'** forces Photoshop-only, regardless of what GIMP
  *     detection found.
+ *   - **Pin 'photocraft'** registers neither of the two.
+ *   - **PhotoCraft** follows `photoCraftAllowed`, on the pin as it was set (not on what
+ *     'auto' resolves to where Photoshop can't run).
  *
  * Both tool sets can be present at once (both register whenever GIMP is
  * found and the pin isn't 'gimp'); GIMP registering never excludes
@@ -177,8 +196,10 @@ export function resolveEditorRegistration(
   detected: DetectEditorsResult,
   pin: EditorPin = 'auto',
   gimpToolsAllowed = true,
-  photoshopCanRun = true
+  photoshopCanRun = true,
+  env: Record<string, string | undefined> = {}
 ): EditorRegistrationDecision {
+  const registerPhotoCraft = photoCraftAllowed(pin, env);
   const effective: EditorPin = pin === 'auto' && !photoshopCanRun ? 'gimp' : pin;
   if (effective === 'gimp') {
     if (!gimpToolsAllowed) {
@@ -189,6 +210,7 @@ export function resolveEditorRegistration(
       return {
         registerPhotoshop: true,
         registerGimp: false,
+        registerPhotoCraft,
         gimpInstall: null,
         gimpDetectionTimedOut: false,
       };
@@ -196,15 +218,16 @@ export function resolveEditorRegistration(
     return {
       registerPhotoshop: false,
       registerGimp: true,
+      registerPhotoCraft,
       gimpInstall: detected.gimp,
       gimpDetectionTimedOut: detected.timedOut,
     };
   }
-  // PhotoCraft registers on its own setting (`photoCraftConfigFromEnv`); this pin leaves the other two out.
   if (effective === 'photocraft') {
     return {
       registerPhotoshop: false,
       registerGimp: false,
+      registerPhotoCraft,
       gimpInstall: null,
       gimpDetectionTimedOut: false,
     };
@@ -213,6 +236,7 @@ export function resolveEditorRegistration(
     return {
       registerPhotoshop: true,
       registerGimp: false,
+      registerPhotoCraft,
       gimpInstall: null,
       gimpDetectionTimedOut: false,
     };
@@ -221,6 +245,7 @@ export function resolveEditorRegistration(
   return {
     registerPhotoshop: true,
     registerGimp: gimpFound,
+    registerPhotoCraft,
     gimpInstall: gimpFound ? detected.gimp : null,
     gimpDetectionTimedOut: false,
   };
@@ -278,7 +303,8 @@ export async function resolveBootEditors(
     detected,
     effectiveSettings.editor,
     gimpToolsAllowed,
-    photoshopCanRun
+    photoshopCanRun,
+    env
   );
   return gimpPathOverride ? { ...decision, gimpPathOverride } : decision;
 }

@@ -17,6 +17,8 @@
 import { basename } from 'node:path';
 import {
   DEFAULT_EDITORS,
+  EDITOR_PINS,
+  type EditorPin,
   isOffline,
   loadSettings,
   OFFLINE_KEYS,
@@ -74,10 +76,10 @@ function coerceGimpPath(raw: string): string | null {
   return v;
 }
 
-function coerceEditorPin(raw: string): 'auto' | 'photoshop' | 'gimp' {
+function coerceEditorPin(raw: string): EditorPin {
   const v = raw.trim().toLowerCase();
-  if (v === 'auto' || v === 'photoshop' || v === 'gimp') return v;
-  throw new Error(`expected one of auto|photoshop|gimp, got "${raw}"`);
+  if ((EDITOR_PINS as readonly string[]).includes(v)) return v as EditorPin;
+  throw new Error(`expected one of ${EDITOR_PINS.join('|')}, got "${raw}"`);
 }
 
 function coerceDefaultEditor(raw: string): string | null {

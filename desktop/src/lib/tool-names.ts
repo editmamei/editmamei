@@ -28,6 +28,8 @@ export function drivenEditor(i: {
   photoshopFound: boolean | null;
   gimpFound: boolean | null;
   photocraftFound: boolean | null;
+  /** The `editor` setting; absent reads as 'auto'. */
+  pinned?: SettingsFile['editor'];
 }): EditorName {
   const found = { Photoshop: i.photoshopFound, GIMP: i.gimpFound, PhotoCraft: i.photocraftFound };
   const names = ['Photoshop', 'GIMP', 'PhotoCraft'] as const;
@@ -37,34 +39,39 @@ export function drivenEditor(i: {
     if (saved && loaded.includes(saved)) return saved;
     return loaded.find((e) => !i.absent.includes(EDITOR_ID[e])) ?? loaded[0];
   }
-  if (saved && (saved === 'Photoshop' || found[saved] !== false)) return saved;
-  return names.find((e) => (e === 'Photoshop' ? found[e] !== false : found[e] === true)) ?? 'Photoshop';
+  const allowed = names.filter((e) => allows(i.pinned ?? 'auto', e));
+  if (saved && allowed.includes(saved) && (saved === 'Photoshop' || found[saved] !== false)) return saved;
+  return allowed.find((e) => (e === 'Photoshop' ? found[e] !== false : found[e] === true)) ?? allowed[0];
 }
 
-/** Whether the `editor` setting lets the engine have GIMP. */
-const allowsGimp = (pinned: SettingsFile['editor']) => pinned === 'auto' || pinned === 'gimp';
+/** Whether the `editor` setting lets the engine have this editor. */
+const allows = (pinned: SettingsFile['editor'], editor: EditorName) => pinned === 'auto' || pinned === EDITOR_ID[editor];
 
 /**
  * An editor that is on this computer but that the engine does not have, because it looks for GIMP and PhotoCraft only
- * when it starts: it was installed since, or that search ran out of time. Null until the engine's `status` has
- * answered, and for GIMP when the `editor` setting leaves it out.
+ * when it starts: it was installed since, that search ran out of time, or the `editor` setting allows it only since. Null until the engine's `status` has
+ * answered, and for an editor the `editor` setting leaves out.
  */
 export function editorAwaitingRestart(i: {
   loaded: readonly string[];
   absent: readonly string[];
+  photoshopFound?: boolean | null;
   gimpFound: boolean | null;
   photocraftFound: boolean | null;
   pinned: SettingsFile['editor'];
 }): EditorName | null {
   if (!i.loaded.length) return null;
   const has = (id: string) => i.loaded.includes(id) && !i.absent.includes(id);
-  if (i.gimpFound === true && !has('gimp') && allowsGimp(i.pinned)) return 'GIMP';
-  return i.photocraftFound === true && !has('photocraft') ? 'PhotoCraft' : null;
+  if (i.gimpFound === true && !has('gimp') && allows(i.pinned, 'GIMP')) return 'GIMP';
+  if (i.photocraftFound === true && !has('photocraft') && allows(i.pinned, 'PhotoCraft')) return 'PhotoCraft';
+  // The engine finds Photoshop again by itself, unless it started without it.
+  return i.photoshopFound === true && !i.loaded.includes('photoshop') && allows(i.pinned, 'Photoshop') ? 'Photoshop' : null;
 }
 
 /**
  * The editors on this computer that a photo can be opened in by hand, the one the engine drives first. GIMP and PhotoCraft
- * open it in their own window, so the engine need not have them. GIMP is left out when the `editor` setting leaves it out.
+ * open it in their own window, so the engine need not have them. An editor the `editor` setting leaves out is not offered
+ * unless the engine has it loaded.
  */
 export function openChoices(i: Parameters<typeof drivenEditor>[0] & { pinned: SettingsFile['editor'] }): EditorName[] {
   const driven = drivenEditor(i);
@@ -72,10 +79,10 @@ export function openChoices(i: Parameters<typeof drivenEditor>[0] & { pinned: Se
   const out = [driven, ...(['Photoshop', 'PhotoCraft', 'GIMP'] as const).filter((e) => e !== driven)].filter((editor) => {
     const id = EDITOR_ID[editor];
     if (i.loaded.includes(id) && !i.absent.includes(id)) return true;
-    if (found[editor] !== true) return false;
+    if (found[editor] !== true || !allows(i.pinned, editor)) return false;
     // The engine opens it in Photoshop, so it has to have that one.
     if (editor === 'Photoshop') return !i.loaded.length || i.loaded.includes(id);
-    return editor === 'PhotoCraft' || allowsGimp(i.pinned);
+    return true;
   });
   // Nothing was found: trying one says what is missing better than an empty list.
   return out.length ? out : [driven];

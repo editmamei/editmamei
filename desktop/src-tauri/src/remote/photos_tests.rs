@@ -11,6 +11,7 @@ const JPEG: &[u8] = b"\xff\xd8\xff\xe0 the bytes of a photo";
 pub(in crate::remote) struct Seen {
     pub(in crate::remote) first: String,
     pub(in crate::remote) proof: String,
+    pub(in crate::remote) bearer: String,
     pub(in crate::remote) name: String,
     from: String,
     pub(in crate::remote) kind: String,
@@ -75,6 +76,7 @@ pub(in crate::remote) async fn account(tag: &str, answers: Vec<Vec<u8>>) -> Acco
                 all.push(Seen {
                     first: head.lines().next().unwrap().into(),
                     proof: field("x-computer-auth"),
+                    bearer: field("authorization"),
                     name: field("x-auth-filename"),
                     from: field("x-made-from"),
                     kind: field("x-photo-kind"),

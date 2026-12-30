@@ -10,6 +10,10 @@
   } from '../cli';
   import { isLinux } from '../guidance';
   import EngineTwo from './EngineTwo.svelte';
+  import EditorRow from './EditorRow.svelte';
+  import { isMissing } from '../default-editor';
+  import { editorPinOptions } from '../editor-pin';
+  import { engine } from '../engine.svelte';
   import { openPrivacyPage } from '../telemetry';
   import { chat } from '../chat/chat.svelte';
   import { chatsDeleteAll, chatsList, historyPrefs, setKeepHistory } from '../chat/history.svelte';
@@ -82,6 +86,9 @@
   async function load() {
     try {
       settings = await getSettings();
+      // The rest of the app follows the file, also after a reset or a change made elsewhere.
+      engine.pinnedEditor = settings.editor;
+      engine.defaultEditor = settings.default_editor ?? 'auto';
       error = '';
       errorDetail = '';
     } catch (e) {
@@ -286,15 +293,24 @@
       : 'Saved. Every file the chat opens now asks first.';
   }
 
+  const pinOptions = $derived(
+    editorPinOptions({
+      photoshopFound: engine.photoshopFound,
+      gimpFound: engine.gimpFound,
+      photocraftFound: engine.photocraftFound,
+      linux,
+      saved: settings?.editor ?? 'auto'
+    })
+  );
+
   async function setEditor(value: string) {
     saving = 'editor';
     try {
-      await setConfig('editor', value as SettingsFile['editor']);
+      await engine.setEditorPin(value as SettingsFile['editor']);
       await load();
-    } catch (e) {
-      error = errorText(e);
+    } finally {
+      saving = '';
     }
-    saving = '';
   }
 </script>
 
@@ -404,23 +420,15 @@
         </button>
       </div>
     {/if}
-    <div class="flex items-center justify-between gap-4 px-5 py-4">
-      <div>
-        <div class="text-sm font-semibold">Editor</div>
-        <div class="text-xs text-brand-light">Which of Photoshop and GIMP Editmamei uses. Auto uses both when it finds them. The one a photo opens in is the default editor, below.</div>
-      </div>
-      <select
-        aria-label="Editor"
-        value={settings.editor}
-        disabled={saving !== ''}
-        onchange={(e) => setEditor(e.currentTarget.value)}
-        class="rounded-lg border border-prompt-border bg-white px-3 py-1.5 text-sm"
-      >
-        <option value="auto">Auto</option>
-        {#if !linux}<option value="photoshop">Photoshop</option>{/if}
-        <option value="gimp">GIMP</option>
-      </select>
-    </div>
+    <EditorRow
+      label="Editors to use"
+      help="Which editors Editmamei may work in. The one a photo opens in is the default editor, below. A new choice counts once the engine starts again: Restart engine is under Setup and repair."
+      options={pinOptions}
+      missing={isMissing(pinOptions, settings.editor) ? 'It is not on this computer now, so nothing can be edited until you choose another one or install it.' : ''}
+      value={settings.editor}
+      testid="editors-to-use"
+      save={setEditor}
+    />
   {:else}
     <p class="px-5 py-4 text-sm text-brand-light">Loading...</p>
   {/if}

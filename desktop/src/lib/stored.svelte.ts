@@ -2,6 +2,7 @@
 // for them with its own key; the window holds neither the key nor an address.
 import { invoke } from '@tauri-apps/api/core';
 import { smallOf } from './chat/attachments';
+import { connectLinkState as link } from './connect-state.svelte';
 import { errorText } from './errors';
 
 export interface StoredPhoto {
@@ -102,7 +103,10 @@ export class Stored {
       this.next = after;
       this.error = '';
     } catch (e) {
-      if (reading === this.reading) this.error = errorText(e);
+      if (reading !== this.reading) return;
+      this.error = errorText(e);
+      // A sign-in that ended shows the sign-in again.
+      void link.noteFailure();
     } finally {
       if (reading === this.reading) this.loading = false;
     }

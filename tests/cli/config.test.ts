@@ -183,6 +183,8 @@ describe('config set', () => {
     expect(loadSettings({ dir }).settings.editor).toBe('gimp');
     runConfig(['set', 'editor', 'PHOTOSHOP'], io()); // case-insensitive
     expect(loadSettings({ dir }).settings.editor).toBe('photoshop');
+    runConfig(['set', 'editor', 'photocraft'], io());
+    expect(loadSettings({ dir }).settings.editor).toBe('photocraft');
     expect(() => runConfig(['set', 'editor', 'nonsense'], io())).toThrow();
   });
 

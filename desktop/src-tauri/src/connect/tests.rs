@@ -759,6 +759,65 @@ impl Store for MemStore {
     }
 }
 
+/// An app signed in to the same service. Each look at its keychain finds the next of these access tokens, the last one for good.
+pub(crate) fn signed_in(service: &ConnectState, tokens: &[&str]) -> ConnectState {
+    struct Turns(Mutex<Vec<String>>);
+    impl Store for Turns {
+        fn load(&self) -> Result<Option<Stored>, String> {
+            let mut left = self.0.lock().unwrap();
+            let token = if left.len() > 1 {
+                Some(left.remove(0))
+            } else {
+                left.first().cloned()
+            };
+            Ok(token.map(|t| Stored {
+                client_id: Some(CLIENT_ID.into()),
+                access_token: Some(t),
+                refresh_token: None,
+                expires_at: Some(now_secs() + 3600),
+            }))
+        }
+        fn save(&self, _: &Stored) -> Result<(), String> {
+            Ok(())
+        }
+        fn delete(&self) -> Result<(), String> {
+            Ok(())
+        }
+    }
+    let tokens = tokens.iter().map(|t| t.to_string()).collect();
+    let endpoints = Endpoints::new(&service.origin()).unwrap();
+    ConnectState::new(endpoints, Arc::new(Turns(Mutex::new(tokens))))
+}
+
+/// An app whose sign-in has to be renewed now, which this service refuses.
+pub(crate) fn signed_in_until_now(service: &Fake) -> ConnectState {
+    let ended = Stored {
+        client_id: Some(CLIENT_ID.into()),
+        access_token: Some("ended".into()),
+        refresh_token: Some("not good any more".into()),
+        expires_at: Some(1),
+    };
+    let endpoints = Endpoints::new(&service.base).unwrap();
+    ConnectState::new(endpoints, Arc::new(MemStore(Mutex::new(Some(ended)))))
+}
+
+/// An app whose keychain cannot be read.
+pub(crate) fn unreadable(service: &Fake) -> ConnectState {
+    struct Locked;
+    impl Store for Locked {
+        fn load(&self) -> Result<Option<Stored>, String> {
+            Err("The keychain is locked.".into())
+        }
+        fn save(&self, _: &Stored) -> Result<(), String> {
+            Err("The keychain is locked.".into())
+        }
+        fn delete(&self) -> Result<(), String> {
+            Err("The keychain is locked.".into())
+        }
+    }
+    ConnectState::new(Endpoints::new(&service.base).unwrap(), Arc::new(Locked))
+}
+
 /// The same sign-in in a keychain that refuses to delete it.
 pub(crate) fn undeletable(fake: &Fake, signed_in: &MemStore) -> ConnectState {
     struct Undeletable(MemStore);

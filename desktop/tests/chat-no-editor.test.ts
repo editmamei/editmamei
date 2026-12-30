@@ -25,6 +25,7 @@ const { openWebChat } = await import('../src/lib/cli');
 const { connectLinkState: link } = await import('../src/lib/connect-state.svelte');
 const { missingEditorText, NO_EDITOR_LINE, NO_EDITOR_LINE_LINUX } = await import('../src/lib/guidance');
 const { CHAT_ADDRESS } = await import('../src/lib/remote');
+const { nav } = await import('../src/lib/nav.svelte');
 const { setup } = await import('../src/lib/setup.svelte');
 const { updates } = await import('../src/lib/updates.svelte');
 const { default: Chat } = await import('../src/screens/Chat.svelte');
@@ -34,8 +35,9 @@ const { MENU } = await import('./account-list');
 let loaded: { editor: string; loaded: boolean; not_running?: string }[] = [];
 const callTool = vi.fn(async () => ({
   content: [],
-  structuredContent: { editors: loaded, documents: [], unreachable: [] }
+  structuredContent: { editors: loaded, documents: [], unreachable: loaded.filter((e) => e.not_running).map((e) => `${LABEL[e.editor]}: no answer`) }
 }));
+const LABEL: Record<string, string> = { photoshop: 'Photoshop', gimp: 'GIMP', photocraft: 'PhotoCraft' };
 const absent = (editor: string) => ({ editor, loaded: true, not_running: 'absent' });
 
 /** The app after its engine started, before anything was asked about the editors. */
@@ -43,7 +45,7 @@ function started() {
   const inside = engine as unknown as Record<string, unknown>;
   inside.client = { callTool, close: async () => {} };
   inside.editorsCheck = null;
-  Object.assign(engine, { ping: null, loadedEditors: [], absentEditors: [], photoshopFound: null, gimpFound: null, photocraftFound: null });
+  Object.assign(engine, { ping: null, loadedEditors: [], absentEditors: [], photoshopFound: null, gimpFound: null, photocraftFound: null, pinnedEditor: 'auto' });
   engine.status = 'ready';
   engine.toolNames = ['status', 'open_photo'];
   engine.tools = [{ name: 'status', family: 'help' }, { name: 'open_photo', family: 'photos' }].map((t) => ({
@@ -63,7 +65,9 @@ beforeEach(() => {
   invoke.mockReset().mockImplementation(async (cmd) =>
     cmd === 'account_chat'
       ? { status: 200, body: { choices: [{ message: { role: 'assistant', content: 'Done.' }, finish_reason: 'stop' }] }, credits_left: 3 }
-      : null
+      : cmd === 'config_set'
+        ? { code: 0, stdout: '', stderr: '' }
+        : null
   );
   getStatus.mockClear();
   link.status = { linked: true, message: null } as never;
@@ -169,6 +173,46 @@ describe('a setting that allows only an editor that is not here', () => {
     expect(asked()).toBe(0);
   });
 
+  it('is found out before a message goes, also when nothing was asked yet', async () => {
+    Object.assign(found, { photoshop: true });
+    pin = 'gimp';
+    loaded = [absent('gimp')];
+    await chat.send('Warm this up');
+    expect(asked()).toBe(0);
+    expect(chat.messages.map((m) => m.role)).toEqual(['user', 'notice']);
+  });
+
+  it('asks for a restart once another one is chosen, and the chat works after it', async () => {
+    found.photoshop = true;
+    pin = 'gimp';
+    loaded = [absent('gimp')];
+    await engine.runPing();
+    pin = 'auto';
+    await engine.setEditorPin('auto');
+    expect(engine.missingEditor).toBe('restart');
+    expect(chat.blocker).toContain('Photoshop is installed');
+    await engine.lookAgain();
+    expect(engine.missingEditor).toBe('restart');
+    await chat.send('Warm this up');
+    expect(asked()).toBe(0);
+    loaded = [{ editor: 'photoshop', loaded: true }];
+    started();
+    await chat.send('Warm this up');
+    expect(asked()).toBe(1);
+  });
+
+  it('is named on Home too, with a way to the setting', async () => {
+    found.photoshop = true;
+    pin = 'gimp';
+    loaded = [absent('gimp')];
+    setup.status = (await getStatus()) as never;
+    await engine.runPing();
+    expect(setup.steps[1]).toMatchObject({ state: 'problem', detail: missingEditorText('left-out', null), secondary: { id: 'editors' } });
+    setup.act('editors');
+    expect(nav).toMatchObject({ current: 'settings', section: 'general' });
+    setup.status = null;
+  });
+
   it('does not stop the chat when that editor is here', async () => {
     found.gimp = true;
     pin = 'gimp';
@@ -202,6 +246,38 @@ describe('with an editor, or while it is not known', () => {
     loaded = [{ editor: 'photoshop', loaded: true }];
     await engine.lookForEditor();
     expect(engine.missingEditor).toBeNull();
+  });
+
+  it('believes another loaded editor that answers over a report that missed it', async () => {
+    loaded = [absent('photoshop'), { editor: 'gimp', loaded: true }];
+    await engine.runPing();
+    engine.defaultEditor = 'photoshop';
+    await engine.runPing();
+    expect(engine.missingEditor).toBeNull();
+  });
+
+  it('stays open when the engine gives no answer about its editors', async () => {
+    callTool.mockRejectedValueOnce(new Error('timed out'));
+    await engine.lookForEditor();
+    expect(engine.ping?.isError).toBe(true);
+    expect([engine.missingEditor, chat.blocker]).toEqual([null, '']);
+  });
+
+  it('reads an older engine: no word on PhotoCraft, and tools for each editor', async () => {
+    getStatus.mockResolvedValueOnce({ editors: { photoshop: { found: false }, gimp: { found: false } } } as never);
+    engine.toolNames = ['ps_ping'];
+    engine.tools = [];
+    callTool.mockResolvedValueOnce({ content: [], structuredContent: { connected: false } } as never);
+    await engine.lookForEditor();
+    expect(engine.missingEditor).toBe('none');
+  });
+
+  it('forgets what an engine said once another one starts', async () => {
+    await engine.lookForEditor();
+    expect(engine.missingEditor).toBe('none');
+    engine.status = 'idle';
+    await engine.connect();
+    expect([engine.ping, engine.missingEditor]).toEqual([null, null]);
   });
 
   it('stays open when the status report fails', async () => {

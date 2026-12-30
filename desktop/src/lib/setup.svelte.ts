@@ -36,6 +36,7 @@ export class SetupChecks {
       ping: engine.ping,
       clients: this.status ? visibleClients(this.status.clients, linux) : null,
       noEditorFound: this.status ? noEditorIn(this.status.editors) : null,
+      leftOut: engine.missingEditor === 'left-out',
       awaitingRestart: engine.awaitingRestart,
       linux,
       clientIsCurrent: (c) => isCurrentClient(c, this.launcher),
@@ -134,6 +135,7 @@ export class SetupChecks {
       this.gimpError = '';
       openGimpDownload().catch((e) => (this.gimpError = errorText(e)));
     } else if (id === 'setup') openSettings('apps');
+    else if (id === 'editors') openSettings('general');
     else if (id === 'signin') {
       // The Account page shows how the sign-in goes, and has its Cancel.
       nav.current = 'account';

@@ -3,8 +3,7 @@
   import { openWebChat } from '../cli';
   import { engine } from '../engine.svelte';
   import { errorText } from '../errors';
-  import { GET_GIMP, missingEditorText, WEB_CHAT_LINE, type MissingEditor } from '../guidance';
-  import { openSettings } from '../nav.svelte';
+  import { CHOOSE_EDITORS, GET_GIMP, missingEditorText, WEB_CHAT_LINE, type MissingEditor } from '../guidance';
   import { setup } from '../setup.svelte';
 
   let { missing }: { missing: MissingEditor } = $props();
@@ -22,12 +21,12 @@
 <p class="text-sm text-terracotta-ink" role="status" data-testid="no-editor-text">{missingEditorText(missing, engine.awaitingRestart)}</p>
 <div class="mt-3 flex flex-wrap gap-2">
   {#if missing === 'restart'}
-    <button type="button" data-testid="no-editor-restart" disabled={setup.busy('restart')} onclick={() => setup.act('restart')} class={main}>Restart engine</button>
+    <button type="button" data-testid="no-editor-restart" disabled={setup.busy('restart')} onclick={() => setup.act('restart')} class={main}>{setup.busy('restart') ? 'Restarting...' : 'Restart engine'}</button>
   {:else if missing === 'left-out'}
-    <button type="button" data-testid="no-editor-settings" onclick={() => openSettings('general')} class={main}>Open Settings</button>
+    <button type="button" data-testid="no-editor-settings" onclick={() => setup.act('editors')} class={main}>{CHOOSE_EDITORS.label}</button>
   {:else}
     <button type="button" data-testid="no-editor-gimp" onclick={() => setup.act('gimp')} class={main}>{GET_GIMP.label}</button>
-    <button type="button" data-testid="no-editor-recheck" disabled={setup.busy('recheck')} onclick={() => setup.act('recheck')} class={quiet}>Check again</button>
+    <button type="button" data-testid="no-editor-recheck" disabled={setup.busy('recheck')} onclick={() => setup.act('recheck')} class={quiet}>{setup.busy('recheck') ? 'Looking...' : 'Check again'}</button>
   {/if}
 </div>
 {#if setup.gimpError}<p class="mt-1 text-xs text-terracotta-ink">{setup.gimpError}</p>{/if}

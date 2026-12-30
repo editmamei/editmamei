@@ -91,7 +91,7 @@ launcher binary itself sets neither, so `editmamei-engine` run by Claude Desktop
 
 The app never reads AI-app configs itself. The webview cannot pass arguments: each Rust command below runs one fixed
 `editmamei-engine.exe` call. (`open_in_window` also starts an editor: see "Open in" under the photos of the account.)
-`config_set` accepts only six boolean settings and `editor` (`auto|photoshop|gimp`), `use_desktop` only the four known
+`config_set` accepts only six boolean settings and `editor` (`auto|photoshop|gimp|photocraft`), `use_desktop` only the four known
 client ids (the launcher path is computed in Rust), and `activate` only a key made of letters, digits, `-` and `_`.
 
 Security shape: `capabilities/default.json` (main window) lists `allow-<command>` permissions from the app manifest in `build.rs`; no plugin permissions are
@@ -257,7 +257,7 @@ The Chat screen talks to Editmamei AI once the user is signed in, or to a model 
 
 Without an editor to work in, nothing goes to a model (`missingEditor` in `lib/engine.svelte.ts`): the chat says what is missing and
 offers an editor or the web chat (`NoEditor.svelte`). It blocks only once the status report and the engine have both answered, and a
-turn asks once more before its first request. An editor that is only closed does not block.
+turn waits for those answers before its first request when there may be none. An editor that is only closed does not block.
 
 A picture a tool returns stays small, in its step. Two kinds show in full in the conversation (`picturesToShow` in `lib/chat/steps.ts`):
 the letters of a font, and the before and after of `compare`.
@@ -478,6 +478,11 @@ identifier `com.editmamei.desktop`. A trial needs an identifier of its own (as i
     to the account. When the account takes none, no more are fetched until the app starts again or the account changes. A HEIC works on a
     Mac only, since the webview of Windows does not read one. TIFFs, raw files and PSDs get none here.
   - Signing out, or taking this computer out of the account, ends a photo that is on its way, from any page (`end_stored`).
+  - The photos are only for the person whose account this computer is in. The app's sign-in is another thing, so someone else can be
+    signed in: before the window gets anything from the account or gives it a photo, Connect is asked whether both are one person's
+    (`Checked` in `place.rs`). It says yes or no and never who, and an answer counts until the sign-in is renewed. Without a sign-in or an
+    answer nothing is shown. A Connect that does not compare them counts as a yes. The photo folder and Remote control stay with
+    the account the computer is in, so a file that is in the folder already is not asked about.
 - **What was done** (`activity.rs`): a list on this computer only, which the person can clear. Open photos that could not be kept
   are on it too, so that it is still said after the app was closed.
 

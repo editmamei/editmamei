@@ -44,18 +44,30 @@
     <div class="text-xs text-brand-light">{help}</div>
     {#if missing}<div class="mt-1 text-xs text-terracotta-ink" data-testid="{testid}-missing">{missing}</div>{/if}
   </div>
-  <select
-    aria-label={label}
-    data-testid={testid}
-    {value}
-    disabled={busy}
-    onchange={(e) => pick(e.currentTarget)}
-    class="rounded-lg border border-prompt-border bg-white px-3 py-1.5 text-sm"
-  >
-    {#each options as o (o.value)}
-      <option value={o.value}>{o.label}</option>
-    {/each}
-  </select>
+  <div class="relative shrink-0">
+    <select
+      aria-label={label}
+      data-testid={testid}
+      {value}
+      disabled={busy}
+      onchange={(e) => pick(e.currentTarget)}
+      class="appearance-none rounded-lg border border-prompt-border bg-white py-1.5 pr-8 pl-3 text-sm text-brand hover:bg-sage disabled:opacity-60 disabled:hover:bg-white"
+    >
+      {#each options as o (o.value)}
+        <option value={o.value}>{o.label}</option>
+      {/each}
+    </select>
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 12 12"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="1.5"
+      class="pointer-events-none absolute top-1/2 right-2.5 h-3 w-3 -translate-y-1/2 text-brand"
+    >
+      <path d="M3 4.5 6 7.5l3-3" />
+    </svg>
+  </div>
 </div>
 {#if error}
   <p class="px-5 pb-3 text-sm text-terracotta-ink" role="alert">{error}</p>

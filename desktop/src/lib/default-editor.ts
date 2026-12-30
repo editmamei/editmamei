@@ -39,6 +39,12 @@ export function defaultEditorOptions(i: {
   return out;
 }
 
+/** What to say when the `editor` setting leaves the saved default editor out; empty when it does not. */
+export function leftOutNote(saved: DefaultEditorSetting, pinned: DefaultEditorSetting): string {
+  if (saved === 'auto' || pinned === 'auto' || saved === pinned) return '';
+  return `Editors to use leaves it out, so photos open in ${LABEL[pinned]}.`;
+}
+
 /** Whether the saved editor is not on this computer now. */
 export const isMissing = (options: readonly EditorOption[], saved: DefaultEditorSetting): boolean =>
   options.some((o) => o.value === saved && o.label.endsWith('(not found)'));

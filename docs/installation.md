@@ -246,7 +246,7 @@ Editmamei can also drive GIMP, headless, as a second editor. Nothing extra to in
 Editmamei side: if GIMP 3.2 is found in its usual install location, it
 becomes available automatically alongside Photoshop the next time your AI client starts. If GIMP is
 installed somewhere non-standard, point at it with the `EDITMAMEI_GIMP_PATH` env var or the
-`gimp_path` setting; to force one editor over the other, pin `editor` to `photoshop` or `gimp`. Full
+`gimp_path` setting; to use one editor only, pin `editor` to `photoshop`, `gimp` or `photocraft`. Full
 requirements, detection locations, and troubleshooting: [docs/gimp.md](gimp.md).
 
 ---
