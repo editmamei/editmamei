@@ -1,6 +1,6 @@
 {
   "name": "editmamei",
-  "version": "2.2.1",
+  "version": "2.2.2",
   "private": true,
   "description": "Photoshop, GIMP and PhotoCraft MCP server for AI photo editing, layer by layer with real tools",
   "mcpName": "io.github.editmamei/editmamei-photoshop-mcp",
