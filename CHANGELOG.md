@@ -12,7 +12,7 @@ earlier versions are preserved in the archived wiki repository's
 
 ## [Editmamei Desktop 0.12.7] — 2026-12-30
 
-- **Editmamei Desktop runs Editmamei Engine 2.2.2.** The changes of that version, below, are in the app too.
+- **Editmamei Desktop runs Editmamei Engine 2.2.2.** The changes of 2.2.1 and 2.2.2, below, are in the app too.
 
 ### Added
 
@@ -44,11 +44,11 @@ earlier versions are preserved in the archived wiki repository's
 
 ### Changed
 
-- **You can choose "Only PhotoCraft".** The `editor` setting takes `photocraft` now, in `config set editor` and in `EDITMAMEI_EDITOR`.
+- **The engine can use only PhotoCraft.** The `editor` setting takes `photocraft` now, in `config set editor` and in `EDITMAMEI_EDITOR`.
 
 ### Fixed
 
-- **"Only Photoshop" and "Only GIMP" now leave PhotoCraft out too.** A choice you saved earlier now does what it says, also with
+- **Choosing only Photoshop or only GIMP now leaves PhotoCraft out too.** A choice you saved earlier now does what it says, also with
   `EDITMAMEI_EDITOR` and the `@editmamei/photoshop-mcp` and `@editmamei/gimp-mcp` packages.
 
 ## [2.2.1] — 2026-12-30
