@@ -10,8 +10,14 @@ earlier versions are preserved in the archived wiki repository's
 
 ## [Unreleased]
 
+## [Editmamei Desktop 0.12.7] — 2026-12-30
+
+- **Editmamei Desktop runs Editmamei Engine 2.2.2.** The changes of 2.2.1 and 2.2.2, below, are in the app too.
+
 ### Added
 
+- **The chat in Editmamei Desktop reaches your cloud photos.** Ask for a photo by its name or album and the chat opens it in your
+  editor. It can add a finished file to your cloud photos too, and always asks you first.
 - **GPT-6 Luna is in the chat of Editmamei Desktop.** Signed in to your account, you can pick it beside Inkling and Claude Haiku.
 
 ### Changed
@@ -19,21 +25,31 @@ earlier versions are preserved in the archived wiki repository's
 - **New models reach Editmamei Desktop without an update.** The app now gets the list of Editmamei AI models from your account, so a new
   one shows up by itself. When the model you use is taken away, the chat asks you to choose another and never switches by itself.
 - **The chat in Editmamei Desktop starts new people on Claude Haiku.** The model you already picked stays.
+- **The editor setting is now called "Editors to use".** It offers the editors on your computer, PhotoCraft among them, and says when the
+  one you chose is missing. The default editor says when it is left out.
 - **The chat in Editmamei Desktop turns a few requests down.** It doesn't make a real person look nude or sexual, fake a picture,
   a video or a sound to deceive or harass, make false papers, or take a watermark off somebody else's photo. Everyday photos of
   people are edited as before.
 
 ### Fixed
 
-- **"Only Photoshop" and "Only GIMP" now leave PhotoCraft out too.** A choice you saved earlier now does what it says, also with
-  `EDITMAMEI_EDITOR` and the `@editmamei/photoshop-mcp` and `@editmamei/gimp-mcp` packages. There is also an "Only PhotoCraft". In
-  Editmamei Desktop the setting is now called "Editors to use", and the default editor says when it is left out.
 - **Cloud photos in Editmamei Desktop shows far fewer photos without a picture.** The app now makes the missing small picture of a JPEG,
   PNG or WebP of up to 40 MB, on a Mac of a HEIC too, and your account keeps it, so the web page shows it as well.
 - **The chat in Editmamei Desktop no longer sends anything while there is no photo editor to work in.** It used to send your message, which
   could use credits, though no edit could happen. Now it says what is missing, helps you get an editor, and offers the web chat, which needs none.
 - **Cloud photos in Editmamei Desktop no longer lists the photos of the person who was signed in before you.** When the computer is still
   in another account, Cloud photos and the chat now say so, and how to use your own there.
+
+## [2.2.2] — 2026-12-30
+
+### Changed
+
+- **The engine can use only PhotoCraft.** The `editor` setting takes `photocraft` now, in `config set editor` and in `EDITMAMEI_EDITOR`.
+
+### Fixed
+
+- **Choosing only Photoshop or only GIMP now leaves PhotoCraft out too.** A choice you saved earlier now does what it says, also with
+  `EDITMAMEI_EDITOR` and the `@editmamei/photoshop-mcp` and `@editmamei/gimp-mcp` packages.
 
 ## [2.2.1] — 2026-12-30
 
