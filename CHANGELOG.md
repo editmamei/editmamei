@@ -10,18 +10,23 @@ earlier versions are preserved in the archived wiki repository's
 
 ## [Unreleased]
 
+## [2.2.1] — 2026-12-30
+
 ### Changed
 
-- **An edit of a named kind of photo that you describe exactly takes less of your AI.** When every point of its checklist can be
-  measured, planning it no longer sends the list of all mindsets too.
+- **Naming the kind of photo and saying exactly what you want takes less of your AI.** When every point of the checklist can
+  be measured, planning the edit no longer sends the list of all mindsets too.
 
 ### Fixed
 
 - **A red cup on a light table no longer passes as white.** When a good part of a place that should be white has a color of its
   own, the check now asks for a look instead of deciding. A white cup with tea in it gets a look too, where it was called colored.
-- **"Keep it as it is" counts without a marked place too.** A mindset no longer adds corrections of its own when a
-  point of the checklist says that something stays as it was, also when it doesn't say where. The answer to the checklist
-  says that such a point can be measured once it has a place.
+- **A mindset's corrections no longer undo what you asked for (Pro).** Ask for a darker photo or for less color, and the mindset
+  leaves out its own correction that would brighten it or bring the color back.
+- **"Keep it as it is" counts without a marked place too (Pro).** A mindset no longer adds its own changes to the light or the color
+  when a point of the checklist says that something stays as it was, also when it doesn't say where. It still protects the
+  lightest and darkest parts from losing detail. The answer to the checklist says that such a point can be measured once it
+  has a place.
 
 ## [Editmamei Desktop 0.12.6] — 2026-12-29
 
