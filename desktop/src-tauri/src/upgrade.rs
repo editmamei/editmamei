@@ -124,9 +124,26 @@ pub fn open_gimp_download() -> Result<(), String> {
         .map_err(|_| "The browser could not be opened. Go to gimp.org yourself.".to_string())
 }
 
+/// Editmamei Chat on the web, which edits without an editor on this computer.
+pub const WEB_CHAT_URL: &str = "https://chat.editmamei.com";
+
+/// Opens the web chat in the default browser.
+#[tauri::command]
+pub fn open_web_chat() -> Result<(), String> {
+    tauri_plugin_opener::open_url(WEB_CHAT_URL, None::<&str>).map_err(|_| {
+        "The browser could not be opened. Go to chat.editmamei.com yourself.".to_string()
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_web_chat_opens_over_https() {
+        assert_eq!(WEB_CHAT_URL, "https://chat.editmamei.com");
+        let _: fn() -> Result<(), String> = open_web_chat;
+    }
 
     #[test]
     fn get_gimp_opens_gimps_own_pages_over_https() {

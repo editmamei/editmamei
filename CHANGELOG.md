@@ -30,6 +30,8 @@ earlier versions are preserved in the archived wiki repository's
   Editmamei Desktop the setting is now called "Editors to use", and the default editor says when it is left out.
 - **Cloud photos in Editmamei Desktop shows far fewer photos without a picture.** The app now makes the missing small picture of a JPEG,
   PNG or WebP of up to 40 MB, on a Mac of a HEIC too, and your account keeps it, so the web page shows it as well.
+- **The chat in Editmamei Desktop no longer sends anything while there is no photo editor to work in.** It used to send your message, which
+  could use credits, though no edit could happen. Now it says what is missing, helps you get an editor, and offers the web chat, which needs none.
 - **Cloud photos in Editmamei Desktop no longer lists the photos of the person who was signed in before you.** When the computer is still
   in another account, Cloud photos and the chat now say so, and how to use your own there.
 

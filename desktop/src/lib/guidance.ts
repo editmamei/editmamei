@@ -20,7 +20,7 @@ export function engineErrorSentence(raw: string): string {
 }
 
 export type StepState = 'done' | 'todo' | 'checking' | 'problem';
-export type StepActionId = 'restart' | 'recheck' | 'setup' | 'models' | 'gimp' | 'signin';
+export type StepActionId = 'restart' | 'recheck' | 'setup' | 'models' | 'gimp' | 'signin' | 'editors';
 
 export interface Step {
   id: 'engine' | 'editor' | 'apps' | 'chat';
@@ -42,6 +42,8 @@ export interface StartInput {
   clients: ClientReport[] | null;
   /** True when no editor was found (`noEditorIn`); false or null otherwise. */
   noEditorFound?: boolean | null;
+  /** The `editor` setting allows only an editor that is not here (`missingEditor`). */
+  leftOut?: boolean;
   /** An installed editor that the engine has only after a restart. */
   awaitingRestart?: EditorName | null;
   /** Linux has no Photoshop, and gets GIMP with a command. */
@@ -99,6 +101,11 @@ export function gettingStarted(i: StartInput): Step[] {
     editor.title = 'Photo editor';
     editor.detail = i.linux ? NO_EDITOR_LINE_LINUX : NO_EDITOR_LINE;
     editor.secondary = GET_GIMP;
+  } else if (i.leftOut) {
+    editor.state = 'problem';
+    editor.title = 'Photo editor';
+    editor.detail = missingEditorText('left-out', null);
+    editor.secondary = CHOOSE_EDITORS;
   } else if (!i.ping) {
     editor.state = 'checking';
     editor.detail = craft ? 'Checking PhotoCraft...' : `Checking whether ${i.editor} is open...`;
@@ -348,6 +355,25 @@ export const NO_EDITOR_LINE_LINUX =
 /** Windows and macOS, when no editor is installed. */
 export const NO_EDITOR_LINE =
   'No photo editor found. Editmamei works with Photoshop, or with GIMP 3 or PhotoCraft, which are both free. If you use Photoshop, open it, then click Check again.';
+
+/**
+ * What keeps the chat from editing: no editor on this computer, one that the engine has only after a restart, or a
+ * setting that allows only an editor that is not here.
+ */
+export type MissingEditor = 'none' | 'restart' | 'left-out';
+
+/** Why the chat does not send while there is no editor to work in. */
+export function missingEditorText(missing: MissingEditor, awaiting: EditorName | null, linux = isLinux()): string {
+  if (missing === 'left-out') return 'Settings lets Editmamei use only one photo editor, and that one was not found. If it is on this computer now, open it, then click Check again. Or choose which editors to use in Settings → General.';
+  if (missing === 'restart') return `${awaiting ?? 'A photo editor'} is installed, but the editing engine does not have it yet. Restart the engine to use it.`;
+  return linux ? NO_EDITOR_LINE_LINUX : NO_EDITOR_LINE;
+}
+
+/** The other way on without an editor: the web chat, which edits on Editmamei's servers. */
+export const WEB_CHAT_LINE = 'Or use Editmamei Chat on the web. It edits in the cloud, so it needs no photo editor on this computer. Editing there uses credits.';
+
+/** Opens Settings at the editors to use. */
+export const CHOOSE_EDITORS = { id: 'editors', label: 'Choose editors' } as const;
 
 /** Opens GIMP's download page (Flathub on Linux). */
 export const GET_GIMP = { id: 'gimp', label: 'Get GIMP' } as const;

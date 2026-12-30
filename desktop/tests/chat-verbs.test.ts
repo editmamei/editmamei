@@ -659,6 +659,7 @@ describe('the editor a call goes to', () => {
     const i = {
       loaded: ['photoshop', 'photocraft'],
       absent: ['photoshop'],
+      photoshopFound: null,
       gimpFound: false as boolean | null,
       photocraftFound: true as boolean | null,
       pinned: 'auto' as const,

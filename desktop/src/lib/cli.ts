@@ -150,6 +150,8 @@ export const openUpgradePage = () => invoke<void>('open_upgrade_page');
 export const openWebsite = () => invoke<void>('open_website');
 /** Opens GIMP's download page (Flathub on Linux); the address is fixed in Rust. */
 export const openGimpDownload = () => invoke<void>('open_gimp_download');
+/** Opens the web chat in the browser; the address is fixed in Rust. */
+export const openWebChat = () => invoke<void>('open_web_chat');
 export const startupArgs = () => invoke<string[]>('startup_args');
 
 export interface UpdateInfo {

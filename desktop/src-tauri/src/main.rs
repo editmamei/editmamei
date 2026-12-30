@@ -208,6 +208,7 @@ fn main() {
             upgrade::open_website,
             upgrade::open_account_page,
             upgrade::open_gimp_download,
+            upgrade::open_web_chat,
             files::open_chat_path,
             files::real_path,
             files::chat_work_dir,

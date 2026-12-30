@@ -255,6 +255,10 @@ Someone who is signed in does not have to paste their license key (`src-tauri/sr
 The Chat screen talks to Editmamei AI once the user is signed in, or to a model the user brings. All provider HTTP happens in Rust
 (`src-tauri/src/ai.rs`); the webview never sees an API key and never fetches a provider, so `connect-src` stays `ipc:` only.
 
+Without an editor to work in, nothing goes to a model (`missingEditor` in `lib/engine.svelte.ts`): the chat says what is missing and
+offers an editor or the web chat (`NoEditor.svelte`). It blocks only once the status report and the engine have both answered, and a
+turn waits for those answers before its first request when there may be none. An editor that is only closed does not block.
+
 A picture a tool returns stays small, in its step. Two kinds show in full in the conversation (`picturesToShow` in `lib/chat/steps.ts`):
 the letters of a font, and the before and after of `compare`.
 

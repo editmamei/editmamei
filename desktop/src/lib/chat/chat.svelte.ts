@@ -1,6 +1,7 @@
 // The chat's state: the conversation, the provider status and the turn runner. A finished conversation is saved on this computer (history.ts).
 import { errorText } from '../errors';
 import { engine } from '../engine.svelte';
+import { missingEditorText } from '../guidance';
 import { updates } from '../updates.svelte';
 import { account, tauriAccountIO } from '../account.svelte';
 import { accountModels } from '../account-models.svelte';
@@ -419,6 +420,17 @@ class ChatStore {
 
   /** Why the chat cannot send yet, or '' when it can. */
   get blocker(): string {
+    return (!updates.installing && this.editorBlocker) || this.aiBlocker;
+  }
+
+  /** No editor to work in: a message would use the model for an edit that cannot happen. */
+  private get editorBlocker(): string {
+    const missing = engine.missingEditor;
+    return missing ? missingEditorText(missing, engine.awaitingRestart) : '';
+  }
+
+  /** The part of `blocker` that is about the AI, which the setup steps show apart from the editor. */
+  get aiBlocker(): string {
     // The restart at the end of the install would cut a reply off.
     if (updates.installing) return 'An app update is installing. The app restarts when it is done.';
     if (this.usingAccount && !link.linked) {
@@ -750,6 +762,9 @@ class ChatStore {
       await engine.ready();
       // Which editor's tools to offer depends on whether Photoshop is installed (asked once per engine start).
       await engine.checkEditors();
+      // A message sent before the app knew: nothing goes to the model without an editor.
+      await engine.lookForEditor();
+      if (this.editorBlocker) throw new Error('There is no photo editor to work in yet, so the AI has not seen this message. It goes along with your next one.');
       const provider = this.provider();
       this.turnOpen = this.usingOpenModel;
       const hosted = provider.id !== 'ollama';

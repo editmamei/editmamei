@@ -65,6 +65,7 @@ const APP_COMMANDS: &[&str] = &[
     "open_website",
     "open_account_page",
     "open_gimp_download",
+    "open_web_chat",
     "open_chat_path",
     "real_path",
     "chat_work_dir",

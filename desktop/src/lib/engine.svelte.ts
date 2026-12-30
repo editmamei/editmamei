@@ -11,6 +11,7 @@ import { isVerbSurface } from './chat/verbs';
 import type { ToolInfo } from './chat/types';
 import { EDITOR_ID, drivenEditor, editorAwaitingRestart, openChoices, openTool, pingFromStatus, pingTool, type EditorName } from './tool-names';
 import { moduleUpdateIn } from './module-update';
+import { editorConnected, noEditorIn, type MissingEditor } from './guidance';
 import type { TeamKey, TeamSettings } from '../../../src/core/team-settings';
 
 /** What the chat needs to know about one engine tool; defined with the chat's shared core, which runs outside the app too. */
@@ -65,6 +66,8 @@ class EngineSession {
   loadedEditors = $state<string[]>([]);
   /** The loaded ones that the engine did not find on this computer, from the same answer. */
   absentEditors = $state<string[]>([]);
+  /** The loaded ones that did not answer, from the same answer. */
+  private closedEditors = $state<string[]>([]);
   /** The saved `editor` setting: which editors the engine loads. */
   pinnedEditor = $state<SettingsFile['editor']>('auto');
   /** The saved `default_editor` setting: which loaded editor a verb call goes to when nothing else decides it. */
@@ -97,6 +100,9 @@ class EngineSession {
     this.moduleReady = null;
     this.loadedEditors = [];
     this.absentEditors = [];
+    this.closedEditors = [];
+    // It was about the engine before this start.
+    this.ping = null;
     this.teamFollowed = [];
     try {
       this.logUnsub ??= await onEngineLog((l) => {
@@ -259,8 +265,8 @@ class EngineSession {
 
   /**
    * An installed editor that the engine has only after a restart. The person restarts it:
-   * that closes the photos that are open in GIMP, or in a PhotoCraft without a window. Photoshop needs no restart, the
-   * engine looks for it again by itself.
+   * that closes the photos that are open in GIMP, or in a PhotoCraft without a window. Photoshop needs one only when
+   * the engine started without it; else the engine looks for it again by itself.
    */
   get awaitingRestart(): EditorName | null {
     if (this.status !== 'ready') return null;
@@ -272,6 +278,31 @@ class EngineSession {
       photocraftFound: this.photocraftFound,
       pinned: this.pinnedEditor
     });
+  }
+
+  /**
+   * What keeps every edit from happening, or null: also while it is not known, because the status report or the engine has
+   * not answered, or failed to. An editor that answers wins over a report that missed it, and one that is only closed counts
+   * as here.
+   */
+  get missingEditor(): MissingEditor | null {
+    if (!this.ping || this.ping.isError || this.photoshopFound === null || this.gimpFound === null) return null;
+    const here = this.loadedEditors.filter((e) => !this.absentEditors.includes(e));
+    if (editorConnected(this.ping) || here.some((e) => !this.closedEditors.includes(e))) return null;
+    const found = { photoshop: this.photoshopFound, gimp: this.gimpFound, photocraft: this.photocraftFound };
+    if (noEditorIn({ photoshop: { found: found.photoshop }, gimp: { found: found.gimp }, photocraft: { found: found.photocraft === true } })) return 'none';
+    if (here.length || !this.loadedEditors.length) return null;
+    if (this.awaitingRestart) return 'restart';
+    return this.pinnedEditor !== 'auto' && found[this.pinnedEditor] === false ? 'left-out' : null;
+  }
+
+  /**
+   * Finds out whether there is an editor to work in, for a screen that needs one (`missingEditor` has the answer). The
+   * engine is asked when the report or the `editor` setting leaves room for there being none.
+   */
+  async lookForEditor(): Promise<void> {
+    await this.checkEditors();
+    if ((!this.ping || this.ping.isError) && (this.photoshopFound === false || this.pinnedEditor !== 'auto')) await this.runPing();
   }
 
   /** Looks for the editors again ("Check again"), and asks the engine about the one it drives. */
@@ -363,6 +394,11 @@ class EngineSession {
         if (editors) {
           this.loadedEditors = editors.filter((e) => e.loaded).map((e) => e.editor);
           this.absentEditors = editors.filter((e) => e.not_running === 'absent').map((e) => e.editor);
+          const silent = (res.structuredContent as { unreachable?: unknown } | undefined)?.unreachable;
+          const names = Array.isArray(silent) ? silent.map(String) : [];
+          this.closedEditors = Object.entries(EDITOR_ID)
+            .filter(([label]) => names.some((n) => n.startsWith(`${label}:`)))
+            .map(([, id]) => id);
         }
         this.ping = pingFromStatus({ isError: !!res.isError, text, data: (res.structuredContent ?? null) as Record<string, unknown> | null }, this.editor);
       } else {
