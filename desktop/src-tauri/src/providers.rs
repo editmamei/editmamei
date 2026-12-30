@@ -627,12 +627,8 @@ pub fn build_chat_request(p: &Provider, key: Option<&str>, body: &Value) -> Resu
 }
 
 /// The Responses body from the window's: known fields only, no streaming, and nothing kept on the provider's side
-/// (`store` is always false). The address and key come from the stored provider, not from the body.
-pub fn build_responses_request(
-    p: &Provider,
-    key: Option<&str>,
-    body: &Value,
-) -> Result<Req, String> {
+/// (`store` is always false).
+pub(crate) fn responses_body(body: &Value) -> Result<serde_json::Map<String, Value>, String> {
     let mut out = pick(
         body,
         &[
@@ -708,7 +704,16 @@ pub fn build_responses_request(
     }
     out.insert("store".into(), Value::Bool(false));
     out.insert("stream".into(), Value::Bool(false));
-    post_json(p, key, "responses", out)
+    Ok(out)
+}
+
+/// A Responses request. The address and key come from the stored provider, not from the body.
+pub fn build_responses_request(
+    p: &Provider,
+    key: Option<&str>,
+    body: &Value,
+) -> Result<Req, String> {
+    post_json(p, key, "responses", responses_body(body)?)
 }
 
 /// A Responses function tool, with only its own fields; anything else (a hosted tool) is None.
@@ -883,7 +888,7 @@ async fn chat_call_after<T: Http>(
     call_with(t, p, key, body, retry_after, build_chat_request).await
 }
 
-/// One Responses call. Editmamei AI has no Responses API, so it is never sent one.
+/// One Responses call. Editmamei AI takes Chat Completions alone from a prepaid key, so it is never sent one here.
 async fn responses_call<T: Http>(
     t: &T,
     p: &Provider,

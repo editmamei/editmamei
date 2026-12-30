@@ -331,6 +331,15 @@ export function withinImageLimit(messages: ChatMsg[], max: number): ChatMsg[] {
 /** Editmamei AI takes up to 4 images a request (its MAX_IMAGES): the newest previews stay in the conversation. */
 export const EDITMAMEI_AI_MAX_IMAGES = 4;
 
+/** How a signed-in person's requests to GPT-6 Luna are made: the service has it on the Responses API alone, and sets the model itself. */
+export const LUNA_OPTIONS = {
+  model: 'gpt-6-luna',
+  sendsImages: true,
+  maxImages: 100,
+  api: 'responses',
+  reasoning: 'high'
+} as const satisfies Partial<OpenAIOptions>;
+
 export function toOpenAITools(tools: ToolSpec[]) {
   return capTools(tools).map((t) => ({
     type: 'function',

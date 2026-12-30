@@ -561,7 +561,8 @@ fn handle(base: &str, st: &Mutex<FakeState>, r: Req) -> Resp {
                 _ => Resp { status: 202, headers: vec![], body: vec![] },
             }
         }
-        ("GET", "/v1/credits") | ("POST", "/v1/chat/completions" | "/v1/messages") => {
+        ("GET", "/v1/credits")
+        | ("POST", "/v1/chat/completions" | "/v1/messages" | "/v1/responses") => {
             let auth = r.headers.get("authorization").cloned().unwrap_or_default();
             s.ai_auth.push(auth.clone());
             s.ai_app.push(
