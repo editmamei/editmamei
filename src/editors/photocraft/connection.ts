@@ -1,6 +1,6 @@
 /**
  * The PhotoCraft connection the direct bindings use. The PhotoCraft module sets it when
- * PhotoCraft is installed or switched on; the editor counts as present only while it is set
+ * it loads (installed and allowed by the `editor` pin, or switched on); the editor counts as present only while it is set
  * and this edition allows the editor (EDITOR_TIERS).
  *
  * A host that serves several conversations from one process gives each its own PhotoCraft:

@@ -6,6 +6,7 @@
 import { delimiter, join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
+  cliToStart,
   photoCraftCliArgs,
   photoCraftConfigFromEnv,
   type PhotoCraftConfig,
@@ -190,5 +191,48 @@ describe('photoCraftCliArgs', () => {
       '--control-token-file',
       '/home/you/.pc-token',
     ]);
+  });
+});
+
+describe('cliToStart', () => {
+  const config: PhotoCraftConfig = {
+    cli: 'photocraft-cli',
+    cliPrefixArgs: [],
+    mode: 'auto',
+    readRoots: [HOME],
+    writeRoot: HOME,
+  };
+
+  it('never starts a bare name: it says PhotoCraft was not found', () => {
+    expect(() => cliToStart(config, () => null)).toThrow(
+      expect.objectContaining({
+        code: 'not_configured',
+        message: expect.stringContaining('PhotoCraft was not found on this computer'),
+      })
+    );
+  });
+
+  it('takes the full path of one that was installed since', () => {
+    const found: PhotoCraftCli = {
+      command: join(HOME, 'PhotoCraft.AppImage'),
+      prefixArgs: ['--cli'],
+      source: 'appimage',
+    };
+    expect(cliToStart(config, () => found)).toEqual({
+      ...config,
+      cli: found.command,
+      cliPrefixArgs: ['--cli'],
+    });
+  });
+
+  it('keeps a full path that is there, and refuses one that is not, without looking further', () => {
+    const find = () => {
+      throw new Error('not asked');
+    };
+    const here = { ...config, cli: process.execPath };
+    expect(cliToStart(here, find)).toBe(here);
+    expect(() => cliToStart({ ...config, cli: join(HOME, 'gone', 'cli') }, find)).toThrow(
+      'was not found at'
+    );
   });
 });

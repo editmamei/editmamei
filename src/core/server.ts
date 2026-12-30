@@ -102,7 +102,11 @@ import { defaultEditorFromEnv, defaultEditorSetting } from '../verbs/router.js';
 import { createTeamModule } from '../team/module.js';
 import { coveringVerb, oldCall } from '../verbs/legacy.js';
 import { FAMILIES, RENAMED_TOOLS, TOOL_FAMILIES } from '../verbs/catalog.js';
-import { photoCraftConfigFromEnv, type PhotoCraftBackend } from '../backends/photocraft/backend.js';
+import {
+  photoCraftConfigFromEnv,
+  photoCraftSwitch,
+  type PhotoCraftBackend,
+} from '../backends/photocraft/backend.js';
 import { GimpBackend, lateResultsNote } from '../backends/gimp/backend.js';
 import { withLateNote } from '../tools/gimp-shared.js';
 import {
@@ -323,6 +327,8 @@ export class EditmameiServer {
   private gimpBackend: GimpBackend | undefined;
   /** Set only when PhotoCraft is used (installed, or switched on): the MCP link to PhotoCraft. */
   private photoCraftBackend: PhotoCraftBackend | undefined;
+  /** PhotoCraft is the only editor asked for and was not found: it is loaded to say so. */
+  private photoCraftNotFound = false;
   /** Which tool surface this session shows: today's tools, the Engine 2 verbs, or both. */
   private readonly surfaceMode: SurfaceMode = surfaceModeFromEnv();
   /** The verbs module, when the surface includes verbs. */
@@ -824,11 +830,14 @@ export class EditmameiServer {
 
   /**
    * Whether an editor whose tools are registered is known not to be on this computer. Photoshop's
-   * register without a check, and GIMP's do on Linux or when pinned (`resolveEditorRegistration`).
+   * register without a check, and GIMP's do on Linux or when pinned (`resolveEditorRegistration`);
+   * PhotoCraft's do only when it is the one editor asked for.
    */
   private isEditorMissing(editor: string): boolean {
     if (editor === 'photoshop') return this.session.getConnection().isKnownMissing();
     if (editor === 'gimp') return this.gimpBackend?.knownMissing ?? false;
+    if (editor === 'photocraft')
+      return this.photoCraftNotFound && !this.photoCraftBackend?.connected;
     return false;
   }
 
@@ -1082,9 +1091,9 @@ export class EditmameiServer {
     this.moduleLifecycle.setKernel(this.kernel);
     // The registration matrix (see resolveEditorRegistration): ceModule loads
     // when ps_* should register, gimpModule when gimp_* should — either,
-    // both, or (the "neither detected" fallback) ceModule alone. Never
-    // neither: a totally empty built-in surface would be strictly worse than
-    // ps_*'s own clear "Photoshop not running" failure mode.
+    // both, or (the "neither detected" fallback) ceModule alone. Neither only
+    // when the pin names PhotoCraft, which then loads even where it isn't found:
+    // an empty surface could not say what is missing.
     const builtins: EditmameiModule[] = [
       // First, so what the person set comes last in an answer.
       createTeamModule({
@@ -1096,9 +1105,24 @@ export class EditmameiServer {
     ];
     if (this.editorOpts.registerPhotoshop) builtins.push(ceModule);
     if (this.editorOpts.registerGimp) builtins.push(gimpModule);
-    // PhotoCraft: loaded when it is installed (or EDITMAMEI_PHOTOCRAFT switches it on), beside
-    // whichever editors load; EDITMAMEI_PHOTOCRAFT=off leaves it out.
-    const photoCraft = photoCraftConfigFromEnv();
+    // PhotoCraft: loaded when the decision allows it (photoCraftAllowed) and it is installed, or
+    // EDITMAMEI_PHOTOCRAFT switches it on.
+    const allowsPhotoCraft = this.editorOpts.registerPhotoCraft ?? true;
+    let photoCraft = allowsPhotoCraft ? photoCraftConfigFromEnv() : null;
+    // With neither other editor loading, PhotoCraft was asked for by name: when it isn't found it
+    // still loads, so that status and every call say so.
+    const alone =
+      allowsPhotoCraft && !this.editorOpts.registerPhotoshop && !this.editorOpts.registerGimp;
+    if (!photoCraft && alone && photoCraftSwitch(process.env) === 'unset') {
+      this.logger.warn('PhotoCraft was not found on this computer, and no other editor may load.');
+      this.photoCraftNotFound = true;
+      photoCraft = photoCraftConfigFromEnv({ ...process.env, EDITMAMEI_PHOTOCRAFT: 'auto' });
+    }
+    if (!photoCraft && !this.editorOpts.registerPhotoshop && !this.editorOpts.registerGimp) {
+      this.logger.warn(
+        'No editor is loaded: the `editor` setting allows only PhotoCraft, and EDITMAMEI_PHOTOCRAFT=off leaves it out. Change one of the two.'
+      );
+    }
     if (photoCraft) {
       this.logger.info(`PhotoCraft: ${photoCraft.mode}, ${photoCraft.cli}`);
       const m = createPhotoCraftModule(photoCraft);
