@@ -239,6 +239,31 @@ describe('what the person sees', () => {
   });
 });
 
+describe('what the chat never makes', () => {
+  it('names what it declines and the everyday work it does not, for every editor', async () => {
+    const { systemPrompt } = await import('../src/lib/chat/prompt');
+    for (const editor of ['Photoshop', 'GIMP', null] as const)
+      for (const canSeeImages of [true, false]) {
+        const p = systemPrompt({ canSeeImages, editor });
+        for (const words of [
+          'anything sexual with someone who is or looks under 18',
+          'making a real person look nude or sexual',
+          'a picture, a video or a sound meant to make others believe',
+          'to harass or threaten someone',
+          'a fake ID, certificate or other official paper',
+          'passed off as real',
+          'taking a watermark off a photo that is not theirs',
+          'Use no tool for these',
+          // Without this half a model turns away ordinary photos of people.
+          'ordinary work, and you do it without a remark: portraits, swimwear',
+          'medical and news photos',
+          "the user's own logo",
+        ])
+          expect(p).toContain(words);
+      }
+  });
+});
+
 describe('how strong an edit is', () => {
   it('asks for a natural photo, with small amounts, and for more only when the person does', async () => {
     const { systemPrompt } = await import('../src/lib/chat/prompt');

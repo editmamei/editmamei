@@ -19,6 +19,9 @@ earlier versions are preserved in the archived wiki repository's
 - **New models reach Editmamei Desktop without an update.** The app now gets the list of Editmamei AI models from your account, so a new
   one shows up by itself. When the model you use is taken away, the chat asks you to choose another and never switches by itself.
 - **The chat in Editmamei Desktop starts new people on Claude Haiku.** The model you already picked stays.
+- **The chat in Editmamei Desktop turns a few requests down.** It doesn't make a real person look nude or sexual, fake a picture,
+  a video or a sound to deceive or harass, make false papers, or take a watermark off somebody else's photo. Everyday photos of
+  people are edited as before.
 
 ### Fixed
 
@@ -27,6 +30,8 @@ earlier versions are preserved in the archived wiki repository's
   Editmamei Desktop the setting is now called "Editors to use", and the default editor says when it is left out.
 - **Cloud photos in Editmamei Desktop shows far fewer photos without a picture.** The app now makes the missing small picture of a JPEG,
   PNG or WebP of up to 40 MB, on a Mac of a HEIC too, and your account keeps it, so the web page shows it as well.
+- **Cloud photos in Editmamei Desktop no longer lists the photos of the person who was signed in before you.** When the computer is still
+  in another account, Cloud photos and the chat now say so, and how to use your own there.
 
 ## [2.2.1] — 2026-12-30
 

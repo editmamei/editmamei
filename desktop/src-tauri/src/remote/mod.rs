@@ -334,6 +334,8 @@ pub struct RemoteState {
     signing: Mutex<Option<watch::Sender<bool>>>,
     /// Changes when someone signs out or this computer leaves the account: a photo on its way for the window ends then.
     signed_out: watch::Sender<()>,
+    /// Whether the person who is signed in is the one whose account this computer is in.
+    checked: place::Checked,
     /// The icon as it is now.
     #[cfg(feature = "remote")]
     drawn: Mutex<Option<background::Look>>,
@@ -358,6 +360,7 @@ impl Default for RemoteState {
             turn: tokio::sync::Mutex::new(()),
             signing: Mutex::default(),
             signed_out: watch::Sender::new(()),
+            checked: place::Checked::default(),
             #[cfg(feature = "remote")]
             drawn: Mutex::default(),
         }
@@ -2125,15 +2128,28 @@ pub async fn remote_included(app: AppHandle) -> Result<Option<stored::Included>,
     Ok(stored::included(&account).await)
 }
 
+/// This computer, for the photos of the account it is in: only while the person of that account is signed in to the app. To its
+/// end even when nobody waits for it any more, since it may renew the sign-in.
 async fn as_computer(app: &AppHandle) -> Result<(Arc<ConnectState>, Identity), AppError> {
-    let a = app.clone();
-    off_thread(move || {
-        let state = a.state::<RemoteState>();
-        let id = state.identity()?;
-        let id = id.ok_or("This computer is not in your account.")?;
-        Ok((state.connect()?.clone(), id))
+    let app = app.clone();
+    tokio::spawn(async move {
+        let a = app.clone();
+        let (connect, id) = off_thread(move || {
+            let state = a.state::<RemoteState>();
+            let id = state.identity()?;
+            let id = id.ok_or("This computer is not in your account.")?;
+            Ok::<_, AppError>((state.connect()?.clone(), id))
+        })
+        .await??;
+        let key = DeviceKey::from_text(&id.key)?;
+        let state = app.state::<RemoteState>();
+        let account = app.state::<ConnectState>();
+        let me = me(&connect, &id, &key);
+        state.checked.theirs(&me, &account).await?;
+        Ok((connect, id))
     })
-    .await?
+    .await
+    .map_err(|_| "Your cloud photos could not be reached. Try again.")?
 }
 
 /// Ends every photo that is on its way for the window: nothing of the account comes or goes after a sign-out.
