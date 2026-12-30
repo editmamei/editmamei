@@ -30,7 +30,7 @@ class AccountModels {
   private asked: Promise<void> | null = null;
   /** The newest request; the answer of an older one is dropped. */
   private asking = 0;
-  /** What waits for the app to have a list at all. */
+  /** What waits for a list with a model to start on. */
   private waiting: (() => void) | null = null;
   private again: ReturnType<typeof setTimeout> | undefined;
 
@@ -54,7 +54,7 @@ class AccountModels {
     }));
   }
 
-  /** Runs `then` when the app's first list comes, if the same person is still signed in. */
+  /** Runs `then` when the first list with a model to start on comes, if the same person is still signed in. */
   whenFirst(then: () => void): void {
     this.waiting = then;
   }
@@ -92,11 +92,12 @@ class AccountModels {
       if (errorCode(e) === 'signed_out') void link.refresh();
     }
     this.failed = !got;
-    if (this.menu) {
+    if (this.menu?.start) {
       const then = this.waiting;
       this.waiting = null;
       then?.();
-    } else this.again = setTimeout(() => void this.refresh(), AGAIN_MS);
+    }
+    if (!this.menu) this.again = setTimeout(() => void this.refresh(), AGAIN_MS);
   }
 }
 

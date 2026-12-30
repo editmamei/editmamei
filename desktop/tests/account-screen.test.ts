@@ -234,7 +234,7 @@ describe('signing in', () => {
     answers({ account_models: new Promise((r) => (list = r)) });
     const signing = signIn();
     await vi.waitFor(() => expect(invoke.mock.calls.map((c) => c[0])).toContain('account_models'));
-    chat.ollamaLoaded = true;
+    Object.assign(chat, { ollamaLoaded: true, keysRead: true });
     expect([chat.checking, chat.blocker]).toEqual([true, 'Looking for your AI...']);
     list({ status: 503, body: null, credits_left: null });
     await signing;
@@ -247,6 +247,17 @@ describe('signing in', () => {
     expect(chat.blocker).toBe('');
   });
 
+  it('says that there are no models to someone new, and starts on one once there is', async () => {
+    accountModels.menu = null;
+    answers({ account_models: { status: 200, body: { ...LIST, data: [] }, credits_left: null } });
+    await signIn();
+    await chat.refresh();
+    expect(chat.blocker).toContain('has no models right now');
+    answers();
+    await accountModels.refresh(true);
+    await vi.waitFor(() => expect(chat.choice).toBe('editmamei:haiku'));
+  });
+
   it('starts nobody on a model who signed out before the list came', async () => {
     accountModels.menu = null;
     answers({ account_models: new Error('offline') });
@@ -257,6 +268,9 @@ describe('signing in', () => {
     link.status = status(true) as never;
     await accountModels.refresh();
     expect(accountModels.menu).toEqual(MENU);
+    // Long enough for a start that should not come.
+    await chat.refresh();
+    await new Promise((r) => setTimeout(r, 20));
     expect(aiSettings.provider).toBe('ollama');
   });
 

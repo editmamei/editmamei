@@ -31,7 +31,7 @@ export async function signIn(): Promise<void> {
   void pro.ask();
   await accountModels.refresh(true);
   // The list may not have come: then as soon as it does.
-  if (accountModels.menu) await startOnAModel();
+  if (accountModels.menu?.start) await startOnAModel();
   else accountModels.whenFirst(() => void startOnAModel());
 }
 

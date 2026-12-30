@@ -427,7 +427,7 @@
             <div class="min-w-0 flex-1">
               <div class="text-sm font-semibold">{e.name}</div>
               <div class="truncate text-xs text-brand-light" title={e.models.join(', ')} data-testid="ai-model-names">
-                {e.models.length ? e.models.map((m) => modelLabel(m, e.labels?.[m])).join(', ') : 'No models switched on'}
+                {e.models.length ? e.models.map((m) => modelLabel(m, e.labels?.[m])).join(', ') : e.kind === 'editmamei' ? 'No models' : 'No models switched on'}
               </div>
               <div class="mt-0.5 text-xs {e.ok ? 'font-semibold text-brand' : 'text-terracotta-ink'}" data-testid="ai-model-status">{e.status}</div>
               {#if e.id && chat.balances[e.id] !== undefined}

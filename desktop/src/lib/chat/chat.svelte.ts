@@ -426,8 +426,10 @@ class ChatStore {
       return 'Sign in to your Editmamei account to use Editmamei AI.';
     }
     if (this.listMissing) return this.checking ? 'Looking for your AI...' : MODELS_FAILED_TEXT;
+    if (link.linked && !accountModels.models.length && (this.usingAccount || !this.choices.length)) {
+      return 'Editmamei AI has no models right now. Try again later, or add an AI provider in Settings → AI providers.';
+    }
     if (this.usingAccount && !this.choiceValid) {
-      if (!accountModels.models.length) return 'Editmamei AI has no models right now. Try again later, or add an AI provider in Settings → AI providers.';
       return aiSettings.editmameiModel ? 'The model you used is not available any more. Choose another one.' : 'Choose a model.';
     }
     if (!this.choiceValid) {
@@ -743,13 +745,13 @@ class ChatStore {
     const target = this.target();
     const key = this.modelKey;
     this.runPanels = 0;
-    this.turnOpen = this.usingOpenModel;
     let end: TurnEnd = 'error';
     try {
       await engine.ready();
       // Which editor's tools to offer depends on whether Photoshop is installed (asked once per engine start).
       await engine.checkEditors();
       const provider = this.provider();
+      this.turnOpen = this.usingOpenModel;
       const hosted = provider.id !== 'ollama';
       // The same tools in Plan and Edit mode; runTool refuses a call that could change the photo in Plan mode. They load
       // by family: the model starts with the core and loads the rest as a request needs them (families.ts).

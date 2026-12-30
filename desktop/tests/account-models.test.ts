@@ -189,7 +189,9 @@ describe('asking for it', () => {
   });
 
   it('adding a provider does not move the chat off its model while the list is not there', async () => {
+    list = new Error('offline');
     await chat.chooseIfNone('ollama');
+    expect(accountModels.menu).toBeNull();
     expect(chat.choice).toBe('editmamei:haiku');
   });
 
