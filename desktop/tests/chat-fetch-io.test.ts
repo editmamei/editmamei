@@ -192,7 +192,7 @@ describe('fetchOpenAIIO', () => {
     for (const [a, sentence] of words) expect(await io([a]).chat('id', 'p', chatBody, signal()).catch((e: Error) => e.message)).toBe(sentence);
   });
 
-  it('tries no other provider again on a busy answer, and sends Editmamei AI no Responses request', async () => {
+  it('tries no other provider again on a busy answer, and sends Editmamei AI no Responses request for a key', async () => {
     const seen: Seen[] = [];
     const acme = fetchOpenAIIO({ name: 'Acme', baseUrl: 'https://api.acme.example/v1', apiKey: key, fetch: fakeFetch([{ status: 503, body: { error: { code: 'upstream_unavailable' } } }], seen) });
     await expect(acme.chat('id', 'p', chatBody, signal())).rejects.toThrow('Acme answered with status 503.');
@@ -200,6 +200,17 @@ describe('fetchOpenAIIO', () => {
     const hosted = fetchOpenAIIO({ name: 'Editmamei AI', baseUrl: 'https://ai.editmamei.com/v1', apiKey: key, fetch: fakeFetch([{ status: 200, body: {} }], seen) });
     await expect(hosted.chat('id', 'p', responsesBody, signal(), 'responses')).rejects.toThrow('Editmamei AI takes Chat Completions only.');
     expect(seen).toHaveLength(1);
+  });
+
+  it("sends a signed-in person's Responses request, tries a busy one again, and gives the service's own words", async () => {
+    const seen: Seen[] = [];
+    const signedIn = (...answers: Answer[]) =>
+      fetchOpenAIIO({ name: 'Editmamei AI', baseUrl: 'https://ai.editmamei.com/v1', apiKey: key, signedIn: true, fetch: fakeFetch(answers, seen), sleep: async () => {} });
+    const ask = (...answers: Answer[]) => signedIn(...answers).chat('id', 'p', { ...responsesBody, store: true }, signal(), 'responses');
+    expect(await ask({ status: 503, body: { error: { code: 'upstream_unavailable' } } }, { status: 200, body: { output: [] } })).toEqual({ output: [] });
+    expect(seen.map((s) => s.url)).toEqual(Array(2).fill('https://ai.editmamei.com/v1/responses'));
+    expect(seen[1].body).toEqual({ ...responsesBody, store: false, stream: false });
+    await expect(ask({ status: 400, body: { error: { code: 'invalid_request', message: 'Too many images.' } } })).rejects.toThrow('Editmamei AI answered with status 400. Too many images.');
   });
 
   it('sends one content-type whatever case the extra headers use', async () => {

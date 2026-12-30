@@ -12,7 +12,7 @@ import {
   type Usage
 } from './types';
 import { newestDocIndex, sendable, textWithoutPdfText } from './documents';
-import { REASONING_MODEL_KEY, parseResponsesReply, toResponsesInput, toResponsesTools } from './responses';
+import { REASONING_MODEL_KEY, parseResponsesReply, reasoningToSend, toResponsesInput, toResponsesTools } from './responses';
 
 /** The most tools a request lists; several providers refuse more. */
 export const MAX_OPENAI_TOOLS = 128;
@@ -124,12 +124,17 @@ export interface OpenAIOptions {
   maxImages?: number;
   /** Try PDFs as files (OpenAI's file input); a provider that refuses them gets their text from then on. */
   sendsFiles?: boolean;
-  /** Left out: Chat Completions only (Editmamei AI). */
+  /** Left out: Chat Completions only (Editmamei AI with a key, and Inkling). */
   api?: ApiChoice;
   /** Left out or 'default': no effort is sent. */
   reasoning?: ReasoningSetting;
   /** How this provider's prompt cache is helped (promptCacheFor); left out, nothing is sent for it. */
   cache?: PromptCache;
+  /**
+   * The provider is known to take every field that is sent, so a refusal is about this one request: it says nothing about
+   * the next, or about another person's chat in the same process. Refused reasoning is left out alone, and stays out.
+   */
+  takesAll?: boolean;
 }
 
 /**
@@ -149,9 +154,9 @@ export const PROMPT_CACHE_KEY = 'editmamei-desktop';
 const PROMPT_CACHE_KEY_HOSTS = new Set(['api.openai.com', 'api.x.ai', 'api.together.xyz', 'api.together.ai', 'api.mistral.ai']);
 
 /**
- * What a saved provider gets for prompt caching. Every other provider (Gemini, DeepSeek, Groq, a local server, Editmamei
- * AI) caches a repeated prefix on its own or not at all, so it gets nothing new: the request's tools and system prompt
- * already come first and unchanged on every round.
+ * What a saved provider gets for prompt caching. Every other provider (Gemini, DeepSeek, Groq, a local server,
+ * Editmamei AI with a key) caches a repeated prefix on its own or not at all, so it gets nothing new: the request's
+ * tools and system prompt already come first and unchanged on every round.
  */
 export function promptCacheFor(baseUrl: string, model: string): PromptCache | undefined {
   let host = '';
@@ -331,6 +336,16 @@ export function withinImageLimit(messages: ChatMsg[], max: number): ChatMsg[] {
 /** Editmamei AI takes up to 4 images a request (its MAX_IMAGES): the newest previews stay in the conversation. */
 export const EDITMAMEI_AI_MAX_IMAGES = 4;
 
+/** How a signed-in person's requests to GPT-6 Luna are made: the service has it on the Responses API alone, and sets the model itself. */
+export const LUNA_OPTIONS = {
+  model: 'gpt-6-luna',
+  sendsImages: true,
+  maxImages: 100,
+  api: 'responses',
+  reasoning: 'high',
+  takesAll: true
+} as const satisfies Partial<OpenAIOptions>;
+
 export function toOpenAITools(tools: ToolSpec[]) {
   return capTools(tools).map((t) => ({
     type: 'function',
@@ -465,6 +480,8 @@ const toResponses = new Set<string>();
 const responsesMissing = new Set<string>();
 /** Refused encrypted reasoning items on the Responses API. */
 const reasoningItemsOff = new Set<string>();
+/** The kept reasoning that a provider with `takesAll` refused: the lists themselves, as the messages hold them. */
+const unreadable = new WeakSet<object>();
 /** Refused the prompt-cache key: requests go without it. */
 const cacheKeyOff = new Set<string>();
 
@@ -513,13 +530,18 @@ export function openaiProvider(io: OpenAIIO, opts: OpenAIOptions): OpenAIProvide
         return {
           model: opts.model,
           instructions: req.system,
-          input: toResponsesInput(req.messages, { keptImages, sendsImages: opts.sendsImages, providerId: opts.providerId, model: opts.model, sendsFiles: files, carryReasoning }),
+          input: toResponsesInput(req.messages, { keptImages, sendsImages: opts.sendsImages, providerId: opts.providerId, model: opts.model, sendsFiles: files, carryReasoning, unreadable }),
           ...(tools.length ? { tools: toResponsesTools(tools) } : {}),
           ...(chosen ? { reasoning: { effort: chosen } } : {}),
           ...(carryReasoning ? { include: ['reasoning.encrypted_content'] } : {}),
           ...(cacheKey ? { prompt_cache_key: cacheKey } : {})
         };
       };
+      /** The kept reasoning in this request. */
+      const reasoningSent = () => req.messages.flatMap((m) => {
+        const kept = reasoningToSend(m, { providerId: opts.providerId, model: opts.model, unreadable });
+        return kept ? [kept] : [];
+      });
       let raw: unknown;
       for (let attempt = 0; ; attempt++) {
         try {
@@ -539,6 +561,10 @@ export function openaiProvider(io: OpenAIIO, opts: OpenAIOptions): OpenAIProvide
           } else if (api === 'chat' && !chosen && !noReasoning && asksReasoningOff(msg)) {
             reasoningOff.add(pair);
             noReasoning = true;
+          } else if (api === 'responses' && opts.takesAll) {
+            const sent = refusesReasoningItems(msg) ? reasoningSent() : [];
+            if (!sent.length) throw e;
+            for (const kept of sent) unreadable.add(kept);
           } else if (api === 'responses' && carryReasoning && refusesReasoningItems(msg)) {
             carryReasoning = false;
             droppedReasoning = true;

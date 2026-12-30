@@ -264,6 +264,8 @@ export interface FetchOpenAIOptions {
   /** The address up to and including the version (https://api.example.com/v1): https, or http to this computer. */
   baseUrl: string;
   apiKey?: string;
+  /** With Editmamei AI: a signed-in person's requests, which may go to the Responses API. A prepaid key's may not. */
+  signedIn?: boolean;
   /** More headers for every request (a sign-in the provider takes in place of a key). Ignored with `apiKey`: authorization. */
   headers?: Record<string, string>;
   fetch?: Fetch;
@@ -304,7 +306,7 @@ export function fetchOpenAIIO(o: FetchOpenAIOptions): OpenAIIO {
   const hosted = isEditmameiAiBase(base);
   return {
     async chat(_id, _providerId, body, signal, api = 'chat') {
-      if (hosted && api === 'responses') throw new Error('Editmamei AI takes Chat Completions only.');
+      if (hosted && api === 'responses' && !o.signedIn) throw new Error('Editmamei AI takes Chat Completions only.');
       const headers: Record<string, string> = { ...(o.headers ?? {}) };
       const drop = (name: string) => {
         for (const k of Object.keys(headers)) if (k.toLowerCase() === name) delete headers[k];

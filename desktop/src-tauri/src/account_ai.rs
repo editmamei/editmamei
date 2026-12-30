@@ -1,7 +1,7 @@
-//! Editmamei AI on the person's own account: once they are signed in (connect.rs) the chat has two models with no key to
+//! Editmamei AI on the person's own account: once they are signed in (connect.rs) the chat has models with no key to
 //! paste, and their Editmamei credits pay for them.
 //!
-//! - The sign-in goes to one fixed address, `ai.editmamei.com`, and to three of its routes. The window names a model and
+//! - The sign-in goes to one fixed address, `ai.editmamei.com`, and to four of its routes. The window names a model and
 //!   gives a body; the address, the headers and the token are set here, and the token never reaches the window.
 //! - The window gets each answer with its status: it decides what to say, and when to ask again after a "busy".
 //! - Stop ends the wait, not a request already sent: the service finishes it and charges what it used, and a request that
@@ -20,7 +20,7 @@ use tauri::{AppHandle, Manager, State, Url};
 use crate::ai::{AiState, anthropic_body, client};
 use crate::connect::ConnectState;
 use crate::error::AppError;
-use crate::providers::{chat_body, collect_capped};
+use crate::providers::{chat_body, collect_capped, responses_body};
 
 const LIVE_BASE: &str = "https://ai.editmamei.com";
 const MAX_ANSWER_BYTES: usize = 4 * 1024 * 1024;
@@ -38,6 +38,8 @@ const MAX_APP_TAG: usize = 16;
 pub enum AccountModel {
     Inkling,
     Haiku,
+    /// The window's picker does not offer it.
+    Luna,
 }
 
 /// One answer of the service, whatever its status.
@@ -63,6 +65,7 @@ fn chat_ask(model: AccountModel, body: &Value) -> Result<Ask, String> {
             let (fields, betas) = anthropic_body(body)?;
             ("/v1/messages", fields, betas)
         }
+        AccountModel::Luna => ("/v1/responses", responses_body(body)?, None),
     };
     let bytes = serde_json::to_vec(&Value::Object(fields))
         .map_err(|_| "The request could not be encoded.".to_string())?;
@@ -269,6 +272,11 @@ mod tests {
         json!({"model": "any", "messages": [{"role": "user", "content": "hi"}], "secret_field": 1})
     }
 
+    /// The same for the Responses API.
+    fn question() -> Value {
+        json!({"model": "any", "input": [{"role": "user", "content": "hi"}], "secret_field": 1})
+    }
+
     #[test]
     fn a_release_talks_to_the_live_service_and_names_its_version() {
         let ai = AccountAi::new(LIVE_BASE.parse().unwrap());
@@ -299,6 +307,12 @@ mod tests {
             "/v1/messages"
         );
         assert!(chat_ask(AccountModel::Haiku, &json!({"model": "x"})).is_err());
+        assert_eq!(m("luna"), Some(AccountModel::Luna));
+        assert_eq!(
+            chat_ask(AccountModel::Luna, &question()).unwrap().path,
+            "/v1/responses"
+        );
+        assert!(chat_ask(AccountModel::Luna, &hello()).is_err());
     }
 
     #[test]
@@ -319,6 +333,34 @@ mod tests {
             .unwrap();
         let sent: Value = serde_json::from_slice(&bytes).unwrap();
         assert!(sent.get("secret_field").is_none() && betas.is_none());
+        // Nothing is kept there, and no tool runs there.
+        let mut asked = question();
+        asked["store"] = json!(true);
+        asked["tools"] = json!([{"type": "web_search"}, {"type": "function", "name": "preview"}]);
+        let (bytes, betas) = chat_ask(AccountModel::Luna, &asked).unwrap().body.unwrap();
+        let sent: Value = serde_json::from_slice(&bytes).unwrap();
+        assert!(sent.get("secret_field").is_none() && betas.is_none());
+        assert_eq!(
+            (&sent["store"], &sent["stream"]),
+            (&json!(false), &json!(false))
+        );
+        assert_eq!(
+            sent["tools"],
+            json!([{"type": "function", "name": "preview"}])
+        );
+    }
+
+    #[tokio::test]
+    async fn a_signed_in_question_reaches_the_responses_route() {
+        let f = fake().await;
+        let (connect, _) = linked(&f).await;
+        let ai = AccountAi::new(f.base.parse().unwrap());
+        let ask = chat_ask(AccountModel::Luna, &question()).unwrap();
+        let out = ai.ask(&connect, &ask, &go()).await.unwrap();
+        assert_eq!((out.status, out.credits_left), (200, Some(41.5)));
+        let s = f.state.lock().unwrap();
+        assert_eq!(s.ai_auth, vec!["Bearer at1"]);
+        assert_eq!(s.ai_paths, vec!["/v1/responses"]);
     }
 
     #[tokio::test]

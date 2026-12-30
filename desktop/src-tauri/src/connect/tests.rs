@@ -365,6 +365,8 @@ pub(crate) struct FakeState {
     /// The sign-in each Editmamei AI request came with, and the version it named.
     pub(crate) ai_auth: Vec<String>,
     pub(crate) ai_app: Vec<String>,
+    /// The route of each.
+    pub(crate) ai_paths: Vec<String>,
     /// What Editmamei AI refuses every request with.
     pub(crate) ai_refusal: Option<(u16, serde_json::Value)>,
     /// What it says that the plan has. None: it has no such address.
@@ -561,9 +563,11 @@ fn handle(base: &str, st: &Mutex<FakeState>, r: Req) -> Resp {
                 _ => Resp { status: 202, headers: vec![], body: vec![] },
             }
         }
-        ("GET", "/v1/credits") | ("POST", "/v1/chat/completions" | "/v1/messages") => {
+        ("GET", "/v1/credits")
+        | ("POST", "/v1/chat/completions" | "/v1/messages" | "/v1/responses") => {
             let auth = r.headers.get("authorization").cloned().unwrap_or_default();
             s.ai_auth.push(auth.clone());
+            s.ai_paths.push(path.to_string());
             s.ai_app.push(
                 r.headers
                     .get("x-editmamei-app")
