@@ -2,8 +2,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
 
+const smallOf = vi.fn(async (_: Blob): Promise<string | null> => 'data:made');
+vi.mock('../src/lib/chat/attachments', () => ({ smallOf: (b: Blob) => smallOf(b) }));
+
 import { invoke } from '@tauri-apps/api/core';
-import { Stored, type StoredPhoto } from '../src/lib/stored.svelte';
+import { drawnAs, Stored, type StoredPhoto } from '../src/lib/stored.svelte';
 
 const photo = (n: number): StoredPhoto => ({ id: `${n}`, name: `${n}.jpg`, bytes: 1, original: null, added_at: n, small: true, album: null, here: true });
 const page = (from: number, to: number, next: string | null) => ({
@@ -19,6 +22,7 @@ const later = <T>() => {
 let stored: Stored;
 beforeEach(() => {
   vi.mocked(invoke).mockReset();
+  smallOf.mockReset().mockResolvedValue('data:made');
   stored = new Stored();
 });
 
@@ -87,8 +91,8 @@ describe('the photos kept in the account', () => {
       asked.push({ id: (args as { id: string }).id, done: l.done });
       return l.promise;
     });
-    const all = Array.from({ length: 10 }, (_, i) => stored.picture(`${i}`));
-    void stored.picture('0');
+    const all = Array.from({ length: 10 }, (_, i) => stored.picture(photo(i)));
+    void stored.picture(photo(0));
     await vi.waitFor(() => expect(asked).toHaveLength(6));
     for (let i = 0; i < 10; i++) {
       await vi.waitFor(() => expect(asked.length).toBeGreaterThan(i));
@@ -100,7 +104,98 @@ describe('the photos kept in the account', () => {
 
   it('ask again for a picture that did not come', async () => {
     vi.mocked(invoke).mockRejectedValueOnce(new Error('no')).mockResolvedValueOnce('data:x');
-    expect(await stored.picture('1')).toBeNull();
-    expect(await stored.picture('1')).toBe('data:x');
+    expect(await stored.picture(photo(1))).toBeNull();
+    expect(await stored.picture(photo(1))).toBe('data:x');
+  });
+
+  describe('without a small picture in the account', () => {
+    const bare = (n: number, more: Partial<StoredPhoto> = {}): StoredPhoto => ({ ...photo(n), small: false, ...more });
+    const calls = () => vi.mocked(invoke).mock.calls.map(([c, a]) => `${c} ${(a as { id: string }).id}`);
+    beforeEach(() => {
+      stored.shown = true;
+      vi.mocked(invoke).mockImplementation(async (c) => (c === 'remote_stored_whole' ? new ArrayBuffer(3) : undefined));
+    });
+
+    it('get one from the whole photo, one after the other, which the account keeps', async () => {
+      expect(await Promise.all([stored.picture(bare(1)), stored.picture(bare(2)), stored.picture(bare(1))])).toEqual(['data:made', 'data:made', 'data:made']);
+      expect(calls()).toEqual(['remote_stored_whole 1', 'remote_stored_draw 1', 'remote_stored_whole 2', 'remote_stored_draw 2']);
+      expect(invoke).toHaveBeenCalledWith('remote_stored_draw', { id: '1', picture: 'data:made' });
+      expect(smallOf.mock.calls[0]![0].type).toBe('image/jpeg');
+    });
+
+    it('show it, and go on with the next, when it did not reach the account', async () => {
+      vi.mocked(invoke).mockImplementation(async (c) => {
+        if (c === 'remote_stored_draw') throw new Error('no');
+        return new ArrayBuffer(3);
+      });
+      expect(await Promise.all([1, 2].map((n) => stored.picture(bare(n))))).toEqual(['data:made', 'data:made']);
+    });
+
+    it('are not fetched for an account that takes no pictures, until the account may be another', async () => {
+      vi.mocked(invoke).mockImplementation(async (c) => {
+        if (c === 'remote_stored_draw') return false;
+        return c === 'remote_stored_whole' ? new ArrayBuffer(3) : page(0, 0, null);
+      });
+      expect(await Promise.all([1, 2, 3].map((n) => stored.picture(bare(n))))).toEqual(['data:made', null, null]);
+      expect(await stored.picture(bare(2))).toBeNull();
+      expect(calls()).toEqual(['remote_stored_whole 1', 'remote_stored_draw 1']);
+      stored.clear();
+      expect(await stored.picture(bare(2))).toBe('data:made');
+    });
+
+    it('show the one of the account once it has one, also where none could be drawn', async () => {
+      smallOf.mockResolvedValue(null);
+      expect(await stored.picture(bare(1))).toBeNull();
+      vi.mocked(invoke).mockResolvedValue('data:theirs');
+      expect(await stored.picture(photo(1))).toBe('data:theirs');
+    });
+
+    it('are not fetched for the account that came after while the page stays open', async () => {
+      const slow = later<ArrayBuffer>();
+      vi.mocked(invoke).mockImplementation(async (c) => (c === 'remote_stored_whole' ? slow.promise : page(0, 0, null)));
+      const both = [stored.picture(bare(1)), stored.picture(bare(2))];
+      await vi.waitFor(() => expect(invoke).toHaveBeenCalledTimes(1));
+      stored.clear();
+      slow.done(new ArrayBuffer(3));
+      await Promise.all(both);
+      expect(vi.mocked(invoke).mock.calls.map(([c]) => c)).toEqual(['remote_stored_whole', 'remote_stored']);
+    });
+
+    it('are fetched once when they cannot be drawn, and again after the account was not reached', async () => {
+      smallOf.mockResolvedValue(null);
+      expect([await stored.picture(bare(1)), await stored.picture(bare(1))]).toEqual([null, null]);
+      expect(calls()).toEqual(['remote_stored_whole 1']);
+      vi.mocked(invoke).mockRejectedValueOnce(new Error('no'));
+      smallOf.mockResolvedValue('data:made');
+      expect([await stored.picture(bare(2)), await stored.picture(bare(2))]).toEqual([null, 'data:made']);
+    });
+
+    it('are not fetched once the page is left, and give nothing to the account that came after', async () => {
+      stored.shown = false;
+      expect(await stored.picture(bare(1))).toBeNull();
+      expect(invoke).not.toHaveBeenCalled();
+      const slow = later<ArrayBuffer>();
+      vi.mocked(invoke).mockReturnValueOnce(slow.promise);
+      stored.shown = true;
+      const [one, two] = [stored.picture(bare(1)), stored.picture(bare(2))];
+      await vi.waitFor(() => expect(invoke).toHaveBeenCalledTimes(1));
+      stored.shown = false;
+      stored.clear();
+      slow.done(new ArrayBuffer(3));
+      await Promise.all([one, two]);
+      expect(calls()).toEqual(['remote_stored_whole 1']);
+    });
+
+    it('are left alone when they are large, or of a kind that is not drawn here', () => {
+      expect(stored.pictured(bare(1))).toBe(true);
+      expect(stored.pictured(bare(1, { bytes: 40_000_001 }))).toBe(false);
+      expect(stored.pictured(bare(1, { name: 'a.psd' }))).toBe(false);
+      expect(stored.pictured(photo(1))).toBe(true);
+    });
+
+    it('are drawn from a HEIC on a Mac only', () => {
+      const [mac, windows] = ['Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)'];
+      expect([drawnAs('a.HEIC', mac), drawnAs('a.HEIC', windows), drawnAs('a.JPG', windows), drawnAs('heic', mac)]).toEqual(['image/heic', null, 'image/jpeg', null]);
+    });
   });
 });

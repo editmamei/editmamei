@@ -254,6 +254,8 @@ fn main() {
             remote::remote_included,
             remote::remote_stored,
             remote::remote_stored_small,
+            remote::remote_stored_whole,
+            remote::remote_stored_draw,
             remote::remote_stored_file,
             editor_window::open_in_window,
             remote::remote_stored_save,

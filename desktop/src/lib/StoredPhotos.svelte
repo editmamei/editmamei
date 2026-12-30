@@ -140,7 +140,9 @@
           <li class="flex flex-col overflow-hidden rounded-xl border border-prompt-border bg-prompt">
             <div class="flex aspect-[4/3] items-center justify-center bg-cream">
               {#if stored.pictured(p)}
-                {#await stored.picture(p.id) then src}
+                {#await stored.picture(p)}
+                  {#if !p.small}<span class="text-xs text-brand-light">No picture yet</span>{/if}
+                {:then src}
                   {#if src}<img {src} alt="" class="h-full w-full object-contain" />{:else}<span class="text-xs text-brand-light">No picture</span>{/if}
                 {/await}
               {:else}
