@@ -105,7 +105,7 @@
         onclick={() => fix(a.id)}
         class="shrink-0 rounded-lg border border-prompt-border bg-cream px-4 py-2 text-sm font-semibold hover:bg-sage disabled:cursor-default disabled:text-brand/45"
       >
-        {a.label}
+        {a.id === 'recheck' && setup.rechecking ? 'Looking...' : a.label}
       </button>
     {/each}
   </section>

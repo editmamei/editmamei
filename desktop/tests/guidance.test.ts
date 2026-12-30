@@ -1,4 +1,7 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { pingFromStatus } from '../src/lib/tool-names';
 import type { ClientReport } from '../src/lib/cli';
 import { describeCall, baseName } from '../src/lib/chat/describe';
 import {
@@ -109,6 +112,18 @@ describe('gettingStarted', () => {
     expect(gimp.title).toBe('GIMP open');
     expect(gimp.detail).toContain('GIMP');
     expect(gimp.detail).not.toContain('Photoshop');
+  });
+  it('says that an editor is still starting, and not that it is closed', () => {
+    const status = (note: string) => pingFromStatus({ isError: false, text: '', data: { editors: [{ editor: 'gimp', loaded: true }], unreachable: [note] } }, 'GIMP');
+    // The engine's words, from src/backends/gimp/session.ts.
+    const engine = readFileSync(resolve(__dirname, '../../src/backends/gimp/session.ts'), 'utf8');
+    for (const said of ['GIMP is still starting.', 'GIMP is restarting after stopping unexpectedly.']) {
+      expect(engine).toContain(said);
+      const step = gettingStarted(base({ editor: 'GIMP', ping: status(`GIMP: ${said}`) }))[1];
+      expect(step.state).toBe('checking');
+      expect(step.detail).toContain('GIMP is still starting');
+    }
+    expect(gettingStarted(base({ editor: 'GIMP', ping: status('GIMP: no answer') }))[1].state).toBe('problem');
   });
   it('checks while the status loads and is done only when an app uses this one', () => {
     expect(gettingStarted(base({ clients: null }))[2]).toMatchObject({ state: 'checking', detail: 'Checking your AI apps...' });

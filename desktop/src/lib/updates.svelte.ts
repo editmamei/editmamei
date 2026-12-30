@@ -1,4 +1,5 @@
-// New versions of the app: the check when it opens, the question to an earlier install, and the install itself.
+// New versions of the app: the check when it opens and once a day after that, the question to an earlier install, and
+// the install itself.
 // One state for the banner and Settings, Updates and about, so both show the same update and the same progress.
 import { updateCheck, updateCheckAtLaunch, updateInstall, updateSettings, updateSettingsSet } from './cli';
 import type { UpdateInfo, UpdateSettings } from './cli';
@@ -21,6 +22,10 @@ const app: UpdateCalls = {
   install: updateInstall
 };
 
+const DAY = 24 * 60 * 60_000;
+/** How often the app looks whether a day has passed. A timer of a whole day would stand still while the computer sleeps. */
+const LOOK_AT_THE_CLOCK = 30 * 60_000;
+
 export class Updates {
   settings = $state<UpdateSettings | null>(null);
   update = $state<UpdateInfo | null>(null);
@@ -36,6 +41,8 @@ export class Updates {
 
   #calls: UpdateCalls;
   #started = false;
+  /** When the last check that nobody asked for began. */
+  #looked = 0;
   /** Counts the button's checks: a launch check that ends after one is out of date. */
   #asked = 0;
 
@@ -57,6 +64,14 @@ export class Updates {
   async start(): Promise<void> {
     if (this.#started) return;
     this.#started = true;
+    setInterval(() => void this.daily(), LOOK_AT_THE_CLOCK);
+    await this.refresh();
+    if (this.settings?.launch === 'check') await this.#checkQuietly();
+  }
+
+  /** Once a day while the app stays open. The setting is read again first: offline mode may be on by now. */
+  async daily(): Promise<void> {
+    if (Math.abs(Date.now() - this.#looked) < DAY || this.checking || this.installing) return;
     await this.refresh();
     if (this.settings?.launch === 'check') await this.#checkQuietly();
   }
@@ -76,6 +91,7 @@ export class Updates {
 
   async #checkQuietly(): Promise<void> {
     const asked = this.#asked;
+    this.#looked = Date.now();
     try {
       const found = await this.#calls.checkAtLaunch();
       if (found && asked === this.#asked) this.update = found;

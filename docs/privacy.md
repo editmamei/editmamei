@@ -875,9 +875,9 @@ access and erasure, below, cover the per-install rows too.
 
 ### App updates
 
-The app can check for a new version of itself when it opens. The check is on for a new install. If
+The app can check for a new version of itself when it opens, and once a day while it stays open. The check is on for a new install. If
 you already had the app, it asks you first, and the check stays off until you say yes. A yes also
-checks right away. Change it in Settings, then General, under **Check for app updates at launch**.
+checks right away. Change it in Settings, then General, under **Check for app updates**.
 App versions without that setting check only when you press **Check for updates** in Settings, and
 that button works with the setting off too.
 
@@ -885,8 +885,8 @@ that button works with the setting off too.
   and no usage data.
 - Nothing installs until you choose to. The update is then downloaded from the same place, and
   checked against Editmamei's signature before it installs.
-- At launch, a check that fails says nothing and is not repeated until the next launch.
-- Offline mode, or a settings file that can't be read, turns the check at launch off. A copy
+- A check that fails says nothing. The app tries again the next day, or when it next opens.
+- Offline mode, or a settings file that can't be read, turns this check off. A copy
   installed with Nix never checks, because Nix updates it.
 - Your answer is kept in `update-check.json`, in the app's own settings folder on your computer. It
   is separate from the engine's `update_check` setting, described under [Update check](#update-check).

@@ -27,6 +27,7 @@
   import { openSettings } from '../lib/nav.svelte';
   import { edition } from '../lib/edition.svelte';
   import { takeAsk } from '../lib/chat/ask';
+  import { draft } from '../lib/chat/draft.svelte';
   import { chatSuggestions, suggestionAction, type Suggestion } from '../lib/gating';
   import ProBadge from '../lib/ProBadge.svelte';
   import UpgradeCard from '../lib/UpgradeCard.svelte';
@@ -58,7 +59,7 @@
   };
 
   const asked = takeAsk();
-  let draft = $state(asked);
+  draft.add(asked);
   let box: HTMLTextAreaElement | undefined = $state();
   let list: HTMLDivElement;
   /** Seconds the model has been silent since the last thing that moved. */
@@ -122,21 +123,17 @@
     if (e.target instanceof HTMLImageElement && following && list.scrollTop >= lastTop) list.scrollTo({ top: list.scrollHeight });
   }
 
-  /** Files waiting to go with the next message. */
-  let attached = $state<Attachment[]>([]);
   /** Why the last file could not be attached; '' when nothing went wrong. */
   let attachError = $state('');
   /** A file is being dragged over the window. */
   let dragging = $state(false);
 
-  /** Files still being read; Send waits for them, so none is lost. */
-  let attaching = $state(0);
-  const full = () => attached.length >= MAX_ATTACHMENTS;
+  const full = () => draft.files.length >= MAX_ATTACHMENTS;
   const fullText = `A message can carry ${MAX_ATTACHMENTS} files at most.`;
 
   async function addAll(make: (() => Promise<Attachment>)[]) {
     attachError = '';
-    attaching++;
+    draft.reading++;
     try {
       for (const m of make) {
         if (full()) {
@@ -150,13 +147,13 @@
             attachError = fullText;
             return;
           }
-          attached.push(a);
+          draft.files.push(a);
         } catch (e) {
           attachError = errorText(e);
         }
       }
     } finally {
-      attaching--;
+      draft.reading--;
     }
   }
 
@@ -225,16 +222,13 @@
   /** Empties the box and returns what it held. Sending moves the view back to the end, to follow the reply. */
   function takeDraft() {
     following = true;
-    const out = { text: draft, files: attached };
-    draft = '';
-    attached = [];
     attachError = '';
-    return out;
+    return draft.take();
   }
 
   /** Sends the box, or queues it while the assistant is working. */
   async function submit() {
-    if ((!draft.trim() && !attached.length) || attaching) return;
+    if ((!draft.text.trim() && !draft.files.length) || draft.reading) return;
     if (chat.busy) {
       const { text, files } = takeDraft();
       chat.enqueue(text, files);
@@ -247,7 +241,7 @@
 
   /** Steer: stops the assistant and sends the box as soon as it has stopped. */
   function steerNow() {
-    if ((!draft.trim() && !attached.length) || attaching) return;
+    if ((!draft.text.trim() && !draft.files.length) || draft.reading) return;
     const { text, files } = takeDraft();
     const id = chat.enqueue(text, files);
     if (id !== null) chat.steer(id);
@@ -271,7 +265,7 @@
       lockedSuggestion = s.text;
     } else {
       lockedSuggestion = null;
-      draft = s.text;
+      draft.text = s.text;
     }
   }
 </script>
@@ -552,16 +546,16 @@
     {:else if chat.messages.length && chat.blocker}
       <p class="mb-2 text-xs text-terracotta-ink" data-testid="chat-blocker-inline">{chat.blocker}</p>
     {/if}
-    {#if attached.length}
+    {#if draft.files.length}
       <div class="mb-2 flex flex-wrap gap-1" data-testid="chat-attached">
-        {#each attached as a (a.id)}
+        {#each draft.files as a (a.id)}
           <span class="flex items-center gap-1 rounded-full border border-prompt-border bg-white py-0.5 pr-1 pl-2 text-xs" title={a.path ?? a.name}>
             {a.kind === 'image' ? 'Photo' : a.kind === 'text' ? 'Text' : a.kind === 'document' ? 'Document' : 'File'}: {a.name}
             <button
               type="button"
               aria-label={`Remove ${a.name}`}
               data-testid="chat-attached-remove"
-              onclick={() => (attached = attached.filter((x) => x.id !== a.id))}
+              onclick={() => (draft.files = draft.files.filter((x) => x.id !== a.id))}
               class="rounded-full px-1 hover:bg-sage">×</button
             >
           </span>
@@ -575,7 +569,7 @@
       <button
         type="button"
         onclick={() => void pickFiles()}
-        disabled={attached.length >= MAX_ATTACHMENTS}
+        disabled={draft.files.length >= MAX_ATTACHMENTS}
         aria-label="Attach files"
         title="Attach files: photos, PDFs, documents, text, or files your editor opens (PSD, TIFF, raw). You can also drag them onto the chat."
         data-testid="chat-attach"
@@ -587,7 +581,7 @@
       </button>
       <textarea
         bind:this={box}
-        bind:value={draft}
+        bind:value={draft.text}
         onkeydown={onKey}
         onpaste={onPaste}
         rows="2"
@@ -602,11 +596,11 @@
           : 'border-prompt-border'}"
       ></textarea>
       {#if chat.busy}
-        {#if draft.trim() || attached.length}
+        {#if draft.text.trim() || draft.files.length}
           <button
             type="button"
             onclick={() => void submit()}
-            disabled={attaching > 0}
+            disabled={draft.reading > 0}
             data-testid="chat-queue"
             title="Send this when the assistant finishes (Enter)"
             class="rounded-lg border border-prompt-border bg-white px-3 py-2 text-sm font-semibold hover:bg-sage disabled:opacity-40">Queue</button
@@ -614,7 +608,7 @@
           <button
             type="button"
             onclick={steerNow}
-            disabled={attaching > 0}
+            disabled={draft.reading > 0}
             data-testid="chat-steer"
             title="Stop the assistant and send this now"
             class="rounded-lg bg-brand px-3 py-2 text-sm font-semibold text-accent hover:bg-brand-light disabled:opacity-40">Steer</button
@@ -630,7 +624,7 @@
         <button
           type="button"
           onclick={() => void submit()}
-          disabled={(!draft.trim() && !attached.length) || attaching > 0 || !!chat.blocker}
+          disabled={(!draft.text.trim() && !draft.files.length) || draft.reading > 0 || !!chat.blocker}
           data-testid="chat-send"
           class="rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-accent hover:bg-brand-light disabled:opacity-40">Send</button
         >

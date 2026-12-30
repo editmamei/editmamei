@@ -307,6 +307,8 @@ describe('file path arguments', () => {
         if (READ_BY_NAME.includes(arg) && !(NOT_READ_ARGS[tool] ?? []).includes(arg)) {
           expect(['string', 'array', 'object', undefined], `${tool}.${arg} is read as a path but is a ${String(type)}`).toContain(Array.isArray(type) ? type[0] : type);
           expect((spec as { enum?: unknown }).enum, `${tool}.${arg} is a fixed choice, not a file`).toBeUndefined();
+          // A layer, a path or a selection that goes by its name.
+          expect(String((spec as { description?: unknown }).description), `${tool}.${arg} is a name, not a file`).not.toMatch(/\bby (its )?name\b/i);
         }
       }
     }

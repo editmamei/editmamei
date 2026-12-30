@@ -10,6 +10,19 @@ earlier versions are preserved in the archived wiki repository's
 
 ## [Unreleased]
 
+### Changed
+
+- **Editmamei Desktop looks for a new version once a day while it stays open.** Until now it looked only when it opened. The
+  setting is now called "Check for app updates" and turns both off.
+
+### Fixed
+
+- **A message you have not sent stays in the chat box when you go to another screen.** Its attached files stay too.
+- **The chat saves a photo from PhotoCraft at the first try.** It no longer names a folder that PhotoCraft may not write to.
+- **The chat no longer asks for file access because of a path's or a layer's name.**
+- **Home says that GIMP is still starting,** instead of saying that it is closed, and turns to ready by itself.
+- **Check again shows that it is looking.**
+
 ## [Editmamei Desktop 0.12.7] — 2026-12-30
 
 - **Editmamei Desktop runs Editmamei Engine 2.2.2.** The changes of 2.2.1 and 2.2.2, below, are in the app too.

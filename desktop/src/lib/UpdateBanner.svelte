@@ -24,10 +24,10 @@
 {:else if updates.asking}
   <div class={box} role="status" data-testid="update-question">
     <div class="min-w-0 flex-1">
-      <p class="font-medium">Check for new versions when Editmamei opens?</p>
+      <p class="font-medium">Check for new versions of Editmamei?</p>
       <p class="mt-1 text-xs text-brand-light">
-        If you say yes, the app asks downloads.editmamei.com for the latest version now and each time it opens,
-        with no install ID. Nothing installs until you say so. You can change this in Settings, then General.
+        If you say yes, the app asks downloads.editmamei.com for the latest version now, each time it opens,
+        and once a day while it stays open, with no install ID. Nothing installs until you say so. You can change this in Settings, then General.
       </p>
       {#if updates.settingError}
         <p class="mt-1 text-xs text-terracotta-ink" role="alert" data-testid="update-question-error">{updates.settingError}</p>
@@ -39,7 +39,7 @@
         data-testid="update-question-yes"
         disabled={updates.saving}
         onclick={() => void updates.answer(true)}
-        class="{button} bg-brand text-accent hover:bg-brand-light">Yes, check at launch</button
+        class="{button} bg-brand text-accent hover:bg-brand-light">Yes, check</button
       >
       <button
         type="button"

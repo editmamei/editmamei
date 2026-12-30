@@ -129,7 +129,8 @@ reports a failure as no update. The answer is in `update-check.json` in the app'
 launch writes the file: yes for a new install, and no answer yet (`null`) for one that ran before or could not check then,
 which is asked at each launch (`update_prefs.rs` says how it tells them apart). A Nix copy writes no file.
 A start without a window looks too, under the same setting (`check_unseen`, a few tries while there is no network), and the icon beside
-the clock offers what it found. Nothing looks again while the app runs.
+the clock offers what it found. With a window, the app looks again once a day while it runs (`Updates.daily`), by the clock and not by a
+timer of a day, which would stand still while the computer sleeps.
 
 An install asks first when it would close a chat, or stop an AI app that works here through remote control. What was on before it is on
 after it, remote control and the photo folder both, also when the install fails (`remote::before_update` and `remote::resume`).

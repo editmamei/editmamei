@@ -389,10 +389,10 @@
       {@const lock = launchCheckLock(updates.settings.blocked)}
       <div class="flex items-center justify-between gap-4 border-b border-prompt-border px-5 py-4" data-testid="launch-check">
         <div>
-          <div class="text-sm font-semibold">Check for app updates at launch</div>
+          <div class="text-sm font-semibold">Check for app updates</div>
           <div class="text-xs text-brand-light">
-            When this app opens, it asks downloads.editmamei.com whether a newer version of Editmamei Desktop is out, with no
-            install ID. It asks you before it installs anything. With this off, you can still press Check for updates in
+            When this app opens, and once a day while it stays open, it asks downloads.editmamei.com whether a newer version
+            of Editmamei Desktop is out, with no install ID. It asks you before it installs anything. With this off, you can still press Check for updates in
             Updates and about.
           </div>
           {#if lock}<div class="mt-1 text-xs font-medium text-brand" data-testid="launch-check-locked">{lock}</div>{/if}
@@ -403,7 +403,7 @@
         <button
           type="button"
           role="switch"
-          aria-label="Check for app updates at launch"
+          aria-label="Check for app updates"
           aria-checked={updates.settings.on && !lock}
           data-testid="launch-check-switch"
           disabled={saving !== '' || updates.saving || lock !== ''}

@@ -155,10 +155,13 @@ export function pingFromStatus(
   const id = EDITOR_ID[editor];
   // The engine loads some editors without checking that they are installed, and says so here when one is not.
   const absent = editors.some((e) => e.editor === id && e.not_running === 'absent');
-  const connected = loaded.includes(id) && !absent && !unreachable.some((n) => n.startsWith(`${editor}:`));
+  const silent = unreachable.find((n) => n.startsWith(`${editor}:`));
+  const connected = loaded.includes(id) && !absent && !silent;
+  // The engine's own words for a GIMP that is on its way (`gimp_starting`).
+  const starting = !!silent && /\bis (still starting|restarting)\b/.test(silent);
   return {
     isError: false,
     text: res.text,
-    data: { connected, editors_loaded: loaded.join(', ') || 'none', open_documents: docs, default_editor: d.default_editor ?? 'automatic' }
+    data: { connected, ...(starting ? { starting } : {}), editors_loaded: loaded.join(', ') || 'none', open_documents: docs, default_editor: d.default_editor ?? 'automatic' }
   };
 }

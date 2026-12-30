@@ -68,6 +68,10 @@ export function editorConnected(ping: { isError: boolean; data?: unknown }): boo
   return true;
 }
 
+/** An editor that has not answered because it is still starting. */
+export const editorStarting = (ping: { data?: unknown } | null): boolean =>
+  (ping?.data as { starting?: unknown } | null | undefined)?.starting === true;
+
 /** The four setup steps: on Home until this install is set up, and always in Settings, "Setup and repair". */
 export function gettingStarted(i: StartInput): Step[] {
   const restarting = i.engine.restarting === true;
@@ -109,6 +113,9 @@ export function gettingStarted(i: StartInput): Step[] {
   } else if (!i.ping) {
     editor.state = 'checking';
     editor.detail = craft ? 'Checking PhotoCraft...' : `Checking whether ${i.editor} is open...`;
+  } else if (editorStarting(i.ping)) {
+    editor.state = 'checking';
+    editor.detail = `${i.editor} is still starting. The first time can take a few minutes.`;
   } else if (!editorConnected(i.ping)) {
     editor.state = 'problem';
     editor.detail = craft

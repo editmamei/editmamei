@@ -452,6 +452,8 @@ export const NOT_READ_ARGS: Record<string, readonly string[]> = {
   export_photo: ['file_path'], // writes
   layer_mask: ['source'], // what the mask is made from: the selection, white or black
   add_adjustment: ['preset'], // a curves preset's name from a fixed list
+  path: ['path'], // the path's own name
+  apply_image: ['source'], // the layer to read, by name
 };
 
 /** Arguments that take either a preset's own name (no folder in it, not a file the chat chose) or a file's path. */

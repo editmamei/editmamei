@@ -42,7 +42,7 @@ import { METERED_MAX_FAILURES, METERED_MAX_STEPS, runTurn, type ToolRun, type Tu
 import { CHECK_SPEC, CHECK_TOOL, checkEdit, checklistPrompt, engineList, keepList, LIST_TOOL, listSpec, withList } from './checklist';
 import { GENERAL_PLAN_PROMPT, GENERAL_PLAN_SPEC, GENERAL_PLAN_TOOL, HIDDEN_FOR_APP_PLANNING, LastPlan, MINDSET_PROMPT, MINDSET_TOOL, MINDSET_TOOL_SPEC, MINDSET_TOOL_SPEC_VERBS, PLAN_VERB, callPlanner, generalPlan, planWithMindset, plannerOf } from './preplan';
 import { CLOUD_PHOTOS_PROMPT, CLOUD_SPECS, cloudPhotos, isCloudTool } from './cloud-photos';
-import { chatExportDir, chatWorkDir, exportDirLine, userHome, workDirLine, workFolderLine } from './workdir';
+import { chatExportDir, chatWorkDir, exportDirLine, PHOTOCRAFT_SAVES_LINE, userHome, workDirLine, workFolderLine } from './workdir';
 import { composeMessage, type Attachment } from './attachments';
 import { cacheNote, contextUsed, contextWindow, meterDetail, meterShare, meterText } from './context';
 import { ollamaList, ollamaProvider, ollamaShow, setAllowRemote, tauriOllamaIO, type OllamaModelInfo } from './ollama';
@@ -849,7 +849,9 @@ ${workFolderLine(aiSettings.workFolder)}` + (catalog ? `
 
 ${CLOUD_PHOTOS_PROMPT}` : '') + (saveDir ? `
 
-${exportDirLine(saveDir)}` : ''),
+${exportDirLine(saveDir)}` : '') + (engine.loadedEditors.includes('photocraft') && !engine.absentEditors.includes('photocraft') ? `
+
+${PHOTOCRAFT_SAVES_LINE}` : ''),
           thinkingModel: !hosted && this.thinking,
           ...(this.metered ? { maxSteps: METERED_MAX_STEPS, maxFailures: METERED_MAX_FAILURES } : {}),
           ...(small ? { smallTools: true } : {}),
