@@ -24,8 +24,8 @@ earlier versions are preserved in the archived wiki repository's
 
 - **Cloud photos in Editmamei Desktop shows far fewer photos without a picture.** The app now makes the missing small picture of a JPEG,
   PNG or WebP of up to 40 MB, on a Mac of a HEIC too, and your account keeps it, so the web page shows it as well.
-- **Cloud photos in Editmamei Desktop never shows the photos of the person who was signed in before you.** When a computer is still in
-  someone else's account, Cloud photos and the chat now say so and how to put your own there.
+- **Cloud photos in Editmamei Desktop no longer lists the photos of the person who was signed in before you.** When the computer is still
+  in another account, Cloud photos and the chat now say so, and how to use your own there.
 
 ## [2.2.1] — 2026-12-30
 

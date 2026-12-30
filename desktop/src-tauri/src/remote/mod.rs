@@ -2128,27 +2128,28 @@ pub async fn remote_included(app: AppHandle) -> Result<Option<stored::Included>,
     Ok(stored::included(&account).await)
 }
 
-/// This computer, for the photos of the account it is in: only while nobody else is signed in to the app.
+/// This computer, for the photos of the account it is in: only while the person of that account is signed in to the app. To its
+/// end even when nobody waits for it any more, since it may renew the sign-in.
 async fn as_computer(app: &AppHandle) -> Result<(Arc<ConnectState>, Identity), AppError> {
-    let a = app.clone();
-    let (connect, id) = off_thread(move || {
-        let state = a.state::<RemoteState>();
-        let id = state.identity()?;
-        let id = id.ok_or("This computer is not in your account.")?;
-        Ok::<_, AppError>((state.connect()?.clone(), id))
-    })
-    .await??;
-    let account = app.state::<ConnectState>();
-    // A build for a test server has its sign-in elsewhere: the two cannot be compared.
-    if account.origin() == connect.origin() {
+    let app = app.clone();
+    tokio::spawn(async move {
+        let a = app.clone();
+        let (connect, id) = off_thread(move || {
+            let state = a.state::<RemoteState>();
+            let id = state.identity()?;
+            let id = id.ok_or("This computer is not in your account.")?;
+            Ok::<_, AppError>((state.connect()?.clone(), id))
+        })
+        .await??;
         let key = DeviceKey::from_text(&id.key)?;
         let state = app.state::<RemoteState>();
-        state
-            .checked
-            .theirs(&me(&connect, &id, &key), &account)
-            .await?;
-    }
-    Ok((connect, id))
+        let account = app.state::<ConnectState>();
+        let me = me(&connect, &id, &key);
+        state.checked.theirs(&me, &account).await?;
+        Ok((connect, id))
+    })
+    .await
+    .map_err(|_| "Your cloud photos could not be reached. Try again.")?
 }
 
 /// Ends every photo that is on its way for the window: nothing of the account comes or goes after a sign-out.

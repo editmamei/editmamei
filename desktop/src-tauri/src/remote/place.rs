@@ -72,7 +72,7 @@ pub async fn standing(me: &Me<'_>) -> Standing {
     read(status, &said.unwrap_or_default())
 }
 
-pub const ANOTHERS: &str = "This computer is in another person's Editmamei account, so those cloud photos are not shown to you. To use your own here, sign out on the Account page and take this computer out of the account there, then sign in again.";
+pub const ANOTHERS: &str = "This computer is in another Editmamei account than the one you are signed in to, so its cloud photos are not shown. To use your own here, sign out on the Account page and take this computer out of the account there. Then sign in again and add it to yours.";
 const NOT_CHECKED: &str = "Editmamei could not check whose cloud photos these are. Try again.";
 
 /// Whether a sign-in to the app is of the person whose account this computer is in.
@@ -98,7 +98,9 @@ async fn whose(me: &Me<'_>, token: &str) -> Result<Whose, String> {
         (200, Some(true)) => Ok(Whose::Theirs),
         (200, Some(false)) => Ok(Whose::Anothers),
         // A Connect that does not compare them.
-        (200, None) if said["remote"].is_boolean() => Ok(Whose::Theirs),
+        (200, None) if said["remote"].is_boolean() && said.get("same").is_none() => {
+            Ok(Whose::Theirs)
+        }
         (401, _) if said["error"] == "invalid_token" => Ok(Whose::Ended),
         (401, _) if is_out(status, &said) => Err(NOT_IN.into()),
         _ => Err(NOT_CHECKED.into()),
@@ -116,9 +118,11 @@ pub struct Checked(tokio::sync::Mutex<Option<([u8; 32], bool)>>);
 
 impl Checked {
     /// The photos of the account are only for the person it belongs to: the app keeps its sign-in apart from what this
-    /// computer is in, and someone else may have signed in since. `app`: the sign-in. With nobody signed in there is nobody else.
+    /// computer is in, and someone else may have signed in since. `app`: the sign-in. Without one the photos are nobody's to see:
+    /// the window can go on showing a page for a while after a sign-in ended. Not to be dropped half way: it may renew the sign-in.
     pub async fn theirs(&self, me: &Me<'_>, app: &ConnectState) -> Result<(), String> {
-        if !app.status().linked {
+        // A build for a test server has its sign-in elsewhere: the two cannot be compared, and the token is not that server's.
+        if app.origin() != me.connect.origin() {
             return Ok(());
         }
         // One at a time: the others find the answer.
@@ -182,7 +186,7 @@ pub fn others(said: &Value) -> Option<String> {
 mod tests {
     use super::super::photos::tests::{account, answer};
     use super::*;
-    use crate::connect::tests::signed_in;
+    use crate::connect::tests::{fake, signed_in, signed_in_until_now, unlinked, unreadable};
     use serde_json::json;
 
     #[test]
@@ -279,7 +283,15 @@ mod tests {
             user: "u2",
             ..a.me()
         };
-        assert!(checked.theirs(&moved, &app).await.is_err());
+        let said = checked.theirs(&moved, &app).await;
+        assert_eq!(said, Err(ANOTHERS.to_string()));
+        // Another computer in the same account is asked for too.
+        let device = Me {
+            device: "dev_2",
+            ..a.me()
+        };
+        let _ = checked.theirs(&device, &app).await;
+        assert_eq!(a.seen.lock().unwrap().len(), 3);
     }
 
     #[tokio::test]
@@ -287,13 +299,14 @@ mod tests {
         let answers = vec![
             says(503, json!({ "error": "temporarily_unavailable" })),
             says(200, json!([])),
+            says(200, json!({ "remote": true, "same": null })),
             says(401, json!({ "error": "unknown_computer" })),
             says(200, json!({ "remote": true, "same": true })),
         ];
         let a = account("whose-unsure", answers).await;
         let app = signed_in(&a.connect, &["one"]);
         let checked = Checked::default();
-        for why in [NOT_CHECKED, NOT_CHECKED, NOT_IN] {
+        for why in [NOT_CHECKED, NOT_CHECKED, NOT_CHECKED, NOT_IN] {
             assert_eq!(checked.theirs(&a.me(), &app).await, Err(why.to_string()));
         }
         assert_eq!(checked.theirs(&a.me(), &app).await, Ok(()));
@@ -304,29 +317,68 @@ mod tests {
         let over = || says(401, json!({ "error": "invalid_token" }));
         let yes = says(200, json!({ "remote": false, "same": true }));
         let a = account("whose-renewed", vec![over(), yes]).await;
-        // The third look at the keychain finds the sign-in renewed.
-        let app = signed_in(&a.connect, &["old", "old", "new"]);
+        // The second look at the keychain finds the sign-in renewed.
+        let app = signed_in(&a.connect, &["old", "new"]);
         assert_eq!(Checked::default().theirs(&a.me(), &app).await, Ok(()));
         let sent = |i: usize| a.seen.lock().unwrap()[i].bearer.clone();
         assert_eq!([sent(0), sent(1)], ["Bearer old", "Bearer new"]);
 
         let a = account("whose-over", vec![over()]).await;
-        let app = signed_in(&a.connect, &["old", "old", "new"]);
+        let app = signed_in(&a.connect, &["old", "new"]);
         let said = Checked::default().theirs(&a.me(), &app).await;
         assert_eq!(said, Err(NOT_CHECKED.to_string()));
         assert_eq!(a.seen.lock().unwrap().len(), 2);
     }
 
     #[tokio::test]
-    async fn a_connect_that_does_not_compare_and_an_app_nobody_signed_in_to_change_nothing() {
+    async fn a_sign_in_that_ends_here_opens_nothing_however_often_it_is_tried() {
+        let service = fake().await;
+        let a = account("whose-ended", vec![says(500, json!({}))]).await;
+        let at = super::super::photos::tests::to(&service.base);
+        let me = Me {
+            connect: &at,
+            ..a.me()
+        };
+        let checked = Checked::default();
+        // The service does not renew it, which deletes it here.
+        let app = signed_in_until_now(&service);
+        assert!(app.status().linked);
+        for _ in 0..3 {
+            assert!(checked.theirs(&me, &app).await.is_err());
+            assert!(!app.status().linked);
+        }
+        assert!(checked.theirs(&me, &unlinked(&service).0).await.is_err());
+        assert!(checked.theirs(&me, &unreadable(&service)).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn many_at_once_ask_once() {
+        let yes = says(200, json!({ "remote": true, "same": true }));
+        let a = account("whose-many", vec![yes]).await;
+        let app = signed_in(&a.connect, &["one"]);
+        let (checked, me) = (Checked::default(), a.me());
+        let ask = || checked.theirs(&me, &app);
+        let all = tokio::join!(ask(), ask(), ask());
+        assert_eq!(all, (Ok(()), Ok(()), Ok(())));
+        assert_eq!(a.seen.lock().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_connect_that_does_not_compare_changes_nothing() {
         let older = says(200, json!({ "remote": true, "plan": true }));
         let a = account("whose-older", vec![older]).await;
-        let checked = Checked::default();
-        let nobody = signed_in(&a.connect, &[]);
-        assert_eq!(checked.theirs(&a.me(), &nobody).await, Ok(()));
-        assert!(a.seen.lock().unwrap().is_empty());
         let app = signed_in(&a.connect, &["one"]);
-        assert_eq!(checked.theirs(&a.me(), &app).await, Ok(()));
+        assert_eq!(Checked::default().theirs(&a.me(), &app).await, Ok(()));
+        assert_eq!(a.seen.lock().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_sign_in_to_another_server_is_not_sent() {
+        let a = account("whose-elsewhere", vec![says(200, json!({}))]).await;
+        let elsewhere = fake().await;
+        let app = signed_in_until_now(&elsewhere);
+        assert_eq!(Checked::default().theirs(&a.me(), &app).await, Ok(()));
+        assert!(a.seen.lock().unwrap().is_empty());
     }
 
     #[test]
