@@ -77,7 +77,7 @@ export interface KernelDeps {
   verbTarget?: HostApi['verbTarget'];
   /** HostApi.verbHistorySpan: count a document's history around a whole call (the verbs module). */
   verbHistorySpan?: HostApi['verbHistorySpan'];
-  /** HostApi.askedChecks: what a document's checklist is checked for (the verbs module). */
+  /** HostApi.askedChecks: what a document's checklist asks for (the verbs module). */
   askedChecks?: HostApi['askedChecks'];
   /** HostApi.verbAvailable: whether an editor runs a verb's op here (the verbs module). */
   verbAvailable?: HostApi['verbAvailable'];

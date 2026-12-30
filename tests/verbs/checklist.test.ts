@@ -1021,6 +1021,18 @@ describe('an edit from its request to its save', () => {
     );
   });
 
+  it('takes a list whose place was left out as a new one, about the photo now', async () => {
+    const stays = { goal: 'The wall stays as it is', check: 'kept', region: [0, 0, 800, 1000] };
+    const bright = { goal: 'Brighter', check: 'brighter' };
+    photo = jpeg(GRAY);
+    await call('open_photo', { file_path: 'C:/a.jpg' });
+    await plan({ checklist: [bright, stays] });
+    photo = jpeg([190, 190, 190]);
+    await call('add_adjustment', curves);
+    await plan({ checklist: [bright, { ...stays, region: undefined }] });
+    expect(textOf(await plan({ op: 'review' }))).toContain('Not met: Brighter');
+  });
+
   it('measures a list whose places were put right from the start, not from the edit', async () => {
     size = { width: 6000, height: 4000 };
     const BRIGHT = { goal: 'Brighter', check: 'brighter' };
