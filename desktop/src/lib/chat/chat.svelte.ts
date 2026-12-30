@@ -263,7 +263,7 @@ class ChatStore {
     return aiSettings.provider === 'openai-compatible' && !!this.saved && isEditmameiAiBase(this.saved.base_url);
   }
 
-  /** Whether an open model of Editmamei AI answers: it gets the short tool list, small tools and the app's planning. Claude does not. */
+  /** Whether an open model of Editmamei AI answers: it gets the short tool list, small tools and the app's planning. Claude and GPT-6 Luna do not. */
   get usingOpenModel(): boolean {
     return this.usingEditmameiKey || (this.usingAccount && aiSettings.editmameiModel === 'inkling');
   }
