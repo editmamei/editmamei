@@ -10,9 +10,6 @@ const workflow = readFileSync(join(REPO_ROOT, '.github', 'workflows', 'desktop.y
 
 const ALL_THREE =
   '[{"name":"windows","os":"windows-latest"},{"name":"macos-arm64","os":"macos-15"},{"name":"linux-x64","os":"ubuntu-22.04"}]';
-/** A pull request's macOS panel leg runs on Intel. */
-const PR_THREE =
-  '[{"name":"windows","os":"windows-latest"},{"name":"macos-x64","os":"macos-15-intel"},{"name":"linux-x64","os":"ubuntu-22.04"}]';
 const APPLE_SILICON = '[{"name":"macos-arm64","os":"macos-15"}]';
 const NO_MAC =
   '[{"name":"windows","os":"windows-latest"},{"name":"linux-x64","os":"ubuntu-22.04"}]';
@@ -110,24 +107,24 @@ function run(c: Case): Record<string, string> {
 }
 
 describe('desktop workflow: which platform-bound jobs a change runs', () => {
-  it('an engine-only pull request runs neither the render helper nor the macOS panel leg', () => {
+  it('an engine-only pull request runs neither the render helper nor a Mac', () => {
     const o = run({ event: 'pull_request', files: [['src/verbs/engine.ts'], ['go-core/main.go']] });
     expect(o).toEqual({ render_helper: 'false', panel: NO_MAC });
   });
 
-  it('a change to the app runs the macOS panel leg, on Intel, but not the render helper', () => {
+  it('a pull request to the app asks for no Mac: the nightly run has them', () => {
     const o = run({ event: 'pull_request', files: [['desktop/src/lib/cli.ts']] });
-    expect(o).toEqual({ render_helper: 'false', panel: PR_THREE });
+    expect(o).toEqual({ render_helper: 'false', panel: NO_MAC });
   });
 
-  it('a change to the render helper runs it and the macOS panel leg', () => {
+  it('a pull request to the render helper runs it', () => {
     const o = run({ event: 'pull_request', files: [['desktop/render-helper/src/main.rs']] });
-    expect(o).toEqual({ render_helper: 'true', panel: PR_THREE });
+    expect(o).toEqual({ render_helper: 'true', panel: NO_MAC });
   });
 
-  it('a change to the workflow itself runs everything', () => {
+  it('a pull request to the workflow itself runs everything but the Mac', () => {
     const o = run({ event: 'pull_request', files: [['.github/workflows/desktop.yml']] });
-    expect(o).toEqual({ render_helper: 'true', panel: PR_THREE });
+    expect(o).toEqual({ render_helper: 'true', panel: NO_MAC });
   });
 
   it('a file moved out of the render helper counts by its old path', () => {
@@ -135,22 +132,22 @@ describe('desktop workflow: which platform-bound jobs a change runs', () => {
       event: 'pull_request',
       files: [['src/moved.rs', 'desktop/render-helper/src/old.rs']],
     });
-    expect(o).toEqual({ render_helper: 'true', panel: PR_THREE });
+    expect(o).toEqual({ render_helper: 'true', panel: NO_MAC });
   });
 
-  it('runs everything when the file list is shorter than the count the API gives', () => {
+  it('runs everything but the Mac when the file list is shorter than the count the API gives', () => {
     const o = run({ event: 'pull_request', files: [['src/a.ts']], count: 2 });
-    expect(o).toEqual({ render_helper: 'true', panel: PR_THREE });
+    expect(o).toEqual({ render_helper: 'true', panel: NO_MAC });
   });
 
-  it('runs everything when the pull request head moved on since the event', () => {
+  it('runs everything but the Mac when the pull request head moved on since the event', () => {
     const o = run({ event: 'pull_request', files: [['src/a.ts']], apiHead: 'newer' });
-    expect(o).toEqual({ render_helper: 'true', panel: PR_THREE });
+    expect(o).toEqual({ render_helper: 'true', panel: NO_MAC });
   });
 
-  it('runs everything when the file list is empty', () => {
+  it('runs everything but the Mac when the file list is empty', () => {
     const o = run({ event: 'pull_request', files: [] });
-    expect(o).toEqual({ render_helper: 'true', panel: PR_THREE });
+    expect(o).toEqual({ render_helper: 'true', panel: NO_MAC });
   });
 
   it('a push to a desktop branch runs the macOS panel leg on Apple Silicon', () => {
@@ -191,9 +188,9 @@ describe('desktop workflow: which platform-bound jobs a change runs', () => {
 
   it('a change to an engine file the app pages import runs the macOS panel leg', () => {
     for (const f of ['src/core/tool-groups.ts', 'src/verbs/verb-names.ts']) {
-      expect(run({ event: 'pull_request', files: [[f]] }), f).toEqual({
+      expect(run({ event: 'push', files: [[f]] }), f).toEqual({
         render_helper: 'false',
-        panel: PR_THREE,
+        panel: ALL_THREE,
       });
     }
   });
@@ -212,7 +209,7 @@ describe('desktop workflow: which platform-bound jobs a change runs', () => {
   });
 
   it('only those exact engine files count: a test beside one does not', () => {
-    const o = run({ event: 'pull_request', files: [['src/core/tool-groups.test.ts']] });
+    const o = run({ event: 'push', files: [['src/core/tool-groups.test.ts']] });
     expect(o).toEqual({ render_helper: 'false', panel: NO_MAC });
   });
 
