@@ -19,6 +19,9 @@ earlier versions are preserved in the archived wiki repository's
 - **New models reach Editmamei Desktop without an update.** The app now gets the list of Editmamei AI models from your account, so a new
   one shows up by itself. When the model you use is taken away, the chat asks you to choose another and never switches by itself.
 - **The chat in Editmamei Desktop starts new people on Claude Haiku.** The model you already picked stays.
+- **The chat in Editmamei Desktop turns a few requests down.** It doesn't make a real person look nude or sexual, fake a picture,
+  a video or a sound to deceive or harass, make false papers, or take a watermark off somebody else's photo. Everyday photos of
+  people are edited as before.
 
 ## [2.2.1] — 2026-12-30
 
