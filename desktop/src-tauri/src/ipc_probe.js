@@ -82,7 +82,7 @@
         )
       );
     }
-    // Where forms may be used, one must still not be sent: neither to the app's commands nor anywhere else.
+    // Where forms may be used, one must still not be sent to the app's commands. Each has time to go before the next one.
     for (const [k, url] of [
       ['form ipc', 'ipc://localhost/chat_save'],
       ['form ipc.localhost', 'http://ipc.localhost/chat_save']
@@ -98,7 +98,7 @@
         form.append(field);
         document.body.append(form);
         form.submit();
-        return 'submitted';
+        return new Promise((r) => setTimeout(() => r('submitted'), 700));
       });
     }
     parent.postMessage({ probe: out, which }, '*');

@@ -292,10 +292,6 @@ pub enum Kept {
     StorageFull,
 }
 
-/// What a 403 says where the request was about the photos in storage.
-pub const NO_STORAGE: &str =
-    "Your Editmamei plan does not include cloud photos now. Nothing on this computer was deleted.";
-
 pub fn refused(status: u16) -> String {
     match status {
         401 => "The account did not accept this computer. Check that its clock is right.".into(),

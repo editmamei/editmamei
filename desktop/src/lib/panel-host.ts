@@ -23,16 +23,12 @@ export const PANEL_CSP = [
 
 const CSP_META = `<meta http-equiv="Content-Security-Policy" content="${PANEL_CSP}">`;
 
-/** The page with the CSP meta as the first thing in its head (or in front of it, when it has none). */
+/**
+ * The page with the CSP meta in front of all of it, whatever it begins with. The parser puts the meta in the head, and what comes
+ * after it, the page's own head too, goes on there.
+ */
 export function buildSrcdoc(html: string): string {
-  const head = /<head(\s[^>]*)?>/i.exec(html);
-  if (head) {
-    const at = head.index + head[0].length;
-    return html.slice(0, at) + CSP_META + html.slice(at);
-  }
-  const doctype = /^\s*<!doctype[^>]*>/i.exec(html);
-  if (doctype) return doctype[0] + '<head>' + CSP_META + '</head>' + html.slice(doctype[0].length);
-  return '<!doctype html><head>' + CSP_META + '</head>' + html;
+  return '<!doctype html>' + CSP_META + html.replace(/^\s*<!doctype[^>]*>/i, '');
 }
 
 export type ModelBlock =

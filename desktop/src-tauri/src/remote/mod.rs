@@ -333,8 +333,6 @@ pub struct RemoteState {
     turn: tokio::sync::Mutex<()>,
     /// Ends the sign-in that is open in the browser for the photo folder.
     signing: Mutex<Option<watch::Sender<bool>>>,
-    /// Changes when someone signs out or this computer leaves the account: a photo on its way for the window ends then.
-    signed_out: watch::Sender<()>,
     /// The icon as it is now.
     #[cfg(feature = "remote")]
     drawn: Mutex<Option<background::Look>>,
@@ -358,7 +356,6 @@ impl Default for RemoteState {
             keys: Mutex::default(),
             turn: tokio::sync::Mutex::new(()),
             signing: Mutex::default(),
-            signed_out: watch::Sender::new(()),
             #[cfg(feature = "remote")]
             drawn: Mutex::default(),
         }
@@ -744,7 +741,6 @@ async fn add_computer(
     let other = Some(before).filter(|b| b.was_another(&id.user));
     let mut said = Vec::from_iter(others);
     if other.is_some() {
-        end_stored(app);
         let a = app.clone();
         let off = move || folder::is_on(&a).then(|| folder::turn_off(&a));
         match tokio::task::spawn_blocking(off).await {
@@ -756,8 +752,6 @@ async fn add_computer(
     }
     state.keep(&id)?;
     if let Some(old) = other {
-        // Also what began meanwhile.
-        end_stored(app);
         forget_photos(app);
         if old.place != Role::Out && !leave(connect, &old).await {
             said.push(STILL_LISTED.into());
@@ -1954,7 +1948,6 @@ pub async fn remote_clear_activity(app: AppHandle) -> Result<Status, AppError> {
 /// it, nothing can connect as this computer.
 #[tauri::command]
 pub async fn remote_forget(app: AppHandle) -> Result<Status, AppError> {
-    end_stored(&app);
     // One that waits for the browser would hold this up until the person is done there.
     end_sign_in(&app);
     let a = app.clone();
@@ -1970,8 +1963,6 @@ pub async fn remote_forget(app: AppHandle) -> Result<Status, AppError> {
     if let Some(id) = state.kept()? {
         told = id.place == Role::Out || leave(connect, &id).await;
         state.forget_identity()?;
-        // Also what began while it was leaving.
-        end_stored(&app);
     } else {
         // Someone took the key out of the keychain already.
         state.now.lock().unwrap().forgotten(true);
@@ -2127,23 +2118,6 @@ pub async fn remote_included(app: AppHandle) -> Result<Option<stored::Included>,
     Ok(stored::included(&account).await)
 }
 
-/// Ends every photo that is on its way for the window: nothing of the account comes or goes after a sign-out.
-pub fn end_stored(app: &AppHandle) {
-    app.state::<RemoteState>().signed_out.send_replace(());
-}
-
-/// Does this unless someone signs out meanwhile. `out` has to be older than the look at the sign-in.
-async fn while_signed_in<T>(
-    mut out: watch::Receiver<()>,
-    work: impl Future<Output = Result<T, AppError>>,
-) -> Result<T, AppError> {
-    tokio::select! {
-        biased;
-        _ = out.changed() => Err(library::no(library::SIGNED_OUT)),
-        r = work => r,
-    }
-}
-
 /// Where a photo is opened from.
 enum Place {
     Here(PathBuf),
@@ -2229,31 +2203,6 @@ fn cut_off(app: &AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[tokio::test]
-    async fn a_photo_on_its_way_ends_when_someone_signs_out() {
-        let out = watch::Sender::new(());
-        let done = while_signed_in(out.subscribe(), async { Ok(1) }).await;
-        assert_eq!(done.ok(), Some(1));
-
-        let (seen, arrived) = (out.subscribe(), Arc::new(Mutex::new(false)));
-        let late = arrived.clone();
-        let going = tokio::spawn(while_signed_in(seen, async move {
-            tokio::time::sleep(Duration::from_millis(200)).await;
-            *late.lock().unwrap() = true;
-            Ok(())
-        }));
-        tokio::task::yield_now().await;
-        out.send_replace(());
-        assert!(going.await.unwrap().is_err());
-        tokio::time::sleep(Duration::from_millis(300)).await;
-        assert!(!*arrived.lock().unwrap());
-
-        // Signed out between the first look and the work: none of it is done.
-        let seen = out.subscribe();
-        out.send_replace(());
-        assert!(while_signed_in(seen, async { Ok(()) }).await.is_err());
-    }
 
     #[test]
     fn a_later_notice_does_not_take_the_place_of_one_not_read_yet() {

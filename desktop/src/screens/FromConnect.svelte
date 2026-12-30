@@ -73,10 +73,13 @@
   $effect(() => {
     if (tab === 'exports' && !photos) untrack(() => void (loading || load()));
   });
+  let of = untrack(() => account.era);
   $effect(() => {
-    if (!link.status || link.linked) return;
+    if (account.era === of) return;
+    of = account.era;
     photos = null;
     notice = '';
+    error = '';
     untrack(() => asking?.answer(null));
   });
 
@@ -126,7 +129,7 @@
       async () => {
         const said = await askLibrary('photo', { id });
         if (!said.ok) throw new Error(whyNot(said.error));
-        return (said.photo as { name: string }).name;
+        return (said.photo as { name?: string } | undefined)?.name ?? 'the photo';
       },
       () => libraryFile(id),
       ' This is a copy. To keep your edit in your account, save it, then add it here.'
@@ -178,6 +181,12 @@
   {#if notice}<p class="mt-4 text-sm font-medium" role="status" data-testid="connect-notice">{notice}</p>{/if}
   {#if link.linked && error}<p class="mt-4 text-sm text-terracotta-ink" role="alert" data-testid="connect-error">{error}</p>{/if}
   {#if remote.status?.added}<p class="mt-4 max-w-2xl text-sm" role="status" data-testid="photos-added">{remote.status.added}</p>{/if}
+  {#if remote.notAdded?.era === account.era}
+    <p class="mt-4 max-w-2xl text-sm text-terracotta-ink" role="status" data-testid="photos-not-added">
+      {remote.notAdded.sentence}
+      <button type="button" onclick={() => (remote.notAdded = null)} class="ml-1 font-semibold underline">OK</button>
+    </p>
+  {/if}
   {#if folderWaits}
     <p class="mt-4 text-sm" role="status" data-testid="photo-folder-waits">
       {remote.folderError || folder?.message || 'Your photo folder has a question for you.'}

@@ -33,10 +33,12 @@ beforeEach(() => {
     return typeof a === 'function' ? a(args) : a;
   });
   smallPicture.mockReset().mockResolvedValue(null);
-  host = { choose: vi.fn(async () => []), open: vi.fn(async () => {}), visit: vi.fn(async () => {}), pick: vi.fn(async () => {}), say: vi.fn(), signedOut: vi.fn() };
+  host = { choose: vi.fn(async () => []), open: vi.fn(async () => {}), visit: vi.fn(async () => {}), pick: vi.fn(async () => {}), say: vi.fn(), unsaid: vi.fn(), signedOut: vi.fn() };
   sent = [];
 });
 
+/** The page is the part that is looked at, and nothing lies over it. */
+const SEEN = { active: true, covered: false };
 const door = (mode: PhotosMode = 'manage') => new PhotosDoor(mode, host as unknown as PhotosHost, (message, give) => sent.push({ message, give }));
 let n = 0;
 /** Asks as the page does. The reply. */
@@ -110,6 +112,27 @@ describe('what the Photos page may ask of the app', () => {
     expect(await ask(door(), 'summary')).toEqual({ ok: false, error: 'try_again' });
   });
 
+  it('hears a plain no where the account command knows a field or value not', async () => {
+    answers.library_ask = () => Promise.reject('invalid args `asked` for command `library_ask`: unknown field `newer`');
+    expect(await ask(door(), 'list', { newer: 1 })).toEqual({ ok: false, error: 'bad_request' });
+    expect(host.say).not.toHaveBeenCalled();
+  });
+
+  it('opens one thing at a time in front of the person, and hands on no picture that is too large', async () => {
+    const first = later<void>();
+    host.open.mockReturnValueOnce(first.promise);
+    const d = door();
+    const going = ask(d, 'open', { id: ID });
+    expect(await ask(d, 'open', { id: ID })).toEqual({ ok: false, error: 'stopped' });
+    expect(await ask(d, 'visit', { to: 'links' })).toEqual({ ok: true });
+    first.done();
+    expect(await going).toEqual({ ok: true });
+    expect(await ask(d, 'open', { id: ID })).toEqual({ ok: true });
+    expect(host.open).toHaveBeenCalledTimes(2);
+    expect(await ask(d, 'set-small', { id: ID, bytes: new ArrayBuffer(256 * 1024 + 1) })).toEqual({ ok: false, error: 'bad_request' });
+    expect(invoke).not.toHaveBeenCalled();
+  });
+
   it('has the app look at the sign-in when an answer says that it is over', async () => {
     answers.library_ask = () => Promise.reject(refusal('signed_out'));
     expect(await ask(door(), 'summary')).toEqual({ ok: false, error: 'signed_out' });
@@ -149,18 +172,60 @@ describe('adding photos from the page', () => {
   it('takes what was dropped on the window once, and only when the page is there to manage photos', async () => {
     answers.library_add = { ok: true, id: ID, already: false };
     const d = door();
-    d.dropped(['/p/early.jpg']);
+    d.dropped(['/p/early.jpg'], SEEN);
     expect(await ask(d, 'add', { dropped: true })).toEqual({ ok: false, error: 'stopped' });
     await ask(d, 'hello');
-    d.dropped(['/p/a.jpg', '/p/b.jpg']);
+    // Another part of the page is shown, or a dialog of the app lies over it.
+    for (const seen of [{ active: false, covered: false }, { active: true, covered: true }]) {
+      expect(d.takesDrops(seen)).toBe(false);
+      d.dropped(['/p/elsewhere.jpg'], seen);
+    }
+    expect(await ask(d, 'add', { dropped: true })).toEqual({ ok: false, error: 'stopped' });
+    d.dropped(['/p/a.jpg', '/p/b.jpg'], SEEN);
     expect(sent.at(-1)!.message).toEqual({ photos: 1, tell: 'dropped' });
     expect(await ask(d, 'add', { dropped: true })).toMatchObject({ ok: true, added: 2 });
     expect(await ask(d, 'add', { dropped: true })).toEqual({ ok: false, error: 'stopped' });
     expect(host.choose).not.toHaveBeenCalled();
     const chat = door('pick');
     await ask(chat, 'hello');
-    chat.dropped(['/p/c.jpg']);
+    chat.dropped(['/p/c.jpg'], SEEN);
     expect(sent.at(-1)!.message).not.toHaveProperty('tell');
+  });
+
+  it('is said by the app when the page is gone before the last one went', async () => {
+    const first = later<unknown>();
+    answers.library_add = ({ path }: { path: string }) => (path === '/p/a.jpg' ? first.promise : { ok: false, error: 'file_too_large' });
+    host.choose.mockResolvedValue(['/p/a.jpg', '/p/b.jpg']);
+    const d = door();
+    const going = ask(d, 'add');
+    await vi.waitFor(() => expect(added()).toHaveLength(1));
+    d.leave();
+    first.done({ ok: true, id: ID, already: false });
+    await going;
+    expect(host.unsaid).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/^1 of 2 photos were not added to your cloud photos: b\.jpg\. It is over 100 MB/));
+    // A page that is there says it itself.
+    await ask(door(), 'add');
+    expect(host.unsaid).toHaveBeenCalledOnce();
+  });
+
+  it('does not begin once it is stopped, and one that fails keeps none of the next from going', async () => {
+    const first = later<unknown>();
+    answers.library_add = () => first.promise;
+    const heard = vi.fn();
+    let stop = false;
+    const going = addPhotos(['/p/a.jpg'], undefined, () => {});
+    const waiting = addPhotos(['/p/b.jpg'], undefined, heard, () => stop);
+    const broken = addPhotos(['/p/c.jpg'], undefined, () => {
+      throw new Error('The window is gone.');
+    });
+    await vi.waitFor(() => expect(added()).toHaveLength(1));
+    stop = true;
+    first.done({ ok: true, id: ID, already: false });
+    await going;
+    expect(await waiting).toMatchObject({ added: 0, failed: [{ name: 'b.jpg', error: 'stopped' }] });
+    expect(heard).not.toHaveBeenCalled();
+    await expect(broken).rejects.toThrow('gone');
+    expect(await addPhotos(['/p/d.jpg'], undefined, () => {})).toMatchObject({ added: 1 });
   });
 
   it('gives the account the small picture that can be drawn here, once', async () => {
@@ -225,8 +290,11 @@ describe('getting the page', () => {
     await expect(libraryPage()).rejects.toMatchObject({ code: 'network' });
     answers.library_page = page('one');
     expect((await libraryPage()).build).toBe('one');
+    answers.library_page = page('one and a half');
+    // The one that was shown did not work.
+    expect((await libraryPage(true)).build).toBe('one and a half');
     answers.library_page = page('two');
-    expect((await libraryPage()).build).toBe('one');
+    expect((await libraryPage()).build).toBe('one and a half');
     await new Promise((r) => setTimeout(r));
     answers.library_page = () => Promise.reject(refusal('network'));
     expect((await libraryPage()).build).toBe('two');
@@ -243,7 +311,7 @@ describe('the frame of the page', () => {
   it('has no origin of the app, no network and only its own window to talk to', () => {
     expect(/<iframe[\s\S]*?sandbox="([^"]*)"/.exec(frame)?.[1]).toBe('allow-scripts allow-forms');
     expect(frame).toContain('{...{ csp: PANEL_CSP }}');
-    expect(frame).toContain('buildSrcdoc((await libraryPage()).html)');
+    expect(frame).toContain('buildSrcdoc((await libraryPage(anew)).html)');
     expect(frame).toContain('event.source !== frame.contentWindow) return;');
   });
 });

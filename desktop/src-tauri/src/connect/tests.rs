@@ -789,6 +789,27 @@ pub(crate) fn signed_in(service: &ConnectState, tokens: &[&str]) -> ConnectState
     ConnectState::new(endpoints, Arc::new(Turns(Mutex::new(tokens))))
 }
 
+/// An app that holds this token until `someone_else` signs in.
+pub(crate) fn holding(service: &ConnectState, token: &str) -> ConnectState {
+    let store = MemStore(Mutex::new(Some(with_token(token))));
+    ConnectState::new(Endpoints::new(&service.origin()).unwrap(), Arc::new(store))
+}
+
+fn with_token(token: &str) -> Stored {
+    Stored {
+        client_id: Some(CLIENT_ID.into()),
+        access_token: Some(token.into()),
+        refresh_token: None,
+        expires_at: Some(now_secs() + 3600),
+    }
+}
+
+/// Another person signs in to this app, and gets this token.
+pub(crate) fn someone_else(app: &ConnectState, token: &str) {
+    let save = || app.store.save(&with_token(token));
+    app.hand_over(save).unwrap();
+}
+
 /// An app whose sign-in has to be renewed now, which this service refuses.
 pub(crate) fn signed_in_until_now(service: &Fake) -> ConnectState {
     let ended = Stored {

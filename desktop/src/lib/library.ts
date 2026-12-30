@@ -17,6 +17,8 @@ export async function replyOf(work: Promise<unknown>): Promise<Reply> {
     return typeof (said as Reply | null)?.ok === 'boolean' ? (said as Reply) : { ok: false, error: 'try_again' };
   } catch (e) {
     const code = errorCode(e);
+    // Tauri's own words for fields that the command does not take: a newer page may send them.
+    if (typeof e === 'string') return { ok: false, error: 'bad_request' };
     if (!code || code === OWN) throw e;
     return { ok: false, error: code };
   }
@@ -44,7 +46,8 @@ const WHY: Record<string, string> = {
   too_many_photos: 'Your photo storage holds as many photos as it can.',
   no_storage: 'Your plan does not include photo storage.',
   closed: 'Your plan does not include photo storage.',
-  not_found: 'That photo is not in your account any more.'
+  not_found: 'That photo is not in your account any more.',
+  not_allowed: 'This sign-in may not use your cloud photos. Sign out, then sign in again.'
 };
 
 /** A sentence for one of the words. */
@@ -92,8 +95,11 @@ const FOR_ALL = ['network', 'signed_out', 'not_allowed', 'library_full', 'too_ma
 
 const nameOf = (path: string): string => path.split(/[\\/]/).pop() || path;
 
-/** Adds photos one at a time, after those that are on their way. `tell` hears how far it is. The answer the Photos page waits for. */
-export function addPhotos(paths: readonly string[], album: string | undefined, tell: (done: number, of: number) => void): Promise<Reply> {
+/**
+ * Adds photos one at a time, after those that are on their way. `tell` hears how far it is, first when it is their turn. `stopped`: those
+ * that have not begun by then are not sent. The answer the Photos page waits for.
+ */
+export function addPhotos(paths: readonly string[], album: string | undefined, tell: (done: number, of: number) => void, stopped = () => false): Promise<Reply> {
   const mine = era;
   const work = line.then(async (): Promise<Reply> => {
     const failed: { name: string; error: string }[] = [];
@@ -101,6 +107,7 @@ export function addPhotos(paths: readonly string[], album: string | undefined, t
     let over = '';
     for (const [i, path] of paths.entries()) {
       if (mine !== era) over = 'signed_out';
+      else if (stopped()) over = 'stopped';
       if (!over) {
         tell(i, paths.length);
         const said = await addPhoto(path, album).catch((): Reply => ({ ok: false, error: 'try_again' }));
@@ -117,7 +124,7 @@ export function addPhotos(paths: readonly string[], album: string | undefined, t
     const result = { added, already, failed };
     return over === 'signed_out' ? { ok: false, error: over, ...result } : { ok: true, ...result };
   });
-  line = work;
+  line = work.catch(() => undefined);
   return work;
 }
 
@@ -131,11 +138,11 @@ let page: LibraryPage | null = null;
 
 /**
  * The Photos page, which the account's server gives. The one that was shown last comes at once, and a newer one is there the
- * next time.
+ * next time. `anew`: that one did not work.
  */
-export async function libraryPage(): Promise<LibraryPage> {
+export async function libraryPage(anew = false): Promise<LibraryPage> {
   const fresh = invoke<LibraryPage>('library_page').then((p) => (page = p));
-  if (!page) return fresh;
+  if (!page || anew) return fresh;
   void fresh.catch((e) => {
     // This page is no longer served, so what it asks may not be answered.
     if (errorCode(e) === 'old_app') page = null;

@@ -15,8 +15,8 @@ use tauri::{AppHandle, Manager};
 
 use super::photos::{self, STALL};
 use super::stored::{self, ADD_AGAIN, MAX_STORED, NotReady, Part, Ready, is_id};
-use super::{RemoteState, off_thread, policy};
-use crate::connect::ConnectState;
+use super::{off_thread, policy};
+use crate::connect::{ConnectState, SignIn};
 use crate::error::AppError;
 
 const LIBRARY: &str = "/desktop/library";
@@ -37,7 +37,7 @@ const MAX_WORDS: usize = 1000;
 /// The page's own words for what went wrong.
 const NETWORK: &str = "network";
 const TRY_AGAIN: &str = "try_again";
-pub(super) const SIGNED_OUT: &str = "signed_out";
+const SIGNED_OUT: &str = "signed_out";
 const NOT_ALLOWED: &str = "not_allowed";
 const BAD: &str = "bad_request";
 /// The person closed the system's window.
@@ -45,7 +45,7 @@ const STOPPED: &str = "stopped";
 /// The app is too old for the page there is now.
 const OLD_APP: &str = "old_app";
 
-pub(super) fn no(code: &'static str) -> AppError {
+fn no(code: &'static str) -> AppError {
     AppError::new(
         code,
         match code {
@@ -152,17 +152,17 @@ impl Asked {
 }
 
 /// Why there is no token: the sign-in is over, or it could not be renewed just now.
-fn unsigned(account: &ConnectState) -> &'static str {
-    if account.status().linked {
-        NETWORK
-    } else {
+fn unsigned(account: &SignIn<'_>) -> &'static str {
+    if account.is_over() || !account.account().status().linked {
         SIGNED_OUT
+    } else {
+        NETWORK
     }
 }
 
 /// One request with the person's sign-in, which is renewed once when the account does not take it. `more` adds what it carries.
 async fn send(
-    account: &ConnectState,
+    account: &SignIn<'_>,
     method: reqwest::Method,
     path: &str,
     wait: Duration,
@@ -171,13 +171,14 @@ async fn send(
     let token = account.access_token().await;
     let mut token = token.map_err(|_| unsigned(account))?;
     for again in [false, true] {
-        let ask = account.request(method.clone(), path).bearer_auth(&token);
+        let ask = account.account().request(method.clone(), path);
+        let ask = ask.bearer_auth(&token);
         // Only until the answer begins: a large file then takes as long as it takes.
         let res = tokio::time::timeout(wait, more(ask).send()).await;
         let res = res.ok().and_then(Result::ok).ok_or(NETWORK)?;
         match res.status().as_u16() {
             401 if !again => {
-                let new = account.refresh(Some(&token)).await;
+                let new = account.refresh(&token).await;
                 token = new.map_err(|_| unsigned(account))?;
             }
             401 => break,
@@ -230,7 +231,7 @@ async fn page(account: &ConnectState) -> Result<Page, &'static str> {
     }
 }
 
-pub(super) async fn ask(account: &ConnectState, asked: &Asked) -> Result<Value, &'static str> {
+async fn ask(account: &SignIn<'_>, asked: &Asked) -> Result<Value, &'static str> {
     if !asked.sound() {
         return Err(BAD);
     }
@@ -247,7 +248,7 @@ struct Coming {
 }
 
 async fn begin(
-    account: &ConnectState,
+    account: &SignIn<'_>,
     id: &str,
     part: &str,
     max: u64,
@@ -271,7 +272,7 @@ async fn begin(
 }
 
 async fn bytes(
-    account: &ConnectState,
+    account: &SignIn<'_>,
     id: &str,
     part: &str,
     max: u64,
@@ -282,7 +283,7 @@ async fn bytes(
 }
 
 /// Gives a photo that has no small picture the one that the page made of it.
-async fn set_small(account: &ConnectState, id: &str, jpeg: Vec<u8>) -> Result<Value, &'static str> {
+async fn set_small(account: &SignIn<'_>, id: &str, jpeg: Vec<u8>) -> Result<Value, &'static str> {
     let is = jpeg.starts_with(&[0xff, 0xd8, 0xff]) && jpeg.len() <= MAX_SMALL;
     if !is || !is_id(id) {
         return Err(BAD);
@@ -295,7 +296,7 @@ async fn set_small(account: &ConnectState, id: &str, jpeg: Vec<u8>) -> Result<Va
 }
 
 /// Adds a photo, in this album or in none. The same id each time, so it is there once however often it arrives.
-async fn add(account: &ConnectState, photo: &Ready, album: Option<&str>) -> Result<Value, String> {
+async fn add(account: &SignIn<'_>, photo: &Ready, album: Option<&str>) -> Result<Value, String> {
     let id = photos::new_id()?;
     photos::again(&ADD_AGAIN, || async {
         // What may be over in a moment is tried again, and the rest is not.
@@ -356,27 +357,53 @@ fn free(dir: &Path, name: &str) -> Result<PathBuf, AppError> {
     free.next().ok_or_else(|| DISK.into())
 }
 
-/// Saves these photos in a folder, beside what is there.
-async fn save_all(account: &ConnectState, ids: &[String], dir: &Path) -> Result<(), AppError> {
+/// Saves these photos in a folder, beside what is there. One that is gone, or is no photo, does not keep the others from it.
+async fn save_all(account: &SignIn<'_>, ids: &[String], dir: &Path) -> Result<(), AppError> {
+    let mut saved = 0;
+    let mut why = None;
     for id in ids {
-        let coming = begin(account, id, "file", MAX_STORED).await.map_err(no)?;
-        let to = free(dir, &coming.name)?;
-        write(coming, &to).await?;
+        let one = async {
+            let coming = begin(account, id, "file", MAX_STORED).await.map_err(no)?;
+            let to = free(dir, &coming.name)?;
+            write(coming, &to).await
+        };
+        match one.await {
+            Ok(()) => saved += 1,
+            Err(e) => {
+                let alone = ["not_found", "too_large", "unsupported_file"].contains(&e.code);
+                why = Some(e);
+                if !alone {
+                    break;
+                }
+            }
+        }
     }
-    Ok(())
+    match why {
+        None => Ok(()),
+        Some(e) if saved == 0 => Err(e),
+        Some(e) if e.code == SIGNED_OUT => Err(e),
+        Some(_) => Err(format!(
+            "{saved} of {} photos were saved. Look in the folder which ones are missing, then try those again.",
+            ids.len()
+        )
+        .into()),
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
 // What the window may ask
 // ---------------------------------------------------------------------------------------------
 
-/// Does this unless someone signs out meanwhile.
-async fn signed_in<T>(
-    app: &AppHandle,
+/// Does this unless the sign-in is over meanwhile.
+async fn while_signed_in<T>(
+    account: &SignIn<'_>,
     work: impl Future<Output = Result<T, AppError>>,
 ) -> Result<T, AppError> {
-    let out = app.state::<RemoteState>().signed_out.subscribe();
-    super::while_signed_in(out, work).await
+    tokio::select! {
+        biased;
+        () = account.over() => Err(no(SIGNED_OUT)),
+        r = work => r,
+    }
 }
 
 /// The page that the frame shows.
@@ -389,7 +416,8 @@ pub async fn library_page(app: AppHandle) -> Result<Page, AppError> {
 #[tauri::command]
 pub async fn library_ask(app: AppHandle, asked: Asked) -> Result<Value, AppError> {
     let account = app.state::<ConnectState>();
-    signed_in(&app, async { ask(&account, &asked).await.map_err(no) }).await
+    let account = account.sign_in();
+    while_signed_in(&account, async { ask(&account, &asked).await.map_err(no) }).await
 }
 
 #[derive(Deserialize, Clone, Copy)]
@@ -407,11 +435,12 @@ pub async fn library_bytes(
     which: Which,
 ) -> Result<tauri::ipc::Response, AppError> {
     let account = app.state::<ConnectState>();
+    let account = account.sign_in();
     let (part, max) = match which {
         Which::Small => ("small", MAX_SMALL as u64),
         Which::File => ("file", MAX_SHOWN),
     };
-    signed_in(&app, async {
+    while_signed_in(&account, async {
         let bytes = bytes(&account, &id, part, max).await.map_err(no)?;
         Ok(tauri::ipc::Response::new(bytes))
     })
@@ -429,8 +458,9 @@ pub async fn library_set_small(
         return Err(no(BAD));
     };
     let account = app.state::<ConnectState>();
+    let account = account.sign_in();
     let (id, jpeg) = (id.unwrap_or_default().to_string(), jpeg.clone());
-    signed_in(&app, async {
+    while_signed_in(&account, async {
         set_small(&account, &id, jpeg).await.map_err(no)
     })
     .await
@@ -447,7 +477,8 @@ pub async fn library_add(
         return Err(no(BAD));
     }
     let account = app.state::<ConnectState>();
-    signed_in(&app, async {
+    let account = account.sign_in();
+    while_signed_in(&account, async {
         let photo = match off_thread(move || stored::ready(&path)).await? {
             Ok(photo) => photo,
             Err(why) => return Ok(refusal(why)),
@@ -479,7 +510,8 @@ pub async fn library_save(
         return Err(no(BAD));
     }
     let account = app.state::<ConnectState>();
-    signed_in(&app, async {
+    let account = account.sign_in();
+    while_signed_in(&account, async {
         if let [id] = &ids[..] {
             let asked = Asked::Photo { id: id.clone() };
             let said = ask(&account, &asked).await.map_err(no)?;
@@ -525,12 +557,13 @@ pub async fn library_file(app: AppHandle, id: String) -> Result<Opened, AppError
     if !is_id(&id) {
         return Err(no(BAD));
     }
-    let dir = match super::place_of(&app, &id).await? {
-        super::Place::Here(path) => return Ok(Opened { path, here: true }),
-        super::Place::CopyTo(dir) => dir,
-    };
     let account = app.state::<ConnectState>();
-    signed_in(&app, async {
+    let account = account.sign_in();
+    while_signed_in(&account, async {
+        let dir = match super::place_of(&app, &id).await? {
+            super::Place::Here(path) => return Ok(Opened { path, here: true }),
+            super::Place::CopyTo(dir) => dir,
+        };
         let Coming { res, name, len } =
             begin(&account, &id, "file", MAX_STORED).await.map_err(no)?;
         let path = photos::arrive(res, &name, len, &dir, MAX_STORED).await;

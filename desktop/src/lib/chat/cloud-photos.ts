@@ -273,8 +273,8 @@ export class CloudPhotos {
     const path = typeof args.file_path === 'string' ? args.file_path.trim() : '';
     if (!path) return failed('"file_path" is needed: the full path of the file to add. Nothing was added.');
     if (signal.aborted || round !== this.round) return failed(CHANGED);
-    onItsWay();
-    const { failed: not } = (await addPhotos([path], undefined, () => {})) as { failed?: { error: string }[] };
+    // It may wait for others that are on their way. Until its turn it can still be stopped.
+    const { failed: not } = (await addPhotos([path], undefined, onItsWay, () => signal.aborted)) as { failed?: { error: string }[] };
     if (not?.length) return failed(`${refused({ ok: false, error: not[0]!.error })} Nothing was added.`);
     return said(`${quoted(baseName(path))} is in the user's cloud photos now.`);
   }

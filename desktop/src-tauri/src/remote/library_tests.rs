@@ -1,6 +1,9 @@
 use super::super::photos::tests::{Account, account, answer, to, trickle};
 use super::*;
-use crate::connect::tests::{fake, signed_in, signed_in_until_now, unlinked, unreadable};
+use crate::connect::tests::{
+    fake, holding, linked, signed_in, signed_in_until_now, someone_else, unlinked, unreadable,
+};
+use std::sync::{Arc, Mutex};
 use tokio::io::AsyncReadExt;
 
 const ID: &str = "0123456789abcdef0123456789abcdef";
@@ -91,10 +94,10 @@ async fn a_question_goes_with_the_sign_in_of_the_app_and_its_answer_comes_back_a
     let refused = json!({ "ok": false, "error": "name_taken" });
     let (a, app) = person("lib-ask", vec![says(200, &yes), says(200, &refused)]).await;
     let q = asked(json!({ "do": "trash", "ids": [ID] })).unwrap();
-    assert_eq!(ask(&app, &q).await, Ok(yes));
-    assert_eq!(ask(&app, &q).await, Ok(refused));
+    assert_eq!(ask(&app.sign_in(), &q).await, Ok(yes));
+    assert_eq!(ask(&app.sign_in(), &q).await, Ok(refused));
     let bad = asked(json!({ "do": "trash", "ids": ["x"] })).unwrap();
-    assert_eq!(ask(&app, &bad).await, Err(BAD));
+    assert_eq!(ask(&app.sign_in(), &bad).await, Err(BAD));
     let seen = a.seen.lock().unwrap();
     assert_eq!(seen.len(), 2);
     assert_eq!(seen[0].first, "POST /desktop/library HTTP/1.1");
@@ -115,15 +118,15 @@ async fn what_goes_wrong_has_a_word_that_the_page_knows() {
         (503, TRY_AGAIN),
     ] {
         let (_a, app) = person("lib-no", vec![answer(status, "", 0, b"")]).await;
-        assert_eq!(ask(&app, &q).await, Err(word), "{status}");
+        assert_eq!(ask(&app.sign_in(), &q).await, Err(word), "{status}");
     }
     let (_a, app) = person("lib-odd", vec![page, answer(200, "", 900, b"{}")]).await;
-    assert_eq!(ask(&app, &q).await, Err(TRY_AGAIN));
+    assert_eq!(ask(&app.sign_in(), &q).await, Err(TRY_AGAIN));
     // Cut off on the way.
-    assert_eq!(ask(&app, &q).await, Err(NETWORK));
+    assert_eq!(ask(&app.sign_in(), &q).await, Err(NETWORK));
     let mute = trickle(vec![], vec![]).await;
     let app = signed_in(&mute, &["mine"]);
-    let id = tokio::time::timeout(STALL * 5, bytes(&app, ID, "small", 9)).await;
+    let id = tokio::time::timeout(STALL * 5, bytes(&app.sign_in(), ID, "small", 9)).await;
     assert_eq!(id.expect("it ends"), Err(NETWORK));
 }
 
@@ -135,7 +138,7 @@ async fn a_sign_in_that_is_not_taken_is_renewed_once_and_then_it_is_over() {
     let (a, _) = person("lib-renew", vec![no.clone(), says(200, &ok)]).await;
     // The keychain holds a newer one by then.
     let app = signed_in(&a.connect, &["old", "new"]);
-    assert_eq!(ask(&app, &q).await, Ok(ok));
+    assert_eq!(ask(&app.sign_in(), &q).await, Ok(ok));
     let bearers = |a: &Account| -> Vec<String> {
         let seen = a.seen.lock().unwrap();
         seen.iter().map(|s| s.bearer.clone()).collect()
@@ -144,13 +147,16 @@ async fn a_sign_in_that_is_not_taken_is_renewed_once_and_then_it_is_over() {
 
     let (a, _) = person("lib-over", vec![no]).await;
     let app = signed_in(&a.connect, &["old", "new"]);
-    assert_eq!(ask(&app, &q).await, Err(SIGNED_OUT));
+    assert_eq!(ask(&app.sign_in(), &q).await, Err(SIGNED_OUT));
     assert_eq!(bearers(&a).len(), 2);
 
     let f = fake().await;
-    assert_eq!(ask(&unlinked(&f).0, &q).await, Err(SIGNED_OUT));
-    assert_eq!(ask(&signed_in_until_now(&f), &q).await, Err(SIGNED_OUT));
-    assert!(ask(&unreadable(&f), &q).await.is_err());
+    assert_eq!(ask(&unlinked(&f).0.sign_in(), &q).await, Err(SIGNED_OUT));
+    assert_eq!(
+        ask(&signed_in_until_now(&f).sign_in(), &q).await,
+        Err(SIGNED_OUT)
+    );
+    assert!(ask(&unreadable(&f).sign_in(), &q).await.is_err());
 }
 
 #[tokio::test]
@@ -185,11 +191,20 @@ async fn a_picture_comes_whole_or_not_at_all() {
     ];
     let (a, app) = person("lib-bytes", answers).await;
     let most = JPEG.len() as u64;
-    assert_eq!(bytes(&app, ID, "file", most).await.unwrap(), JPEG);
-    assert_eq!(bytes(&app, ID, "file", most + 1).await, Err(NETWORK));
-    assert_eq!(bytes(&app, ID, "file", most - 1).await, Err("too_large"));
-    assert_eq!(bytes(&app, ID, "small", most).await, Err("not_found"));
-    assert_eq!(bytes(&app, "../x", "small", most).await, Err(BAD));
+    assert_eq!(bytes(&app.sign_in(), ID, "file", most).await.unwrap(), JPEG);
+    assert_eq!(
+        bytes(&app.sign_in(), ID, "file", most + 1).await,
+        Err(NETWORK)
+    );
+    assert_eq!(
+        bytes(&app.sign_in(), ID, "file", most - 1).await,
+        Err("too_large")
+    );
+    assert_eq!(
+        bytes(&app.sign_in(), ID, "small", most).await,
+        Err("not_found")
+    );
+    assert_eq!(bytes(&app.sign_in(), "../x", "small", most).await, Err(BAD));
     let seen = a.seen.lock().unwrap();
     assert_eq!(seen.len(), 4);
     let first = |part: &str| format!("GET /desktop/library/{ID}/{part} HTTP/1.1");
@@ -201,10 +216,10 @@ async fn a_picture_comes_whole_or_not_at_all() {
 async fn a_small_picture_that_the_page_made_is_given_to_the_photo() {
     let ok = json!({ "ok": true });
     let (a, app) = person("lib-small", vec![says(200, &ok)]).await;
-    assert_eq!(set_small(&app, ID, JPEG.to_vec()).await, Ok(ok));
+    assert_eq!(set_small(&app.sign_in(), ID, JPEG.to_vec()).await, Ok(ok));
     let huge = [JPEG, &vec![0; MAX_SMALL]].concat();
     for (id, bytes) in [(ID, b"<svg>".to_vec()), (ID, huge), ("x", JPEG.to_vec())] {
-        assert_eq!(set_small(&app, id, bytes).await, Err(BAD));
+        assert_eq!(set_small(&app.sign_in(), id, bytes).await, Err(BAD));
     }
     let seen = a.seen.lock().unwrap();
     assert_eq!(seen.len(), 1);
@@ -224,9 +239,9 @@ async fn an_added_photo_brings_its_name_its_hash_and_its_album() {
     let full = json!({ "ok": false, "error": "library_full" });
     let (a, app) = person("lib-add", vec![says(200, &ok), says(200, &full)]).await;
     let photo = photo(&a, "Bäch 1.jpg");
-    assert_eq!(add(&app, &photo, Some(OTHER)).await, Ok(ok));
+    assert_eq!(add(&app.sign_in(), &photo, Some(OTHER)).await, Ok(ok));
     // Trying again makes no room.
-    assert_eq!(add(&app, &photo, None).await, Ok(full));
+    assert_eq!(add(&app.sign_in(), &photo, None).await, Ok(full));
     let seen = a.seen.lock().unwrap();
     assert_eq!(seen.len(), 2);
     let first = &seen[0].first;
@@ -244,7 +259,7 @@ async fn an_added_photo_whose_answer_was_lost_is_sent_again_as_the_same_one() {
     let answers = vec![answer(503, "", 0, b""), says(200, &busy), says(200, &ok)];
     let (a, app) = person("lib-again", answers).await;
     let photo = photo(&a, "a.jpg");
-    assert_eq!(add(&app, &photo, None).await, Ok(ok));
+    assert_eq!(add(&app.sign_in(), &photo, None).await, Ok(ok));
     {
         let seen = a.seen.lock().unwrap();
         assert_eq!(seen.len(), 3);
@@ -252,10 +267,16 @@ async fn an_added_photo_whose_answer_was_lost_is_sent_again_as_the_same_one() {
     }
     // Not for ever, and not once it is no use.
     let (b, app) = person("lib-down", vec![answer(503, "", 0, b"")]).await;
-    assert_eq!(add(&app, &photo, None).await, Err(TRY_AGAIN.into()));
+    assert_eq!(
+        add(&app.sign_in(), &photo, None).await,
+        Err(TRY_AGAIN.into())
+    );
     assert_eq!(b.seen.lock().unwrap().len(), 3);
     let (b, app) = person("lib-forbidden", vec![answer(403, "", 0, b"")]).await;
-    assert_eq!(add(&app, &photo, None).await, Err(NOT_ALLOWED.into()));
+    assert_eq!(
+        add(&app.sign_in(), &photo, None).await,
+        Err(NOT_ALLOWED.into())
+    );
     assert_eq!(b.seen.lock().unwrap().len(), 1);
 }
 
@@ -271,13 +292,15 @@ async fn saved_photos_go_beside_what_is_in_the_folder() {
     let (a, app) = person("lib-save", answers).await;
     std::fs::write(a.out.join("Beach.jpg"), b"before").unwrap();
     let ids = vec![ID.to_string(); 3];
-    save_all(&app, &ids, &a.out).await.unwrap();
+    save_all(&app.sign_in(), &ids, &a.out).await.unwrap();
     let names = in_dir(&a.out);
     assert_eq!(names.len(), 4, "{names:?}");
     assert!(names.contains(&"Beach (2).jpg".into()) && names.contains(&"Beach (3).jpg".into()));
     assert!(names.iter().any(|n| n.ends_with("con.psb")), "{names:?}");
     assert_eq!(std::fs::read(a.out.join("Beach.jpg")).unwrap(), b"before");
-    let no = save_all(&app, &ids[..1], &a.out).await.unwrap_err();
+    let no = save_all(&app.sign_in(), &ids[..1], &a.out)
+        .await
+        .unwrap_err();
     assert_eq!(no.code, "unsupported_file");
     assert_eq!(in_dir(&a.out), names);
 }
@@ -289,7 +312,7 @@ async fn a_saved_photo_takes_the_place_of_a_file_only_once_it_is_whole() {
     let (a, app) = person("lib-place", vec![cut, all]).await;
     let to = a.out.join("mine.psb");
     std::fs::write(&to, b"before").unwrap();
-    let coming = || async { begin(&app, ID, "file", 99).await.ok().unwrap() };
+    let coming = || async { begin(&app.sign_in(), ID, "file", 99).await.ok().unwrap() };
     assert_eq!(write(coming().await, &to).await.unwrap_err().code, NETWORK);
     assert_eq!(std::fs::read(&to).unwrap(), b"before");
     write(coming().await, &to).await.unwrap();
@@ -310,17 +333,17 @@ async fn a_download_that_stalls_ends_a_slow_one_does_not_and_a_stopped_one_leave
     let every = STALL * 3 / 10;
     let pieces = b"1234".chunks(1).map(|b| (every, b)).collect();
     let slow = signed_in(&trickle(first.clone(), pieces).await, &["mine"]);
-    let coming = begin(&slow, ID, "file", 99).await.ok().unwrap();
+    let coming = begin(&slow.sign_in(), ID, "file", 99).await.ok().unwrap();
     write(coming, &to).await.unwrap();
     assert_eq!(std::fs::read(&to).unwrap(), [JPEG, b"1234"].concat());
 
     let silent = signed_in(&trickle(first.clone(), vec![]).await, &["mine"]);
-    let coming = begin(&silent, ID, "file", 99).await.ok().unwrap();
+    let coming = begin(&silent.sign_in(), ID, "file", 99).await.ok().unwrap();
     let ended = tokio::time::timeout(STALL * 5, write(coming, &to)).await;
     assert_eq!(ended.expect("it ends").unwrap_err().code, NETWORK);
 
     let silent = signed_in(&trickle(first, vec![]).await, &["mine"]);
-    let coming = begin(&silent, ID, "file", 99).await.ok().unwrap();
+    let coming = begin(&silent.sign_in(), ID, "file", 99).await.ok().unwrap();
     let cut = tokio::time::timeout(STALL / 2, write(coming, &to)).await;
     assert!(cut.is_err());
     assert_eq!(in_dir(&a.out), ["a.jpg"]);
@@ -360,9 +383,10 @@ async fn an_upload_that_is_stopped_sends_no_more_of_the_photo() {
         bytes: vec![0; LARGE].into(),
         hash: String::new(),
     };
+    let account = app.sign_in();
     let stop = async {
         tokio::select! {
-            _ = add(&app, &photo, None) => panic!("it was not stopped"),
+            _ = add(&account, &photo, None) => panic!("it was not stopped"),
             _ = async {
                 read.notified().await;
                 tokio::time::sleep(photos::STALL / 5).await;
@@ -375,4 +399,96 @@ async fn an_upload_that_is_stopped_sends_no_more_of_the_photo() {
     // What the system had taken already still goes.
     let all = all.expect("the connection ends");
     assert!(all < LARGE / 2, "{all} of {LARGE} went");
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_one_person_began_never_goes_to_the_account_of_the_next() {
+    let ok = json!({ "ok": true, "id": ID, "already": false });
+    let (a, _) = person("lib-next", vec![answer(503, "", 0, b""), says(200, &ok)]).await;
+    let app = holding(&a.connect, "mine");
+    let photo = photo(&a, "a.jpg");
+    let account = app.sign_in();
+    let swap = async {
+        // It waits to be sent again by now.
+        while a.seen.lock().unwrap().is_empty() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        someone_else(&app, "theirs");
+    };
+    let (said, ()) = tokio::join!(add(&account, &photo, None), swap);
+    assert_eq!(said, Err(SIGNED_OUT.into()));
+    // A question that was only just asked, and one whose token is refused now.
+    let q = Asked::Summary {};
+    assert_eq!(ask(&account, &q).await, Err(SIGNED_OUT));
+    assert!(account.refresh("mine").await.is_err());
+    {
+        let seen = a.seen.lock().unwrap();
+        assert_eq!(seen.len(), 1);
+        assert_eq!(seen[0].bearer, "Bearer mine");
+    }
+    // Their own work goes with their own sign-in.
+    assert_eq!(ask(&app.sign_in(), &q).await, Ok(ok));
+    assert_eq!(a.seen.lock().unwrap()[1].bearer, "Bearer theirs");
+}
+
+#[tokio::test]
+async fn a_photo_on_its_way_ends_with_the_sign_in() {
+    let f = fake().await;
+    let app = holding(&unlinked(&f).0, "mine");
+    let done = while_signed_in(&app.sign_in(), async { Ok(1) }).await;
+    assert_eq!(done.ok(), Some(1));
+
+    let arrived = Arc::new(Mutex::new(false));
+    let late = arrived.clone();
+    let account = app.sign_in();
+    let going = while_signed_in(&account, async move {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        *late.lock().unwrap() = true;
+        Ok(())
+    });
+    let (ended, ()) = tokio::join!(going, async { app.end_work() });
+    assert_eq!(ended.unwrap_err().code, SIGNED_OUT);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(!*arrived.lock().unwrap());
+
+    // Over between the first look and the work: none of it is done.
+    let account = app.sign_in();
+    someone_else(&app, "theirs");
+    assert!(account.is_over());
+    let none = while_signed_in(&account, async { Ok(()) }).await;
+    assert_eq!(none.unwrap_err().code, SIGNED_OUT);
+
+    // A sign-in that the server refuses is over for all that goes with it.
+    let app = signed_in_until_now(&f);
+    let account = app.sign_in();
+    assert!(app.access_token().await.is_err());
+    assert!(account.is_over());
+    // Signed out, and nobody was told in time to stop it.
+    let (app, _) = linked(&f).await;
+    let account = app.sign_in();
+    app.unlink().await.unwrap();
+    assert!(account.is_over());
+}
+
+#[tokio::test]
+async fn a_photo_that_is_gone_does_not_keep_the_others_from_being_saved() {
+    let one = |name: &str| answer(200, name, JPEG.len(), JPEG);
+    let answers = vec![
+        one("a.jpg"),
+        answer(404, "", 0, b""),
+        one("b.jpg"),
+        answer(500, "", 0, b""),
+    ];
+    let (a, app) = person("lib-some", answers).await;
+    let ids = vec![ID.to_string(); 6];
+    let why = save_all(&app.sign_in(), &ids, &a.out).await.unwrap_err();
+    // The page has no word for it, and an account that is down is not asked for each of the rest.
+    assert!(
+        why.code == "error" && why.message.starts_with("2 of 6 "),
+        "{}",
+        why.message
+    );
+    assert_eq!(in_dir(&a.out), ["a.jpg", "b.jpg"]);
+    assert_eq!(a.seen.lock().unwrap().len(), 4);
 }

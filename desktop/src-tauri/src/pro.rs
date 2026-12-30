@@ -567,10 +567,9 @@ pub async fn connect_unlink(
     state: State<'_, ProState>,
     connect: State<'_, ConnectState>,
 ) -> Result<SignedOut, AppError> {
-    crate::remote::end_stored(&app);
+    // At once: signing out waits for the servers.
+    connect.end_work();
     let done = state.sign_out(&connect, &Engine(&app)).await;
-    // Also what began while it was signing out.
-    crate::remote::end_stored(&app);
     done.map_err(AppError::from)
 }
 

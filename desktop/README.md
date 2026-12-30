@@ -375,7 +375,6 @@ identifier `com.editmamei.desktop`. A trial needs an identifier of its own (as i
     time it asks what the plan has. The page then says that another computer has remote control, or that this one was taken out.
     Otherwise it tries again a few times, and then asks the person to check the clock.
   - The photo folder of a computer that was taken out waits, deletes nothing, and has a button that adds the computer again.
-    Without a photo folder, as on a Mac, the Cloud photos page has that button (`remote_folder_sign_in`).
     Its key stays until the person presses Forget this computer or signs out with that box checked.
   - When someone else signs in for this computer, the photo folder turns off and it leaves the first account. The page says so,
     also when one of the two did not work.
@@ -484,7 +483,8 @@ identifier `com.editmamei.desktop`. A trial needs an identifier of its own (as i
     picture of a JPEG, PNG or WebP and the account keeps it.
   - A photo without a small picture gets one when the page shows it. A HEIC works on a Mac only, since the webview of Windows does not
     read one. TIFFs, raw files and PSDs get none here.
-  - Signing out, or in as someone else, ends a photo that is on its way, from any page, and starts the page anew.
+  - Work belongs to the sign-in it began with (`SignIn` in `connect.rs`). Signing out, or in again, ends a photo that is on its way, from
+    any page, and starts the page anew. What one person began never gets the token of the next.
   - The photo folder and Remote control stay with the account the computer is in, which can be another person's than the sign-in. "Open in"
     looks for the photo in the folder by its id, so someone else's photo is opened as a copy.
   - `ipc_probe.rs` tries from inside such a frame, and from inside a panel, to reach the app and the network. `desktop.yml` runs it.

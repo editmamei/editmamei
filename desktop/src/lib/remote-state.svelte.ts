@@ -40,6 +40,8 @@ class Remote {
   /** What went wrong last on the page of remote control, and with the photo folder. */
   error = $state('');
   folderError = $state('');
+  /** Photos that could not be added after the person left the page, and the sign-in (`account.era`) they were added with. */
+  notAdded = $state.raw<{ era: number; sentence: string } | null>(null);
   /** The command in progress. */
   busy = $state<string>('');
 
