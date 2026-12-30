@@ -13,6 +13,7 @@
   import { account, openAccountPage } from '../lib/account.svelte';
   import { queuedText, SIGNED_OUT_TEXT } from '../lib/chat/account-ai';
   import { asksToBuy, creditsLeftText, LOW_CREDITS } from '../lib/chat/credits';
+  import NoEditor from '../lib/chat/NoEditor.svelte';
   import SignIn from '../lib/SignIn.svelte';
   import { connectLinkState as link } from '../lib/connect-state.svelte';
   import { engine } from '../lib/engine.svelte';
@@ -86,7 +87,10 @@
   }
 
   onMount(() => {
-    void engine.connect();
+    void engine
+      .ready()
+      .then(() => engine.lookForEditor())
+      .catch(() => {});
     void chat.refresh();
   });
 
@@ -355,7 +359,12 @@
     <!-- One readable column on a wide window; the scroll bar stays at the window's edge. -->
     <div class="mx-auto w-full max-w-4xl space-y-3" data-testid="chat-column">
     {#if !chat.messages.length}
-      {#if chat.needsSignIn}
+      {#if engine.missingEditor}
+        <section class="mx-auto mt-6 max-w-xl rounded-xl border border-prompt-border bg-prompt p-6" data-testid="chat-no-editor">
+          <h2 class="mb-2 text-lg font-bold tracking-tight">The chat needs a photo editor</h2>
+          <NoEditor missing={engine.missingEditor} />
+        </section>
+      {:else if chat.needsSignIn}
         <section class="mx-auto mt-6 max-w-xl rounded-xl border border-prompt-border bg-prompt p-6" data-testid="chat-sign-in">
           <h2 class="text-lg font-bold tracking-tight">Sign in to start</h2>
           <p class="mt-2 mb-4 text-sm text-brand-light">
@@ -538,7 +547,9 @@
         >
       </div>
     {/if}
-    {#if chat.messages.length && chat.blocker}
+    {#if chat.messages.length && engine.missingEditor}
+      <div class="mb-2" data-testid="chat-no-editor-inline"><NoEditor missing={engine.missingEditor} /></div>
+    {:else if chat.messages.length && chat.blocker}
       <p class="mb-2 text-xs text-terracotta-ink" data-testid="chat-blocker-inline">{chat.blocker}</p>
     {/if}
     {#if attached.length}

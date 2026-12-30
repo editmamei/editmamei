@@ -42,7 +42,7 @@ export class SetupChecks {
       chat: {
         provider: aiSettings.provider,
         loaded: !chat.checking,
-        blocker: chat.blocker,
+        blocker: chat.aiBlocker,
         editmameiAi: chat.usingEditmameiKey,
         signIn: chat.needsSignIn
       }

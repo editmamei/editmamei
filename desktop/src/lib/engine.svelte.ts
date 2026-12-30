@@ -11,6 +11,7 @@ import { isVerbSurface } from './chat/verbs';
 import type { ToolInfo } from './chat/types';
 import { EDITOR_ID, drivenEditor, editorAwaitingRestart, openChoices, openTool, pingFromStatus, pingTool, type EditorName } from './tool-names';
 import { moduleUpdateIn } from './module-update';
+import { editorConnected, noEditorIn, type MissingEditor } from './guidance';
 import type { TeamKey, TeamSettings } from '../../../src/core/team-settings';
 
 /** What the chat needs to know about one engine tool; defined with the chat's shared core, which runs outside the app too. */
@@ -264,6 +265,28 @@ class EngineSession {
       photocraftFound: this.photocraftFound,
       pinned: this.pinnedEditor
     });
+  }
+
+  /**
+   * What keeps every edit from happening, or null: also while it is not known. An editor that answers wins over a status
+   * report that missed it, so a report without one counts only once the engine was asked too.
+   */
+  get missingEditor(): MissingEditor | null {
+    if (!this.ping || editorConnected(this.ping) || this.photoshopFound === null || this.gimpFound === null) return null;
+    const none = noEditorIn({
+      photoshop: { found: this.photoshopFound },
+      gimp: { found: this.gimpFound },
+      photocraft: { found: this.photocraftFound === true }
+    });
+    if (none) return 'none';
+    const works = this.loadedEditors.some((e) => !this.absentEditors.includes(e));
+    return this.awaitingRestart && !works ? 'restart' : null;
+  }
+
+  /** Finds out whether there is an editor to work in, for a screen that needs one (`missingEditor` has the answer). */
+  async lookForEditor(): Promise<void> {
+    await this.checkEditors();
+    if (!this.ping && this.photoshopFound === false) await this.runPing();
   }
 
   /** Looks for the editors again ("Check again"), and asks the engine about the one it drives. */

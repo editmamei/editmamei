@@ -24,6 +24,8 @@ earlier versions are preserved in the archived wiki repository's
 
 - **Cloud photos in Editmamei Desktop shows far fewer photos without a picture.** The app now makes the missing small picture of a JPEG,
   PNG or WebP of up to 40 MB, on a Mac of a HEIC too, and your account keeps it, so the web page shows it as well.
+- **The chat in Editmamei Desktop no longer sends anything while there is no photo editor to work in.** It used to send your message, which
+  could use credits, though no edit could happen. Now it says what is missing, helps you get an editor, and offers the web chat, which needs none.
 
 ## [2.2.1] — 2026-12-30
 
