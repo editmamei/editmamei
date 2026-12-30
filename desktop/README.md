@@ -223,6 +223,11 @@ Direct launcher test: piping `initialize` + `tools/list` into the installed `edi
 - **Every edit in the chat has a checklist and a check** (`lib/chat/checklist.ts`): `edit_checklist` hands in what the person asked for and
   `check_edit` checks the result, both through the engine's `plan_edit`. They are there on every plan, for an engine whose `plan_edit` takes
   a `checklist`. They change no photo, so they never ask first and run in Plan mode too. The planning tools take the list with the plan.
+- **The chat reaches cloud photos** (`lib/chat/cloud-photos.ts`) with three tools of the app, for every model and plan. `find_cloud_photos` looks
+  through the photos kept in the account (the newest 960) and the exports of the last 24 hours, by name or album. `get_cloud_photo` brings one that was
+  found in this chat to the computer, and the chat may then read that file and nothing beside it. `add_to_cloud_photos` adds a file and always
+  asks first; Stop does not take back an upload that has begun, and the chat says so. The model gets names, albums, dates and sizes, never a link or a picture. Signed out, without photo storage, or in a build without the
+  `remote` feature, the answer says why and what the person can do.
 
 ## Pro from the account
 
@@ -307,7 +312,7 @@ shows an Allow / Deny card in the conversation before it runs; Deny gives the mo
 is offered for non-destructive tools only (`destructiveHint: true` always asks). A tool whose ops differ too much for one annotation is
 asked about by op (`OP_NEEDS`), and an op missing there goes by the annotations. By default (`approvals: 'all'`) tools run without a card,
 except the calls that `alwaysAsks` names: a file opened or saved outside the allowed places, a file replaced, the settings file (.xmp)
-that a raw photo has already (once per photo and chat), and Adobe credits. These read the arguments as the engine does, text values and
+that a raw photo has already (once per photo and chat), Adobe credits, and a file that goes to the person's account. These read the arguments as the engine does, text values and
 `editor_options` included. A panel's `updateModelContext` is kept as context for the
 next message the user sends (shown as a "From the panel" chip); only a panel's `ui/message` starts a turn.
 The conversation is kept in memory only. A tool result whose tool has `_meta.ui.resourceUri` shows that panel inline (the same

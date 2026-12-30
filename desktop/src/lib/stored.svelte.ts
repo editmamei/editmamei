@@ -19,7 +19,7 @@ export interface StoredPhoto {
   here: boolean;
 }
 
-interface Page {
+export interface StoredPage {
   storage: boolean;
   photos: StoredPhoto[];
   next: string | null;
@@ -28,6 +28,12 @@ interface Page {
 /** Small pictures asked for at one time. */
 const AT_ONCE = 6;
 const PICTURES = 400;
+
+/** One page of the list, newest first: the first one, or the one after `next` of the page before. */
+export const storedPage = (after: string | null) => invoke<StoredPage>('remote_stored', { after });
+
+/** Adds a photo file to the account. Its id there. */
+export const addStored = (path: string) => invoke<string>('remote_stored_add', { path });
 
 /** The path of the photo's file on this computer: the one in the photo folder, or else a copy that is downloaded now. */
 export const storedFile = (id: string) => invoke<string>('remote_stored_file', { id });
@@ -66,7 +72,7 @@ export class Stored {
     try {
       let all = before;
       do {
-        const page: Page = await invoke<Page>('remote_stored', { after });
+        const page: StoredPage = await storedPage(after);
         if (reading !== this.reading) return;
         // A photo added meanwhile moves the others down a place.
         const known = new Set(all.map((p) => p.id));

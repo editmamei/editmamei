@@ -668,7 +668,7 @@
         bind:group={aiSettings.approvals}
         onchange={() => saveAiSettings()}
       />
-      <span><span class="font-semibold">Run every tool without asking</span> (the default), except opening or saving a file outside your working folder, replacing an existing file, changing the settings file a raw photo already has (once per photo and chat), and spending your Adobe credits</span>
+      <span><span class="font-semibold">Run every tool without asking</span> (the default), except opening or saving a file outside your working folder, replacing an existing file, changing the settings file a raw photo already has (once per photo and chat), spending your Adobe credits, and adding a photo to your cloud photos</span>
     </label>
     <label class="flex items-start gap-2">
       <input
@@ -689,6 +689,6 @@
   </fieldset>
   <p class="mt-3 text-xs text-brand-light">
     Scripts, recorded actions and batches are never available to the chat, whichever you choose. Opening or saving a file
-    outside the working folder (Settings &rarr; General), and replacing an existing file, always ask.
+    outside the working folder (Settings &rarr; General), replacing an existing file, and adding a photo to your cloud photos always ask.
   </p>
 </section>

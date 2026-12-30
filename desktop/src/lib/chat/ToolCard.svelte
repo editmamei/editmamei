@@ -52,6 +52,7 @@
   const overwrite = $derived(call.approval?.overwrite === true);
   const sidecar = $derived(call.approval?.sidecar === true);
   const credits = $derived(call.approval?.credits === true);
+  const toAccount = $derived(call.approval?.toAccount === true);
   /** "Allow all" never answers this card, so it is not offered. */
   const always = $derived(alwaysAsks(call.approval));
 </script>
@@ -84,6 +85,11 @@
     {/if}
     {#if credits}
       <p class="mt-1 text-xs font-semibold text-terracotta-ink" data-testid="approval-credits">It spends your Adobe credits.</p>
+    {/if}
+    {#if toAccount}
+      <p class="mt-1 text-xs" data-testid="approval-to-account">
+        It uploads this file to your Editmamei account. The photos you keep there stay as they are.
+      </p>
     {/if}
     {#if outside || writeOutside}
       <p class="mt-1 text-xs" data-testid="approval-outside">

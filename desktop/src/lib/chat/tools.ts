@@ -146,15 +146,17 @@ export interface ApprovalNeed {
   sidecar?: boolean;
   /** It spends the person's Adobe credits: asked in every mode. */
   credits?: boolean;
+  /** It puts a file of this computer into the person's account: asked in every mode. */
+  toAccount?: boolean;
 }
 
 /**
  * A question "Allow all" never answers: a read or a save outside the allowed places, replacing or changing a file that
- * is there, or spending credits.
+ * is there, spending credits, or sending a file to the person's account.
  */
 export const alwaysAsks = (
   need:
-    | Pick<ApprovalNeed, 'outside' | 'writeOutside' | 'overwrite' | 'sidecar' | 'credits'>
+    | Pick<ApprovalNeed, 'outside' | 'writeOutside' | 'overwrite' | 'sidecar' | 'credits' | 'toAccount'>
     | null
     | undefined
 ): boolean =>
@@ -163,7 +165,8 @@ export const alwaysAsks = (
     need.writeOutside === true ||
     need.overwrite === true ||
     need.sidecar === true ||
-    need.credits === true);
+    need.credits === true ||
+    need.toAccount === true);
 
 /**
  * Argument names that point at a file or folder, in any call. A call that carries one asks every time. Includes the
@@ -188,6 +191,11 @@ export const PATH_ARGS = [
 
 /** The names a tool takes only to point at a file (its whole job): a tool whose schema has one always asks. */
 const SCHEMA_PATH_ARGS = ['file_path', 'path', 'output_path', 'source', 'sources', 'out'];
+
+/** The app's own tools for the photos in the person's account (cloud-photos.ts). */
+export const FIND_PHOTOS_TOOL = 'find_cloud_photos';
+export const GET_PHOTO_TOOL = 'get_cloud_photo';
+export const ADD_PHOTO_TOOL = 'add_to_cloud_photos';
 
 /** The engine's folder listing tool: its approval card offers "Allow this folder for this chat". */
 export const LIST_FOLDER_TOOL = 'list_folder';
@@ -593,6 +601,8 @@ export function folderToGrant(
   args: Record<string, unknown>,
   home: string | readonly string[] | null
 ): string | null {
+  // That question is about one file, never about reading the folder it is in.
+  if (name === ADD_PHOTO_TOOL) return null;
   let folder: string | null = null;
   if (name === LIST_FOLDER_TOOL) folder = typeof args.path === 'string' ? args.path : null;
   else {
