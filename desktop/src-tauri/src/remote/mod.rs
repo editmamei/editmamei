@@ -334,6 +334,8 @@ pub struct RemoteState {
     signing: Mutex<Option<watch::Sender<bool>>>,
     /// Changes when someone signs out or this computer leaves the account: a photo on its way for the window ends then.
     signed_out: watch::Sender<()>,
+    /// Whether the person who is signed in is the one whose account this computer is in.
+    checked: place::Checked,
     /// The icon as it is now.
     #[cfg(feature = "remote")]
     drawn: Mutex<Option<background::Look>>,
@@ -358,6 +360,7 @@ impl Default for RemoteState {
             turn: tokio::sync::Mutex::new(()),
             signing: Mutex::default(),
             signed_out: watch::Sender::new(()),
+            checked: place::Checked::default(),
             #[cfg(feature = "remote")]
             drawn: Mutex::default(),
         }
@@ -2125,15 +2128,27 @@ pub async fn remote_included(app: AppHandle) -> Result<Option<stored::Included>,
     Ok(stored::included(&account).await)
 }
 
+/// This computer, for the photos of the account it is in: only while nobody else is signed in to the app.
 async fn as_computer(app: &AppHandle) -> Result<(Arc<ConnectState>, Identity), AppError> {
     let a = app.clone();
-    off_thread(move || {
+    let (connect, id) = off_thread(move || {
         let state = a.state::<RemoteState>();
         let id = state.identity()?;
         let id = id.ok_or("This computer is not in your account.")?;
-        Ok((state.connect()?.clone(), id))
+        Ok::<_, AppError>((state.connect()?.clone(), id))
     })
-    .await?
+    .await??;
+    let account = app.state::<ConnectState>();
+    // A build for a test server has its sign-in elsewhere: the two cannot be compared.
+    if account.origin() == connect.origin() {
+        let key = DeviceKey::from_text(&id.key)?;
+        let state = app.state::<RemoteState>();
+        state
+            .checked
+            .theirs(&me(&connect, &id, &key), &account)
+            .await?;
+    }
+    Ok((connect, id))
 }
 
 /// Ends every photo that is on its way for the window: nothing of the account comes or goes after a sign-out.

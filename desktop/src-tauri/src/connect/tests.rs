@@ -759,6 +759,37 @@ impl Store for MemStore {
     }
 }
 
+/// An app signed in to the same service. Each look at its keychain finds the next of these access tokens, the last one for good.
+/// None: nobody is signed in.
+pub(crate) fn signed_in(service: &ConnectState, tokens: &[&str]) -> ConnectState {
+    struct Turns(Mutex<Vec<String>>);
+    impl Store for Turns {
+        fn load(&self) -> Result<Option<Stored>, String> {
+            let mut left = self.0.lock().unwrap();
+            let token = if left.len() > 1 {
+                Some(left.remove(0))
+            } else {
+                left.first().cloned()
+            };
+            Ok(token.map(|t| Stored {
+                client_id: Some(CLIENT_ID.into()),
+                access_token: Some(t),
+                refresh_token: None,
+                expires_at: Some(now_secs() + 3600),
+            }))
+        }
+        fn save(&self, _: &Stored) -> Result<(), String> {
+            Ok(())
+        }
+        fn delete(&self) -> Result<(), String> {
+            Ok(())
+        }
+    }
+    let tokens = tokens.iter().map(|t| t.to_string()).collect();
+    let endpoints = Endpoints::new(&service.origin()).unwrap();
+    ConnectState::new(endpoints, Arc::new(Turns(Mutex::new(tokens))))
+}
+
 /// The same sign-in in a keychain that refuses to delete it.
 pub(crate) fn undeletable(fake: &Fake, signed_in: &MemStore) -> ConnectState {
     struct Undeletable(MemStore);
