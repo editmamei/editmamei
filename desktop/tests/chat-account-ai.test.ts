@@ -180,18 +180,20 @@ describe('the two models', () => {
   const jpeg = (n: number) => ({ data: `AAA${n}`, mimeType: 'image/jpeg' });
   const pdf = { name: 'brief.pdf', mimeType: 'application/pdf', data: 'JVBERi0x', text: 'Warm tones' };
 
-  it.each(['inkling', 'haiku'] as const)('gives %s the text of a PDF and never the file, which the service refuses', async (model) => {
+  it.each(['inkling', 'haiku', 'luna'] as const)('gives %s the text of a PDF and never the file, which the service refuses', async (model) => {
     const reply =
       model === 'haiku'
         ? { content: [{ type: 'text', text: 'Done.' }], stop_reason: 'end_turn' }
-        : { choices: [{ message: { role: 'assistant', content: 'Done.' }, finish_reason: 'stop' }] };
+        : model === 'luna'
+          ? { output: [{ type: 'message', content: [{ type: 'output_text', text: 'Done.' }] }] }
+          : { choices: [{ message: { role: 'assistant', content: 'Done.' }, finish_reason: 'stop' }] };
     const s = service(ok(reply));
     const withPdf = [{ role: 'user' as const, text: 'Follow this.\n\nbrief.pdf:\nWarm tones', documents: [pdf] }];
     await accountProvider(model, s.io, s.on).complete({ system: 'S', messages: withPdf as never, tools: [], signal: signal(), onText: () => {} });
     const sent = JSON.stringify(s.asked[0].body);
     expect(sent).toContain('Warm tones');
     expect(sent).not.toContain('JVBERi0x');
-    expect(sent).not.toMatch(/"type":"(document|file)"/);
+    expect(sent).not.toMatch(/"type":"(document|file|input_file)"/);
     // The chat keeps it, for another provider.
     expect(withPdf[0].documents).toEqual([pdf]);
   });
@@ -231,7 +233,7 @@ describe('GPT-6 Luna', () => {
   const run = (s: ReturnType<typeof service>, messages: unknown) =>
     accountProvider('luna', s.io, s.on).complete({ system: 'S', messages: messages as never, tools: [], signal: new AbortController().signal, onText: () => {} });
   const first = { role: 'user', text: 'Warm this up' };
-  /** The chat with one answer of `from` in it. */
+  /** The chat with one answer in it, which kept `extra`. */
   const after = (extra: object | undefined) => [first, { role: 'assistant', text: 'Done.', toolCalls: [], extra, extraFrom: 'editmamei-ai' }, { role: 'user', text: 'Warmer' }];
 
   it('is asked on the Responses API, and is not in the picker', async () => {
@@ -256,13 +258,61 @@ describe('GPT-6 Luna', () => {
     expect(JSON.stringify(s.asked[3].body)).not.toContain('sealed');
   });
 
-  it('goes on without thinking that the service can no longer read', async () => {
-    const refusal = { status: 400, body: { error: { code: 'invalid_request', message: 'The encrypted reasoning could not be read.' } }, credits_left: null };
-    const s = service(refusal, said('Warmer.'));
-    const kept = { responses_reasoning: [thought], responses_reasoning_model: 'gpt-6-luna' };
-    expect((await run(s, after(kept))).text).toBe('Warmer.');
-    expect(JSON.stringify(s.asked[0].body)).toContain('sealed');
-    expect(JSON.stringify(s.asked[1].body)).not.toContain('sealed');
+  const refusal = (message: string) => ({ status: 400, body: { error: { code: 'invalid_request_error', message } }, credits_left: null });
+  const UNREADABLE = 'The encrypted reasoning could not be read.';
+  const keeps = (sealed: string) => ({ responses_reasoning: [{ ...thought, encrypted_content: sealed }], responses_reasoning_model: 'gpt-6-luna' });
+
+  it('goes on without thinking that the service can no longer read, in that chat alone', async () => {
+    const s = service(refusal(UNREADABLE), said('Warmer.', [{ ...thought, encrypted_content: 'new' }]), said('Done.'));
+    const old = after(keeps('old'));
+    const r = await run(s, old);
+    expect(r.text).toBe('Warmer.');
+    const sent = (n: number) => JSON.stringify(s.asked[n].body);
+    expect(sent(0)).toContain('"old"');
+    expect(sent(1)).not.toContain('"old"');
+    // It is still asked for its thinking, and the new one goes back at the next step, without another refusal.
+    expect(s.asked[1].body).toMatchObject({ include: ['reasoning.encrypted_content'] });
+    await run(s, [...old, { role: 'assistant', text: 'Warmer.', toolCalls: [], extra: r.extra, extraFrom: r.extraFrom }, first]);
+    expect(sent(2)).toContain('"new"');
+    expect(sent(2)).not.toContain('"old"');
+    // Another chat keeps its own.
+    await run(s, after(keeps('theirs')));
+    expect(sent(3)).toContain('"theirs"');
+    expect(s.asked).toHaveLength(4);
+  });
+
+  it('asks once more only where leaving something out can help', async () => {
+    for (const [chat, message] of [
+      [[first], UNREADABLE],
+      [after(keeps('fine')), 'input is required.']
+    ] as const) {
+      const s = service(refusal(message));
+      await expect(run(s, chat)).rejects.toThrow(`Editmamei AI answered with status 400. ${message}`);
+      expect(s.asked).toHaveLength(1);
+    }
+  });
+
+  it('sends the calls, their results and every picture of the edit back', async () => {
+    const s = service(said('Done.'));
+    const step = (n: number) => [
+      { role: 'assistant', text: '', toolCalls: [{ id: `c${n}`, name: 'preview', args: { n } }] },
+      { role: 'tool', callId: `c${n}`, name: 'preview', text: 'ok', images: [{ data: `AAA${n}`, mimeType: 'image/jpeg' }], isError: false }
+    ];
+    await accountProvider('luna', s.io, s.on).complete({
+      system: 'S',
+      messages: [first, ...[1, 2, 3, 4, 5, 6].flatMap(step)] as never,
+      tools: [{ name: 'preview', description: 'Shows it', inputSchema: { type: 'object', properties: {} } }],
+      signal: new AbortController().signal,
+      onText: () => {}
+    });
+    const body = s.asked[0].body as { input: Record<string, unknown>[]; tools: unknown; prompt_cache_key: unknown };
+    expect(body.input.slice(1, 3)).toEqual([
+      { type: 'function_call', call_id: 'c1', name: 'preview', arguments: '{"n":1}' },
+      { type: 'function_call_output', call_id: 'c1', output: 'ok' }
+    ]);
+    expect(JSON.stringify(body.input).match(/"input_image"/g)).toHaveLength(6);
+    expect(body.tools).toEqual([{ type: 'function', name: 'preview', description: 'Shows it', parameters: { type: 'object', properties: {} }, strict: false }]);
+    expect(body.prompt_cache_key).toMatch(/^[\w-]{1,64}$/);
   });
 });
 

@@ -358,7 +358,9 @@ mod tests {
         let ask = chat_ask(AccountModel::Luna, &question()).unwrap();
         let out = ai.ask(&connect, &ask, &go()).await.unwrap();
         assert_eq!((out.status, out.credits_left), (200, Some(41.5)));
-        assert_eq!(f.state.lock().unwrap().ai_auth, vec!["Bearer at1"]);
+        let s = f.state.lock().unwrap();
+        assert_eq!(s.ai_auth, vec!["Bearer at1"]);
+        assert_eq!(s.ai_paths, vec!["/v1/responses"]);
     }
 
     #[tokio::test]

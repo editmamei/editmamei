@@ -37,6 +37,17 @@ export interface ResponsesInputOptions {
   sendsFiles: boolean;
   /** Send kept reasoning items back (off once a provider refuses them). */
   carryReasoning: boolean;
+  /** Kept reasoning that was refused, and stays out. */
+  unreadable?: { has(kept: object): boolean };
+}
+
+/** The kept reasoning of an answer that would go back to this provider and model, as it is kept. */
+export function reasoningToSend(m: ChatMsg, o: Pick<ResponsesInputOptions, 'providerId' | 'model' | 'unreadable'>): unknown[] | undefined {
+  // It only goes back with the reply it led to (on its own it is refused).
+  if (m.role !== 'assistant' || !(m.text.trim() || m.toolCalls.length)) return undefined;
+  if (!o.providerId || m.extraFrom !== o.providerId || m.extra?.[REASONING_MODEL_KEY] !== o.model) return undefined;
+  const kept = m.extra[REASONING_KEY];
+  return Array.isArray(kept) && !o.unreadable?.has(kept) ? kept : undefined;
 }
 
 /**
@@ -44,7 +55,6 @@ export interface ResponsesInputOptions {
  * the group of results as one user message, as on Chat Completions.
  */
 export function toResponsesInput(messages: ChatMsg[], o: ResponsesInputOptions): Item[] {
-  const mine = (from: string | undefined) => !!o.providerId && from === o.providerId;
   const out: Item[] = [];
   const docsAt = o.sendsFiles ? newestDocIndex(messages) : -1;
   let held: InPart[] = [];
@@ -65,11 +75,7 @@ export function toResponsesInput(messages: ChatMsg[], o: ResponsesInputOptions):
       if (!shown.length && !docs.length) out.push({ role: 'user', content: said });
       else out.push({ role: 'user', content: [{ type: 'input_text', text: said }, ...shown, ...docs.map(filePart)] });
     } else if (m.role === 'assistant') {
-      // Reasoning only goes back with the reply it led to (on its own it is refused).
-      const said = !!m.text.trim() || m.toolCalls.length > 0;
-      if (said && o.carryReasoning && mine(m.extraFrom) && m.extra?.[REASONING_MODEL_KEY] === o.model) {
-        out.push(...reasoningItems(m.extra?.[REASONING_KEY]));
-      }
+      if (o.carryReasoning) out.push(...reasoningItems(reasoningToSend(m, o)));
       if (m.text.trim()) out.push({ role: 'assistant', content: m.text });
       for (const c of m.toolCalls) {
         out.push({ type: 'function_call', call_id: c.id, name: c.name, arguments: JSON.stringify(c.args ?? {}) });
