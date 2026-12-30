@@ -7,6 +7,8 @@ vi.mock('../src/lib/chat/attachments', async (original) => ({ ...(await original
 
 import { invoke } from '@tauri-apps/api/core';
 import { Adding, adding as shared, takesDrops } from '../src/lib/adding.svelte';
+import { cloudPhotos } from '../src/lib/chat/cloud-photos';
+import { remote } from '../src/lib/remote-state.svelte';
 import { signIn, signOut } from '../src/lib/sign-in';
 import { connectLinkState as link } from '../src/lib/connect-state.svelte';
 import { stored, type StoredPhoto } from '../src/lib/stored.svelte';
@@ -135,6 +137,44 @@ describe('signing out or in from another page', () => {
     expect(asked).toHaveLength(1);
     expect([shared.busy, shared.total, shared.failed.length]).toEqual([false, 0, 0]);
     expect(stored.photos).toEqual([]);
+  });
+
+  /** What the chat says to a photo of the account that signed out. */
+  const chatGets = (id: string) =>
+    cloudPhotos.run({ id: 'c', name: 'get_cloud_photo', args: { id } }, { signal: new AbortController().signal, editing: true, mayRead: () => {} });
+  const chatFinds = () =>
+    cloudPhotos.run({ id: 'c', name: 'find_cloud_photos', args: { name: '' } }, { signal: new AbortController().signal, editing: true, mayRead: () => {} });
+  const before = '0'.repeat(32);
+
+  it.each([
+    ['out', () => signOut(), 'before'],
+    ['out', () => signOut(), 'meanwhile'],
+    ['in', () => signIn(), 'before']
+  ])('makes the chat forget the photos it found: signing %s, found %s', async (way, sign, when) => {
+    remote.status = { available: true, linked: true } as never;
+    const usual = vi.mocked(invoke).getMockImplementation()!;
+    let unlink!: () => void;
+    vi.mocked(invoke).mockImplementation((command, args) => {
+      if (command === 'remote_stored') return Promise.resolve({ storage: true, photos: [{ id: before, name: 'a.jpg', bytes: 1, added_at: 1, original: null, album: null }], next: null });
+      if (command === 'remote_stored_file') return Promise.resolve('/me/a.jpg');
+      if (command === 'connect_unlink' && when === 'meanwhile') return new Promise((r) => (unlink = () => r({ linked: false, message: null, pro: null })));
+      return usual(command, args);
+    });
+    if (when === 'before') {
+      await chatFinds();
+      expect((await chatGets(before)).isError).toBe(false);
+      await sign();
+    } else {
+      const signing = sign();
+      await vi.waitFor(() => expect(unlink).toBeDefined());
+      await chatFinds();
+      expect((await chatGets(before)).isError).toBe(false);
+      unlink();
+      await signing;
+    }
+    if (way === 'out') expect(link.linked).toBe(false);
+    link.status = account as typeof link.status;
+    expect(await chatGets(before)).toMatchObject({ isError: true, text: expect.stringContaining('Call it first') });
   });
 });
 

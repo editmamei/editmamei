@@ -655,7 +655,7 @@
         : 'This conversation is not saved and is gone when you close the app.'} {chat.workMode === 'plan'
         ? 'Plan mode: looks and proposes only.'
         : aiSettings.approvals === 'all'
-          ? 'Edit mode: tools run without asking, except to use a file outside your working folder, replace a file, change a raw photo\'s settings file or spend Adobe credits.'
+          ? 'Edit mode: tools run without asking, except to use a file outside your working folder, replace a file, change a raw photo\'s settings file, spend Adobe credits or add to your cloud photos.'
           : 'Edit mode: asks before tools that can discard work or use a file.'}
     </p>
     </div>

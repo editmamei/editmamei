@@ -2,7 +2,7 @@
 // here; their cards fall back to the tool's readable name (toolTitle).
 import { familyLabel } from './families';
 import { plansDesign } from './preplan';
-import { saysYes } from './tools';
+import { ADD_PHOTO_TOOL, FIND_PHOTOS_TOOL, GET_PHOTO_TOOL, saysYes } from './tools';
 import type { EditorName } from './types';
 
 const ADJUSTMENTS: Record<string, string> = {
@@ -51,7 +51,10 @@ export const DESCRIBED_ARGS: Record<string, string[]> = {
   tool_guide: ['tool', 'query'],
   make_graphic: ['op'],
   make_font: ['op', 'document', 'font', 'name'],
-  new_canvas: ['width', 'height']
+  new_canvas: ['width', 'height'],
+  [FIND_PHOTOS_TOOL]: ['name'],
+  [GET_PHOTO_TOOL]: [],
+  [ADD_PHOTO_TOOL]: ['file_path']
 };
 
 /** Calls that only look something up for the model: a card shows no result text for one that worked. */
@@ -226,6 +229,16 @@ export function describeCall(
       const small = find && args.sheet === true ? ', with small pictures' : '';
       // Only through remote control may the folder be left out: it is then about all that are shared.
       return p ? `${what} in ${p} and the folders inside it${small}` : `${what} in the shared folders${small}`;
+    }
+    case FIND_PHOTOS_TOOL: {
+      const name = str(args.name);
+      return name ? `Look for "${name}" in your cloud photos` : 'Look at your cloud photos';
+    }
+    case GET_PHOTO_TOOL:
+      return 'Get the photo from your cloud photos';
+    case ADD_PHOTO_TOOL: {
+      const p = str(args.file_path);
+      return `Add ${p ? baseName(p) : 'a photo'} to your cloud photos`;
     }
     case 'mark_up':
       return `Open the mark-up panel so you can point at part of ${doc}`;

@@ -2,6 +2,7 @@
 import { account } from './account.svelte';
 import { forgetStored } from './adding.svelte';
 import { chat } from './chat/chat.svelte';
+import { cloudPhotos } from './chat/cloud-photos';
 import { connectLinkState as link } from './connect-state.svelte';
 import { pro } from './pro.svelte';
 import { remote } from './remote-state.svelte';
@@ -13,6 +14,7 @@ export async function signIn(): Promise<void> {
   void remote.takeOver(false);
   chat.stopAccountTurn();
   forgetStored();
+  cloudPhotos.forget();
   account.clear();
   void account.refresh();
   void pro.ask();
@@ -28,6 +30,7 @@ export async function signOut(warned = false, computerToo = false): Promise<stri
   // Before the sign-in goes: the turn's next step would be asked for as whoever signs in next.
   chat.stopAccountTurn();
   forgetStored();
+  cloudPhotos.forget();
   let note = '';
   if (computerToo) {
     const wasOn = remote.status?.phase !== 'off';
@@ -46,6 +49,8 @@ export async function signOut(warned = false, computerToo = false): Promise<stri
   }
   const before = link.linked;
   await link.unlink();
+  // The chat may have looked again while the sign-in was still there.
+  cloudPhotos.forget();
   const why = link.error;
   if (link.linked || (why && !before)) {
     await pro.stayed();

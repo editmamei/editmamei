@@ -2,7 +2,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { smallPicture } from './chat/attachments';
 import { errorText } from './errors';
-import { stored } from './stored.svelte';
+import { addStored, stored } from './stored.svelte';
 
 /** The system's file picker: the paths the person chose. */
 export const pickPhotos = () => invoke<string[]>('remote_stored_pick');
@@ -41,7 +41,7 @@ export class Adding {
     for (let path = this.waiting.shift(); path !== undefined; path = this.waiting.shift()) {
       this.name = nameOf(path);
       try {
-        const id = await invoke<string>('remote_stored_add', { path });
+        const id = await addStored(path);
         if (round !== this.round) return;
         this.added++;
         const picture = await smallPicture(path);
