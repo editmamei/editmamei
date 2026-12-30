@@ -253,10 +253,11 @@ The Chat screen talks to Editmamei AI once the user is signed in, or to a model 
 A picture a tool returns stays small, in its step. Two kinds show in full in the conversation (`picturesToShow` in `lib/chat/steps.ts`):
 the letters of a font, and the before and after of `compare`.
 
-- **Editmamei AI on the account** (`src-tauri/src/account_ai.rs`, `lib/chat/account-ai.ts`): signing in brings two models, Inkling
-  and Claude Haiku, with no key. `account_chat` posts to one of three fixed addresses, one per API (Chat Completions,
+- **Editmamei AI on the account** (`src-tauri/src/account_ai.rs`, `lib/chat/account-ai.ts`): signing in brings two models,
+  Inkling and Claude Haiku, with no key. `account_chat` posts to one of three fixed addresses, one per API (Chat Completions,
   Messages, Responses), with the account's sign-in, which the window never sees; `account_credits` reads the credits. The
-  window decides what an answer means: wait and ask again, or end the turn with a sentence. Signing in picks Inkling only when the chat has no model that works; a saved Editmamei AI key keeps working.
+  window decides what an answer means: wait and ask again, or end the turn with a sentence. Signing in picks Inkling only
+  when the chat has no model that works; a saved Editmamei AI key keeps working.
 - **Ollama**: base URL setting, loopback only (`127.0.0.1`, `localhost`, `::1`) unless "Allow another host" is on. A
   request to this computer never uses a proxy (`client` in `ai.rs`, for every provider). Commands:
   `ollama_list` (`/api/tags`), `ollama_show` (`/api/show` capabilities: `vision`, `tools`, `thinking`), `ollama_chat` (streams

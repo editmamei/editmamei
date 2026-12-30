@@ -154,9 +154,9 @@ export const PROMPT_CACHE_KEY = 'editmamei-desktop';
 const PROMPT_CACHE_KEY_HOSTS = new Set(['api.openai.com', 'api.x.ai', 'api.together.xyz', 'api.together.ai', 'api.mistral.ai']);
 
 /**
- * What a saved provider gets for prompt caching. Every other provider (Gemini, DeepSeek, Groq, a local server, Editmamei
- * AI with a key) caches a repeated prefix on its own or not at all, so it gets nothing new: the request's tools and system prompt
- * already come first and unchanged on every round.
+ * What a saved provider gets for prompt caching. Every other provider (Gemini, DeepSeek, Groq, a local server,
+ * Editmamei AI with a key) caches a repeated prefix on its own or not at all, so it gets nothing new: the request's
+ * tools and system prompt already come first and unchanged on every round.
  */
 export function promptCacheFor(baseUrl: string, model: string): PromptCache | undefined {
   let host = '';
