@@ -265,8 +265,8 @@ class EngineSession {
 
   /**
    * An installed editor that the engine has only after a restart. The person restarts it:
-   * that closes the photos that are open in GIMP, or in a PhotoCraft without a window. Photoshop needs no restart, the
-   * engine looks for it again by itself.
+   * that closes the photos that are open in GIMP, or in a PhotoCraft without a window. Photoshop needs one only when
+   * the engine started without it; else the engine looks for it again by itself.
    */
   get awaitingRestart(): EditorName | null {
     if (this.status !== 'ready') return null;
@@ -302,7 +302,7 @@ class EngineSession {
    */
   async lookForEditor(): Promise<void> {
     await this.checkEditors();
-    if (!this.ping && (this.photoshopFound === false || this.pinnedEditor !== 'auto')) await this.runPing();
+    if ((!this.ping || this.ping.isError) && (this.photoshopFound === false || this.pinnedEditor !== 'auto')) await this.runPing();
   }
 
   /** Looks for the editors again ("Check again"), and asks the engine about the one it drives. */

@@ -364,7 +364,7 @@ export type MissingEditor = 'none' | 'restart' | 'left-out';
 
 /** Why the chat does not send while there is no editor to work in. */
 export function missingEditorText(missing: MissingEditor, awaiting: EditorName | null, linux = isLinux()): string {
-  if (missing === 'left-out') return 'Settings lets Editmamei use only one photo editor, and that one was not found. Choose which editors to use in Settings → General.';
+  if (missing === 'left-out') return 'Settings lets Editmamei use only one photo editor, and that one was not found. If it is on this computer now, open it, then click Check again. Or choose which editors to use in Settings → General.';
   if (missing === 'restart') return `${awaiting ?? 'A photo editor'} is installed, but the editing engine does not have it yet. Restart the engine to use it.`;
   return linux ? NO_EDITOR_LINE_LINUX : NO_EDITOR_LINE;
 }

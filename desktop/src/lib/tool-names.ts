@@ -55,7 +55,7 @@ const allows = (pinned: SettingsFile['editor'], editor: EditorName) => pinned ==
 export function editorAwaitingRestart(i: {
   loaded: readonly string[];
   absent: readonly string[];
-  photoshopFound?: boolean | null;
+  photoshopFound: boolean | null;
   gimpFound: boolean | null;
   photocraftFound: boolean | null;
   pinned: SettingsFile['editor'];

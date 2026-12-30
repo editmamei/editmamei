@@ -96,7 +96,10 @@ describe('without a photo editor', () => {
     expect([engine.missingEditor, chat.blocker]).toEqual([null, '']);
     await chat.send('Warm this up');
     expect(asked()).toBe(0);
-    expect(chat.messages.map((m) => m.role)).toEqual(['user', 'notice']);
+    expect(chat.messages).toMatchObject([
+      { role: 'user', text: 'Warm this up' },
+      { role: 'notice', text: expect.stringContaining('the AI has not seen this message') }
+    ]);
     expect(chat.busy).toBe(false);
   });
 
@@ -168,7 +171,8 @@ describe('a setting that allows only an editor that is not here', () => {
     loaded = [absent('gimp')];
     await engine.runPing();
     expect(engine.missingEditor).toBe('left-out');
-    expect(screen()).toContain('data-testid="no-editor-settings"');
+    for (const id of ['no-editor-settings', 'no-editor-recheck', 'no-editor-web']) expect(screen()).toContain(`data-testid="${id}"`);
+    expect(screen()).not.toContain('data-testid="no-editor-gimp"');
     await chat.send('Warm this up');
     expect(asked()).toBe(0);
   });
@@ -180,6 +184,20 @@ describe('a setting that allows only an editor that is not here', () => {
     await chat.send('Warm this up');
     expect(asked()).toBe(0);
     expect(chat.messages.map((m) => m.role)).toEqual(['user', 'notice']);
+  });
+
+  it('lets the chat go on once that editor is here and was looked for again', async () => {
+    found.photoshop = true;
+    pin = 'gimp';
+    loaded = [absent('gimp')];
+    await engine.runPing();
+    expect(engine.missingEditor).toBe('left-out');
+    found.gimp = true;
+    loaded = [{ editor: 'gimp', loaded: true }];
+    await engine.lookAgain();
+    expect(engine.missingEditor).toBeNull();
+    await chat.send('Warm this up');
+    expect(asked()).toBe(1);
   });
 
   it('asks for a restart once another one is chosen, and the chat works after it', async () => {
@@ -261,6 +279,10 @@ describe('with an editor, or while it is not known', () => {
     await engine.lookForEditor();
     expect(engine.ping?.isError).toBe(true);
     expect([engine.missingEditor, chat.blocker]).toEqual([null, '']);
+    // The next message asks again, and by then there is an answer.
+    await chat.send('Warm this up');
+    expect(engine.missingEditor).toBe('none');
+    expect(asked()).toBe(0);
   });
 
   it('reads an older engine: no word on PhotoCraft, and tools for each editor', async () => {
