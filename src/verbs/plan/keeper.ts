@@ -15,7 +15,7 @@ import {
   type Cells,
   type Lab,
 } from './cells.js';
-import type { Point } from './checklist.js';
+import { wishOf, type Point } from './checklist.js';
 
 export interface Size {
   width: number;
@@ -50,15 +50,17 @@ export const sameList = (there: Readonly<Kept>, points: readonly Point[], first?
   isDeepStrictEqual(there.points, points);
 
 /**
- * Whether a list is the one there with its places put right: the same goals, checked the same way.
- * It is about the photo as it was then, or an edit that was made would be asked for once more.
+ * Whether a list is the one there with its places put right or added: the same goals, asking for
+ * the same. It is about the photo as it was then, or an edit that was made would be asked for once
+ * more. So is a list of a set that is sent for one of its photos, with the places in that one.
  */
-const corrects = (there: Readonly<Kept>, points: readonly Point[], first?: string): boolean =>
+const corrects = (there: Readonly<Kept>, points: readonly Point[]): boolean =>
   there.base !== undefined &&
-  there.first === first &&
   there.points.length === points.length &&
-  points.every((p, i) => p.goal === there.points[i]!.goal && p.check === there.points[i]!.check) &&
-  points.some((p, i) => !isDeepStrictEqual(p.region, there.points[i]!.region));
+  points.every(
+    (p, i) => p.goal === there.points[i]!.goal && wishOf(p) === wishOf(there.points[i]!)
+  ) &&
+  points.some((p, i) => p.region && !isDeepStrictEqual(p.region, there.points[i]!.region));
 
 /** The photo before a crop or a resize, for when that is taken back. */
 interface Frame {
@@ -243,7 +245,8 @@ export class PlanKeeper {
     const p = this.of(photo);
     if (size) p.size = size;
     // The first list may come after the first edit: it is about the photo as it was before that.
-    const same = p.list && corrects(p.list, points, first) ? p.list : undefined;
+    const same = p.list && corrects(p.list, points) ? p.list : undefined;
+    const of = first ?? same?.first;
     const base = same?.base ?? (p.list || p.mindset ? (now ?? p.last) : (p.start ?? now));
     if (now) {
       p.start ??= now;
@@ -257,7 +260,7 @@ export class PlanKeeper {
       checked: same?.checked ?? 0,
       ...(base ? { base } : {}),
       ...(size ? { frame: { x: 0, y: 0, ...size } } : {}),
-      ...(first !== undefined ? { first } : {}),
+      ...(of !== undefined ? { first: of } : {}),
     };
     p.asked = true;
     delete p.shownAt;

@@ -10,7 +10,7 @@ import type { Args } from '../correct/work.js';
 import type { Moves } from '../correct/tone.js';
 import { VerbError, type DocRef } from '../types.js';
 import { cellsIn, type Cells } from './cells.js';
-import { forEmptyPage, MOST_POINTS, placesOfPreview, type Point } from './checklist.js';
+import { forEmptyPage, MOST_POINTS, placesOfPreview, wishOf, type Point } from './checklist.js';
 import {
   besideFirst,
   judge,
@@ -92,6 +92,8 @@ const repairToLookAt = (r: Box, size: Size): Judged => ({
 interface Listed {
   goal: string;
   check: string;
+  /** What it was to be checked for, where it needs a place for that. */
+  wanted?: string;
   /** How a thing that should be white or gray looks now. */
   now?: string;
 }
@@ -150,17 +152,28 @@ export function withCheck(checks: readonly Checked[], next: Checked): Checked[] 
 
 /**
  * The answer to a checklist that was kept. `left`: how many of its points were not. `planned`: a
- * plan comes with it. `places`: what may be wrong with where they are.
+ * plan comes with it. `places`: what may be wrong with where they are. `placing`: whether a place
+ * can still be given to a point that lacks one.
  */
 function kept(
   points: readonly Listed[],
   documents: readonly string[],
-  { left, planned, places }: { left: number; planned: boolean; places?: string | undefined }
+  {
+    left,
+    planned,
+    places,
+    placing = false,
+  }: { left: number; planned: boolean; places?: string | undefined; placing?: boolean }
 ): ToolResult {
-  const then = planned ? NEXT_IN_PLAN : NEXT;
+  const lacking = points.flatMap((p, i) => (placing && p.wanted ? [i + 1] : []));
+  const measured = lacking.length
+    ? ` With a region, point${lacking.length > 1 ? 's' : ''} ${lacking.join(', ')} can be measured too.`
+    : '';
+  const then = (planned ? NEXT_IN_PLAN : NEXT) + measured;
   // Before it says to go on, or the edits are made first.
   const next = places ? `First: ${places}\nThen: ${then}` : then;
-  const how = (p: Listed) => (p.check === 'look' ? 'by eye' : p.check.replace('_', ' '));
+  const how = (p: Listed) =>
+    p.check === 'look' ? `${p.wanted ? `${p.wanted}, ` : ''}by eye` : p.check.replace('_', ' ');
   const where = documents.length ? `for ${documents.join(', ')}` : 'for the document you make next';
   const less = left
     ? `${left} of the points sent ${left === 1 ? 'was' : 'were'} left out: a list holds ${MOST_POINTS}, and each needs a goal.`
@@ -193,9 +206,9 @@ export class PlanDesk {
     this.keeper.forget(photo);
   }
 
-  /** How each point of a photo's list is checked. */
+  /** What each point of a photo's list asks for, also where it has no place to measure that in. */
   asked(photo: string): readonly string[] {
-    return this.keeper.get(photo)?.list?.points.map((p) => p.check) ?? [];
+    return this.keeper.get(photo)?.list?.points.map(wishOf) ?? [];
   }
 
   forgetWhere(test: (photo: string) => boolean): void {
@@ -287,9 +300,11 @@ export class PlanDesk {
     }
     let listed: Listed[] = [];
     let places: string | undefined;
+    let placing = false;
     for (const [i, { photo, sight, size }] of at.entries()) {
       const known = this.keeper.get(photo);
-      const points = known?.made && !known.edits ? forEmptyPage(sent) : sent;
+      const empty = known?.made === true && !known.edits;
+      const points = empty ? forEmptyPage(sent) : sent;
       const first = i > 0 ? at[0]!.photo : undefined;
       // The first list is about the photo as it was first seen; a later one, about the photo now.
       // Handed in again before it was checked, a list is still about the photo as it was then.
@@ -300,17 +315,19 @@ export class PlanDesk {
       if (i > 0) continue;
       // Sent again as it was, the list is meant as it is.
       places = there ? undefined : placesOfPreview(points, size);
+      placing = !empty;
       listed = points.map(({ goal, check, ...p }) => {
         const place = check === 'neutral' ? placeNow({ goal, check, ...p }, list) : undefined;
         const cells = now ?? list.base;
         const found = place && cells ? whitenessOf(cells, place).found : undefined;
-        return { goal, check, ...(found ? { now: found } : {}) };
+        const { wanted } = p;
+        return { goal, check, ...(wanted ? { wanted } : {}), ...(found ? { now: found } : {}) };
       });
     }
     return kept(
       listed,
       at.map(({ doc }) => this.deps.nameOf(doc)),
-      { left, planned, places }
+      { left, planned, places, placing }
     );
   }
 

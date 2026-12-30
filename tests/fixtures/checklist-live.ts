@@ -47,7 +47,7 @@ export async function editWithChecklist(engine: LiveEngine, folder: string): Pro
   const save = (name: string) =>
     engine.ok('export_photo', { ...on, file_path: join(folder, name), overwrite: true });
   try {
-    await engine.ok('plan_edit', {
+    const planned = await engine.ok('plan_edit', {
       ...on,
       op: 'plan',
       checklist: [
@@ -55,10 +55,15 @@ export async function editWithChecklist(engine: LiveEngine, folder: string): Pro
         { goal: 'The pattern stays as it is', check: 'kept', region: [...PATTERN] },
         { goal: 'Square', check: 'shape', value: '1:1' },
         { goal: 'The cup has no hard edge' },
+        { goal: 'The room stays as it is', check: 'kept' },
       ],
     });
+    expect((fields(planned).checklist as Answer[])[4]).toMatchObject({
+      check: 'look',
+      wanted: 'kept',
+    });
     const before = await engine.ok('plan_edit', { ...on, op: 'review' });
-    expect(results(before)).toEqual(['not_met', 'met', 'not_met', 'look']);
+    expect(results(before)).toEqual(['not_met', 'met', 'not_met', 'look', 'look']);
     expect(criticOf(before).checklist[0].found).toContain('yellow');
 
     await engine.ok('select', {

@@ -200,7 +200,7 @@ export interface VerbsModule extends EditmameiModule {
   historySpan(document: string): Promise<(() => Promise<void>) | undefined>;
   /** Whether `editor` runs `verb` (its `op`, or any op when none is named) here (Router.available). */
   available(editor: string, verb: string, op?: string): boolean;
-  /** What a document's checklist is checked for (VerbEngine.askedChecks). */
+  /** What a document's checklist asks for (VerbEngine.askedChecks). */
   askedChecks(document: string): readonly string[];
 }
 

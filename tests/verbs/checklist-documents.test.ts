@@ -216,6 +216,63 @@ describe('several open documents', () => {
     for (const none of ['ps:99', 'nowhere:1', '']) expect(engine.askedChecks(none)).toEqual([]);
   });
 
+  it('say what must stay as it was with or without its place', async () => {
+    const a = await open();
+    const stays = { goal: 'The wall stays as it is', check: 'kept' };
+    const r = await plan({
+      document: a,
+      checklist: [stays, { goal: 'Brighter', check: 'brighter' }],
+    });
+    expect(engine.askedChecks(a)).toEqual(['kept', 'brighter']);
+    expect(textOf(r)).toContain(
+      '1. The wall stays as it is (kept, by eye)\n2. Brighter (brighter)'
+    );
+    expect(r.structuredContent).toMatchObject({
+      checklist: [{ check: 'look', wanted: 'kept' }, { check: 'brighter' }],
+      next: expect.stringContaining('With a region, point 1 can be measured too.'),
+    });
+    expect(textOf(await plan({ document: a, op: 'review' }))).toContain(
+      'Judge by eye: The wall stays as it is'
+    );
+    const placed = await plan({
+      document: a,
+      checklist: [{ ...stays, region: [1000, 250, 2000, 750] }],
+    });
+    expect(engine.askedChecks(a)).toEqual(['kept']);
+    expect(textOf(placed)).toContain('1. The wall stays as it is (kept)');
+    expect(textOf(placed)).not.toContain('With a region');
+    const cup = { goal: 'The cup is white', check: 'neutral' };
+    const both = await plan({ document: a, checklist: [stays, cup] });
+    expect(engine.askedChecks(a)).toEqual(['kept', 'neutral']);
+    expect(textOf(both)).toContain('With a region, points 1, 2 can be measured too.');
+  });
+
+  it('keep what must stay as it was on the way to a document, and ask for no place on an empty page', async () => {
+    const stays = { goal: 'The logo stays as it is', check: 'kept' };
+    expect(textOf(await plan({ checklist: [stays] }))).not.toContain('With a region');
+    const a = await open();
+    await curves(a);
+    expect(engine.askedChecks(a)).toEqual(['kept']);
+    const page = await open('new_canvas');
+    expect(textOf(await plan({ document: page, checklist: [stays] }))).not.toContain(
+      'With a region'
+    );
+    expect(engine.askedChecks(page)).toEqual(['kept']);
+  });
+
+  it('compare a place given to one photo of a set with that photo before its edit', async () => {
+    const [a, b] = [await open(), await open()];
+    const stays = { goal: 'The wall stays as it is', check: 'kept' };
+    await plan({ documents: [a, b], checklist: [stays] });
+    docs.get('2')!.photo = jpeg([90, 90, 90], [90, 90, 90]);
+    await curves(b);
+    await plan({ document: b, checklist: [{ ...stays, region: [0, 0, 800, 1000] }] });
+    const said = textOf(await save(b));
+    expect(said).toContain('Not met: The wall stays as it is (it has changed)');
+    // It is still one of the set.
+    expect(said).toContain('goes with the first photo of the set');
+  });
+
   it('say it of the list of this conversation where two have a document with one id', async () => {
     start('photocraft');
     ownDocuments = true;
