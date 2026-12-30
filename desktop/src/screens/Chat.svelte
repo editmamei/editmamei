@@ -8,7 +8,6 @@
   import CopyLine from '../lib/chat/CopyLine.svelte';
   import ChatHistory from '../lib/chat/ChatHistory.svelte';
   import { toolTitle } from '../lib/chat/describe';
-  import { modelLabel } from '../lib/chat/models';
   import { historyPrefs } from '../lib/chat/history.svelte';
   import { aiSettings, saveAiSettings } from '../lib/chat/settings.svelte';
   import { account, openAccountPage } from '../lib/account.svelte';
@@ -304,12 +303,12 @@
         {#each chat.entries as e (e.value)}
           {#if e.models.length}
             <optgroup label={e.name}>
-              {#each chat.choices.filter((c) => c.provider === e.value) as c (c.value)}<option value={c.value} title={c.model}>{modelLabel(c.model)}</option>{/each}
+              {#each chat.choices.filter((c) => c.provider === e.value) as c (c.value)}<option value={c.value} title={c.model}>{c.label}</option>{/each}
             </optgroup>
           {/if}
         {/each}
       </select>
-      {#if !chat.choiceValid}
+      {#if !chat.choiceValid && !chat.listMissing}
         <button type="button" onclick={() => openSettings('models')} data-testid="chat-add-model" class="rounded-lg border border-prompt-border bg-white px-3 py-1.5 text-xs font-semibold hover:bg-sage">{chat.entries.length ? 'Switch on a model' : 'Add an AI provider'}</button>
       {/if}
       <div

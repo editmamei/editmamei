@@ -10,6 +10,16 @@ earlier versions are preserved in the archived wiki repository's
 
 ## [Unreleased]
 
+### Added
+
+- **GPT-6 Luna is in the chat of Editmamei Desktop.** Signed in to your account, you can pick it beside Inkling and Claude Haiku.
+
+### Changed
+
+- **New models reach Editmamei Desktop without an update.** The app now gets the list of Editmamei AI models from your account, so a new
+  one shows up by itself. When the model you use is taken away, the chat asks you to choose another and never switches by itself.
+- **The chat in Editmamei Desktop starts new people on Claude Haiku.** The model you already picked stays.
+
 ## [2.2.1] — 2026-12-30
 
 ### Changed

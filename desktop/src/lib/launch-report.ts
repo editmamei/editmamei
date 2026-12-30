@@ -1,6 +1,7 @@
 // The set-up snapshot for the app's usage statistics, collected once the engine's start has an outcome.
 // What it reads is what the Home and Settings screens already read; Rust decides what may be sent.
 import { engine } from './engine.svelte';
+import { accountModels } from './account-models.svelte';
 import { chat } from './chat/chat.svelte';
 import { aiSettings } from './chat/settings.svelte';
 import { getLicense, getStatus, launcherPath } from './cli';
@@ -17,7 +18,7 @@ export async function reportLaunch(outcome: 'ready' | 'error' | 'timed_out'): Pr
     for (let i = 0; i < 20 && engine.ping === null; i++) await wait(250);
   }
   // The models the person has set up, as the chat settings know them (one refresh, never longer than a few seconds).
-  await Promise.race([chat.refresh().catch(() => {}), wait(8_000)]);
+  await Promise.race([chat.refresh().then(() => accountModels.refresh()).catch(() => {}), wait(8_000)]);
   const [status, launcher, license] = await Promise.all([orNull(getStatus()), orNull(launcherPath()), orNull(getLicense())]);
   sendLaunch(
     launchInfo({

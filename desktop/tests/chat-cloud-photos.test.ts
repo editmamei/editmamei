@@ -12,6 +12,8 @@ import { chat } from '../src/lib/chat/chat.svelte';
 import { CLOUD_PHOTOS_PROMPT, CLOUD_SPECS, CloudPhotos, matching } from '../src/lib/chat/cloud-photos';
 import { cardLabel, describeCall } from '../src/lib/chat/describe';
 import { aiSettings } from '../src/lib/chat/settings.svelte';
+import { accountModels } from '../src/lib/account-models.svelte';
+import { MENU } from './account-list';
 import ToolCard from '../src/lib/chat/ToolCard.svelte';
 import { alwaysAsks, folderToGrant } from '../src/lib/chat/tools';
 import { connectLinkState as link } from '../src/lib/connect-state.svelte';
@@ -406,6 +408,7 @@ describe('the chat', () => {
     ];
     engine.toolNames = ['open_photo'];
     aiSettings.provider = 'editmamei';
+    accountModels.menu = MENU;
     aiSettings.approvals = 'all';
     aiSettings.workFolder = '';
   });

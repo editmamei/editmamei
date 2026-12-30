@@ -3,10 +3,12 @@ import { errorText } from '../errors';
 import { engine } from '../engine.svelte';
 import { updates } from '../updates.svelte';
 import { account, tauriAccountIO } from '../account.svelte';
+import { accountModels } from '../account-models.svelte';
 import { connectLinkState as link } from '../connect-state.svelte';
 import { edition } from '../edition.svelte';
 import { toolsOnPlan } from '../gating';
-import { accountProvider } from './account-ai';
+import { accountProvider, MODEL_GONE_TEXT } from './account-ai';
+import type { AccountModel } from './account-models';
 import { sanitizeBlocks } from '../panel-host';
 import { anthropicProvider } from './anthropic';
 import { anthropicKeyIsSet, tauriAnthropicIO } from './anthropic-tauri';
@@ -41,7 +43,7 @@ import { GENERAL_PLAN_PROMPT, GENERAL_PLAN_SPEC, GENERAL_PLAN_TOOL, HIDDEN_FOR_A
 import { CLOUD_PHOTOS_PROMPT, CLOUD_SPECS, cloudPhotos, isCloudTool } from './cloud-photos';
 import { chatExportDir, chatWorkDir, exportDirLine, userHome, workDirLine, workFolderLine } from './workdir';
 import { composeMessage, type Attachment } from './attachments';
-import { ANTHROPIC_CONTEXT, cacheNote, contextUsed, contextWindow, meterDetail, meterShare, meterText } from './context';
+import { cacheNote, contextUsed, contextWindow, meterDetail, meterShare, meterText } from './context';
 import { ollamaList, ollamaProvider, ollamaShow, setAllowRemote, tauriOllamaIO, type OllamaModelInfo } from './ollama';
 import { noteModeChange, systemPrompt } from './prompt';
 import { outcomeFromResult } from './results';
@@ -77,6 +79,9 @@ import { bump, chatTarget, countRun, lastReplyError, reportRun, type ModelRef } 
 
 /** The app's own tools that only look or plan: they change no photo, so they run without asking and in Plan mode. */
 const APP_LOOKS: ReadonlySet<string> = new Set([MINDSET_TOOL, GENERAL_PLAN_TOOL, LIST_TOOL, CHECK_TOOL, FIND_PHOTOS_TOOL]);
+
+const MODELS_FAILED_TEXT =
+  'The models of Editmamei AI could not be loaded. The app tries again in a moment. If this stays, check your internet connection.';
 
 class ChatStore {
   messages = $state<ChatMsg[]>([]);
@@ -128,6 +133,8 @@ class ChatStore {
   contextTokens = $state<number | null>(null);
   /** The model that count came from: a count from another model is not shown against this one's size. */
   private contextFrom = $state('');
+  /** Names this conversation to a model's cache: random, kept nowhere, and new with each chat. */
+  private cacheKey = crypto.randomUUID();
   /** The last request's prompt and the part of it the provider read from its cache, for the meter's tooltip. */
   private lastCache = $state<Pick<Usage, 'input' | 'cached'> | null>(null);
   /** Editmamei AI is busy and the turn waits its turn: how many people share the model (0: not known); null when it does not wait. */
@@ -195,7 +202,7 @@ class ChatStore {
   get contextMeter(): { text: string; detail: string; share: number | null } | null {
     if (this.contextTokens === null || this.contextFrom !== this.modelKey) return null;
     const known = this.usingAccount
-      ? aiSettings.editmameiModel === 'haiku' ? ANTHROPIC_CONTEXT : undefined
+      ? this.accountModel?.context
       : this.savedInfo.context_window;
     const window = contextWindow(aiSettings.provider, aiSettings.numCtx, known);
     return {
@@ -212,7 +219,8 @@ class ChatStore {
 
   /** Whether the chosen model can be shown photos the user attaches. */
   get canSeeImages(): boolean {
-    if (aiSettings.provider === 'anthropic' || this.usingAccount) return true;
+    if (this.usingAccount) return this.accountModel?.maxImages !== 0;
+    if (aiSettings.provider === 'anthropic') return true;
     if (aiSettings.provider === 'openai-compatible') return this.savedInfo.images !== false;
     return this.vision;
   }
@@ -265,9 +273,14 @@ class ChatStore {
     return aiSettings.provider === 'openai-compatible' && !!this.saved && isEditmameiAiBase(this.saved.base_url);
   }
 
-  /** Whether an open model of Editmamei AI answers: it gets the short tool list, small tools and the app's planning. Claude does not. */
+  /** The model of Editmamei AI the chat is set to, while the service offers it. */
+  private get accountModel(): AccountModel | undefined {
+    return this.usingAccount ? accountModels.find(aiSettings.editmameiModel) : undefined;
+  }
+
+  /** Whether a model answers that gets the short tool list, small tools and the app's planning: an open model of Editmamei AI. */
   get usingOpenModel(): boolean {
-    return this.usingEditmameiKey || (this.usingAccount && aiSettings.editmameiModel === 'inkling');
+    return this.turnOpen ?? (this.usingEditmameiKey || this.accountModel?.tools === 'small');
   }
 
   /** Whether Editmamei AI answers at all, on the account or through a key: a turn then has a tighter step cap and pauses on a tool that keeps failing. */
@@ -275,10 +288,19 @@ class ChatStore {
     return this.usingEditmameiKey || this.usingAccount;
   }
 
+  /** The same for the turn that runs, as it started: the list can change meanwhile. Null when none runs. */
+  private turnOpen: boolean | null = null;
+
+  /** Signed in, with nothing to use but the models of Editmamei AI, and the app never had their list. */
+  get listMissing(): boolean {
+    return link.linked && !accountModels.menu && (this.usingAccount || !this.choices.length);
+  }
+
   /** What the chat waits to hear before it can say whether it is ready. */
   get checking(): boolean {
-    if (this.usingAccount) return this.signInUnknown;
+    if (this.usingAccount) return this.signInUnknown || (this.listMissing && !accountModels.failed);
     if (!this.keysRead || (aiSettings.provider === 'ollama' && !this.ollamaLoaded)) return true;
+    if (this.listMissing) return !accountModels.failed;
     // Without a model: until everything that could bring one has answered, so nobody's own setup looks lost.
     return !this.entries.length && (!this.ollamaLoaded || this.signInUnknown);
   }
@@ -338,6 +360,7 @@ class ChatStore {
   get entries(): ModelEntry[] {
     return configuredModels({
       signedIn: link.linked,
+      accountModels: accountModels.menu && accountModels.models,
       ollamaAdded: aiSettings.ollamaAdded,
       ollamaChosen: aiSettings.ollamaChosen,
       ollamaLoaded: this.ollamaLoaded,
@@ -363,6 +386,8 @@ class ChatStore {
   /** After adding a model: the chat uses it when it had no valid choice (an existing choice is never changed). */
   async chooseIfNone(value: string): Promise<void> {
     await this.refresh();
+    // Without the list nobody knows that their model of Editmamei AI is not there.
+    if (this.usingAccount && this.listMissing) return;
     if (!this.choiceValid) await this.choose(value);
   }
 
@@ -399,6 +424,13 @@ class ChatStore {
     if (this.usingAccount && !link.linked) {
       if (this.checking) return 'Checking your sign-in...';
       return 'Sign in to your Editmamei account to use Editmamei AI.';
+    }
+    if (this.listMissing) return this.checking ? 'Looking for your AI...' : MODELS_FAILED_TEXT;
+    if (link.linked && !accountModels.models.length && (this.usingAccount || !this.choices.length)) {
+      return 'Editmamei AI has no models right now. Try again later, or add an AI provider in Settings → AI providers.';
+    }
+    if (this.usingAccount && !this.choiceValid) {
+      return aiSettings.editmameiModel ? 'The model you used is not available any more. Choose another one.' : 'Choose a model.';
     }
     if (!this.choiceValid) {
       if (this.checking) return 'Looking for your AI...';
@@ -457,6 +489,7 @@ class ChatStore {
     // After the keys and not waited for: on a Mac the keychain may ask the person first, and while it does, no other
     // key can be read. Their own keys and Ollama don't depend on the answer.
     const signIn = link.refresh();
+    void signIn.then(() => accountModels.refresh());
     if (seq !== this.refreshSeq) return;
     this.keySet = keySet;
     this.providers = providers;
@@ -514,11 +547,14 @@ class ChatStore {
 
   private provider(): Provider {
     if (this.usingAccount) {
-      return accountProvider(aiSettings.editmameiModel, tauriAccountIO(), {
+      const model = this.accountModel;
+      if (!model) throw new Error(MODEL_GONE_TEXT);
+      return accountProvider(model, tauriAccountIO(), {
         left: account.listen(),
         waiting: (people) => (this.sharing = people),
-        signedOut: () => void link.refresh()
-      });
+        signedOut: () => void link.refresh(),
+        gone: () => void accountModels.refresh(true)
+      }, this.cacheKey);
     }
     if (aiSettings.provider === 'openai-compatible') {
       const p = this.saved;
@@ -715,6 +751,7 @@ class ChatStore {
       // Which editor's tools to offer depends on whether Photoshop is installed (asked once per engine start).
       await engine.checkEditors();
       const provider = this.provider();
+      this.turnOpen = this.usingOpenModel;
       const hosted = provider.id !== 'ollama';
       // The same tools in Plan and Edit mode; runTool refuses a call that could change the photo in Plan mode. They load
       // by family: the model starts with the core and loads the rest as a request needs them (families.ts).
@@ -819,6 +856,7 @@ ${exportDirLine(saveDir)}` : ''),
     } finally {
       this.abort = null;
       this.busy = false;
+      this.turnOpen = null;
       this.sharing = null;
       const { steps, toolCalls } = countRun(this.messages, from);
       reportRun({
@@ -980,6 +1018,7 @@ ${exportDirLine(saveDir)}` : ''),
 
   clear(): void {
     this.history.reset();
+    this.cacheKey = crypto.randomUUID();
     this.historyError = '';
     this.stop();
     this.queued = [];

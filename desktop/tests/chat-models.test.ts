@@ -16,9 +16,11 @@ import {
 } from '../src/lib/chat/models';
 import { parseSettings } from '../src/lib/chat/settings.svelte';
 import type { SavedProvider } from '../src/lib/chat/openai';
+import { MENU } from './account-list';
 
 const base: ModelsInput = {
   signedIn: false,
+  accountModels: MENU.models,
   ollamaAdded: false,
   ollamaChosen: [],
   ollamaLoaded: true,
@@ -206,26 +208,30 @@ describe('which model the chat uses', () => {
 });
 
 describe('Editmamei AI on the account', () => {
-  it('is there once signed in, first, with both models', () => {
+  it('is there once signed in, first, with its models', () => {
     expect(configuredModels(base)).toEqual([]);
     const choices = modelChoices(configuredModels({ ...base, signedIn: true, keySet: true }));
-    expect(choices.slice(0, 2).map((c) => [c.value, c.group, modelLabel(c.model)])).toEqual([
+    expect(choices.slice(0, 3).map((c) => [c.value, c.group, c.label])).toEqual([
       ['editmamei:inkling', 'Editmamei AI', 'Inkling'],
       ['editmamei:haiku', 'Editmamei AI', 'Claude Haiku'],
+      ['editmamei:luna', 'Editmamei AI', 'GPT-6 Luna'],
     ]);
-    expect(choices).toHaveLength(3);
+    expect(choices).toHaveLength(4);
   });
 
-  it('reads its picker values back, and only for models it has', () => {
+  it('reads its picker values back, for any id a list can have', () => {
     expect(parseChoice('editmamei:haiku')).toEqual({ kind: 'editmamei', model: 'haiku' });
-    expect(parseChoice('editmamei:opus')).toBeNull();
+    expect(parseChoice('editmamei:luna')).toEqual({ kind: 'editmamei', model: 'luna' });
+    // One this app has not heard of is a choice too: the list says whether it can be used.
+    expect(parseChoice('editmamei:nova')).toEqual({ kind: 'editmamei', model: 'nova' });
+    for (const odd of ['editmamei:', 'editmamei:No Id', 'editmamei:a-b']) expect(parseChoice(odd)).toBeNull();
     expect(parseChoice('editmamei')).toBeNull();
   });
 
-  it('is kept in the settings, with a model it has', () => {
+  it('is kept in the settings, with its model', () => {
     const kept = parseSettings(JSON.stringify({ provider: 'editmamei', editmameiModel: 'haiku' }));
     expect(kept).toMatchObject({ provider: 'editmamei', editmameiModel: 'haiku' });
-    expect(parseSettings(JSON.stringify({ provider: 'editmamei', editmameiModel: 'opus' })).editmameiModel).toBe('inkling');
+    for (const odd of ['No Id', 7, null]) expect(parseSettings(JSON.stringify({ editmameiModel: odd })).editmameiModel).toBe('');
   });
 });
 

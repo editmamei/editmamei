@@ -9,6 +9,8 @@ vi.mock('@tauri-apps/api/core', () => ({
 import { chat } from '../src/lib/chat/chat.svelte';
 import { LastPlan, MINDSET_TOOL, callPlanner, planWithMindset } from '../src/lib/chat/preplan';
 import { aiSettings } from '../src/lib/chat/settings.svelte';
+import { accountModels } from '../src/lib/account-models.svelte';
+import { MENU } from './account-list';
 import type { WorkMode } from '../src/lib/chat/tools';
 import { edition } from '../src/lib/edition.svelte';
 import { engine } from '../src/lib/engine.svelte';
@@ -36,6 +38,7 @@ beforeEach(() => {
   engine.toolNames = [...TOOLS];
   edition.license = { activated: true, entitled: true, reason: 'ok' } as never;
   aiSettings.provider = 'editmamei';
+  accountModels.menu = MENU;
   vi.spyOn(engine, 'proxyCall').mockImplementation(async (params) => {
     const args = (params as { arguments: Args }).arguments;
     sent.push(args);

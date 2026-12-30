@@ -11,11 +11,13 @@ import Account from '../src/screens/Account.svelte';
 import Sidebar from '../src/lib/Sidebar.svelte';
 import SignIn from '../src/lib/SignIn.svelte';
 import { account } from '../src/lib/account.svelte';
+import { accountModels } from '../src/lib/account-models.svelte';
 import { connectLinkState as link } from '../src/lib/connect-state.svelte';
 import { chat } from '../src/lib/chat/chat.svelte';
 import { aiSettings } from '../src/lib/chat/settings.svelte';
 import { engine } from '../src/lib/engine.svelte';
 import { signIn, signOut } from '../src/lib/sign-in';
+import { LIST, MENU } from './account-list';
 
 const status = (linked: boolean, message: string | null = null) => ({ linked, message }) as never;
 /** The page's HTML without the comments Svelte leaves between its parts. */
@@ -40,6 +42,7 @@ beforeEach(() => {
   link.error = '';
   link.linking = false;
   account.clear();
+  accountModels.menu = MENU;
   aiSettings.provider = 'ollama';
 });
 
@@ -186,6 +189,7 @@ describe('signing in', () => {
         connect_link: status(true),
         connect_status: status(true),
         connect_unlink: status(false),
+        account_models: { status: 200, body: LIST, credits_left: null },
         account_credits: { status: 200, body: { credits_left: 250, credits }, credits_left: null },
         providers_list: [],
         ollama_list: [],
@@ -196,13 +200,78 @@ describe('signing in', () => {
       return all[cmd] ?? null;
     });
 
-  it('sets the chat up with Inkling when it has no model, and reads the credits', async () => {
+  it('sets the chat up with the model the service starts people on when it has none, and reads the credits', async () => {
     answers();
     await signIn();
-    expect(chat.choice).toBe('editmamei:inkling');
+    expect(chat.choice).toBe('editmamei:haiku');
     expect(chat.blocker).toBe('');
     await vi.waitFor(() => expect(account.left).toBe(250));
     expect(account.credits?.of).toBe(250);
+  });
+
+  it('keeps the model of Editmamei AI someone had before', async () => {
+    answers();
+    aiSettings.provider = 'editmamei';
+    aiSettings.editmameiModel = 'inkling';
+    await signIn();
+    expect(chat.choice).toBe('editmamei:inkling');
+  });
+
+  it('asks for another when the model someone had is no longer offered, and never picks one for them', async () => {
+    accountModels.menu = null;
+    answers({ account_models: { status: 200, body: { ...LIST, data: LIST.data.slice(0, 2) }, credits_left: null } });
+    aiSettings.provider = 'editmamei';
+    aiSettings.editmameiModel = 'luna';
+    await signIn();
+    await chat.refresh();
+    expect(chat.choice).toBe('editmamei:luna');
+    expect(chat.blocker).toBe('The model you used is not available any more. Choose another one.');
+  });
+
+  it('says that the list of models did not come, and starts on its model as soon as it does', async () => {
+    accountModels.menu = null;
+    let list: (v: unknown) => void = () => {};
+    answers({ account_models: new Promise((r) => (list = r)) });
+    const signing = signIn();
+    await vi.waitFor(() => expect(invoke.mock.calls.map((c) => c[0])).toContain('account_models'));
+    Object.assign(chat, { ollamaLoaded: true, keysRead: true });
+    expect([chat.checking, chat.blocker]).toEqual([true, 'Looking for your AI...']);
+    list({ status: 503, body: null, credits_left: null });
+    await signing;
+    expect(aiSettings.provider).toBe('ollama');
+    expect(chat.checking).toBe(false);
+    expect(chat.blocker).toContain('could not be loaded');
+    answers();
+    await accountModels.refresh();
+    await vi.waitFor(() => expect(chat.choice).toBe('editmamei:haiku'));
+    expect(chat.blocker).toBe('');
+  });
+
+  it('says that there are no models to someone new, and starts on one once there is', async () => {
+    accountModels.menu = null;
+    answers({ account_models: { status: 200, body: { ...LIST, data: [] }, credits_left: null } });
+    await signIn();
+    await chat.refresh();
+    expect(chat.blocker).toContain('has no models right now');
+    answers();
+    await accountModels.refresh(true);
+    await vi.waitFor(() => expect(chat.choice).toBe('editmamei:haiku'));
+  });
+
+  it('starts nobody on a model who signed out before the list came', async () => {
+    accountModels.menu = null;
+    answers({ account_models: new Error('offline') });
+    await signIn();
+    answers({ connect_status: status(false) });
+    await signOut();
+    answers();
+    link.status = status(true) as never;
+    await accountModels.refresh();
+    expect(accountModels.menu).toEqual(MENU);
+    // Long enough for a start that should not come.
+    await chat.refresh();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(aiSettings.provider).toBe('ollama');
   });
 
   it('keeps a model the person already chose', async () => {
@@ -312,13 +381,15 @@ describe('signing in', () => {
     vi.restoreAllMocks();
   });
 
-  it('gives Inkling the small tools and Claude Haiku the full ones, both with the tighter limits', () => {
+  it('gives Inkling the small tools, and Claude Haiku and GPT-6 Luna the full ones, all with the tighter limits', () => {
     link.status = status(true);
     aiSettings.provider = 'editmamei';
     aiSettings.editmameiModel = 'inkling';
     expect([chat.usingOpenModel, chat.metered]).toEqual([true, true]);
-    aiSettings.editmameiModel = 'haiku';
-    expect([chat.usingOpenModel, chat.metered]).toEqual([false, true]);
+    for (const model of ['haiku', 'luna'] as const) {
+      aiSettings.editmameiModel = model;
+      expect([chat.usingOpenModel, chat.metered]).toEqual([false, true]);
+    }
     aiSettings.editmameiModel = 'inkling';
     aiSettings.provider = 'ollama';
     expect([chat.usingOpenModel, chat.metered]).toEqual([false, false]);

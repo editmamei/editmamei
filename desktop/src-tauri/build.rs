@@ -54,6 +54,7 @@ const APP_COMMANDS: &[&str] = &[
     "connect_http",
     "connect_download",
     "account_credits",
+    "account_models",
     "account_chat",
     "mindsets_open_folder",
     "mindset_teasers",

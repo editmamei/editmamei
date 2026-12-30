@@ -197,6 +197,7 @@ fn main() {
             connect::connect_http,
             connect::connect_download,
             account_ai::account_credits,
+            account_ai::account_models,
             account_ai::account_chat,
             mindsets::mindsets_open_folder,
             mindsets::mindset_teasers,

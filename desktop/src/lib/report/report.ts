@@ -2,7 +2,6 @@
 // diagnostics and the optional picture; Rust adds the install id, version and platform, checks the limits, and is
 // the only code that sends (to an address it holds) or writes the file.
 import { invoke } from '@tauri-apps/api/core';
-import { isAccountModel } from '../chat/account-ai';
 import { EDITMAMEI_AI_MODEL, isEditmameiAiBase } from '../chat/openai';
 import type { AiSettings } from '../chat/settings.svelte';
 import { parseJsonOutput, type CliOutput, type SettingsFile, type StatusReport } from '../cli';
@@ -64,12 +63,11 @@ export async function chatFacts(
   ready: ChatFacts['ready'],
   publicName: (kind: KindToken, model: string) => Promise<string | null>
 ): Promise<ChatFacts> {
-  if (s.provider === 'editmamei') return { ready, provider: 'editmamei-ai', model: s.editmameiModel };
+  if (s.provider === 'editmamei') return { ready, provider: 'editmamei-ai', model: s.editmameiModel || null };
   const target = chatTarget(s, saved);
   if (!target?.model) return { ready, provider: target?.kind ?? null, model: null };
   if (s.provider === 'openai-compatible' && saved && isEditmameiAiBase(saved.base_url)) {
-    const ours = saved.model === EDITMAMEI_AI_MODEL || isAccountModel(saved.model);
-    return { ready, provider: 'editmamei-ai-key', model: ours ? saved.model : 'custom' };
+    return { ready, provider: 'editmamei-ai-key', model: saved.model === EDITMAMEI_AI_MODEL ? saved.model : 'custom' };
   }
   return { ready, provider: target.kind, model: await publicName(target.kind, target.model) };
 }
