@@ -32,7 +32,7 @@ export interface Point {
   wanted?: Check;
 }
 
-/** What a point asks for, also when it can only be judged by eye. */
+/** What a point asks for, also when it has no place to measure that in. */
 export const wishOf = (p: Point): Check => p.wanted ?? p.check;
 
 /** The most points a list has. */

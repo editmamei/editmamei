@@ -206,7 +206,7 @@ export class PlanDesk {
     this.keeper.forget(photo);
   }
 
-  /** What each point of a photo's list asks for, also where that can only be judged by eye. */
+  /** What each point of a photo's list asks for, also where it has no place to measure that in. */
   asked(photo: string): readonly string[] {
     return this.keeper.get(photo)?.list?.points.map(wishOf) ?? [];
   }
