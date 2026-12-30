@@ -349,7 +349,7 @@ export class VerbEngine {
   /** Documents whose history is counted around a whole call by openSpan, not by the calls inside. */
   private readonly spans = new Map<string, object>();
 
-  /** How each point of a document's checklist is checked, in the current call's conversation. */
+  /** What each point of a document's checklist asks for, in the current call's conversation. */
   askedChecks(document: string): readonly string[] {
     try {
       const doc = parseDoc(document, this.router.here(), this.router.editors);

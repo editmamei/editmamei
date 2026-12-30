@@ -28,7 +28,12 @@ export interface Point {
   /** [x1, y1, x2, y2] in the pixels the photo had when the list was written. */
   region?: readonly [number, number, number, number];
   value?: string;
+  /** The check that was named, where only a place would make it measurable: it is still a wish. */
+  wanted?: Check;
 }
+
+/** What a point asks for, also when it can only be judged by eye. */
+export const wishOf = (p: Point): Check => p.wanted ?? p.check;
 
 /** The most points a list has. */
 export const MOST_POINTS = 12;
@@ -112,14 +117,16 @@ function boxIn(v: unknown): Point['region'] {
   return box[2] > box[0] && box[3] > box[1] ? box : undefined;
 }
 
+/** Of the whole photo, "white" or "as it was" says nothing that can be measured. */
+const needsPlace = (p: Point): boolean =>
+  (p.check === 'neutral' || p.check === 'kept') && p.region === undefined;
+
 /** What a check needs to be measured. Without it, the point is judged by eye. */
 function measurable(p: Point): boolean {
   if (p.check === 'shape') return shapeIn(p.value ?? p.goal) !== undefined;
   if (p.check === 'size') return sizeIn(p.value ?? p.goal) !== undefined;
   if (p.check === 'words') return p.value !== undefined;
-  // Of the whole photo, "white" or "as it was" says nothing that can be measured.
-  if (p.check === 'neutral' || p.check === 'kept') return p.region !== undefined;
-  return true;
+  return !needsPlace(p);
 }
 
 function pointOf(v: unknown): Point | undefined {
@@ -135,7 +142,8 @@ function pointOf(v: unknown): Point | undefined {
     ...(region ? { region } : {}),
     ...(value ? { value } : {}),
   };
-  return measurable(point) ? point : { ...point, check: 'look' };
+  if (measurable(point)) return point;
+  return { ...point, check: 'look', ...(needsPlace(point) ? { wanted: point.check } : {}) };
 }
 
 const DIRECTIONS: readonly Check[] = [

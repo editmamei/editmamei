@@ -19,6 +19,7 @@ import {
   forEmptyPage,
   placesOfPreview,
   readChecklist,
+  wishOf,
   type Point,
 } from '@editmamei/verbs/plan/checklist.ts';
 import { judge, pageFaults, told } from '@editmamei/verbs/plan/critic.ts';
@@ -112,6 +113,26 @@ describe('a checklist as it is written', () => {
       { goal: 'The title', check: 'words' },
     ]);
     for (const p of [cup, form, odd, words]) expect(p!.check).toBe('look');
+  });
+
+  it('remembers what a point asks for that only lacks its place', () => {
+    const wishes = (region?: number[]) =>
+      readChecklist([
+        { goal: 'The wall stays as it is', check: 'kept', region },
+        { goal: 'The cup is white', check: 'neutral', region },
+        { goal: 'Nice crop', check: 'shape', region },
+      ]);
+    expect(wishes().map((p) => [p.check, p.wanted])).toEqual([
+      ['look', 'kept'],
+      ['look', 'neutral'],
+      ['look', undefined],
+    ]);
+    expect(wishes().map(wishOf)).toEqual(['kept', 'neutral', 'look']);
+    expect(wishes([1, 1, 9, 9]).map((p) => [p.check, p.wanted])).toEqual([
+      ['kept', undefined],
+      ['neutral', undefined],
+      ['look', undefined],
+    ]);
   });
 
   it('reads a box however its corners are given', () => {
@@ -986,6 +1007,18 @@ describe('an edit from its request to its save', () => {
     expect((await plan({ checklist: [small] })).structuredContent).not.toHaveProperty('warning');
     const right = await plan({ checklist: [{ ...CUP, region: [2400, 600, 5400, 3600] }] });
     expect(right.structuredContent).not.toHaveProperty('warning');
+  });
+
+  it('compares a place that is given later with the photo from before the edit', async () => {
+    const stays = { goal: 'The wall stays as it is', check: 'kept' };
+    await call('open_photo', { file_path: 'C:/a.jpg' });
+    await plan({ checklist: [stays] });
+    photo = jpeg([190, 190, 190], YELLOW);
+    await call('add_adjustment', curves);
+    await plan({ checklist: [{ ...stays, region: [0, 0, 800, 1000] }] });
+    expect(textOf(await plan({ op: 'review' }))).toContain(
+      'Not met: The wall stays as it is (it has changed)'
+    );
   });
 
   it('measures a list whose places were put right from the start, not from the edit', async () => {

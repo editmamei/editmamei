@@ -15,7 +15,7 @@ import {
   type Cells,
   type Lab,
 } from './cells.js';
-import type { Point } from './checklist.js';
+import { wishOf, type Point } from './checklist.js';
 
 export interface Size {
   width: number;
@@ -57,7 +57,9 @@ const corrects = (there: Readonly<Kept>, points: readonly Point[], first?: strin
   there.base !== undefined &&
   there.first === first &&
   there.points.length === points.length &&
-  points.every((p, i) => p.goal === there.points[i]!.goal && p.check === there.points[i]!.check) &&
+  points.every(
+    (p, i) => p.goal === there.points[i]!.goal && wishOf(p) === wishOf(there.points[i]!)
+  ) &&
   points.some((p, i) => !isDeepStrictEqual(p.region, there.points[i]!.region));
 
 /** The photo before a crop or a resize, for when that is taken back. */

@@ -19,6 +19,9 @@ earlier versions are preserved in the archived wiki repository's
 
 - **A red cup on a light table no longer passes as white.** When a good part of a place that should be white has a color of its
   own, the check now asks for a look instead of deciding. A white cup with tea in it gets a look too, where it was called colored.
+- **"Keep it as it is" counts without a marked place too.** A mindset no longer corrects a photo when a point of the checklist
+  says that something stays as it was, or stays white, and doesn't say where. The answer to the checklist names such a point,
+  and says that its place makes it measurable.
 
 ## [Editmamei Desktop 0.12.6] — 2026-12-29
 

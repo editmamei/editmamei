@@ -216,6 +216,33 @@ describe('several open documents', () => {
     for (const none of ['ps:99', 'nowhere:1', '']) expect(engine.askedChecks(none)).toEqual([]);
   });
 
+  it('say what must stay as it was with or without its place', async () => {
+    const a = await open();
+    const stays = { goal: 'The wall stays as it is', check: 'kept' };
+    const r = await plan({
+      document: a,
+      checklist: [stays, { goal: 'Brighter', check: 'brighter' }],
+    });
+    expect(engine.askedChecks(a)).toEqual(['kept', 'brighter']);
+    expect(textOf(r)).toContain(
+      '1. The wall stays as it is (kept, by eye; with its region it can be measured)'
+    );
+    expect(textOf(r)).toContain('2. Brighter (brighter)');
+    expect(r.structuredContent).toMatchObject({
+      checklist: [{ check: 'look', wanted: 'kept' }, { check: 'brighter' }],
+    });
+    expect(textOf(await plan({ document: a, op: 'review' }))).toContain(
+      'Judge by eye: The wall stays as it is'
+    );
+    const placed = await plan({
+      document: a,
+      checklist: [{ ...stays, region: [1000, 250, 2000, 750] }],
+    });
+    expect(engine.askedChecks(a)).toEqual(['kept']);
+    expect(textOf(placed)).toContain('1. The wall stays as it is (kept)');
+    expect(textOf(placed)).not.toContain('by eye');
+  });
+
   it('say it of the list of this conversation where two have a document with one id', async () => {
     start('photocraft');
     ownDocuments = true;

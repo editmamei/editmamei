@@ -10,7 +10,7 @@ import type { Args } from '../correct/work.js';
 import type { Moves } from '../correct/tone.js';
 import { VerbError, type DocRef } from '../types.js';
 import { cellsIn, type Cells } from './cells.js';
-import { forEmptyPage, MOST_POINTS, placesOfPreview, type Point } from './checklist.js';
+import { forEmptyPage, MOST_POINTS, placesOfPreview, wishOf, type Point } from './checklist.js';
 import {
   besideFirst,
   judge,
@@ -92,6 +92,8 @@ const repairToLookAt = (r: Box, size: Size): Judged => ({
 interface Listed {
   goal: string;
   check: string;
+  /** What it was to be checked for, where it needs a place for that. */
+  wanted?: string;
   /** How a thing that should be white or gray looks now. */
   now?: string;
 }
@@ -160,7 +162,12 @@ function kept(
   const then = planned ? NEXT_IN_PLAN : NEXT;
   // Before it says to go on, or the edits are made first.
   const next = places ? `First: ${places}\nThen: ${then}` : then;
-  const how = (p: Listed) => (p.check === 'look' ? 'by eye' : p.check.replace('_', ' '));
+  const how = (p: Listed) =>
+    p.wanted
+      ? `${p.wanted}, by eye; with its region it can be measured`
+      : p.check === 'look'
+        ? 'by eye'
+        : p.check.replace('_', ' ');
   const where = documents.length ? `for ${documents.join(', ')}` : 'for the document you make next';
   const less = left
     ? `${left} of the points sent ${left === 1 ? 'was' : 'were'} left out: a list holds ${MOST_POINTS}, and each needs a goal.`
@@ -193,9 +200,9 @@ export class PlanDesk {
     this.keeper.forget(photo);
   }
 
-  /** How each point of a photo's list is checked. */
+  /** What each point of a photo's list asks for, also where that can only be judged by eye. */
   asked(photo: string): readonly string[] {
-    return this.keeper.get(photo)?.list?.points.map((p) => p.check) ?? [];
+    return this.keeper.get(photo)?.list?.points.map(wishOf) ?? [];
   }
 
   forgetWhere(test: (photo: string) => boolean): void {
@@ -304,7 +311,8 @@ export class PlanDesk {
         const place = check === 'neutral' ? placeNow({ goal, check, ...p }, list) : undefined;
         const cells = now ?? list.base;
         const found = place && cells ? whitenessOf(cells, place).found : undefined;
-        return { goal, check, ...(found ? { now: found } : {}) };
+        const { wanted } = p;
+        return { goal, check, ...(wanted ? { wanted } : {}), ...(found ? { now: found } : {}) };
       });
     }
     return kept(
