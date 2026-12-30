@@ -10,6 +10,8 @@ earlier versions are preserved in the archived wiki repository's
 
 ## [Unreleased]
 
+## [2.2.1] — 2026-12-29
+
 ### Changed
 
 - **An edit of a named kind of photo that you describe exactly takes less of your AI.** When every point of its checklist can be
@@ -19,6 +21,8 @@ earlier versions are preserved in the archived wiki repository's
 
 - **A red cup on a light table no longer passes as white.** When a good part of a place that should be white has a color of its
   own, the check now asks for a look instead of deciding. A white cup with tea in it gets a look too, where it was called colored.
+- **A mindset's corrections no longer undo what you asked for.** Ask for a darker photo or for less color, and the mindset
+  leaves out its own correction that would brighten it or bring the color back.
 - **"Keep it as it is" counts without a marked place too.** A mindset no longer adds corrections of its own when a
   point of the checklist says that something stays as it was, also when it doesn't say where. The answer to the checklist
   says that such a point can be measured once it has a place.
