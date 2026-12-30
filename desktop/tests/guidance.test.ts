@@ -115,13 +115,18 @@ describe('gettingStarted', () => {
   });
   it('says that an editor is still starting, and not that it is closed', () => {
     const status = (note: string) => pingFromStatus({ isError: false, text: '', data: { editors: [{ editor: 'gimp', loaded: true }], unreachable: [note] } }, 'GIMP');
-    // The engine's words, from src/backends/gimp/session.ts.
-    const engine = readFileSync(resolve(__dirname, '../../src/backends/gimp/session.ts'), 'utf8');
-    for (const said of ['GIMP is still starting.', 'GIMP is restarting after stopping unexpectedly.']) {
-      expect(engine).toContain(said);
+    // What `status` says of an editor that takes longer than it waits, and GIMP's own words when it answers sooner.
+    const src = (file: string) => readFileSync(resolve(__dirname, '../../src', file), 'utf8');
+    const words = {
+      'did not answer in time (it may still be starting, or be busy or have a dialog open)': 'verbs/module.ts',
+      'GIMP is still starting.': 'backends/gimp/session.ts',
+      'GIMP is restarting after stopping unexpectedly.': 'backends/gimp/session.ts'
+    };
+    for (const [said, file] of Object.entries(words)) {
+      expect(src(file)).toContain(said);
       const step = gettingStarted(base({ editor: 'GIMP', ping: status(`GIMP: ${said}`) }))[1];
       expect(step.state).toBe('checking');
-      expect(step.detail).toContain('GIMP is still starting');
+      expect(step.detail).toContain('GIMP has not answered yet');
     }
     expect(gettingStarted(base({ editor: 'GIMP', ping: status('GIMP: no answer') }))[1].state).toBe('problem');
   });

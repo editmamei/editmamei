@@ -7,9 +7,15 @@ export class Draft {
   /** Files still being read; Send waits for them, so none is lost. */
   reading = $state(0);
 
-  /** Words that another screen puts in the box, once. What the person wrote before stays above them. */
+  /** The words another screen put in the box last. */
+  #added = '';
+
+  /** Words that another screen puts in the box. They replace the last ones it put there; what the person wrote stays above. */
   add(words: string): void {
-    if (words && !this.text.includes(words)) this.text = this.text.trim() ? `${this.text.trimEnd()}\n\n${words}` : words;
+    if (!words) return;
+    const own = this.#added && this.text.endsWith(this.#added) ? this.text.slice(0, -this.#added.length) : this.text;
+    this.text = own.trim() ? `${own.trimEnd()}\n\n${words}` : words;
+    this.#added = words;
   }
 
   /** Empties the box and returns what it held. */
@@ -17,6 +23,7 @@ export class Draft {
     const out = { text: this.text, files: this.files };
     this.text = '';
     this.files = [];
+    this.#added = '';
     return out;
   }
 }

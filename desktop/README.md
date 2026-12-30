@@ -37,7 +37,7 @@ desktop/
     src/account_ai.rs      account_credits / account_models / account_chat: Editmamei AI on the signed-in account
     src/ai.rs              Model providers: Ollama (loopback by default) and Anthropic (key in the OS keychain)
     src/updater.rs         update_check / update_check_at_launch / update_install over tauri-plugin-updater
-    src/update_prefs.rs    Whether the app checks for updates at launch, and the question to earlier installs
+    src/update_prefs.rs    Whether the app checks for updates by itself, and the question to earlier installs
     src/fonts.rs           Puts the bundled compose fonts in ~/.editmamei/fonts before the engine starts
     src/locate.rs          Engine-folder lookup (used by the launcher; unit tested)
     src/bin/editmamei-engine.rs   Tiny console launcher (no Tauri code)
@@ -145,7 +145,7 @@ On Windows the installer closes the app and starts the new version.
 
 ## The launcher
 
-`editmamei-engine.exe` runs `<engine>/node.exe <engine>/dist/index.js <args...>` with inherited stdio, sets `EDITMAMEI_INSTALL_CHANNEL=desktop`, and exits with the child's exit code. It looks for `engine/` beside itself, then `resources/engine`, then the parent's `resources/engine`, then the `src-tauri/resources/engine` dev layout.
+`editmamei-engine.exe` runs `<engine>/node.exe <engine>/dist/index.js <args...>` with inherited stdio, sets `EDITMAMEI_INSTALL_CHANNEL=desktop`, and exits with the child's exit code. It looks for `engine/` beside itself, then `resources/engine`, then the parent's `resources/engine`, then `../lib/Editmamei Desktop/engine` when it is in a `bin` folder (the copy a Linux package puts in `/usr/bin`), then the `src-tauri/resources/engine` dev layout.
 
 Installed path (NSIS, per-user): `%LOCALAPPDATA%\Editmamei Desktop\editmamei-engine.exe`, with `engine\` beside it and the app at `editmamei-desktop.exe`. This is the command an AI app's MCP config should point at on Windows, where the uninstaller runs `restore`.
 

@@ -124,6 +124,35 @@ describe('once a day while it stays open', () => {
     }
   });
 
+  it('looks again when the clock was set back', async () => {
+    vi.useFakeTimers();
+    const { calls, u } = make('check');
+    await u.start();
+    vi.setSystemTime(Date.now() - 48 * HOUR);
+    await vi.advanceTimersByTimeAsync(0.5 * HOUR);
+    expect(calls.checkAtLaunch).toHaveBeenCalledTimes(2);
+  });
+
+  it('says nothing when it fails, and waits a day for the next one', async () => {
+    vi.useFakeTimers();
+    const { calls, u } = make('check', { checkAtLaunch: vi.fn(async () => Promise.reject(new Error('down'))) });
+    await u.start();
+    await vi.advanceTimersByTimeAsync(24 * HOUR);
+    expect(calls.checkAtLaunch).toHaveBeenCalledTimes(2);
+    expect([u.offered, u.note]).toEqual([null, '']);
+    await vi.advanceTimersByTimeAsync(23.5 * HOUR);
+    expect(calls.checkAtLaunch).toHaveBeenCalledTimes(2);
+  });
+
+  it('leaves a check that the person started alone', async () => {
+    vi.useFakeTimers();
+    const { calls, u } = make('check', { check: () => new Promise(() => {}) });
+    await u.start();
+    void u.check();
+    await vi.advanceTimersByTimeAsync(48 * HOUR);
+    expect(calls.checkAtLaunch).toHaveBeenCalledTimes(1);
+  });
+
   it('leaves an install alone', async () => {
     vi.useFakeTimers();
     const { calls, u } = make('check', { install: () => new Promise(() => {}) });

@@ -1,6 +1,6 @@
 // "Check again" on Home: it looks for the editors and asks the engine, and never restarts the engine by itself, which
 // would close photos that are open in it.
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const found = { photoshop: false, gimp: false, photocraft: true };
 const getStatus = vi.fn(async () => ({
@@ -15,6 +15,7 @@ vi.mock('../src/lib/cli', async (original) => ({
 }));
 
 const { engine } = await import('../src/lib/engine.svelte');
+const { editorStarting } = await import('../src/lib/guidance');
 
 const callTool = vi.fn(async () => ({
   content: [],
@@ -86,6 +87,62 @@ describe('Check again', () => {
     expect(engine.absentEditors).toEqual([]);
     await engine.stop();
     void connecting.catch(() => {});
+  });
+});
+
+describe('an editor that has not answered yet', () => {
+  const WAIT = 15_000;
+  const status = (unreachable: string[]) =>
+    ({ content: [], structuredContent: { editors: [{ editor: 'gimp', loaded: true }], documents: [], unreachable } }) as never;
+  const slow = status(['GIMP: did not answer in time (it may still be starting, or be busy or have a dialog open)']);
+
+  beforeEach(async () => {
+    vi.useFakeTimers();
+    Object.assign(found, { photoshop: false, gimp: true, photocraft: false });
+    started();
+    callTool.mockReset();
+    callTool.mockResolvedValue(slow);
+    await engine.runPing();
+  });
+  afterEach(async () => {
+    await engine.stop();
+    vi.useRealTimers();
+    callTool.mockReset();
+  });
+
+  it('is asked again until it answers', async () => {
+    expect(engine.editor).toBe('GIMP');
+    expect(editorStarting(engine.ping)).toBe(true);
+    await vi.advanceTimersByTimeAsync(WAIT);
+    expect(callTool).toHaveBeenCalledTimes(2);
+    callTool.mockResolvedValue(status([]));
+    await vi.advanceTimersByTimeAsync(WAIT);
+    expect(engine.ping?.data).toMatchObject({ connected: true });
+    await vi.advanceTimersByTimeAsync(10 * WAIT);
+    expect(callTool).toHaveBeenCalledTimes(3);
+  });
+
+  it('is not asked again after another answer, or after the engine stopped', async () => {
+    callTool.mockResolvedValue(status(['GIMP: no answer']));
+    await vi.advanceTimersByTimeAsync(10 * WAIT);
+    expect(callTool).toHaveBeenCalledTimes(2);
+    expect(editorStarting(engine.ping)).toBe(false);
+    callTool.mockResolvedValue(slow);
+    await engine.runPing();
+    await engine.stop();
+    await vi.advanceTimersByTimeAsync(10 * WAIT);
+    expect(callTool).toHaveBeenCalledTimes(3);
+  });
+
+  it('counts as not answering after a few minutes, until somebody checks again', async () => {
+    await vi.advanceTimersByTimeAsync(60 * WAIT);
+    expect(callTool).toHaveBeenCalledTimes(17);
+    expect(editorStarting(engine.ping)).toBe(false);
+    expect(engine.ping?.data).toMatchObject({ connected: false });
+    await engine.runPing();
+    expect(editorStarting(engine.ping)).toBe(true);
+    await vi.advanceTimersByTimeAsync(WAIT);
+    expect(callTool).toHaveBeenCalledTimes(19);
   });
 });
 

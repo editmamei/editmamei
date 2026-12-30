@@ -68,7 +68,7 @@ export function editorConnected(ping: { isError: boolean; data?: unknown }): boo
   return true;
 }
 
-/** An editor that has not answered because it is still starting. */
+/** An editor that did not answer in time: most often one that is still starting. */
 export const editorStarting = (ping: { data?: unknown } | null): boolean =>
   (ping?.data as { starting?: unknown } | null | undefined)?.starting === true;
 
@@ -115,7 +115,7 @@ export function gettingStarted(i: StartInput): Step[] {
     editor.detail = craft ? 'Checking PhotoCraft...' : `Checking whether ${i.editor} is open...`;
   } else if (editorStarting(i.ping)) {
     editor.state = 'checking';
-    editor.detail = `${i.editor} is still starting. The first time can take a few minutes.`;
+    editor.detail = `${i.editor} has not answered yet. It may still be starting, which can take a few minutes the first time. If a dialog is open in it, close it.`;
   } else if (!editorConnected(i.ping)) {
     editor.state = 'problem';
     editor.detail = craft

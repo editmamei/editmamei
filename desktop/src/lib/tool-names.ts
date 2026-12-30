@@ -157,8 +157,8 @@ export function pingFromStatus(
   const absent = editors.some((e) => e.editor === id && e.not_running === 'absent');
   const silent = unreachable.find((n) => n.startsWith(`${editor}:`));
   const connected = loaded.includes(id) && !absent && !silent;
-  // The engine's own words for a GIMP that is on its way (`gimp_starting`).
-  const starting = !!silent && /\bis (still starting|restarting)\b/.test(silent);
+  // `status` gives each editor a few seconds. One that is on its way, busy or showing a dialog gets the same words there.
+  const starting = !!silent && /\b(is still starting|is restarting|did not answer in time)\b/.test(silent);
   return {
     isError: false,
     text: res.text,

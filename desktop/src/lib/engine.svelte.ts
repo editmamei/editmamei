@@ -32,8 +32,10 @@ export interface PingResult {
   data: unknown;
 }
 
-/** How long after the answer "still starting" the editor is asked again. */
+/** How long after an answer that did not come in time the editor is asked again. */
 const ASK_AGAIN = 15_000;
+/** How many times: a few minutes, the longest a first start takes. After that the editor counts as not answering. */
+const ASK_TIMES = 16;
 
 /** Tools that leave every photo alone, so a restart after them loses nothing. */
 const TOUCHES_NO_PHOTO: ReadonlySet<string> = new Set(['status', 'tool_guide', 'guides', 'my_mindset', 'ps_my_mindset', 'gimp_my_mindset']);
@@ -367,18 +369,31 @@ class EngineSession {
   }
 
   private again: ReturnType<typeof setTimeout> | undefined;
+  private asked = 0;
 
-  /** An editor that is still starting is asked again until it answers: nobody has to press Check again for it. */
+  /** An editor that may still be starting is asked again until it answers: nobody has to press Check again for it. */
   private askAgain(): void {
     clearTimeout(this.again);
     if (!editorStarting(this.ping)) return;
+    if (this.asked >= ASK_TIMES) {
+      this.ping = { ...this.ping!, data: { ...(this.ping!.data as Record<string, unknown>), starting: false } };
+      return;
+    }
     const client = this.client;
     this.again = setTimeout(() => {
-      if (client && client === this.client && editorStarting(this.ping)) void this.runPing();
+      if (!client || client !== this.client || !editorStarting(this.ping)) return;
+      this.asked++;
+      void this.askEditor();
     }, ASK_AGAIN);
   }
 
-  async runPing(): Promise<void> {
+  /** Asks the editor now, and again for a while if it does not answer in time. */
+  runPing(): Promise<void> {
+    this.asked = 0;
+    return this.askEditor();
+  }
+
+  private async askEditor(): Promise<void> {
     if (!this.client) return;
     // Which editor to ask depends on whether Photoshop is installed.
     await this.checkEditors();

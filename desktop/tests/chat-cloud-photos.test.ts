@@ -13,6 +13,7 @@ import { ApprovalPolicy } from '../src/lib/chat/approvals';
 import { chat } from '../src/lib/chat/chat.svelte';
 import { CLOUD_PHOTOS_PROMPT, CLOUD_SPECS, CloudPhotos, matching } from '../src/lib/chat/cloud-photos';
 import { cardLabel, describeCall } from '../src/lib/chat/describe';
+import { PHOTOCRAFT_SAVES_LINE } from '../src/lib/chat/workdir';
 import { aiSettings } from '../src/lib/chat/settings.svelte';
 import { accountModels } from '../src/lib/account-models.svelte';
 import { MENU } from './account-list';
@@ -443,6 +444,27 @@ describe('the chat', () => {
     await chat.send('Open boat.jpg from my cloud photos');
     for (const { name } of CLOUD_SPECS) expect(request).toContain(`"name":"${name}"`);
     expect(request).toContain(CLOUD_PHOTOS_PROMPT);
+  });
+
+  it('says where PhotoCraft saves only when PhotoCraft is there', async () => {
+    aiSettings.editmameiModel = 'inkling' as never;
+    vi.spyOn(engine, 'ready').mockResolvedValue(undefined as never);
+    vi.spyOn(engine, 'checkEditors').mockResolvedValue(undefined as never);
+    let request = '';
+    answers.account_chat = (args: Args) => {
+      request = JSON.stringify(args);
+      return { status: 400, body: { error: { code: 'stop', message: 'stop' } }, credits_left: 3 };
+    };
+    const line = JSON.stringify(PHOTOCRAFT_SAVES_LINE).slice(1, -1);
+    for (const [loaded, absent, said] of [[['photocraft'], [], true], [['photocraft'], ['photocraft'], false], [['gimp'], [], false]] as const) {
+      engine.loadedEditors = [...loaded];
+      engine.absentEditors = [...absent];
+      await chat.send('Save it as portrait.jpg');
+      expect(request.includes(line)).toBe(said);
+      chat.clear();
+    }
+    engine.loadedEditors = [];
+    engine.absentEditors = [];
   });
 
   it('asks nothing to look or to get one, and always to add one', async () => {

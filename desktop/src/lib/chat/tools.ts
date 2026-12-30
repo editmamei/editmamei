@@ -630,16 +630,23 @@ export function pathArgNames(
   if (!props || typeof props !== 'object') return [];
   // A verb's `source` (a saved selection, what a mask is made from) or `path` (a brush stroke's points) names no file:
   // it is listed as not a read, and not a write, so it does not make every call ask. The per-editor tools keep asking.
-  const verb = !!tool?.name && !/^(ps|gimp|pc)_/.test(tool.name);
-  const notFile = (n: string) =>
-    verb &&
-    (NOT_READ_ARGS[tool!.name!] ?? []).includes(n) &&
-    !(WRITE_ARGS[tool!.name!] ?? []).includes(n);
-  return SCHEMA_PATH_ARGS.filter((n) => n in props && !notFile(n));
+  return SCHEMA_PATH_ARGS.filter((n) => n in props && !namesNoFile(tool?.name, n));
 }
 
-/** The path-like values of a call, as plain text lines for an approval card. */
-export function pathArgLines(args: Record<string, unknown>): string[] {
+/** Whether a verb's argument is listed as neither a read nor a write: a name, a point or a choice, and no file. */
+function namesNoFile(tool: string | undefined, arg: string): boolean {
+  if (!tool || /^(ps|gimp|pc)_/.test(tool)) return false;
+  return (NOT_READ_ARGS[tool] ?? []).includes(arg) && !(WRITE_ARGS[tool] ?? []).includes(arg);
+}
+
+/**
+ * The path-like values of a call, as plain text lines for an approval card. With the tool's name, without the arguments
+ * that name no file; one of the same name inside `editor_options` is the editor's own tool's, and stays.
+ */
+export function pathArgLines(args: Record<string, unknown>, tool?: string): string[] {
+  const extra = args.editor_options;
+  const inExtra = (n: string) => !!extra && typeof extra === 'object' && n in extra;
+  const skip = (n: string) => namesNoFile(tool, n) && !inExtra(n);
   args = effectiveArgs(args);
   const one = (x: unknown): string =>
     typeof x === 'string'
@@ -647,7 +654,7 @@ export function pathArgLines(args: Record<string, unknown>): string[] {
       : x && typeof x === 'object' && typeof (x as { file?: unknown }).file === 'string'
         ? (x as { file: string }).file
         : JSON.stringify(x);
-  return PATH_ARGS.filter((n) => args[n] !== undefined && args[n] !== null && args[n] !== '').map(
+  return PATH_ARGS.filter((n) => !skip(n) && args[n] !== undefined && args[n] !== null && args[n] !== '').map(
     (n) => {
       const v = args[n];
       return `${n}: ${Array.isArray(v) ? v.map(one).join(', ') : typeof v === 'string' ? v : JSON.stringify(v)}`;
@@ -677,7 +684,7 @@ function opNeed(
   const ops = name !== undefined && Object.hasOwn(OP_NEEDS, name) ? OP_NEEDS[name] : undefined;
   const op = args?.op;
   if (!ops || typeof op !== 'string' || !Object.hasOwn(ops, op)) return undefined;
-  return args!.editor_options === undefined && pathArgLines(args!).length === 0 ? ops[op] : undefined;
+  return args!.editor_options === undefined && pathArgLines(args!, name).length === 0 ? ops[op] : undefined;
 }
 
 /**
@@ -701,7 +708,7 @@ export function approvalNeed(
   const reaches =
     a?.openWorldHint === true ||
     pathArgNames(tool).length > 0 ||
-    (!!args && pathArgLines(args).length > 0) ||
+    (!!args && pathArgLines(args, tool?.name).length > 0) ||
     hasOptions ||
     (!!tool?.name && ASK_EVERY_TIME.has(tool.name));
   if (a?.readOnlyHint === true && !destructive && !reaches) return null;

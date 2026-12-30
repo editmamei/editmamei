@@ -1,4 +1,4 @@
-//! Whether the app looks for a new version of itself when it opens.
+//! Whether the app looks for a new version of itself, when it opens and once a day while it stays open.
 //!
 //! A new install starts with the check on. An install from before the check existed is asked, at every launch until it
 //! answers, and nothing is checked until it says yes. The answer is kept in the app's own settings folder, not in the

@@ -20,7 +20,7 @@ earlier versions are preserved in the archived wiki repository's
 - **A message you have not sent stays in the chat box when you go to another screen.** Its attached files stay too.
 - **The chat saves a photo from PhotoCraft at the first try.** It no longer names a folder that PhotoCraft may not write to.
 - **The chat no longer asks for file access because of a path's or a layer's name.**
-- **Home says that GIMP is still starting,** instead of saying that it is closed, and turns to ready by itself.
+- **Home says that an editor may still be starting,** instead of saying that it is closed, and turns to ready by itself.
 - **Check again shows that it is looking.**
 - **`editmamei-engine` starts from a terminal on Linux.** The copy that the packages put in `/usr/bin` could not find the
   engine.
