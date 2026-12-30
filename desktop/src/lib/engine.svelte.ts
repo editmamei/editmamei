@@ -280,7 +280,10 @@ class EngineSession {
     });
     if (none) return 'none';
     const works = this.loadedEditors.some((e) => !this.absentEditors.includes(e));
-    return this.awaitingRestart && !works ? 'restart' : null;
+    if (works) return null;
+    if (this.awaitingRestart) return 'restart';
+    const found = { photoshop: this.photoshopFound, gimp: this.gimpFound, photocraft: this.photocraftFound };
+    return this.pinnedEditor !== 'auto' && found[this.pinnedEditor] === false ? 'left-out' : null;
   }
 
   /** Finds out whether there is an editor to work in, for a screen that needs one (`missingEditor` has the answer). */

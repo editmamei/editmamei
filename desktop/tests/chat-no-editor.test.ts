@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render } from 'svelte/server';
 
 const found = { photoshop: false, gimp: false, photocraft: false };
+let pin = 'auto';
 const getStatus = vi.fn(async () => ({
   editors: { photoshop: { found: found.photoshop }, gimp: { found: found.gimp }, photocraft: { found: found.photocraft } }
 }));
@@ -13,7 +14,7 @@ vi.mock('@tauri-apps/api/core', () => ({ invoke: (cmd: string, args?: unknown) =
 vi.mock('../src/lib/cli', async (original) => ({
   ...(await original<object>()),
   getStatus: () => getStatus(),
-  getSettings: async () => ({ default_editor: 'auto', editor: 'auto' })
+  getSettings: async () => ({ default_editor: 'auto', editor: pin })
 }));
 
 const { engine } = await import('../src/lib/engine.svelte');
@@ -58,6 +59,7 @@ const screen = () => render(Chat).body;
 beforeEach(() => {
   Object.assign(found, { photoshop: false, gimp: false, photocraft: false });
   loaded = [absent('photoshop')];
+  pin = 'auto';
   invoke.mockReset().mockImplementation(async (cmd) =>
     cmd === 'account_chat'
       ? { status: 200, body: { choices: [{ message: { role: 'assistant', content: 'Done.' }, finish_reason: 'stop' }] }, credits_left: 3 }
@@ -151,6 +153,27 @@ describe('an editor that was installed since', () => {
     loaded = [{ editor: 'photocraft', loaded: true }];
     await engine.runPing();
     expect(engine.awaitingRestart).toBe('GIMP');
+    expect(engine.missingEditor).toBeNull();
+  });
+});
+
+describe('a setting that allows only an editor that is not here', () => {
+  it('sends nothing, and leads to the setting', async () => {
+    found.photoshop = true;
+    pin = 'gimp';
+    loaded = [absent('gimp')];
+    await engine.runPing();
+    expect(engine.missingEditor).toBe('left-out');
+    expect(screen()).toContain('data-testid="no-editor-settings"');
+    await chat.send('Warm this up');
+    expect(asked()).toBe(0);
+  });
+
+  it('does not stop the chat when that editor is here', async () => {
+    found.gimp = true;
+    pin = 'gimp';
+    loaded = [{ editor: 'gimp', loaded: true, not_running: 'closed' }];
+    await engine.runPing();
     expect(engine.missingEditor).toBeNull();
   });
 });

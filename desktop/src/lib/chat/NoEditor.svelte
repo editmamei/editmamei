@@ -4,6 +4,7 @@
   import { engine } from '../engine.svelte';
   import { errorText } from '../errors';
   import { GET_GIMP, missingEditorText, WEB_CHAT_LINE, type MissingEditor } from '../guidance';
+  import { openSettings } from '../nav.svelte';
   import { setup } from '../setup.svelte';
 
   let { missing }: { missing: MissingEditor } = $props();
@@ -22,6 +23,8 @@
 <div class="mt-3 flex flex-wrap gap-2">
   {#if missing === 'restart'}
     <button type="button" data-testid="no-editor-restart" disabled={setup.busy('restart')} onclick={() => setup.act('restart')} class={main}>Restart engine</button>
+  {:else if missing === 'left-out'}
+    <button type="button" data-testid="no-editor-settings" onclick={() => openSettings('general')} class={main}>Open Settings</button>
   {:else}
     <button type="button" data-testid="no-editor-gimp" onclick={() => setup.act('gimp')} class={main}>{GET_GIMP.label}</button>
     <button type="button" data-testid="no-editor-recheck" disabled={setup.busy('recheck')} onclick={() => setup.act('recheck')} class={quiet}>Check again</button>

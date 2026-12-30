@@ -349,11 +349,15 @@ export const NO_EDITOR_LINE_LINUX =
 export const NO_EDITOR_LINE =
   'No photo editor found. Editmamei works with Photoshop, or with GIMP 3 or PhotoCraft, which are both free. If you use Photoshop, open it, then click Check again.';
 
-/** What keeps the chat from editing: no editor on this computer, or one that the engine has only after a restart. */
-export type MissingEditor = 'none' | 'restart';
+/**
+ * What keeps the chat from editing: no editor on this computer, one that the engine has only after a restart, or a
+ * setting that allows only an editor that is not here.
+ */
+export type MissingEditor = 'none' | 'restart' | 'left-out';
 
 /** Why the chat does not send while there is no editor to work in. */
 export function missingEditorText(missing: MissingEditor, awaiting: EditorName | null, linux = isLinux()): string {
+  if (missing === 'left-out') return 'Settings lets Editmamei use only one photo editor, and that one was not found. Choose which editors to use in Settings → General.';
   if (missing === 'restart') return `${awaiting ?? 'A photo editor'} is installed, but the editing engine does not have it yet. Restart the engine to use it.`;
   return linux ? NO_EDITOR_LINE_LINUX : NO_EDITOR_LINE;
 }
