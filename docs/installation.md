@@ -56,12 +56,12 @@ npx -y editmamei install
 
 `editmamei install` runs against every supported client in one pass and prints a per-client result line. The clients today are:
 
-| Client | Detection | Config touched |
-|---|---|---|
-| **Claude Desktop** | always written (canonical client) | `%APPDATA%\Claude\claude_desktop_config.json` (Windows) or `~/Library/Application Support/Claude/claude_desktop_config.json` (macOS) |
-| **Cursor** | written if `~/.cursor/` exists or `cursor` is on your PATH | `~/.cursor/mcp.json` |
-| **Claude Code** | written if the `claude` binary is on your PATH | uses `claude mcp add --scope user editmamei -- npx -y editmamei` under the hood |
-| **ChatGPT desktop app and Codex** | written if the Codex home folder (`~/.codex`, or `$CODEX_HOME`) exists or `codex` is on your PATH | `config.toml` in that folder, shared by the ChatGPT desktop app, the Codex CLI and the Codex IDE extension |
+| Client                            | Detection                                                                                         | Config touched                                                                                                                       |
+| --------------------------------- | ------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| **Claude Desktop**                | always written (canonical client)                                                                 | `%APPDATA%\Claude\claude_desktop_config.json` (Windows) or `~/Library/Application Support/Claude/claude_desktop_config.json` (macOS) |
+| **Cursor**                        | written if `~/.cursor/` exists or `cursor` is on your PATH                                        | `~/.cursor/mcp.json`                                                                                                                 |
+| **Claude Code**                   | written if the `claude` binary is on your PATH                                                    | uses `claude mcp add --scope user editmamei -- npx -y editmamei` under the hood                                                      |
+| **ChatGPT desktop app and Codex** | written if the Codex home folder (`~/.codex`, or `$CODEX_HOME`) exists or `codex` is on your PATH | `config.toml` in that folder, shared by the ChatGPT desktop app, the Codex CLI and the Codex IDE extension                           |
 
 For each detected client, the command:
 
@@ -246,7 +246,7 @@ Editmamei can also drive GIMP, headless, as a second editor. Nothing extra to in
 Editmamei side: if GIMP 3.2 is found in its usual install location, it
 becomes available automatically alongside Photoshop the next time your AI client starts. If GIMP is
 installed somewhere non-standard, point at it with the `EDITMAMEI_GIMP_PATH` env var or the
-`gimp_path` setting; to force one editor over the other, pin `editor` to `photoshop` or `gimp`. Full
+`gimp_path` setting; to use one editor only, pin `editor` to `photoshop`, `gimp` or `photocraft`. Full
 requirements, detection locations, and troubleshooting: [docs/gimp.md](gimp.md).
 
 ---
@@ -255,10 +255,10 @@ requirements, detection locations, and troubleshooting: [docs/gimp.md](gimp.md).
 
 Two small npm packages start the same server with one editor's tools:
 
-| Package | Starts | Same as |
-|---|---|---|
+| Package                                                                              | Starts                   | Same as                                              |
+| ------------------------------------------------------------------------------------ | ------------------------ | ---------------------------------------------------- |
 | [`@editmamei/photoshop-mcp`](https://www.npmjs.com/package/@editmamei/photoshop-mcp) | the Photoshop tools only | `npx -y editmamei` with `EDITMAMEI_EDITOR=photoshop` |
-| [`@editmamei/gimp-mcp`](https://www.npmjs.com/package/@editmamei/gimp-mcp) | the GIMP tools only | `npx -y editmamei` with `EDITMAMEI_EDITOR=gimp` |
+| [`@editmamei/gimp-mcp`](https://www.npmjs.com/package/@editmamei/gimp-mcp)           | the GIMP tools only      | `npx -y editmamei` with `EDITMAMEI_EDITOR=gimp`      |
 
 Use one in place of `editmamei` in any client config, for example `"args": ["-y", "@editmamei/photoshop-mcp"]`. Each is published with every release and depends on exactly that release of `editmamei`, so `npx` keeps it current the same way. A shorter tool list helps in clients that cap it. An `EDITMAMEI_EDITOR` you set in the server's `env` still wins.
 

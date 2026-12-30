@@ -91,7 +91,7 @@ launcher binary itself sets neither, so `editmamei-engine` run by Claude Desktop
 
 The app never reads AI-app configs itself. The webview cannot pass arguments: each Rust command below runs one fixed
 `editmamei-engine.exe` call. (`open_in_window` also starts an editor: see "Open in" under the photos of the account.)
-`config_set` accepts only six boolean settings and `editor` (`auto|photoshop|gimp`), `use_desktop` only the four known
+`config_set` accepts only six boolean settings and `editor` (`auto|photoshop|gimp|photocraft`), `use_desktop` only the four known
 client ids (the launcher path is computed in Rust), and `activate` only a key made of letters, digits, `-` and `_`.
 
 Security shape: `capabilities/default.json` (main window) lists `allow-<command>` permissions from the app manifest in `build.rs`; no plugin permissions are

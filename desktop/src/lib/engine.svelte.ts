@@ -66,7 +66,7 @@ class EngineSession {
   /** The loaded ones that the engine did not find on this computer, from the same answer. */
   absentEditors = $state<string[]>([]);
   /** The saved `editor` setting: which editors the engine loads. */
-  private pinnedEditor = $state<SettingsFile['editor']>('auto');
+  pinnedEditor = $state<SettingsFile['editor']>('auto');
   /** The saved `default_editor` setting: which loaded editor a verb call goes to when nothing else decides it. */
   defaultEditor = $state<DefaultEditorSetting>('auto');
   /** What the person set for their team; null while it is not known, and on an engine without those settings. */
@@ -178,7 +178,8 @@ class EngineSession {
         absent: this.absentEditors,
         photoshopFound: this.photoshopFound,
         gimpFound: this.gimpFound,
-        photocraftFound: this.photocraftFound
+        photocraftFound: this.photocraftFound,
+        pinned: this.pinnedEditor
       });
     }
     return prefersGimp(this.toolNames, this.photoshopFound) ? 'GIMP' : 'Photoshop';
@@ -216,6 +217,12 @@ class EngineSession {
   async setDefaultEditor(value: DefaultEditorSetting): Promise<void> {
     await setConfig('default_editor', value);
     this.defaultEditor = value;
+  }
+
+  /** Saves which editors the engine may load (`config set editor`). */
+  async setEditorPin(value: SettingsFile['editor']): Promise<void> {
+    await setConfig('editor', value);
+    this.pinnedEditor = value;
   }
 
   /** Saves one setting of the team; 'auto' takes it away. The engine reads it at its next call. */

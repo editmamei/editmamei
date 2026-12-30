@@ -363,7 +363,7 @@ const TOGGLE_KEYS: [&str; 8] = [
     "desktop_offer",
     "install.desktop_launched",
 ];
-const EDITORS: [&str; 3] = ["auto", "photoshop", "gimp"];
+const EDITORS: [&str; 4] = ["auto", "photoshop", "gimp", "photocraft"];
 const DEFAULT_EDITORS: [&str; 4] = ["auto", "photoshop", "gimp", "photocraft"];
 
 /// The team's settings that take one of a few words, besides `auto`, which unsets one. The engine has the same list
@@ -438,7 +438,7 @@ pub fn config_set_args(key: &str, value: &serde_json::Value) -> Result<Vec<Strin
     } else if key == "editor" {
         match value.as_str() {
             Some(v) if EDITORS.contains(&v) => v.to_string(),
-            _ => return Err("editor must be auto, photoshop or gimp".into()),
+            _ => return Err("editor must be auto, photoshop, gimp or photocraft".into()),
         }
     } else if key == "default_editor" {
         match value.as_str() {
@@ -917,6 +917,7 @@ mod tests {
             vec!["config", "set", "telemetry.features", "true"]
         );
         assert!(config_set_args("editor", &json!("gimp")).is_ok());
+        assert!(config_set_args("editor", &json!("photocraft")).is_ok());
         assert!(config_set_args("editor", &json!("emacs")).is_err());
         assert!(config_set_args("editor", &json!(true)).is_err());
         assert_eq!(

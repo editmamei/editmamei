@@ -135,6 +135,13 @@ export interface PhotoCraftConfigDeps {
   platform?: string;
 }
 
+/** What `EDITMAMEI_PHOTOCRAFT` says: switched on by hand, switched off, or nothing. */
+export function photoCraftSwitch(env: Record<string, string | undefined>): 'on' | 'off' | 'unset' {
+  const raw = (env.EDITMAMEI_PHOTOCRAFT ?? '').trim().toLowerCase();
+  if (!raw) return 'unset';
+  return ['0', 'off', 'false', 'no'].includes(raw) ? 'off' : 'on';
+}
+
 /**
  * The configuration, or null when PhotoCraft is not used. With `EDITMAMEI_PHOTOCRAFT` unset,
  * PhotoCraft is used when it is installed (mode `auto`), as GIMP is; `off` turns it off.
@@ -152,7 +159,7 @@ export function photoCraftConfigFromEnv(
 ): PhotoCraftConfig | null {
   const modeRaw = (env.EDITMAMEI_PHOTOCRAFT ?? '').trim().toLowerCase();
   const platform = deps.platform ?? process.platform;
-  if (['0', 'off', 'false', 'no'].includes(modeRaw)) return null;
+  if (photoCraftSwitch(env) === 'off') return null;
   const find = deps.find ?? ((e) => findPhotoCraftCli({ env: e }));
   const named = env.EDITMAMEI_PHOTOCRAFT_CLI?.trim();
   let cli: PhotoCraftCli | null;

@@ -22,6 +22,9 @@ earlier versions are preserved in the archived wiki repository's
 
 ### Fixed
 
+- **"Only Photoshop" and "Only GIMP" now leave PhotoCraft out too.** A choice you saved earlier now does what it says, also with
+  `EDITMAMEI_EDITOR` and the `@editmamei/photoshop-mcp` and `@editmamei/gimp-mcp` packages. There is also an "Only PhotoCraft". In
+  Editmamei Desktop the setting is now called "Editors to use", and the default editor says when it is left out.
 - **Cloud photos in Editmamei Desktop shows far fewer photos without a picture.** The app now makes the missing small picture of a JPEG,
   PNG or WebP of up to 40 MB, on a Mac of a HEIC too, and your account keeps it, so the web page shows it as well.
 

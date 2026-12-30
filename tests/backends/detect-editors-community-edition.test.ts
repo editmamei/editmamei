@@ -64,6 +64,7 @@ describe("resolveBootEditors on a community-edition build, pinned to 'gimp'", ()
     expect(result).toEqual({
       registerPhotoshop: true,
       registerGimp: false,
+      registerPhotoCraft: false,
       gimpInstall: null,
       gimpDetectionTimedOut: false,
     });
@@ -87,6 +88,7 @@ describe("resolveBootEditors on a community-edition build, pinned to 'gimp'", ()
     expect(result).toEqual({
       registerPhotoshop: false,
       registerGimp: true,
+      registerPhotoCraft: false,
       gimpInstall: SAMPLE_INSTALL,
       gimpDetectionTimedOut: false,
     });
