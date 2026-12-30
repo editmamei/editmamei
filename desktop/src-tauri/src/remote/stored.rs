@@ -177,8 +177,9 @@ pub async fn whole(me: &Me<'_>, id: &str) -> Result<Vec<u8>, String> {
     Ok(all)
 }
 
-/// Gives the account the small picture that the window drew of a photo. One that is there already stays.
-pub async fn draw(me: &Me<'_>, id: &str, picture: &str) -> Result<(), String> {
+/// Gives the account the small picture that the window drew of a photo. One that is there already stays. False: the account takes
+/// none from this computer now, of any photo.
+pub async fn draw(me: &Me<'_>, id: &str, picture: &str) -> Result<bool, String> {
     const NOT: &str = "That is not a small picture of a photo.";
     let jpeg = picture
         .strip_prefix(JPEG_URL)
@@ -194,7 +195,8 @@ pub async fn draw(me: &Me<'_>, id: &str, picture: &str) -> Result<(), String> {
         .await
         .map_err(|_| UNREACHED.to_string())?;
     match res.status().as_u16() {
-        200 => Ok(()),
+        200 => Ok(true),
+        403 | 405 => Ok(false),
         _ => Err(why(refusal(res).await)),
     }
 }
@@ -510,12 +512,17 @@ mod tests {
 
     #[tokio::test]
     async fn the_account_gets_the_small_picture_that_was_drawn_here() {
-        let answers = vec![answer(200, "", 0, b""), answer(405, "", 0, b"")];
-        let a = account("stored-draw", answers).await;
+        let answers = [200, 405, 403, 404, 503].map(|s| answer(s, "", 0, b""));
+        let a = account("stored-draw", answers.to_vec()).await;
         let url = |b: &[u8]| format!("{JPEG_URL}{}", STANDARD.encode(b));
-        draw(&a.me(), ID, &url(JPEG)).await.unwrap();
-        // An account that does not take one from a computer.
-        assert!(draw(&a.me(), ID, &url(JPEG)).await.is_err());
+        assert_eq!(draw(&a.me(), ID, &url(JPEG)).await, Ok(true));
+        for _ in 0..2 {
+            assert_eq!(draw(&a.me(), ID, &url(JPEG)).await, Ok(false));
+        }
+        // Of this photo, or at this moment, only.
+        for _ in 0..2 {
+            assert!(draw(&a.me(), ID, &url(JPEG)).await.is_err());
+        }
         let mut huge = JPEG.to_vec();
         huge.resize(MAX_SMALL + 1, 0);
         let png = format!("data:image/png;base64,{}", STANDARD.encode(JPEG));
@@ -524,7 +531,7 @@ mod tests {
         }
         assert!(draw(&a.me(), "../folder", &url(JPEG)).await.is_err());
         let seen = a.seen.lock().unwrap();
-        assert_eq!(seen.len(), 2);
+        assert_eq!(seen.len(), 5);
         let path = format!("/desktop/photos/{ID}/small");
         assert_eq!(seen[0].first, format!("PUT {path} HTTP/1.1"));
         assert_eq!(seen[0].body, JPEG);

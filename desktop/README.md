@@ -471,7 +471,7 @@ identifier `com.editmamei.desktop`. A trial needs an identifier of its own (as i
     by its name and its first bytes goes. The page draws a small picture of a JPEG, PNG or WebP
     and the account keeps it.
   - A photo without a small picture gets one when the page shows it: the window gets the whole photo, up to 40 MB, draws one and gives it
-    to the account. After an account took none, no more are fetched until the app starts again or the account changes. A HEIC works on a
+    to the account. When the account takes none, no more are fetched until the app starts again or the account changes. A HEIC works on a
     Mac only, since the webview of Windows does not read one. TIFFs, raw files and PSDs get none here.
   - Signing out, or taking this computer out of the account, ends a photo that is on its way, from any page (`end_stored`).
 - **What was done** (`activity.rs`): a list on this computer only, which the person can clear. Open photos that could not be kept

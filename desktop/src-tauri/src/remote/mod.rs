@@ -2193,13 +2193,13 @@ pub async fn remote_stored_whole(
     .await
 }
 
-/// Keeps the small picture that the window drew with its photo in the account.
+/// Keeps the small picture that the window drew with its photo in the account. False when the account takes none now.
 #[tauri::command]
 pub async fn remote_stored_draw(
     app: AppHandle,
     id: String,
     picture: String,
-) -> Result<(), AppError> {
+) -> Result<bool, AppError> {
     let out = app.state::<RemoteState>().signed_out.subscribe();
     while_signed_in(out, async {
         let (connect, who) = as_computer(&app).await?;

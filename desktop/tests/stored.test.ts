@@ -123,17 +123,17 @@ describe('the photos kept in the account', () => {
       expect(smallOf.mock.calls[0]![0].type).toBe('image/jpeg');
     });
 
-    it('show it also when the account does not take it', async () => {
+    it('show it, and go on with the next, when it did not reach the account', async () => {
       vi.mocked(invoke).mockImplementation(async (c) => {
         if (c === 'remote_stored_draw') throw new Error('no');
         return new ArrayBuffer(3);
       });
-      expect(await stored.picture(bare(1))).toBe('data:made');
+      expect(await Promise.all([1, 2].map((n) => stored.picture(bare(n))))).toEqual(['data:made', 'data:made']);
     });
 
-    it('are not fetched for an account that took no picture, until the account may be another', async () => {
+    it('are not fetched for an account that takes no pictures, until the account may be another', async () => {
       vi.mocked(invoke).mockImplementation(async (c) => {
-        if (c === 'remote_stored_draw') throw new Error('no');
+        if (c === 'remote_stored_draw') return false;
         return c === 'remote_stored_whole' ? new ArrayBuffer(3) : page(0, 0, null);
       });
       expect(await Promise.all([1, 2, 3].map((n) => stored.picture(bare(n))))).toEqual(['data:made', null, null]);

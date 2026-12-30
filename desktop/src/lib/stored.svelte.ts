@@ -69,7 +69,7 @@ export class Stored {
   private line: Promise<unknown> = Promise.resolve();
   /** The photos that could not be drawn here. */
   private undrawable = new Set<string>();
-  /** The account took no picture. No more whole photos are fetched for it: each would come again at every start of the app. */
+  /** The account takes no pictures from here now. No more whole photos are fetched for it: each would come again at every start of the app. */
   private refused = false;
   /** Goes up when this computer may be in another account. */
   private round = 0;
@@ -120,11 +120,11 @@ export class Stored {
     void this.give(id, picture);
   }
 
-  /** Whether the account took it. */
+  /** False: the account takes none now. One that only did not arrive says nothing about the next. */
   private give(id: string, picture: string): Promise<boolean> {
-    return invoke('remote_stored_draw', { id, picture }).then(
-      () => true,
-      () => false
+    return invoke<boolean>('remote_stored_draw', { id, picture }).then(
+      (takes) => takes !== false,
+      () => true
     );
   }
 
