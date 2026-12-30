@@ -408,7 +408,7 @@
     {/if}
     <EditorRow
       label="Editors to use"
-      help="Which editors Editmamei may work in. The one a photo opens in is the default editor, below."
+      help="Which editors Editmamei may work in. The one a photo opens in is the default editor, below. A new choice counts once the engine starts again: Restart engine is under Setup and repair."
       options={editorPinOptions({
         photoshopFound: engine.photoshopFound,
         gimpFound: engine.gimpFound,
