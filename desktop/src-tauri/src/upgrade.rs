@@ -66,6 +66,8 @@ pub enum AccountPage {
     Credits,
     /// The sign-in, purchases, a copy of the data, deleting the account.
     Settings,
+    /// The links that show photos to other people.
+    PhotoLinks,
 }
 
 /// The full address of one account page.
@@ -73,6 +75,7 @@ pub fn account_url(page: AccountPage) -> String {
     let path = match page {
         AccountPage::Credits => "credits",
         AccountPage::Settings => "settings",
+        AccountPage::PhotoLinks => "photos?view=links",
     };
     format!("{ACCOUNT_URL}/{path}")
 }
@@ -206,6 +209,10 @@ mod tests {
         assert_eq!(
             account_url(AccountPage::Settings),
             "https://connect.editmamei.com/account/settings"
+        );
+        assert_eq!(
+            account_url(AccountPage::PhotoLinks),
+            "https://connect.editmamei.com/account/photos?view=links"
         );
         let parse = |s: &str| serde_json::from_value::<AccountPage>(serde_json::json!(s));
         assert_eq!(parse("credits").unwrap(), AccountPage::Credits);

@@ -7,7 +7,7 @@ import { errorCode, errorText } from './errors';
 import { connectLinkState as link } from './connect-state.svelte';
 
 /** Opens a page of the account on the web. Rust holds the addresses; the window only names the page. */
-export const openAccountPage = (page: 'credits' | 'settings') => invoke<void>('open_account_page', { page });
+export const openAccountPage = (page: 'credits' | 'settings' | 'photo-links') => invoke<void>('open_account_page', { page });
 
 export const tauriAccountIO = (): AccountIO => ({
   chat: (id, model, body) => invoke<AccountAnswer>('account_chat', { id, api: model.api, model: model.id, body }),
@@ -36,7 +36,7 @@ class Account {
   error = $state('');
   loading = $state(false);
   /** Counts sign-ins and sign-outs: an answer that was asked for before one is nobody's. */
-  private era = 0;
+  era = $state(0);
   /** The newest read of the credits; an older one that ends later is dropped. */
   private reading = 0;
 

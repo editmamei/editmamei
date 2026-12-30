@@ -1,7 +1,7 @@
 //! A check for tests only (cargo feature `ipc-probe`, never in a release build): can a panel frame run one of the app's
 //! commands? With `EDITMAMEI_IPC_PROBE` set to a file path, the first page load runs `ipc_probe.js` in the main frame.
-//! It saves a control chat from the main frame, then opens a frame built like a panel (same sandbox, same CSP) that
-//! tries to save a chat by every raw route. Once the main frame saves the "N3 DONE" chat (or after 90 seconds), the app
+//! It saves a control chat from the main frame, then opens two frames, built like a panel and like the Photos page (same sandbox, same CSP), that
+//! each try to save a chat by every raw route. Once the main frame saves the "N3 DONE" chat (or after 90 seconds), the app
 //! writes every "N3 …" chat it finds to that file, deletes them and exits. `scripts/check-ipc-probe.mjs` reads the file.
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};

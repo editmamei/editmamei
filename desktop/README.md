@@ -23,7 +23,7 @@ desktop/
     screens/Chat.svelte    The chat: Editmamei AI on the account or the user's own model, engine tools, inline panels
     screens/Account.svelte The Editmamei account: plan, credits, saved chats, sign out
     lib/pro.svelte.ts      Pro from the account: when it is asked, when the engine restarts, what is said (words in pro-words.ts)
-    screens/FromConnect.svelte Cloud photos: the photos kept in the account and the ones edited in the cloud: open, download, add
+    screens/FromConnect.svelte Cloud photos: the account's own Photos page in a frame, the recent edits, and the photo folder
     lib/chat/              Chat loop, providers, tool selection, safe markdown, settings (unit tested)
   src-tauri/
     src/main.rs            App entry, plugins (updater, single-instance), timing log
@@ -225,7 +225,7 @@ Direct launcher test: piping `initialize` + `tools/list` into the installed `edi
   `check_edit` checks the result, both through the engine's `plan_edit`. They are there on every plan, for an engine whose `plan_edit` takes
   a `checklist`. They change no photo, so they never ask first and run in Plan mode too. The planning tools take the list with the plan.
 - **The chat reaches cloud photos** (`lib/chat/cloud-photos.ts`) with three tools of the app, for every model and plan. `find_cloud_photos` looks
-  through the photos kept in the account (the newest 960) and the exports of the last 24 hours, by name or album. `get_cloud_photo` brings one that was
+  through the photos kept in the account (the newest 1,000) and the exports of the last 24 hours, by name or album. `get_cloud_photo` brings one that was
   found in this chat to the computer, and the chat may then read that file and nothing beside it. `add_to_cloud_photos` adds a file and always
   asks first; Stop does not take back an upload that has begun, and the chat says so. The model gets names, albums, dates and sizes, never a link or a picture. Signed out, without photo storage, or in a build without the
   `remote` feature, the answer says why and what the person can do.
@@ -462,28 +462,34 @@ identifier `com.editmamei.desktop`. A trial needs an identifier of its own (as i
     only when asked for: `cargo test --features remote -- --ignored folder::shell`. Those of `bin.rs` use the Recycle Bin itself and
     can empty it, so they run only on a computer that is thrown away afterwards, as in `desktop.yml`.
     `FOLDER_SEEDS=1-100000` runs more of the random histories in `tests.rs`.
-- **The photos of the account in the window** (`stored.rs`, `src/lib/StoredPhotos.svelte`): the list and the small pictures, asked for by
-  this computer with its key, on Windows and a Mac, with a photo folder or without. The window names a photo by its id and gets text
-  and pictures, never an address or a token.
+- **The Photos page of the account** (`library.rs`, `src/lib/PhotosFrame.svelte`, `photos-door.ts`, `library.ts`) is the page a browser shows.
+  The app fetches it from Connect (`/desktop/photos-page/1`), so what is added to that page is in the app without an update. It needs the
+  sign-in and photo storage, and not that this computer is in the account.
+  - It runs in a frame with an origin of its own and the policy of the chat's panels: it can load nothing, send no form and reach nothing
+    of the app. It asks by message and names a photo by its id. It never gets a token, an address or a path on this computer.
+  - What it may ask is a fixed list, in the window (`MAY`) and again in Rust (`Asked`, with every field each question may have). The app
+    tells the page what it can do (`hello`), so the page leaves out what an older app has no answer for. When the messages change in a way that an
+    older app would not understand, the page gets another address, and that app says that it needs an update.
+  - The page asks "are you sure" before it deletes for good, as in a browser. Links to share are made in the browser: the page only
+    shows which albums have one, and its Links tab opens the browser.
   - "Open in" asks which editor when there is more than one (`OpenIn.svelte`). GIMP and PhotoCraft open it in their own window, as a
     double-click would (`editor_window.rs`), because the engine works in copies of them that may have none. The webview names the
     editor and the photo, and the program comes from the engine's status report. Photoshop opens it through the engine.
     With a photo folder, the editor opens the file in it, so what is saved over it goes to the account. Without one it opens a copy
     in `~/.editmamei/connect`, and the page says that an edit of it is not in the account.
-  - "Download" saves the photo where the person says. The app shows the system's dialog itself, so the window never names a place to
-    write to. The bytes go to a file beside it first, which takes the name only once it is whole.
-  - "Add photos", or a drop on the page, adds files one at a time (`adding.svelte.ts`), up to 100 MB each. Only a file that is a photo
-    by its name and its first bytes goes. The page draws a small picture of a JPEG, PNG or WebP
-    and the account keeps it.
-  - A photo without a small picture gets one when the page shows it: the window gets the whole photo, up to 40 MB, draws one and gives it
-    to the account. When the account takes none, no more are fetched until the app starts again or the account changes. A HEIC works on a
-    Mac only, since the webview of Windows does not read one. TIFFs, raw files and PSDs get none here.
-  - Signing out, or taking this computer out of the account, ends a photo that is on its way, from any page (`end_stored`).
-  - The photos are only for the person whose account this computer is in. The app's sign-in is another thing, so someone else can be
-    signed in: before the window gets anything from the account or gives it a photo, Connect is asked whether both are one person's
-    (`Checked` in `place.rs`). It says yes or no and never who, and an answer counts until the sign-in is renewed. Without a sign-in or an
-    answer nothing is shown. A Connect that does not compare them counts as a yes. The photo folder and Remote control stay with
-    the account the computer is in, so a file that is in the folder already is not asked about.
+  - "Download" saves photos where the person says: one under a name, several in a folder. The app shows the system's dialog itself, so the
+    window never names a place to write to. The bytes go to a file beside it first, which takes the name only once it is whole.
+  - "Add photos", or a drop on the page, adds files one at a time to the album that is open, up to 100 MB each. The app shows the file picker
+    and keeps the paths of a drop to itself. Only a file that is a photo by its name and its first bytes goes. The app draws a small
+    picture of a JPEG, PNG or WebP and the account keeps it.
+  - A photo without a small picture gets one when the page shows it. A HEIC works on a Mac only, since the webview of Windows does not
+    read one. TIFFs, raw files and PSDs get none here.
+  - Signing out, or in as someone else, ends a photo that is on its way, from any page, and starts the page anew.
+  - The photo folder and Remote control stay with the account the computer is in, which can be another person's than the sign-in. "Open in"
+    looks for the photo in the folder by its id, so someone else's photo is opened as a copy.
+  - `ipc_probe.rs` tries from inside such a frame, and from inside a panel, to reach the app and the network. `desktop.yml` runs it.
+- **The chat's button for cloud photos** (`lib/chat/CloudPicker.svelte`) shows the same page for choosing one photo: looking and searching, and
+  nothing that changes a photo. The chosen photo is brought here and goes with the message like a file that was attached.
 - **What was done** (`activity.rs`): a list on this computer only, which the person can clear. Open photos that could not be kept
   are on it too, so that it is still said after the app was closed.
 

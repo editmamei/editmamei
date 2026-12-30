@@ -18,7 +18,6 @@ import { edition } from '../src/lib/edition.svelte';
 import { engine } from '../src/lib/engine.svelte';
 import { signIn, signOut } from '../src/lib/sign-in';
 import { signingOut } from '../src/lib/sign-out.svelte';
-import { stored } from '../src/lib/stored.svelte';
 
 const NONE: Included = { computer: false, storage: false };
 const ALL: Included = { computer: true, storage: true };
@@ -75,7 +74,6 @@ const fresh = () => Object.assign(remote, { used: false, included: null, planPre
 beforeEach(() => {
   invoke.mockReset().mockResolvedValue(null);
   fresh();
-  stored.clear();
   link.status = null;
   link.error = '';
   pro.forget();
@@ -264,17 +262,14 @@ describe('previews of what the plan lacks', () => {
 });
 
 describe('Cloud photos for someone who is signed out', () => {
-  const photo = { id: 'a1', name: 'harbor.jpg', bytes: 5, added_at: 1, original: null, small: false, here: true, album: null };
-
   it('shows a preview and none of the photos in the account', () => {
     remote.status = status({ linked: true, photo_folder: folder('off') });
     signed(false);
-    Object.assign(stored, { photos: [photo], storage: true });
     const html = page(FromConnect);
     expect(html).toContain('data-kind="photos"');
-    expect(html).not.toMatch(/harbor\.jpg|data-testid="photo-folder"/);
+    expect(html).not.toMatch(/data-testid="(photos-frame|photo-folder|photo-tabs)"/);
     signed(true);
-    expect(page(FromConnect)).toContain('harbor.jpg');
+    expect(page(FromConnect)).toContain('data-testid="photos-frame"');
   });
 
   it('keeps the card of a folder that is on, so that it can be turned off', () => {

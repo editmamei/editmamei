@@ -111,29 +111,9 @@ impl Me<'_> {
 
     /// Copies a photo of the account into this folder, which has to be a real one, under a name that is free there.
     pub async fn get_into(&self, id: &str, dir: &Path, max: u64) -> Result<PathBuf, No> {
-        let (mut res, len) = self.begin(id, max).await?;
-        let name = res
-            .headers()
-            .get("x-upload-filename")
-            .and_then(|v| v.to_str().ok())
-            .map(decoded)
-            .unwrap_or_default();
-        let mut head = Vec::new();
-        while head.len() < 16 {
-            match piece(&mut res).await? {
-                Some(b) => head.extend_from_slice(&b),
-                None => break,
-            }
-        }
-        let mut file = New::create(dir, &name, &head, max)?;
-        file.write(&head)?;
-        while let Some(b) = piece(&mut res).await? {
-            file.write(&b)?;
-        }
-        if file.size != len {
-            return Err(No::Said(CUT.into()));
-        }
-        Ok(file.done()?)
+        let (res, len) = self.begin(id, max).await?;
+        let name = name_in(&res);
+        arrive(res, &name, len, dir, max).await
     }
 
     /// Sends a finished photo to the account under `id`, trying again when the way there is broken. The same id each
@@ -202,6 +182,39 @@ pub fn carrying(ask: reqwest::RequestBuilder, bytes: bytes::Bytes) -> reqwest::R
         .body(reqwest::Body::wrap_stream(futures_util::stream::iter(
             pieces,
         )))
+}
+
+/// What the account calls the photo that it sends.
+pub fn name_in(res: &reqwest::Response) -> String {
+    let name = res.headers().get("x-upload-filename");
+    let name = name.and_then(|v| v.to_str().ok()).map(decoded);
+    name.unwrap_or_default()
+}
+
+/// Writes a photo that is coming, of `len` bytes, into this folder under a name that is free there.
+pub async fn arrive(
+    mut res: reqwest::Response,
+    name: &str,
+    len: u64,
+    dir: &Path,
+    max: u64,
+) -> Result<PathBuf, No> {
+    let mut head = Vec::new();
+    while head.len() < 16 {
+        match piece(&mut res).await? {
+            Some(b) => head.extend_from_slice(&b),
+            None => break,
+        }
+    }
+    let mut file = New::create(dir, name, &head, max)?;
+    file.write(&head)?;
+    while let Some(b) = piece(&mut res).await? {
+        file.write(&b)?;
+    }
+    if file.size != len {
+        return Err(No::Said(CUT.into()));
+    }
+    Ok(file.done()?)
 }
 
 /// The next bytes of a photo that is arriving, or None at its end.

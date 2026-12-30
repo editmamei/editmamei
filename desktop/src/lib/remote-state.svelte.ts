@@ -124,12 +124,6 @@ class Remote {
     return !link.linked || this.has?.storage !== false;
   }
 
-  /** The account has photo storage, and this computer is not in the account. Where there is a photo folder, that has the button. */
-  get toAdd(): boolean {
-    const s = this.status;
-    return link.linked && this.shown && !!s && !s.linked && !s.photo_folder && this.has?.storage === true;
-  }
-
   /** Keeps the tab here, as a preview, once the person is signed out. */
   private remember(): void {
     if (this.used || !this.shown) return;

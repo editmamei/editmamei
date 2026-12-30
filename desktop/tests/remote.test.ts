@@ -8,10 +8,10 @@ vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(async () => null) }));
 import { invoke } from '@tauri-apps/api/core';
 import Sidebar from '../src/lib/Sidebar.svelte';
 import FromConnect from '../src/screens/FromConnect.svelte';
+import PhotoFolderCard from '../src/lib/PhotoFolder.svelte';
 import Remote from '../src/screens/Remote.svelte';
 import { connectLinkState as link } from '../src/lib/connect-state.svelte';
 import { remote, settle, settleOne } from '../src/lib/remote-state.svelte';
-import { stored } from '../src/lib/stored.svelte';
 import { CODE } from '../src/lib/ChatCode.svelte';
 import { allowText, CHAT_ADDRESS, entryText, folderText, foundText, inSteps, LEFT, missing, phaseText, sharedText, sleepText, staysText, SWITCHES, when, type Included, type PhotoFolder, type RemoteStatus } from '../src/lib/remote';
 
@@ -625,7 +625,8 @@ describe('the Remote control page', () => {
     at_login: false,
     ...over
   });
-  const folderCard = (over: Partial<PhotoFolder> | null, linked = true) => {
+  /** The Cloud photos page, or only the card of the folder on it. */
+  const folderCard = (over: Partial<PhotoFolder> | null, linked = true, page: typeof FromConnect | typeof PhotoFolderCard = PhotoFolderCard) => {
     remote.status = {
       available: true,
       phase: 'off',
@@ -649,50 +650,31 @@ describe('the Remote control page', () => {
       activity: [],
       photo_folder: over && folder(over)
     };
-    const { body } = render(FromConnect);
+    const { body } = render(page as typeof FromConnect);
     remote.status = null;
     return body;
   };
   const button = (body: string, id: string) => new RegExp(`<button[^>]*data-testid="${id}"[^>]*>`).exec(body)?.[0] ?? '';
 
-  it('has the photo folder only where the app can make one', () => {
-    expect(folderCard(null)).not.toContain('photo-folder');
-    expect(folderCard({ stage: 'off' })).toContain('photo-folder-on');
+  const photosPage = (over: Partial<PhotoFolder> | null, linked = true) => folderCard(over, linked, FromConnect);
+  const tabOf = (body: string, id: string) => button(body, `photo-tab-${id}`);
+
+  it('shows the photos of the account on every computer, also one that is not in the account', async () => {
+    await plan({ computer: true, storage: true });
+    for (const body of [photosPage(null), photosPage(null, false), photosPage({ stage: 'off' }, false)]) {
+      expect(body).toContain('data-testid="photos-frame"');
+      expect(tabOf(body, 'photos')).toContain('aria-pressed="true"');
+      expect(tabOf(body, 'exports')).not.toBe('');
+    }
+    expect(tabOf(photosPage(null), 'folder')).toBe('');
+    expect(tabOf(photosPage({ stage: 'off' }), 'folder')).not.toBe('');
   });
 
-  it('opens, downloads and adds photos on every computer, with a photo folder or without', async () => {
+  it('says on the first part of the page that the folder waits for an answer', async () => {
     await plan({ computer: true, storage: true });
-    const photo = { id: 'a1', name: 'beach.jpg', bytes: 2_000_000, added_at: 1_780_000_000_000, original: null, small: false, here: false, album: null };
-    const page = (over: Partial<PhotoFolder> | null, photos: unknown[]) => {
-      Object.assign(stored, { photos, storage: true });
-      return folderCard(over);
-    };
-    const manages = (body: string) => {
-      for (const id of ['stored-open', 'stored-save', 'stored-add']) {
-        expect(button(body, id), id).not.toBe('');
-        expect(button(body, id), id).not.toContain('disabled=""');
-      }
-    };
-    try {
-      const mac = page(null, [photo]);
-      expect(mac).toContain('beach.jpg');
-      manages(mac);
-      expect(mac).not.toContain('on this computer and ready');
-      expect(mac).not.toMatch(/File Explorer|Windows|the folder/);
-      expect(page(null, [])).not.toContain('put them in the folder');
-
-      const windows = page({ stage: 'off' }, [photo]);
-      manages(windows);
-      expect(windows).toContain('on this computer and ready');
-      // While the folder is on, a photo is opened from it, so it waits until it is there. It can be downloaded before.
-      const coming = page({}, [photo]);
-      expect(button(coming, 'stored-open')).toContain('disabled=""');
-      expect(button(coming, 'stored-save')).not.toContain('disabled=""');
-      manages(page({}, [{ ...photo, here: true }]));
-      expect(page({ stage: 'off' }, [])).toContain('put them in the folder');
-    } finally {
-      stored.clear();
-    }
+    expect(photosPage({})).not.toContain('photo-folder-waits');
+    expect(photosPage({ message: 'The disk is full.' })).toContain('The disk is full.');
+    expect(photosPage({ left_count: 1 })).toContain('photo-folder-waits');
   });
 
   it('is turned on in one step, also by someone who never used remote control', async () => {
@@ -720,23 +702,14 @@ describe('the Remote control page', () => {
     expect(button(slow, 'photo-folder-again')).not.toBe('');
   });
 
-  it('adds this computer for the photos where there is no photo folder', async () => {
-    await plan({ computer: true, storage: true });
-    expect(button(folderCard(null, false), 'photos-add-computer-yes')).not.toBe('');
-    // It is in the account, or the folder has the button.
-    expect(folderCard(null)).not.toContain('photos-add-computer');
-    expect(folderCard({ stage: 'off' }, false)).not.toContain('photos-add-computer');
-    await plan({ computer: true, storage: false });
-    expect(folderCard(null, false)).not.toContain('photos-add-computer');
-    await plan({ computer: true, storage: true });
-  });
-
   it('says when the plan has no storage, and is not there at all without the plan', async () => {
     await plan({ computer: true, storage: false });
     expect(button(folderCard({ stage: 'off' }), 'photo-folder-on')).toContain('disabled=""');
     expect(folderCard({ stage: 'off' })).toContain('does not include photo storage');
     await plan({ computer: false, storage: false });
-    expect(folderCard({ stage: 'off' }, false)).not.toContain('photo-folder');
+    expect(photosPage({ stage: 'off' }, false)).not.toMatch(/photo-(folder|tab-folder)/);
+    // One that is on stays, so that it can be turned off.
+    expect(tabOf(photosPage({}), 'folder')).not.toBe('');
     await plan({ computer: true, storage: true });
   });
 

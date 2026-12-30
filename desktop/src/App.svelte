@@ -10,7 +10,7 @@
   import { connectLinkState as link } from './lib/connect-state.svelte';
   import { accountModels } from './lib/account-models.svelte';
   import { remote } from './lib/remote-state.svelte';
-  import { forgetStored } from './lib/adding.svelte';
+  import { endAdding } from './lib/library';
   import Account from './screens/Account.svelte';
   import { listenHere } from './lib/window-events';
   import { nav, openScreen, openSettings, wantsSetup } from './lib/nav.svelte';
@@ -53,9 +53,9 @@
     void remote.ask();
   });
 
-  // Here and not on their page, which may not be the one that is shown when a sign-in ends or this computer leaves the account.
+  // Here and not on their page, which may not be the one that is shown when a sign-in ends.
   $effect(() => {
-    if ((remote.status && !remote.status.linked) || (link.status && !link.linked)) untrack(forgetStored);
+    if (link.status && !link.linked) endAdding();
   });
 
   onMount(() => {
@@ -115,8 +115,8 @@
 
 <div class="flex h-full">
   <Sidebar current={nav.current} onselect={openScreen} />
-  <!-- The chat takes the height that the notices above it leave, so its message box stays in the window. -->
-  <main bind:this={main} class="flex-1 overflow-y-auto bg-paper p-8 {nav.current === 'chat' ? 'flex flex-col' : ''}">
+  <!-- The chat and the photos take the height that the notices above them leave, so what is at their foot stays in the window. -->
+  <main bind:this={main} class="flex-1 overflow-y-auto bg-paper p-8 {nav.current === 'chat' || nav.current === 'connect' ? 'flex flex-col' : ''}">
     <UpdateBanner showUpdate={!(nav.current === 'settings' && nav.section === 'about')} />
     <ProNotice />
     {#if engine.moduleReady && moduleLater !== engine.moduleReady}
@@ -148,8 +148,10 @@
     {/if}
     {#if nav.current === 'chat'}
       <Chat />
+    {:else if nav.current === 'connect'}
+      <FromConnect />
     {:else}
-      <!-- One page width for every screen but Chat, centred in a large window. -->
+      <!-- One page width for the other screens, centred in a large window. -->
       <div class="mx-auto w-full max-w-5xl" data-testid="page">
         {#if nav.current === 'home'}
           {#if nav.expert}
@@ -159,8 +161,6 @@
           {/if}
         {:else if nav.current === 'settings'}
           <Settings />
-        {:else if nav.current === 'connect'}
-          <FromConnect />
         {:else if nav.current === 'remote'}
           <Remote />
         {:else if nav.current === 'account'}
