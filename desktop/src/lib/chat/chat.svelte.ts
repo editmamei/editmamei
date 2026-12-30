@@ -38,6 +38,7 @@ import { COMPACT_NOTICE, ContextBudget } from './compact';
 import { METERED_MAX_FAILURES, METERED_MAX_STEPS, runTurn, type ToolRun, type TurnEnd } from './loop';
 import { CHECK_SPEC, CHECK_TOOL, checkEdit, checklistPrompt, engineList, keepList, LIST_TOOL, listSpec, withList } from './checklist';
 import { GENERAL_PLAN_PROMPT, GENERAL_PLAN_SPEC, GENERAL_PLAN_TOOL, HIDDEN_FOR_APP_PLANNING, LastPlan, MINDSET_PROMPT, MINDSET_TOOL, MINDSET_TOOL_SPEC, MINDSET_TOOL_SPEC_VERBS, PLAN_VERB, callPlanner, generalPlan, planWithMindset, plannerOf } from './preplan';
+import { CLOUD_PHOTOS_PROMPT, CLOUD_SPECS, cloudPhotos, isCloudTool } from './cloud-photos';
 import { chatExportDir, chatWorkDir, exportDirLine, userHome, workDirLine, workFolderLine } from './workdir';
 import { composeMessage, type Attachment } from './attachments';
 import { ANTHROPIC_CONTEXT, cacheNote, contextUsed, contextWindow, meterDetail, meterShare, meterText } from './context';
@@ -52,7 +53,9 @@ import { ApprovalPolicy, type Answer } from './approvals';
 import { nextQueued, type QueuedMessage } from './queue';
 import {
   chatTools,
+  FIND_PHOTOS_TOOL,
   folderToGrant,
+  GET_PHOTO_TOOL,
   homeAliases,
   isChatDenied,
   isEditing,
@@ -71,8 +74,8 @@ import { chatLoad, chatSave, historyPrefs } from './history.svelte';
 import type { ChatMsg, Provider, ToolCall, Usage } from './types';
 import { bump, chatTarget, countRun, lastReplyError, reportRun, type ModelRef } from '../telemetry';
 
-/** The app's own tools for planning and checking an edit: they change no photo, so they run without asking and in Plan mode. */
-const APP_PLANNING: ReadonlySet<string> = new Set([MINDSET_TOOL, GENERAL_PLAN_TOOL, LIST_TOOL, CHECK_TOOL]);
+/** The app's own tools that only look or plan: they change no photo, so they run without asking and in Plan mode. */
+const APP_LOOKS: ReadonlySet<string> = new Set([MINDSET_TOOL, GENERAL_PLAN_TOOL, LIST_TOOL, CHECK_TOOL, FIND_PHOTOS_TOOL]);
 
 class ChatStore {
   messages = $state<ChatMsg[]>([]);
@@ -549,7 +552,8 @@ class ChatStore {
   }
 
   async needsApproval(call: ToolCall): Promise<ApprovalNeed | null> {
-    if (APP_PLANNING.has(call.name)) return null;
+    // A cloud photo is brought to the app's own folder, which asks nothing either.
+    if (APP_LOOKS.has(call.name) || call.name === GET_PHOTO_TOOL) return null;
     return this.policy.check(call);
   }
 
@@ -590,6 +594,13 @@ class ChatStore {
     if (call.name === LIST_TOOL || call.name === CHECK_TOOL) {
       if (!this.listSchema) throw new Error(`"${call.name}" is not available in the chat.`);
       return call.name === LIST_TOOL ? keepList(call.args, plain) : checkEdit(call.args, plain);
+    }
+    if (isCloudTool(call.name)) {
+      return cloudPhotos.run(call, {
+        signal,
+        editing: isEditing(runMode, this.workMode),
+        mayRead: (path) => this.policy.allowFiles([path])
+      });
     }
     const { checklist: given, ...asked } = call.args;
     const checklist = this.listSchema ? given : undefined;
@@ -733,6 +744,7 @@ class ChatStore {
             appPlans ? MINDSET_TOOL : inGeneral ? GENERAL_PLAN_TOOL : specs.some((s) => s.name === PLAN_VERB) ? PLAN_VERB : null
           );
         }
+        specs = [...specs, ...CLOUD_SPECS];
         // Editmamei AI's open models fill in only the settings a tool requires: they get small tools, each one action with
         // every setting required, in place of the verbs those replace (small-tools.ts).
         const withSmall = smallToolsFor(specs, {
@@ -747,7 +759,7 @@ class ChatStore {
             engine.tools.map((t) => t.name),
             engine.photoshopFound
           ),
-          extraCore: [...(appPlans ? [MINDSET_TOOL] : []), ...(inGeneral ? [GENERAL_PLAN_TOOL] : []), ...(checklist ? [LIST_TOOL, CHECK_TOOL] : []), ...withSmall.alwaysLoaded],
+          extraCore: [...(appPlans ? [MINDSET_TOOL] : []), ...(inGeneral ? [GENERAL_PLAN_TOOL] : []), ...(checklist ? [LIST_TOOL, CHECK_TOOL] : []), ...CLOUD_SPECS.map((s) => s.name), ...withSmall.alwaysLoaded],
           verbFamilies: engine.verbSurface ? verbFamilies(engine.tools) : undefined
         });
       }
@@ -778,7 +790,9 @@ ${checklist}` : '') + (workDir ? `
 
 ${workDirLine(workDir)}` : '') + `
 
-${workFolderLine(aiSettings.workFolder)}` + (saveDir ? `
+${workFolderLine(aiSettings.workFolder)}` + (catalog ? `
+
+${CLOUD_PHOTOS_PROMPT}` : '') + (saveDir ? `
 
 ${exportDirLine(saveDir)}` : ''),
           thinkingModel: !hosted && this.thinking,
@@ -787,7 +801,7 @@ ${exportDirLine(saveDir)}` : ''),
           runTool: (c, s) => this.runTool(c, s, mode),
           // A call Plan mode refuses is never asked about: runTool turns it down straight away.
           needsApproval: (c) =>
-            !APP_PLANNING.has(c.name) && planRefuses(engine.tools.find((t) => t.name === c.name), mode, this.workMode) ? null : this.needsApproval(c),
+            !APP_LOOKS.has(c.name) && planRefuses(engine.tools.find((t) => t.name === c.name), mode, this.workMode) ? null : this.needsApproval(c),
           approve: (c, s) => this.approve(c, s),
           onUsage: (u) => {
             this.contextTokens = contextUsed(u);
@@ -971,6 +985,7 @@ ${exportDirLine(saveDir)}` : ''),
     this.panelContext = null;
     this.policy.clear();
     this.lastPlan.clear();
+    cloudPhotos.forget();
     this.budget = null;
     this.panelCards = [];
     this.messages = [];

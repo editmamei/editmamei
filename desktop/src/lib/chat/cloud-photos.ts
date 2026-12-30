@@ -1,0 +1,265 @@
+// Cloud photos in the chat: three small tools of the app, for every model. One finds a photo in the person's account by
+// name, one brings it to this computer so the engine can open it, and one adds a finished photo. The model never gets an
+// address, and only a photo that was found in this chat can be brought here.
+import { smallPicture } from './attachments';
+import { baseName } from './describe';
+import { ADD_PHOTO_TOOL, FIND_PHOTOS_TOOL, GET_PHOTO_TOOL } from './tools';
+import type { Outcome } from './results';
+import type { ToolSpec } from './types';
+import { connectDownload, listConnectPhotos, sizeLabel } from '../connect';
+import { connectLinkState as link } from '../connect-state.svelte';
+import { errorText } from '../errors';
+import { remote } from '../remote-state.svelte';
+import { addStored, stored, storedFile, storedPage, type StoredPhoto } from '../stored.svelte';
+
+export const CLOUD_SPECS: readonly ToolSpec[] = [
+  {
+    name: FIND_PHOTOS_TOOL,
+    description:
+      "Find photos in the user's cloud photos (their Editmamei account) by name or album. Gives the id, name, date and size of each, newest first. Changes nothing.",
+    inputSchema: {
+      type: 'object',
+      properties: { name: { type: 'string', description: 'The name of the photo or album, or a part of it. Empty: the newest photos.' } },
+      required: ['name']
+    }
+  },
+  {
+    name: GET_PHOTO_TOOL,
+    description: `Bring one of the user's cloud photos to this computer, so it can be opened or placed. Gives the path of the file. Call ${FIND_PHOTOS_TOOL} first.`,
+    inputSchema: {
+      type: 'object',
+      properties: { id: { type: 'string', description: `The id that ${FIND_PHOTOS_TOOL} gave.` } },
+      required: ['id']
+    }
+  },
+  {
+    name: ADD_PHOTO_TOOL,
+    description:
+      "Add a photo file on this computer to the user's cloud photos. Only when the user asks for it. Export the finished photo to a file first. The photos that are there stay as they are.",
+    inputSchema: {
+      type: 'object',
+      properties: { file_path: { type: 'string', description: 'The full path of the file.' } },
+      required: ['file_path']
+    }
+  }
+];
+
+export const isCloudTool = (name: string): boolean => CLOUD_SPECS.some((s) => s.name === name);
+
+/** The system prompt's part about them. */
+export const CLOUD_PHOTOS_PROMPT =
+  "Cloud photos: the photos the user keeps in their Editmamei account, on the Cloud photos page of this app. They are not in a folder: never look for them with the folder listing or ask for their path. " +
+  `When the user speaks of their cloud photos, or names a photo without saying where it is, call ${FIND_PHOTOS_TOOL} before you ask for a folder. To work on one, call ${GET_PHOTO_TOOL} and open the file it gives. ` +
+  `When the user asks to save a finished photo there, export it to a file and call ${ADD_PHOTO_TOOL}.`;
+
+/** Pages of the list that one search reads, of 48 photos each. */
+const PAGES = 20;
+/** Photos one answer names. */
+const SHOWN = 20;
+
+const SIGNED_OUT =
+  'The user is signed out of their Editmamei account, so their cloud photos cannot be reached. They can sign in on the Cloud photos page of this app. If they did not mean cloud photos, ask which folder the photo is in.';
+const OTHER_VERSION =
+  'This version of the app cannot reach the photos kept in the account. The user can download them at https://connect.editmamei.com/account/photos and say where the file is.';
+const NOT_ADDED =
+  'This computer is not in the account of the user yet, so the photos kept there cannot be reached. They can add it on the Cloud photos page of this app.';
+const NO_STORAGE = "The user's plan does not include photo storage, so no photos are kept in the account.";
+const PLAN_MODE = 'Plan mode is on, so this was not done. Say in the plan which photo it is about; the user switches to Edit to carry it out.';
+
+/** A photo that was found in this chat. */
+interface Found {
+  id: string;
+  name: string;
+  /** What tells it from another one of that name. */
+  about: string;
+  album: string;
+  /** It is a file in the photo folder on this computer. */
+  here: boolean;
+  file: () => Promise<string>;
+}
+
+const said = (text: string): Outcome => ({ text, images: [], isError: false });
+const failed = (text: string): Outcome => ({ text, images: [], isError: true });
+
+/** A name from the account, on one line and in quotes: it is a name, whatever it says. */
+const quoted = (name: string): string =>
+  // eslint-disable-next-line no-control-regex
+  JSON.stringify(name.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, ' ').slice(0, 200));
+
+const day = (at: number): string => {
+  const d = new Date(at);
+  const two = (n: number) => String(n).padStart(2, '0');
+  return Number.isNaN(d.getTime()) ? 'unknown' : `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`;
+};
+
+const words = (s: string): string => s.normalize('NFC').toLowerCase().replace(/[\s_-]+/g, ' ').trim();
+/** A name as people say it: without the ending of a photo, since a .jpg may be a .jpeg. */
+const bare = (s: string): string => words(s.replace(/\.(jpe?g|png|webp|tiff?|hei[cf]|psd|psb|xcf|dng|cr[23]|nef|arw|raf|orf|rw2)$/i, ''));
+
+/** The photos that a name fits, those with exactly that name first. An empty one fits all. */
+export function matching<T extends Pick<Found, 'name' | 'album'>>(photos: readonly T[], name: string): { exact: T[]; others: T[] } {
+  const want = bare(name.trim());
+  const parts = want.split(' ').filter(Boolean);
+  if (!parts.length) return { exact: [], others: [...photos] };
+  const exact = photos.filter((p) => bare(p.name) === want);
+  const others = photos.filter((p) => {
+    const text = `${words(p.name)} ${words(p.album)}`;
+    return !exact.includes(p) && parts.every((w) => text.includes(w));
+  });
+  return { exact, others };
+}
+
+/** The work's own end, or an abort as soon as the person stops the turn. The work itself may go on. */
+function unlessStopped<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const stop = () => reject(new DOMException('Aborted', 'AbortError'));
+    work.then(resolve, reject);
+    if (signal.aborted) stop();
+    else signal.addEventListener('abort', stop, { once: true });
+  });
+}
+
+async function signedIn(): Promise<boolean> {
+  if (!link.status) await link.refresh();
+  return link.linked;
+}
+
+/** Why the photos kept in the account cannot be reached from here, or null when they can. */
+async function storageGap(): Promise<string | null> {
+  if (!remote.status) await remote.refresh();
+  if (!remote.status?.available) return OTHER_VERSION;
+  if (remote.status.linked) return null;
+  await remote.ask();
+  return remote.hasStorage ? NOT_ADDED : NO_STORAGE;
+}
+
+const about = (p: StoredPhoto): string =>
+  [`added ${day(p.added_at)}`, sizeLabel(p.bytes), ...(p.album ? [`album ${quoted(p.album)}`] : []), ...(p.original ? ['an edited version'] : [])].join(', ');
+
+const keptPhoto = (p: StoredPhoto): Found => ({
+  id: p.id,
+  name: p.name,
+  about: about(p),
+  album: p.album ?? '',
+  here: p.here,
+  file: () => storedFile(p.id)
+});
+
+export class CloudPhotos {
+  /** What was found in this chat, by id. */
+  private known = new Map<string, Found>();
+  /** The ids of exports, by the link each stands for, which the model is never given. */
+  private exports = new Map<string, string>();
+  private count = 0;
+  /** Counts the times all of it was forgotten, so that nothing of an earlier account is kept. */
+  private round = 0;
+
+  /** Forgets what was found: another chat begins, or someone signs in or out. */
+  forget(): void {
+    this.round++;
+    this.known.clear();
+    this.exports.clear();
+  }
+
+  private async kept(signal: AbortSignal): Promise<{ photos: Found[]; note: string }> {
+    try {
+      const gap = await storageGap();
+      if (gap) return { photos: [], note: gap };
+      const all = new Map<string, Found>();
+      let after: string | null = null;
+      for (let n = 0; n < PAGES && !signal.aborted; n++) {
+        const page = await storedPage(after);
+        if (!page.storage) return { photos: [], note: NO_STORAGE };
+        for (const p of page.photos) all.set(p.id, keptPhoto(p));
+        after = page.next;
+        if (!after) break;
+      }
+      return { photos: [...all.values()], note: after ? `Only the newest ${all.size} photos were looked at. The Cloud photos page shows the older ones.` : '' };
+    } catch (e) {
+      return { photos: [], note: errorText(e) };
+    }
+  }
+
+  /** The exports of the last 24 hours. They are extra, so a list that did not come is left out. */
+  private async exported(): Promise<Found[]> {
+    const { downloads } = await listConnectPhotos().catch(() => ({ downloads: [] }));
+    return downloads.map((d) => {
+      const id = this.exports.get(d.url) ?? `export-${++this.count}`;
+      this.exports.set(d.url, id);
+      return { id, name: d.name, about: 'exported in the last 24 hours', album: '', here: false, file: () => connectDownload(d.url) };
+    });
+  }
+
+  private async find(args: Record<string, unknown>, signal: AbortSignal): Promise<Outcome> {
+    const round = this.round;
+    const name = typeof args.name === 'string' ? args.name.trim() : '';
+    const [kept, exported] = await Promise.all([this.kept(signal), this.exported()]);
+    if (round !== this.round || signal.aborted) return failed('The sign-in changed meanwhile. Look again.');
+    const all = [...kept.photos, ...exported];
+    const { exact, others } = matching(all, name);
+    const hits = [...exact, ...others];
+    const note = kept.note ? `\n${kept.note}` : '';
+    if (!hits.length) {
+      if (!all.length) return kept.note ? failed(kept.note) : said("There are no photos in the user's cloud photos.");
+      return said(`None of the ${all.length} cloud photos that were looked at is called ${quoted(name)}. Tell the user, and ask for another name.${note}`);
+    }
+    const shown = hits.slice(0, SHOWN);
+    for (const p of shown) this.known.set(p.id, p);
+    const head = name ? `${hits.length} of the user's cloud photos ${hits.length === 1 ? 'fits' : 'fit'} ${quoted(name)}` : `The user has ${hits.length} cloud photos`;
+    const more = hits.length > shown.length ? `; these are ${shown.length} of them` : '';
+    const next =
+      exact.length === 1 || hits.length === 1
+        ? `${hits.length > 1 ? 'Only the first has exactly that name. ' : ''}Get it with ${GET_PHOTO_TOOL}.`
+        : 'Ask the user which one they mean, unless they already said.';
+    return said(`${head}${more}:\n${shown.map((p) => `- id ${p.id}: ${quoted(p.name)}, ${p.about}`).join('\n')}\n${next}${note}`);
+  }
+
+  private async get(args: Record<string, unknown>, signal: AbortSignal, mayRead: (path: string) => void): Promise<Outcome> {
+    const round = this.round;
+    const photo = typeof args.id === 'string' ? this.known.get(args.id.trim()) : undefined;
+    if (!photo) return failed(`"id" has to be one that ${FIND_PHOTOS_TOOL} gave in this chat. Call it first.`);
+    const path = await photo.file();
+    // The answer may come after a stop, a new chat or a sign-out: the file is then no longer this chat's to read.
+    if (signal.aborted || round !== this.round) return failed('It was stopped.');
+    mayRead(path);
+    return said(
+      `${quoted(photo.name)} is on this computer now. Open it with this path, exactly as it is:\n${path}\n` +
+        (photo.here
+          ? 'It is in the photo folder of the user: a change saved to this file goes to their cloud photos by itself, as a new version beside the original.'
+          : 'It is a copy: a change to it does not reach the cloud photos.')
+    );
+  }
+
+  private async add(args: Record<string, unknown>, signal: AbortSignal): Promise<Outcome> {
+    const path = typeof args.file_path === 'string' ? args.file_path.trim() : '';
+    if (!path) return failed('"file_path" is needed: the full path of the file to add. Nothing was added.');
+    const gap = await storageGap();
+    if (gap) return failed(`${gap} Nothing was added.`);
+    if (signal.aborted) return failed('It was stopped.');
+    const round = this.round;
+    const id = await addStored(path);
+    if (round === this.round) {
+      const picture = await smallPicture(path);
+      if (picture && round === this.round) stored.draw(id, picture);
+      if (stored.shown) void stored.load();
+    }
+    return said(`${quoted(baseName(path))} is in the user's cloud photos now.`);
+  }
+
+  /** Runs one of the tools. `editing`: the chat may change things. `mayRead`: the chat may open this file, and only it. */
+  async run(
+    call: { name: string; args: Record<string, unknown> },
+    opts: { signal: AbortSignal; editing: boolean; mayRead: (path: string) => void }
+  ): Promise<Outcome> {
+    if (call.name !== FIND_PHOTOS_TOOL && !opts.editing) return failed(PLAN_MODE);
+    const work = async (): Promise<Outcome> => {
+      if (!(await signedIn())) return failed(SIGNED_OUT);
+      if (call.name === FIND_PHOTOS_TOOL) return this.find(call.args, opts.signal);
+      if (call.name === GET_PHOTO_TOOL) return this.get(call.args, opts.signal, opts.mayRead);
+      return this.add(call.args, opts.signal);
+    };
+    return unlessStopped(work(), opts.signal);
+  }
+}
+
+export const cloudPhotos = new CloudPhotos();

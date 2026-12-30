@@ -1,6 +1,7 @@
 // The chat's approval policy: which calls ask the person, what "Allow for this chat" covers, and what happens to a
 // question when the turn stops. Pure, so it is unit tested; the chat store owns one.
 import {
+  ADD_PHOTO_TOOL,
   ASK_EVERY_TIME,
   alwaysAsks,
   approvalNeed,
@@ -108,6 +109,11 @@ export class ApprovalPolicy {
     // Some providers number the calls of every reply from the start, so an id can come back.
     this.missing.delete(call.id);
     if (isChatDenied(call.name)) return this.needs(call);
+    // The file goes to the person's own account, and the card names it: one question, wherever the file is.
+    if (call.name === ADD_PHOTO_TOOL) {
+      this.outside.add(call.id);
+      return { destructive: false, everyTime: true, toAccount: true };
+    }
     // These come first, in every mode, once per call: a file read or saved outside the allowed places, a file replaced
     // or changed, and credits spent.
     const reads = readPaths(call.name, call.args);
