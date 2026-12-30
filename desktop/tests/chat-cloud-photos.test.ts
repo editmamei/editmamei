@@ -61,8 +61,12 @@ beforeEach(() => {
   cloud = new CloudPhotos();
   read = [];
 });
-const run = (name: string, args: Args, opts: { signal?: AbortSignal; editing?: boolean } = {}) =>
-  cloud.run({ name, args }, { signal: opts.signal ?? live(), editing: opts.editing ?? true, mayRead: (p) => read.push(p) });
+const run = (name: string, args: Args, opts: { signal?: AbortSignal; editing?: boolean } = {}) => {
+  cloud.asking('call');
+  return go(name, args, opts);
+};
+const go = (name: string, args: Args, opts: { signal?: AbortSignal; editing?: boolean } = {}) =>
+  cloud.run({ id: 'call', name, args }, { signal: opts.signal ?? live(), editing: opts.editing ?? true, mayRead: (p) => read.push(p) });
 const find = (name: string) => run('find_cloud_photos', { name });
 
 describe('a name', () => {
@@ -103,7 +107,7 @@ describe('finding a photo', () => {
   it('says to get the one that fits, also beside others with a longer name', async () => {
     answers.remote_stored = pages([photo(2, 'Boat at night.jpg'), photo(1, 'boat.jpeg')]);
     const out = await find('Boat.jpg');
-    expect(out.text).toContain('Only the first has exactly that name. Get it with get_cloud_photo');
+    expect(out.text).toContain('Only the first has that name. Get it with get_cloud_photo');
     expect(out.text.indexOf('"boat.jpeg"')).toBeLessThan(out.text.indexOf('"Boat at night.jpg"'));
     expect((await find('night')).text).toContain('Get it with get_cloud_photo');
   });
@@ -111,7 +115,7 @@ describe('finding a photo', () => {
   it('lists the newest for no name, and says that there are more', async () => {
     answers.remote_stored = pages(Array.from({ length: 30 }, (_, i) => photo(i + 1, `p${i}.jpg`)));
     const { text } = await find('');
-    expect(text).toContain('The user has 30 cloud photos; these are 20 of them');
+    expect(text).toContain("The user's newest cloud photos, and there are more:");
     expect(text.match(/^- id /gm)).toHaveLength(20);
   });
 
@@ -129,10 +133,32 @@ describe('finding a photo', () => {
     expect((await find('')).text).toContain('- id export-1:');
   });
 
-  it('is not stopped by exports that cannot be read', async () => {
+  it('tells exports of one name apart', async () => {
+    const at = (n: number) => ({ name: 'boat.png', url: LINK.replace('/a', `/${n}`), expiresAt: `2026-01-0${n}T09:30:00Z` });
+    listConnectPhotos.mockResolvedValue({ downloads: [at(3), at(4)], uploads: [] });
+    const lines = (await find('boat')).text.split('\n').filter((l) => l.startsWith('- id'));
+    expect(new Set(lines.map((l) => l.replace(/^- id \S+/, ''))).size).toBe(2);
+  });
+
+  it('is not stopped by exports that cannot be read, and says so', async () => {
     listConnectPhotos.mockRejectedValue(new Error('No connection.'));
+    const why = 'exports of the last 24 hours could not be looked at';
+    expect(await find('boat')).toMatchObject({ isError: true, text: expect.stringContaining(why) });
     answers.remote_stored = pages([photo(1, 'boat.jpg')]);
-    expect((await find('boat')).isError).toBe(false);
+    const out = await find('boat');
+    expect(out).toMatchObject({ isError: false, text: expect.stringContaining(why) });
+    expect(out.text).toContain('"boat.jpg"');
+  });
+
+  it('keeps what it read when a later page does not come', async () => {
+    answers.remote_stored = ({ after }: Args) => {
+      if (after) throw new Error('Editmamei Connect could not be reached.');
+      return { storage: true, photos: [photo(1, 'boat.jpg')], next: '1' };
+    };
+    const out = await find('boat');
+    expect(out.isError).toBe(false);
+    expect(out.text).toContain('"boat.jpg"');
+    expect(out.text).toContain('could not be reached. Only the newest 1 photos were looked at');
   });
 
   it('keeps a name on its own line, in quotes', async () => {
@@ -180,6 +206,19 @@ describe('where cloud photos cannot be reached', () => {
     expect(invoke.mock.calls.some(([c]) => c === 'remote_stored' || c === 'remote_stored_add')).toBe(false);
   });
 
+  it('does not guess when the sign-in, the computer or the plan cannot be read', async () => {
+    link.status = null;
+    answers.connect_status = new Error('The keychain is locked.');
+    expect((await find('')).text).toBe('The keychain is locked.');
+    link.status = { linked: true, message: null };
+    remote.status = null;
+    answers.remote_status = new Error('no');
+    expect((await find('')).text).toContain('could not be asked');
+    remote.status = { available: true, linked: false } as never;
+    answers.remote_included = new Error('no');
+    expect((await find('')).text).toContain('could not be asked');
+  });
+
   it('says it for a plan that lost its storage, and passes on what the account says', async () => {
     answers.remote_stored = () => ({ storage: false, photos: [], next: null });
     expect((await find('')).text).toContain('does not include photo storage');
@@ -198,7 +237,7 @@ describe('getting a photo', () => {
   });
 
   it('gives the path, which the chat may read then', async () => {
-    answers.remote_stored = pages([photo(2, 'here.jpg', { here: true }), photo(1, 'boat.jpg')]);
+    answers.remote_stored = pages([photo(2, 'here.jpg'), photo(1, 'boat.jpg')]);
     answers.remote_stored_file = ({ id: i }: Args) => (i === id(1) ? '/me/.editmamei/connect/boat.jpg' : '/me/Photos/here.jpg');
     await find('');
     const copy = await run('get_cloud_photo', { id: id(1) });
@@ -268,6 +307,31 @@ describe('adding a photo', () => {
     answers.remote_stored_add = new Error('It is over 100 MB.');
     await expect(run('add_to_cloud_photos', { file_path: '/me/boat.jpg' })).rejects.toThrow('over 100 MB');
     expect((await run('add_to_cloud_photos', {})).isError).toBe(true);
+  });
+
+  it('is not said to be stopped once it is on its way', async () => {
+    answers.remote_stored_add = () => new Promise(() => {});
+    const abort = new AbortController();
+    const going = run('add_to_cloud_photos', { file_path: '/me/boat.jpg' }, { signal: abort.signal });
+    await vi.waitFor(() => expect(invoke).toHaveBeenCalledWith('remote_stored_add', expect.anything()));
+    abort.abort();
+    expect(await going).toMatchObject({ isError: true, text: expect.stringContaining('may still arrive') });
+  });
+
+  it('does not begin after a stop', async () => {
+    const abort = new AbortController();
+    abort.abort();
+    await expect(run('add_to_cloud_photos', { file_path: '/me/boat.jpg' }, { signal: abort.signal })).rejects.toThrow('Aborted');
+    await new Promise((r) => setTimeout(r));
+    expect(invoke).not.toHaveBeenCalledWith('remote_stored_add', expect.anything());
+  });
+
+  it('needs a yes from the account that is signed in: none before, or none at all, counts', async () => {
+    expect((await go('add_to_cloud_photos', { file_path: '/me/boat.jpg' })).isError).toBe(true);
+    cloud.asking('call');
+    cloud.forget();
+    expect((await go('add_to_cloud_photos', { file_path: '/me/boat.jpg' })).isError).toBe(true);
+    expect(invoke).not.toHaveBeenCalled();
   });
 
   it('is not done in Plan mode, nor is getting one; looking is', async () => {
@@ -384,6 +448,49 @@ describe('the chat', () => {
     chat.clear();
     expect((await inside.runTool(call('get_cloud_photo', { id: id(1) }), live(), 'edit')).isError).toBe(true);
     expect(await opens(at)).toMatchObject({ outside: true });
+  });
+
+  it.each([
+    ['deny', 0],
+    ['allow', 1]
+  ] as const)('adds a photo only after a yes: %s', async (answer, times) => {
+    aiSettings.editmameiModel = 'inkling' as never;
+    vi.spyOn(engine, 'ready').mockResolvedValue(undefined as never);
+    vi.spyOn(engine, 'checkEditors').mockResolvedValue(undefined as never);
+    let asked = 0;
+    answers.remote_stored_add = id(9);
+    answers.account_chat = () => ({
+      status: 200,
+      credits_left: 3,
+      body: {
+        choices: [
+          asked++
+            ? { finish_reason: 'stop', message: { role: 'assistant', content: 'Done.' } }
+            : {
+                finish_reason: 'tool_calls',
+                message: {
+                  role: 'assistant',
+                  content: null,
+                  tool_calls: [{ id: 'up', type: 'function', function: { name: 'add_to_cloud_photos', arguments: '{"file_path":"/me/boat.jpg"}' } }]
+                }
+              }
+        ]
+      }
+    });
+    const turn = chat.send('Save it to my cloud photos');
+    await vi.waitFor(() => expect(chat.waitingForApproval).toBe(true));
+    expect(invoke).not.toHaveBeenCalledWith('remote_stored_add', expect.anything());
+    chat.decide('up', 'add_to_cloud_photos', answer);
+    await turn;
+    expect(invoke.mock.calls.filter(([c]) => c === 'remote_stored_add')).toHaveLength(times);
+  });
+
+  it('gives a panel none of the three', async () => {
+    for (const { name } of CLOUD_SPECS) {
+      expect(await chat.panelToolCall({ name, arguments: { file_path: '/me/boat.jpg' } })).toMatchObject({ isError: true });
+    }
+    expect(chat.panelCards).toEqual([]);
+    expect(invoke).not.toHaveBeenCalledWith('remote_stored_add', expect.anything());
   });
 
   it('names the steps in plain words', () => {

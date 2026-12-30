@@ -64,6 +64,9 @@ const OTHER_VERSION =
 const NOT_ADDED =
   'This computer is not in the account of the user yet, so the photos kept there cannot be reached. They can add it on the Cloud photos page of this app.';
 const NO_STORAGE = "The user's plan does not include photo storage, so no photos are kept in the account.";
+const NO_ANSWER = 'The account of the user could not be asked about their cloud photos. Try again in a moment.';
+const CHANGED = 'The sign-in or the chat changed meanwhile. Nothing was done.';
+const STILL_GOING = 'The chat stopped, but the photo was already on its way to the cloud photos and may still arrive there. The user can delete it in their account.';
 const PLAN_MODE = 'Plan mode is on, so this was not done. Say in the plan which photo it is about; the user switches to Edit to carry it out.';
 
 /** A photo that was found in this chat. */
@@ -73,8 +76,6 @@ interface Found {
   /** What tells it from another one of that name. */
   about: string;
   album: string;
-  /** It is a file in the photo folder on this computer. */
-  here: boolean;
   file: () => Promise<string>;
 }
 
@@ -83,14 +84,21 @@ const failed = (text: string): Outcome => ({ text, images: [], isError: true });
 
 /** A name from the account, on one line and in quotes: it is a name, whatever it says. */
 const quoted = (name: string): string =>
+  // Also without the signs that turn text around or do not show.
   // eslint-disable-next-line no-control-regex
-  JSON.stringify(name.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, ' ').slice(0, 200));
+  JSON.stringify(name.replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/g, ' ').slice(0, 200));
 
-const day = (at: number): string => {
+/** Where the app puts a copy of a photo that is in no photo folder (`remote_stored_file`, `connect_download`). */
+const isCopy = (path: string): boolean => /[\\/]\.editmamei[\\/]connect[\\/][^\\/]+$/.test(path);
+
+const day = (at: number | string): string => {
   const d = new Date(at);
   const two = (n: number) => String(n).padStart(2, '0');
   return Number.isNaN(d.getTime()) ? 'unknown' : `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`;
 };
+
+/** The time of day, by this computer's clock. */
+const clock = (at: string): string => new Date(at).toTimeString().slice(0, 8);
 
 const words = (s: string): string => s.normalize('NFC').toLowerCase().replace(/[\s_-]+/g, ' ').trim();
 /** A name as people say it: without the ending of a photo, since a .jpg may be a .jpeg. */
@@ -98,7 +106,7 @@ const bare = (s: string): string => words(s.replace(/\.(jpe?g|png|webp|tiff?|hei
 
 /** The photos that a name fits, those with exactly that name first. An empty one fits all. */
 export function matching<T extends Pick<Found, 'name' | 'album'>>(photos: readonly T[], name: string): { exact: T[]; others: T[] } {
-  const want = bare(name.trim());
+  const want = bare(name.trim()) || words(name);
   const parts = want.split(' ').filter(Boolean);
   if (!parts.length) return { exact: [], others: [...photos] };
   const exact = photos.filter((p) => bare(p.name) === want);
@@ -109,27 +117,40 @@ export function matching<T extends Pick<Found, 'name' | 'album'>>(photos: readon
   return { exact, others };
 }
 
-/** The work's own end, or an abort as soon as the person stops the turn. The work itself may go on. */
-function unlessStopped<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
-  return new Promise((resolve, reject) => {
-    const stop = () => reject(new DOMException('Aborted', 'AbortError'));
-    work.then(resolve, reject);
+/** The work's own end, or `stopped` as soon as the person stops the turn. The work itself may go on. */
+function unlessStopped<T>(work: Promise<T>, signal: AbortSignal, stopped: () => T): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const stop = () => {
+      try {
+        resolve(stopped());
+      } catch (e) {
+        reject(e as Error);
+      }
+    };
+    work.then(resolve, reject).finally(() => signal.removeEventListener('abort', stop));
     if (signal.aborted) stop();
     else signal.addEventListener('abort', stop, { once: true });
   });
 }
 
-async function signedIn(): Promise<boolean> {
+const aborted = (): never => {
+  throw new DOMException('Aborted', 'AbortError');
+};
+
+/** Why nobody is signed in, or null when someone is. */
+async function signInGap(): Promise<string | null> {
   if (!link.status) await link.refresh();
-  return link.linked;
+  if (link.linked) return null;
+  return link.status ? SIGNED_OUT : link.error || NO_ANSWER;
 }
 
 /** Why the photos kept in the account cannot be reached from here, or null when they can. */
 async function storageGap(): Promise<string | null> {
   if (!remote.status) await remote.refresh();
-  if (!remote.status?.available) return OTHER_VERSION;
+  if (!remote.status) return NO_ANSWER;
+  if (!remote.status.available) return OTHER_VERSION;
   if (remote.status.linked) return null;
-  await remote.ask();
+  if (!(await remote.ask())) return NO_ANSWER;
   return remote.hasStorage ? NOT_ADDED : NO_STORAGE;
 }
 
@@ -141,7 +162,6 @@ const keptPhoto = (p: StoredPhoto): Found => ({
   name: p.name,
   about: about(p),
   album: p.album ?? '',
-  here: p.here,
   file: () => storedFile(p.id)
 });
 
@@ -151,6 +171,8 @@ export class CloudPhotos {
   /** The ids of exports, by the link each stands for, which the model is never given. */
   private exports = new Map<string, string>();
   private count = 0;
+  /** The round in which the person was asked about each upload. */
+  private askedIn = new Map<string, number>();
   /** Counts the times all of it was forgotten, so that nothing of an earlier account is kept. */
   private round = 0;
 
@@ -159,58 +181,71 @@ export class CloudPhotos {
     this.round++;
     this.known.clear();
     this.exports.clear();
+    this.askedIn.clear();
   }
 
-  private async kept(signal: AbortSignal): Promise<{ photos: Found[]; note: string }> {
+  /** The person is about to be asked about this upload. Their yes counts only for the account that is signed in now. */
+  asking(callId: string): void {
+    this.askedIn.set(callId, this.round);
+  }
+
+  /** The photos kept in the account, as many pages as are asked for, and what the answer has to say about them. */
+  private async kept(pages: number, signal: AbortSignal): Promise<{ photos: Found[]; note: string }> {
+    const all = new Map<string, Found>();
+    const upTo = () => `Only the newest ${all.size} photos were looked at. The Cloud photos page shows the older ones.`;
     try {
       const gap = await storageGap();
       if (gap) return { photos: [], note: gap };
-      const all = new Map<string, Found>();
       let after: string | null = null;
-      for (let n = 0; n < PAGES && !signal.aborted; n++) {
+      for (let n = 0; n < pages && !signal.aborted; n++) {
         const page = await storedPage(after);
         if (!page.storage) return { photos: [], note: NO_STORAGE };
         for (const p of page.photos) all.set(p.id, keptPhoto(p));
         after = page.next;
         if (!after) break;
       }
-      return { photos: [...all.values()], note: after ? `Only the newest ${all.size} photos were looked at. The Cloud photos page shows the older ones.` : '' };
+      return { photos: [...all.values()], note: after ? upTo() : '' };
     } catch (e) {
-      return { photos: [], note: errorText(e) };
+      // What was read until then still counts.
+      return { photos: [...all.values()], note: all.size ? `${errorText(e)} ${upTo()}` : errorText(e) };
     }
   }
 
-  /** The exports of the last 24 hours. They are extra, so a list that did not come is left out. */
-  private async exported(): Promise<Found[]> {
-    const { downloads } = await listConnectPhotos().catch(() => ({ downloads: [] }));
-    return downloads.map((d) => {
+  /** The exports of the last 24 hours. A list that did not come stops nothing, and the answer says so. */
+  private async exported(): Promise<{ photos: Found[]; note: string }> {
+    const lists = await listConnectPhotos().catch(() => null);
+    if (!lists) return { photos: [], note: 'The exports of the last 24 hours could not be looked at.' };
+    const photos = lists.downloads.map((d) => {
       const id = this.exports.get(d.url) ?? `export-${++this.count}`;
       this.exports.set(d.url, id);
-      return { id, name: d.name, about: 'exported in the last 24 hours', album: '', here: false, file: () => connectDownload(d.url) };
+      return { id, name: d.name, about: `exported in the last 24 hours${d.expiresAt ? `, there until ${day(d.expiresAt)} ${clock(d.expiresAt)}` : ''}`, album: '', file: () => connectDownload(d.url) };
     });
+    return { photos, note: '' };
   }
 
   private async find(args: Record<string, unknown>, signal: AbortSignal): Promise<Outcome> {
     const round = this.round;
     const name = typeof args.name === 'string' ? args.name.trim() : '';
-    const [kept, exported] = await Promise.all([this.kept(signal), this.exported()]);
-    if (round !== this.round || signal.aborted) return failed('The sign-in changed meanwhile. Look again.');
-    const all = [...kept.photos, ...exported];
+    const [kept, exported] = await Promise.all([this.kept(name ? PAGES : 1, signal), this.exported()]);
+    if (round !== this.round || signal.aborted) return failed(CHANGED);
+    const all = [...kept.photos, ...exported.photos];
     const { exact, others } = matching(all, name);
     const hits = [...exact, ...others];
-    const note = kept.note ? `\n${kept.note}` : '';
+    // For no name, only the newest are looked at anyway.
+    const notes = [name || !kept.photos.length ? kept.note : '', exported.note].filter(Boolean).join(' ');
+    const note = notes ? `\n${notes}` : '';
     if (!hits.length) {
-      if (!all.length) return kept.note ? failed(kept.note) : said("There are no photos in the user's cloud photos.");
+      if (!all.length) return notes ? failed(notes) : said("There are no photos in the user's cloud photos.");
       return said(`None of the ${all.length} cloud photos that were looked at is called ${quoted(name)}. Tell the user, and ask for another name.${note}`);
     }
     const shown = hits.slice(0, SHOWN);
     for (const p of shown) this.known.set(p.id, p);
-    const head = name ? `${hits.length} of the user's cloud photos ${hits.length === 1 ? 'fits' : 'fit'} ${quoted(name)}` : `The user has ${hits.length} cloud photos`;
-    const more = hits.length > shown.length ? `; these are ${shown.length} of them` : '';
+    const head = name ? `${hits.length} of the user's cloud photos ${hits.length === 1 ? 'fits' : 'fit'} ${quoted(name)}` : "The user's newest cloud photos";
+    const more = hits.length > shown.length ? (name ? `; these are ${shown.length} of them` : ', and there are more') : '';
     const next =
       exact.length === 1 || hits.length === 1
-        ? `${hits.length > 1 ? 'Only the first has exactly that name. ' : ''}Get it with ${GET_PHOTO_TOOL}.`
-        : 'Ask the user which one they mean, unless they already said.';
+        ? `${hits.length > 1 ? 'Only the first has that name. ' : ''}Get it with ${GET_PHOTO_TOOL}.`
+        : 'Ask the user which one they mean, unless they already said. Tell them apart by date, size or album, never by id.';
     return said(`${head}${more}:\n${shown.map((p) => `- id ${p.id}: ${quoted(p.name)}, ${p.about}`).join('\n')}\n${next}${note}`);
   }
 
@@ -220,45 +255,48 @@ export class CloudPhotos {
     if (!photo) return failed(`"id" has to be one that ${FIND_PHOTOS_TOOL} gave in this chat. Call it first.`);
     const path = await photo.file();
     // The answer may come after a stop, a new chat or a sign-out: the file is then no longer this chat's to read.
-    if (signal.aborted || round !== this.round) return failed('It was stopped.');
+    if (signal.aborted || round !== this.round) return failed(CHANGED);
     mayRead(path);
     return said(
       `${quoted(photo.name)} is on this computer now. Open it with this path, exactly as it is:\n${path}\n` +
-        (photo.here
-          ? 'It is in the photo folder of the user: a change saved to this file goes to their cloud photos by itself, as a new version beside the original.'
-          : 'It is a copy: a change to it does not reach the cloud photos.')
+        (isCopy(path)
+          ? 'It is a copy: a change to it does not reach the cloud photos.'
+          : 'It is in the photo folder of the user: a change saved to this file goes to their cloud photos by itself, as a new version beside the original.')
     );
   }
 
-  private async add(args: Record<string, unknown>, signal: AbortSignal): Promise<Outcome> {
+  private async add(call: { id: string; args: Record<string, unknown> }, signal: AbortSignal, onItsWay: () => void): Promise<Outcome> {
+    const { args } = call;
+    const round = this.askedIn.get(call.id);
     const path = typeof args.file_path === 'string' ? args.file_path.trim() : '';
     if (!path) return failed('"file_path" is needed: the full path of the file to add. Nothing was added.');
     const gap = await storageGap();
     if (gap) return failed(`${gap} Nothing was added.`);
-    if (signal.aborted) return failed('It was stopped.');
-    const round = this.round;
+    if (signal.aborted || round !== this.round) return failed(CHANGED);
+    onItsWay();
     const id = await addStored(path);
-    if (round === this.round) {
-      const picture = await smallPicture(path);
-      if (picture && round === this.round) stored.draw(id, picture);
-      if (stored.shown) void stored.load();
-    }
+    const picture = await smallPicture(path);
+    if (picture && round === this.round) stored.draw(id, picture);
+    if (stored.shown) void stored.load();
     return said(`${quoted(baseName(path))} is in the user's cloud photos now.`);
   }
 
   /** Runs one of the tools. `editing`: the chat may change things. `mayRead`: the chat may open this file, and only it. */
   async run(
-    call: { name: string; args: Record<string, unknown> },
+    call: { id: string; name: string; args: Record<string, unknown> },
     opts: { signal: AbortSignal; editing: boolean; mayRead: (path: string) => void }
   ): Promise<Outcome> {
     if (call.name !== FIND_PHOTOS_TOOL && !opts.editing) return failed(PLAN_MODE);
+    let onItsWay = false;
     const work = async (): Promise<Outcome> => {
-      if (!(await signedIn())) return failed(SIGNED_OUT);
+      const gap = await signInGap();
+      if (gap) return failed(gap);
       if (call.name === FIND_PHOTOS_TOOL) return this.find(call.args, opts.signal);
       if (call.name === GET_PHOTO_TOOL) return this.get(call.args, opts.signal, opts.mayRead);
-      return this.add(call.args, opts.signal);
+      return this.add(call, opts.signal, () => (onItsWay = true));
     };
-    return unlessStopped(work(), opts.signal);
+    // An upload that has begun goes on in the app, so nobody is told that it was stopped.
+    return unlessStopped(work(), opts.signal, () => (onItsWay ? failed(STILL_GOING) : aborted()));
   }
 }
 

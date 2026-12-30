@@ -52,6 +52,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { ApprovalPolicy, type Answer } from './approvals';
 import { nextQueued, type QueuedMessage } from './queue';
 import {
+  ADD_PHOTO_TOOL,
   chatTools,
   FIND_PHOTOS_TOOL,
   folderToGrant,
@@ -552,8 +553,9 @@ class ChatStore {
   }
 
   async needsApproval(call: ToolCall): Promise<ApprovalNeed | null> {
-    // A cloud photo is brought to the app's own folder, which asks nothing either.
+    // Bringing a cloud photo here changes nothing the person has, so it asks nothing either.
     if (APP_LOOKS.has(call.name) || call.name === GET_PHOTO_TOOL) return null;
+    if (call.name === ADD_PHOTO_TOOL) cloudPhotos.asking(call.id);
     return this.policy.check(call);
   }
 
@@ -649,7 +651,8 @@ class ChatStore {
 
   /** A tool call from a panel: refused when the chat denies it, asked about like a model call, then sent. */
   async panelToolCall(params: { name: string; arguments?: Record<string, unknown> }, panelId = 'panel') {
-    if (isChatDenied(params.name)) {
+    // Cloud photos are for the chat alone: no panel has a use for them.
+    if (isChatDenied(params.name) || isCloudTool(params.name)) {
       return { isError: true, content: [{ type: 'text', text: `"${params.name}" is not available in the chat.` }] };
     }
     if (planRefuses(engine.tools.find((t) => t.name === params.name), this.workMode, this.workMode)) {

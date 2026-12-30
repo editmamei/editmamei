@@ -226,7 +226,7 @@ Direct launcher test: piping `initialize` + `tools/list` into the installed `edi
 - **The chat reaches cloud photos** (`lib/chat/cloud-photos.ts`) with three tools of the app, for every model and plan. `find_cloud_photos` looks
   through the photos kept in the account (the newest 960) and the exports of the last 24 hours, by name or album. `get_cloud_photo` brings one that was
   found in this chat to the computer, and the chat may then read that file and nothing beside it. `add_to_cloud_photos` adds a file and always
-  asks first. The model gets names, albums, dates and sizes, never a link or a picture. Signed out, without photo storage, or in a build without the
+  asks first; Stop does not take back an upload that has begun, and the chat says so. The model gets names, albums, dates and sizes, never a link or a picture. Signed out, without photo storage, or in a build without the
   `remote` feature, the answer says why and what the person can do.
 
 ## Pro from the account

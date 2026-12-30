@@ -49,6 +49,8 @@ export async function signOut(warned = false, computerToo = false): Promise<stri
   }
   const before = link.linked;
   await link.unlink();
+  // The chat may have looked again while the sign-in was still there.
+  cloudPhotos.forget();
   const why = link.error;
   if (link.linked || (why && !before)) {
     await pro.stayed();
