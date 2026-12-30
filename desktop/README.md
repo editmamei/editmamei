@@ -34,7 +34,7 @@ desktop/
   src-tauri/build.rs       Lists the app's commands (app manifest); capabilities/ grant them per window
     src/connect.rs         Sign-in to the Editmamei account (OAuth, tokens in the OS keychain) and the cloud photos
     src/pro.rs             pro_turn_on, pro_from_account, activate, deactivate, connect_unlink: everything that changes the license
-    src/account_ai.rs      account_credits / account_chat: Editmamei AI on the signed-in account
+    src/account_ai.rs      account_credits / account_models / account_chat: Editmamei AI on the signed-in account
     src/ai.rs              Model providers: Ollama (loopback by default) and Anthropic (key in the OS keychain)
     src/updater.rs         update_check / update_check_at_launch / update_install over tauri-plugin-updater
     src/update_prefs.rs    Whether the app checks for updates at launch, and the question to earlier installs
@@ -255,7 +255,7 @@ the letters of a font, and the before and after of `compare`.
 
 - **Editmamei AI on the account** (`src-tauri/src/account_ai.rs`, `lib/chat/account-ai.ts`): signing in brings its models,
   with no key. Which ones, their names, their order and the one a new person starts on come from the service: `account_models` reads
-  the list (`lib/account-models.svelte.ts`) when the app opens, at sign-in and when the chat opens, and the last list stays for when
+  the list (`lib/account-models.svelte.ts`) when the app learns of the sign-in and when the chat opens, and the last list stays for when
   the service can't be reached. No model is named in the app, so one is added, renamed or taken away without an update. A model whose
   API the app doesn't know is left out, the list never carries an address, and a model that was taken away is never replaced: the chat
   asks for another. `account_chat` posts to one of three fixed addresses, one per API (Chat Completions,

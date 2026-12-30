@@ -217,12 +217,47 @@ describe('signing in', () => {
     expect(chat.choice).toBe('editmamei:inkling');
   });
 
-  it('picks nothing while the list of models cannot be had, and says so', async () => {
+  it('asks for another when the model someone had is no longer offered, and never picks one for them', async () => {
+    accountModels.menu = null;
+    answers({ account_models: { status: 200, body: { ...LIST, data: LIST.data.slice(0, 2) }, credits_left: null } });
+    aiSettings.provider = 'editmamei';
+    aiSettings.editmameiModel = 'luna';
+    await signIn();
+    await chat.refresh();
+    expect(chat.choice).toBe('editmamei:luna');
+    expect(chat.blocker).toBe('The model you used is not available any more. Choose another one.');
+  });
+
+  it('says that the list of models did not come, and starts on its model as soon as it does', async () => {
+    accountModels.menu = null;
+    let list: (v: unknown) => void = () => {};
+    answers({ account_models: new Promise((r) => (list = r)) });
+    const signing = signIn();
+    await vi.waitFor(() => expect(invoke.mock.calls.map((c) => c[0])).toContain('account_models'));
+    chat.ollamaLoaded = true;
+    expect([chat.checking, chat.blocker]).toEqual([true, 'Looking for your AI...']);
+    list({ status: 503, body: null, credits_left: null });
+    await signing;
+    expect(aiSettings.provider).toBe('ollama');
+    expect(chat.checking).toBe(false);
+    expect(chat.blocker).toContain('could not be loaded');
+    answers();
+    await accountModels.refresh();
+    await vi.waitFor(() => expect(chat.choice).toBe('editmamei:haiku'));
+    expect(chat.blocker).toBe('');
+  });
+
+  it('starts nobody on a model who signed out before the list came', async () => {
     accountModels.menu = null;
     answers({ account_models: new Error('offline') });
     await signIn();
+    answers({ connect_status: status(false) });
+    await signOut();
+    answers();
+    link.status = status(true) as never;
+    await accountModels.refresh();
+    expect(accountModels.menu).toEqual(MENU);
     expect(aiSettings.provider).toBe('ollama');
-    expect(chat.entries.find((e) => e.kind === 'editmamei')).toMatchObject({ models: [], ok: false });
   });
 
   it('keeps a model the person already chose', async () => {

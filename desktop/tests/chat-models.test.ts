@@ -219,7 +219,7 @@ describe('Editmamei AI on the account', () => {
     expect(choices).toHaveLength(4);
   });
 
-  it('reads its picker values back, and only for models it has', () => {
+  it('reads its picker values back, for any id a list can have', () => {
     expect(parseChoice('editmamei:haiku')).toEqual({ kind: 'editmamei', model: 'haiku' });
     expect(parseChoice('editmamei:luna')).toEqual({ kind: 'editmamei', model: 'luna' });
     // One this app has not heard of is a choice too: the list says whether it can be used.
@@ -228,7 +228,7 @@ describe('Editmamei AI on the account', () => {
     expect(parseChoice('editmamei')).toBeNull();
   });
 
-  it('is kept in the settings, with a model it has', () => {
+  it('is kept in the settings, with its model', () => {
     const kept = parseSettings(JSON.stringify({ provider: 'editmamei', editmameiModel: 'haiku' }));
     expect(kept).toMatchObject({ provider: 'editmamei', editmameiModel: 'haiku' });
     for (const odd of ['No Id', 7, null]) expect(parseSettings(JSON.stringify({ editmameiModel: odd })).editmameiModel).toBe('');

@@ -76,6 +76,9 @@ import { bump, chatTarget, countRun, lastReplyError, reportRun, type ModelRef } 
 /** The app's own tools for planning and checking an edit: they change no photo, so they run without asking and in Plan mode. */
 const APP_PLANNING: ReadonlySet<string> = new Set([MINDSET_TOOL, GENERAL_PLAN_TOOL, LIST_TOOL, CHECK_TOOL]);
 
+const MODELS_FAILED_TEXT =
+  'The models of Editmamei AI could not be loaded. The app tries again in a moment. If this stays, check your internet connection.';
+
 class ChatStore {
   messages = $state<ChatMsg[]>([]);
   busy = $state(false);
@@ -212,7 +215,8 @@ class ChatStore {
 
   /** Whether the chosen model can be shown photos the user attaches. */
   get canSeeImages(): boolean {
-    if (aiSettings.provider === 'anthropic' || this.usingAccount) return true;
+    if (this.usingAccount) return this.accountModel?.maxImages !== 0;
+    if (aiSettings.provider === 'anthropic') return true;
     if (aiSettings.provider === 'openai-compatible') return this.savedInfo.images !== false;
     return this.vision;
   }
@@ -272,7 +276,7 @@ class ChatStore {
 
   /** Whether a model answers that gets the short tool list, small tools and the app's planning: an open model of Editmamei AI. */
   get usingOpenModel(): boolean {
-    return this.usingEditmameiKey || this.accountModel?.tools === 'small';
+    return this.turnOpen ?? (this.usingEditmameiKey || this.accountModel?.tools === 'small');
   }
 
   /** Whether Editmamei AI answers at all, on the account or through a key: a turn then has a tighter step cap and pauses on a tool that keeps failing. */
@@ -280,10 +284,19 @@ class ChatStore {
     return this.usingEditmameiKey || this.usingAccount;
   }
 
+  /** The same for the turn that runs, as it started: the list can change meanwhile. Null when none runs. */
+  private turnOpen: boolean | null = null;
+
+  /** Signed in, with nothing to use but the models of Editmamei AI, and the app never had their list. */
+  get listMissing(): boolean {
+    return link.linked && !accountModels.menu && (this.usingAccount || !this.choices.length);
+  }
+
   /** What the chat waits to hear before it can say whether it is ready. */
   get checking(): boolean {
-    if (this.usingAccount) return this.signInUnknown || (link.linked && !accountModels.menu && !accountModels.failed);
+    if (this.usingAccount) return this.signInUnknown || (this.listMissing && !accountModels.failed);
     if (!this.keysRead || (aiSettings.provider === 'ollama' && !this.ollamaLoaded)) return true;
+    if (this.listMissing) return !accountModels.failed;
     // Without a model: until everything that could bring one has answered, so nobody's own setup looks lost.
     return !this.entries.length && (!this.ollamaLoaded || this.signInUnknown);
   }
@@ -369,6 +382,8 @@ class ChatStore {
   /** After adding a model: the chat uses it when it had no valid choice (an existing choice is never changed). */
   async chooseIfNone(value: string): Promise<void> {
     await this.refresh();
+    // Without the list nobody knows that their model of Editmamei AI is not there.
+    if (this.usingAccount && this.listMissing) return;
     if (!this.choiceValid) await this.choose(value);
   }
 
@@ -406,8 +421,10 @@ class ChatStore {
       if (this.checking) return 'Checking your sign-in...';
       return 'Sign in to your Editmamei account to use Editmamei AI.';
     }
-    if (this.usingAccount && !accountModels.menu) {
-      return this.checking ? 'Looking for your AI...' : 'The models of Editmamei AI could not be loaded. Check your internet connection. The app tries again in a moment.';
+    if (this.listMissing) return this.checking ? 'Looking for your AI...' : MODELS_FAILED_TEXT;
+    if (this.usingAccount && !this.choiceValid) {
+      if (!accountModels.models.length) return 'Editmamei AI has no models right now. Try again later, or add an AI provider in Settings → AI providers.';
+      return aiSettings.editmameiModel ? 'The model you used is not available any more. Choose another one.' : 'Choose a model.';
     }
     if (!this.choiceValid) {
       if (this.checking) return 'Looking for your AI...';
@@ -465,7 +482,8 @@ class ChatStore {
     }
     // After the keys and not waited for: on a Mac the keychain may ask the person first, and while it does, no other
     // key can be read. Their own keys and Ollama don't depend on the answer.
-    const signIn = link.refresh().then(() => accountModels.refresh());
+    const signIn = link.refresh();
+    void signIn.then(() => accountModels.refresh());
     if (seq !== this.refreshSeq) return;
     this.keySet = keySet;
     this.providers = providers;
@@ -711,6 +729,7 @@ class ChatStore {
     const target = this.target();
     const key = this.modelKey;
     this.runPanels = 0;
+    this.turnOpen = this.usingOpenModel;
     let end: TurnEnd = 'error';
     try {
       await engine.ready();
@@ -818,6 +837,7 @@ ${exportDirLine(saveDir)}` : ''),
     } finally {
       this.abort = null;
       this.busy = false;
+      this.turnOpen = null;
       this.sharing = null;
       const { steps, toolCalls } = countRun(this.messages, from);
       reportRun({

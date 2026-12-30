@@ -41,10 +41,11 @@
   onMount(() => void updates.start());
 
   onMount(() => remote.start());
-  onMount(() => void link.refresh().then(() => {
-    void accountModels.refresh();
-    return pro.start();
-  }));
+  onMount(() => void link.refresh().then(() => pro.start()));
+  // Whichever screen learned of the sign-in.
+  $effect(() => {
+    if (link.linked) untrack(() => void accountModels.refresh());
+  });
   // Another person may have signed in, with another plan, or this one has just got Pro.
   $effect(() => {
     void link.linked;

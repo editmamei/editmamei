@@ -87,7 +87,8 @@ describe('asking for it', () => {
       return list;
     });
     link.status = { linked: true, message: null } as never;
-    Object.assign(accountModels, { menu: null, failed: false, read: 0 });
+    accountModels.clear();
+    accountModels.menu = null;
     chat.clear();
     aiSettings.provider = 'editmamei';
     aiSettings.editmameiModel = 'haiku';
@@ -143,11 +144,87 @@ describe('asking for it', () => {
     expect(chat.blocker).toContain('could not be loaded');
     expect(chat.entries.find((e) => e.kind === 'editmamei')).toMatchObject({ models: [], ok: false });
     list = { status: 200, body: LIST };
-    await vi.advanceTimersByTimeAsync(30_000);
+    await vi.advanceTimersByTimeAsync(29_999);
+    expect(asked()).toBe(1);
+    await vi.advanceTimersByTimeAsync(1);
     expect(asked()).toBe(2);
     expect(chat.blocker).toBe('');
     await vi.advanceTimersByTimeAsync(300_000);
     expect(asked()).toBe(2);
+  });
+
+  /** The next request for the list waits until the returned call answers it. */
+  const held = () => {
+    let answer: (v: unknown) => void = () => {};
+    list = new Promise((r) => (answer = r));
+    return answer;
+  };
+
+  it('drops an answer that was asked for before someone else signed in, and before the newest request', async () => {
+    const other = { status: 200, body: { ...LIST, data: LIST.data.slice(0, 1) } };
+    for (const next of [() => accountModels.clear(), () => {}]) {
+      const answer = held();
+      const old = accountModels.refresh(true);
+      next();
+      list = { status: 200, body: LIST };
+      await accountModels.refresh(true);
+      answer(other);
+      await old;
+      expect(accountModels.menu).toEqual(MENU);
+      accountModels.menu = null;
+    }
+  });
+
+  it('reads the sign-in again when the service says it has ended, and stops asking', async () => {
+    const usual = invoke.getMockImplementation()!;
+    invoke.mockImplementation(async (cmd, args) => {
+      if (cmd === 'account_models') throw { code: 'signed_out', message: 'Your sign-in has ended.' };
+      return cmd === 'connect_status' ? { linked: false, message: null } : usual(cmd, args);
+    });
+    await accountModels.refresh();
+    await vi.waitFor(() => expect(link.linked).toBe(false));
+    expect(chat.blocker).toContain('Sign in');
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(asked()).toBe(1);
+  });
+
+  it('adding a provider does not move the chat off its model while the list is not there', async () => {
+    await chat.chooseIfNone('ollama');
+    expect(chat.choice).toBe('editmamei:haiku');
+  });
+
+  it('says so when Editmamei AI offers nothing', async () => {
+    list = { status: 200, body: { ...LIST, data: [] } };
+    await accountModels.refresh();
+    expect(chat.blocker).toContain('has no models right now');
+  });
+
+  it('shows how full a chat is by the size the list gives', async () => {
+    await accountModels.refresh();
+    Object.assign(chat, { contextTokens: 50_000, contextFrom: 'editmamei:haiku' });
+    expect(chat.contextMeter?.share).toBeCloseTo(0.25);
+    aiSettings.editmameiModel = 'luna';
+    Object.assign(chat, { contextFrom: 'editmamei:luna' });
+    expect(chat.contextMeter?.share).toBeNull();
+  });
+
+  it('a turn keeps the way it works when its model leaves the list meanwhile', async () => {
+    await accountModels.refresh();
+    aiSettings.editmameiModel = 'inkling';
+    engine.status = 'ready';
+    vi.spyOn(engine, 'ready').mockResolvedValue(undefined as never);
+    vi.spyOn(engine, 'checkEditors').mockResolvedValue(undefined as never);
+    const seen: boolean[] = [];
+    const usual = invoke.getMockImplementation()!;
+    invoke.mockImplementation(async (cmd, args) => {
+      if (cmd !== 'account_chat') return usual(cmd, args);
+      accountModels.menu = { start: 'haiku', models: [MODELS.haiku] };
+      seen.push(chat.usingOpenModel);
+      return { status: 200, body: { choices: [{ message: { role: 'assistant', content: 'Done.' }, finish_reason: 'stop' }] }, credits_left: null };
+    });
+    await chat.send('Warm this up');
+    expect(seen).toEqual([true]);
+    expect(chat.usingOpenModel).toBe(false);
   });
 
   it('shows a new model and a new name without an update of the app', async () => {
@@ -168,7 +245,7 @@ describe('asking for it', () => {
     later();
     list = { status: 200, body: { ...LIST, data: LIST.data.slice(0, 2) } };
     await accountModels.refresh();
-    expect(chat.blocker).toBe('Choose a model.');
+    expect(chat.blocker).toBe('The model you used is not available any more. Choose another one.');
     expect(chat.choice).toBe('editmamei:luna');
     expect(chat.choices.map((c) => c.value)).not.toContain('editmamei:luna');
   });
@@ -186,7 +263,7 @@ describe('asking for it', () => {
     list = { status: 200, body: { ...LIST, data: LIST.data.slice(0, 2) } };
     await chat.send('Warm this up');
     expect(JSON.stringify(chat.messages)).toContain(JSON.stringify(MODEL_GONE_TEXT).slice(1, -1));
-    await vi.waitFor(() => expect(chat.blocker).toBe('Choose a model.'));
+    await vi.waitFor(() => expect(chat.blocker).toBe('The model you used is not available any more. Choose another one.'));
     expect(asked()).toBe(2);
   });
 

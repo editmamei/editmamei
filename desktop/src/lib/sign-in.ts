@@ -3,9 +3,18 @@ import { account } from './account.svelte';
 import { accountModels } from './account-models.svelte';
 import { forgetStored } from './adding.svelte';
 import { chat } from './chat/chat.svelte';
+import { aiSettings } from './chat/settings.svelte';
 import { connectLinkState as link } from './connect-state.svelte';
 import { pro } from './pro.svelte';
 import { remote } from './remote-state.svelte';
+
+/** The chat starts on the model the service names, for someone who has none to use. */
+async function startOnAModel(): Promise<void> {
+  const start = accountModels.menu?.start;
+  // One of Editmamei AI they picked before stays, also when it is no longer offered: the chat asks for another then.
+  if (!start || !link.linked || (chat.usingAccount && aiSettings.editmameiModel)) return;
+  await chat.chooseIfNone(`editmamei:${start}`);
+}
 
 /** Opens the sign-in in the browser. After it the chat has a model to use, unless it already had one: that one stays. */
 export async function signIn(): Promise<void> {
@@ -15,11 +24,13 @@ export async function signIn(): Promise<void> {
   chat.stopAccountTurn();
   forgetStored();
   account.clear();
+  accountModels.clear();
   void account.refresh();
   void pro.ask();
   await accountModels.refresh(true);
-  // Without the list the person picks once it is there.
-  if (accountModels.menu?.start) await chat.chooseIfNone(`editmamei:${accountModels.menu.start}`);
+  // The list may not have come: then as soon as it does.
+  if (accountModels.menu) await startOnAModel();
+  else accountModels.whenFirst(() => void startOnAModel());
 }
 
 /**
@@ -57,6 +68,7 @@ export async function signOut(warned = false, computerToo = false): Promise<stri
     return ['This computer is out of the account, but signing out did not work.', why, note].filter(Boolean).join(' ');
   }
   account.clear();
+  accountModels.clear();
   const left = pro.signedOut(link.status?.pro, warned);
   if (note) pro.notice = [note, pro.notice].filter(Boolean).join(' ');
   await left;
