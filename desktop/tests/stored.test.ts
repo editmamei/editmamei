@@ -27,6 +27,16 @@ beforeEach(() => {
 });
 
 describe('the photos kept in the account', () => {
+  it('look at the sign-in again when they do not come, since it may have ended', async () => {
+    vi.mocked(invoke).mockImplementation(async (c) => {
+      if (c === 'remote_stored') throw new Error('Your sign-in ended.');
+      return { linked: false, message: null, old: false };
+    });
+    await stored.load();
+    expect(stored.error).toContain('Your sign-in ended.');
+    expect(vi.mocked(invoke).mock.calls.map((c) => c[0])).toEqual(['remote_stored', 'connect_status']);
+  });
+
   it('come a page at a time, each once, though one was added in between', async () => {
     vi.mocked(invoke).mockResolvedValueOnce(page(0, 3, 'a')).mockResolvedValueOnce(page(2, 5, null));
     await stored.load();

@@ -474,6 +474,11 @@ identifier `com.editmamei.desktop`. A trial needs an identifier of its own (as i
     to the account. When the account takes none, no more are fetched until the app starts again or the account changes. A HEIC works on a
     Mac only, since the webview of Windows does not read one. TIFFs, raw files and PSDs get none here.
   - Signing out, or taking this computer out of the account, ends a photo that is on its way, from any page (`end_stored`).
+  - The photos are only for the person whose account this computer is in. The app's sign-in is another thing, so someone else can be
+    signed in: before the window gets anything from the account or gives it a photo, Connect is asked whether both are one person's
+    (`Checked` in `place.rs`). It says yes or no and never who, and an answer counts until the sign-in is renewed. Without a sign-in or an
+    answer nothing is shown. A Connect that does not compare them counts as a yes. The photo folder and Remote control stay with
+    the account the computer is in, so a file that is in the folder already is not asked about.
 - **What was done** (`activity.rs`): a list on this computer only, which the person can clear. Open photos that could not be kept
   are on it too, so that it is still said after the app was closed.
 
