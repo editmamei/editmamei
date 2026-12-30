@@ -111,7 +111,7 @@ it('keeps the last license answer when a read fails', async () => {
 
 describe('the tools a chat turn sends', () => {
   /** Everything one turn sends the model: its tools by name, and the whole request as text. */
-  async function sent(plan: keyof typeof PLANS, model: 'inkling' | 'haiku'): Promise<string> {
+  async function sent(plan: keyof typeof PLANS, model: 'inkling' | 'haiku' | 'luna'): Promise<string> {
     be(plan);
     aiSettings.editmameiModel = model;
     vi.spyOn(engine, 'ready').mockResolvedValue(undefined as never);
@@ -133,8 +133,10 @@ describe('the tools a chat turn sends', () => {
   it.each([
     ['none', 'inkling'],
     ['none', 'haiku'],
+    ['none', 'luna'],
     ['lapsed', 'inkling'],
-    ['lapsed', 'haiku']
+    ['lapsed', 'haiku'],
+    ['lapsed', 'luna']
   ] as const)('hold no Pro planning on Free (%s, %s)', async (plan, model) => {
     const request = await sent(plan, model);
     expect(request).not.toMatch(LOCKED);
@@ -144,8 +146,35 @@ describe('the tools a chat turn sends', () => {
 
   it('hold them on Pro', async () => {
     expect(await sent('pro', 'inkling')).toContain('plan_with_mindset');
-    expect(await sent('pro', 'haiku')).toContain('my_mindset');
-    expect(await sent('pro', 'haiku')).not.toContain('general_plan');
+    for (const model of ['haiku', 'luna'] as const) {
+      expect(await sent('pro', model)).toContain('my_mindset');
+      expect(await sent('pro', model)).not.toContain('general_plan');
+    }
+  });
+});
+
+describe('what names a chat to the cache of GPT-6 Luna', () => {
+  it('is one key for the whole chat, and another for the next', async () => {
+    be('pro');
+    aiSettings.editmameiModel = 'luna';
+    vi.spyOn(engine, 'ready').mockResolvedValue(undefined as never);
+    vi.spyOn(engine, 'checkEditors').mockResolvedValue(undefined as never);
+    const keys: unknown[] = [];
+    invoke.mockImplementation(async (cmd: string, args?: unknown) => {
+      if (cmd !== 'account_chat') return null;
+      keys.push((args as { body: { prompt_cache_key?: unknown } }).body.prompt_cache_key);
+      return { status: 200, body: { status: 'completed', output: [{ type: 'message', content: [{ type: 'output_text', text: 'Done.' }] }] }, credits_left: 3 };
+    });
+    chat.clear();
+    await chat.send('Make it better');
+    await chat.send('A bit more');
+    chat.clear();
+    await chat.send('Make it better');
+    vi.restoreAllMocks();
+    expect(keys).toHaveLength(3);
+    expect(keys[0]).toMatch(/^[0-9a-f-]{36}$/);
+    expect(keys[1]).toBe(keys[0]);
+    expect(keys[2]).not.toBe(keys[0]);
   });
 });
 

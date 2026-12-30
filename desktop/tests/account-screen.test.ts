@@ -312,13 +312,15 @@ describe('signing in', () => {
     vi.restoreAllMocks();
   });
 
-  it('gives Inkling the small tools and Claude Haiku the full ones, both with the tighter limits', () => {
+  it('gives Inkling the small tools, and Claude Haiku and GPT-6 Luna the full ones, all with the tighter limits', () => {
     link.status = status(true);
     aiSettings.provider = 'editmamei';
     aiSettings.editmameiModel = 'inkling';
     expect([chat.usingOpenModel, chat.metered]).toEqual([true, true]);
-    aiSettings.editmameiModel = 'haiku';
-    expect([chat.usingOpenModel, chat.metered]).toEqual([false, true]);
+    for (const model of ['haiku', 'luna'] as const) {
+      aiSettings.editmameiModel = model;
+      expect([chat.usingOpenModel, chat.metered]).toEqual([false, true]);
+    }
     aiSettings.editmameiModel = 'inkling';
     aiSettings.provider = 'ollama';
     expect([chat.usingOpenModel, chat.metered]).toEqual([false, false]);

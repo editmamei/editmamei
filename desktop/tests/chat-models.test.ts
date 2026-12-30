@@ -206,18 +206,20 @@ describe('which model the chat uses', () => {
 });
 
 describe('Editmamei AI on the account', () => {
-  it('is there once signed in, first, with both models', () => {
+  it('is there once signed in, first, with its models', () => {
     expect(configuredModels(base)).toEqual([]);
     const choices = modelChoices(configuredModels({ ...base, signedIn: true, keySet: true }));
-    expect(choices.slice(0, 2).map((c) => [c.value, c.group, modelLabel(c.model)])).toEqual([
+    expect(choices.slice(0, 3).map((c) => [c.value, c.group, modelLabel(c.model)])).toEqual([
       ['editmamei:inkling', 'Editmamei AI', 'Inkling'],
       ['editmamei:haiku', 'Editmamei AI', 'Claude Haiku'],
+      ['editmamei:luna', 'Editmamei AI', 'GPT-6 Luna'],
     ]);
-    expect(choices).toHaveLength(3);
+    expect(choices).toHaveLength(4);
   });
 
   it('reads its picker values back, and only for models it has', () => {
     expect(parseChoice('editmamei:haiku')).toEqual({ kind: 'editmamei', model: 'haiku' });
+    expect(parseChoice('editmamei:luna')).toEqual({ kind: 'editmamei', model: 'luna' });
     expect(parseChoice('editmamei:opus')).toBeNull();
     expect(parseChoice('editmamei')).toBeNull();
   });

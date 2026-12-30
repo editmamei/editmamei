@@ -1,21 +1,20 @@
-// Editmamei AI on the person's own Editmamei account: signed in, the chat has two models with no key to paste, and their
+// Editmamei AI on the person's own Editmamei account: signed in, the chat has these models with no key to paste, and their
 // credits pay. The requests go through Rust (account_ai.rs), which holds the sign-in; this decides what an answer means:
 // wait and ask again, or end the turn with a sentence.
 import { errorCode, errorText } from '../errors';
 import { anthropicProvider } from './anthropic';
 import { PAY_TEXT, type PayProblem } from './credits';
 import { TurnHalt } from './loop';
-import { EDITMAMEI_AI_BASE, EDITMAMEI_AI_MAX_IMAGES, LUNA_OPTIONS, openaiProvider, promptCacheFor, PROMPT_CACHE_KEY } from './openai';
+import { EDITMAMEI_AI_BASE, EDITMAMEI_AI_MAX_IMAGES, LUNA_OPTIONS, openaiProvider, promptCacheFor } from './openai';
 import { CancelledError, type ChatMsg, type Provider } from './types';
 
 /** The models, in the picker's order. The first is the one a new sign-in starts on. */
 export const ACCOUNT_MODELS = [
   { id: 'inkling', label: 'Inkling' },
-  { id: 'haiku', label: 'Claude Haiku' }
+  { id: 'haiku', label: 'Claude Haiku' },
+  { id: 'luna', label: 'GPT-6 Luna' }
 ] as const;
 export type AccountModelId = (typeof ACCOUNT_MODELS)[number]['id'];
-/** What a request can ask for: the picker's models, and one the picker does not offer. */
-export type AskedModel = AccountModelId | 'luna';
 export const isAccountModel = (id: unknown): id is AccountModelId => ACCOUNT_MODELS.some((m) => m.id === id);
 
 /** Claude Haiku as the core knows it: which request features it takes. The service sets the model itself. */
@@ -32,7 +31,7 @@ export interface AccountAnswer {
 
 /** The way to the service: the Rust commands in the app, fakes in the tests. */
 export interface AccountIO {
-  chat(id: string, model: AskedModel, body: unknown): Promise<AccountAnswer>;
+  chat(id: string, model: AccountModelId, body: unknown): Promise<AccountAnswer>;
   cancel(id: string): void;
   /** Waits, or rejects at once when the signal fires. */
   wait(ms: number, signal: AbortSignal): Promise<void>;
@@ -89,7 +88,7 @@ function refusalOf(body: unknown): Refusal {
 }
 
 /** How a refusal that will not pass by waiting ends the turn. */
-function ending(model: AskedModel, status: number, r: Refusal): Error {
+function ending(model: AccountModelId, status: number, r: Refusal): Error {
   if (Object.hasOwn(PAY_TEXT, r.code)) return new TurnHalt(PAY_TEXT[r.code as PayProblem], r.code);
   if (r.code === 'model_busy') return new TurnHalt(MODEL_BUSY_TEXT, r.code);
   if (r.code === 'rate_limited') return new TurnHalt(RATE_TEXT, r.code);
@@ -103,7 +102,7 @@ function ending(model: AskedModel, status: number, r: Refusal): Error {
 
 /** One model request on the person's account: its answer, after any wait the service asks for. */
 export async function askAccount(
-  model: AskedModel,
+  model: AccountModelId,
   body: unknown,
   signal: AbortSignal,
   io: AccountIO,
@@ -166,9 +165,9 @@ const thinkingHard = (body: unknown): unknown =>
 const withoutFiles = (messages: ChatMsg[]): ChatMsg[] =>
   messages.map((m) => (m.role === 'user' && m.documents ? { ...m, documents: undefined } : m));
 
-/** The chat's model on the person's account. */
-export function accountProvider(model: AskedModel, io: AccountIO, on: AccountEvents): Provider {
-  const core = coreProvider(model, io, on);
+/** The chat's model on the person's account. `chat` names this chat alone: Luna's calls of one chat find what is cached of it by this. */
+export function accountProvider(model: AccountModelId, io: AccountIO, on: AccountEvents, chat?: string): Provider {
+  const core = coreProvider(model, io, on, chat);
   return {
     ...core,
     async complete(req) {
@@ -185,13 +184,13 @@ export function accountProvider(model: AskedModel, io: AccountIO, on: AccountEve
 
 const CLAUDE_SAID = 'Anthropic answered with status ';
 
-function coreProvider(model: AskedModel, io: AccountIO, on: AccountEvents): Provider {
+function coreProvider(model: AccountModelId, io: AccountIO, on: AccountEvents, chat?: string): Provider {
   if (model === 'haiku')
     return anthropicProvider({ chat: (_id, body, signal) => askAccount('haiku', thinkingHard(body), signal, io, on) }, HAIKU);
   if (model === 'luna')
     return openaiProvider(
       { chat: (_id, _provider, body, signal) => askAccount('luna', body, signal, io, on) },
-      { ...LUNA_OPTIONS, providerId: 'editmamei-ai', cache: { key: PROMPT_CACHE_KEY } }
+      { ...LUNA_OPTIONS, providerId: 'editmamei-ai', ...(chat ? { cache: { key: chat } } : {}) }
     );
   return openaiProvider(
     { chat: (_id, _provider, body, signal) => askAccount('inkling', body, signal, io, on) },

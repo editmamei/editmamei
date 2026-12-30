@@ -38,7 +38,6 @@ const MAX_APP_TAG: usize = 16;
 pub enum AccountModel {
     Inkling,
     Haiku,
-    /// The window's picker does not offer it.
     Luna,
 }
 

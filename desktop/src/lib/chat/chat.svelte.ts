@@ -124,6 +124,8 @@ class ChatStore {
   contextTokens = $state<number | null>(null);
   /** The model that count came from: a count from another model is not shown against this one's size. */
   private contextFrom = $state('');
+  /** Names this conversation to a model's cache: random, kept nowhere, and new with each chat. */
+  private cacheKey = crypto.randomUUID();
   /** The last request's prompt and the part of it the provider read from its cache, for the meter's tooltip. */
   private lastCache = $state<Pick<Usage, 'input' | 'cached'> | null>(null);
   /** Editmamei AI is busy and the turn waits its turn: how many people share the model (0: not known); null when it does not wait. */
@@ -514,7 +516,7 @@ class ChatStore {
         left: account.listen(),
         waiting: (people) => (this.sharing = people),
         signedOut: () => void link.refresh()
-      });
+      }, this.cacheKey);
     }
     if (aiSettings.provider === 'openai-compatible') {
       const p = this.saved;
@@ -963,6 +965,7 @@ ${exportDirLine(saveDir)}` : ''),
 
   clear(): void {
     this.history.reset();
+    this.cacheKey = crypto.randomUUID();
     this.historyError = '';
     this.stop();
     this.queued = [];

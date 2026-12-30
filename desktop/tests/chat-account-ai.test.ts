@@ -12,7 +12,7 @@ import {
   SIGNED_OUT_TEXT,
   TOO_LONG_TEXT,
   type AccountAnswer,
-  type AskedModel
+  type AccountModelId
 } from '../src/lib/chat/account-ai';
 import { PAY_TEXT } from '../src/lib/chat/credits';
 import { TurnHalt } from '../src/lib/chat/loop';
@@ -27,12 +27,12 @@ const refused = (status: number, code: string, more: object = {}): AccountAnswer
 
 /** A service that gives these answers in turn, the last one again and again; an Error is thrown. */
 function service(...answers: (AccountAnswer | unknown)[]) {
-  const asked: { id: string; model: AskedModel; body: unknown }[] = [];
+  const asked: { id: string; model: AccountModelId; body: unknown }[] = [];
   const waits: number[] = [];
   const cancelled: string[] = [];
   const on = { left: vi.fn(), waiting: vi.fn(), signedOut: vi.fn() };
   const io = {
-    chat: async (id: string, model: AskedModel, body: unknown) => {
+    chat: async (id: string, model: AccountModelId, body: unknown) => {
       asked.push({ id, model, body });
       const a = answers.length > 1 ? answers.shift() : answers[0];
       if (typeof a === 'object' && a && 'status' in a) return a as AccountAnswer;
@@ -46,7 +46,7 @@ function service(...answers: (AccountAnswer | unknown)[]) {
   };
   return { io, on, asked, waits, cancelled };
 }
-const ask = (s: ReturnType<typeof service>, signal = new AbortController().signal, model: AskedModel = 'inkling') =>
+const ask = (s: ReturnType<typeof service>, signal = new AbortController().signal, model: AccountModelId = 'inkling') =>
   askAccount(model, { q: 1 }, signal, s.io, s.on);
 
 describe('askAccount', () => {
@@ -236,12 +236,12 @@ describe('GPT-6 Luna', () => {
   /** The chat with one answer in it, which kept `extra`. */
   const after = (extra: object | undefined) => [first, { role: 'assistant', text: 'Done.', toolCalls: [], extra, extraFrom: 'editmamei-ai' }, { role: 'user', text: 'Warmer' }];
 
-  it('is asked on the Responses API, and is not in the picker', async () => {
+  it('is asked on the Responses API, and is in the picker', async () => {
     const s = service(said('Done.'));
     expect((await run(s, [first])).text).toBe('Done.');
     expect(s.asked[0].model).toBe('luna');
     expect(s.asked[0].body).toMatchObject({ instructions: 'S', input: [{ role: 'user', content: 'Warm this up' }], reasoning: { effort: 'high' }, include: ['reasoning.encrypted_content'] });
-    expect(ACCOUNT_MODELS.map((m) => m.id)).toEqual(['inkling', 'haiku']);
+    expect(ACCOUNT_MODELS.map((m) => m.id)).toEqual(['inkling', 'haiku', 'luna']);
   });
 
   it('gets its own thinking back, and never that of another model', async () => {
@@ -256,6 +256,20 @@ describe('GPT-6 Luna', () => {
       .catch(() => undefined);
     expect(s.asked[3].model).toBe('inkling');
     expect(JSON.stringify(s.asked[3].body)).not.toContain('sealed');
+  });
+
+  it('keeps its thinking to itself when the chat changes to Claude and back', async () => {
+    const claude = ok({ content: [{ type: 'thinking', thinking: '', signature: 'signed' }, { type: 'text', text: 'Warmer.' }], stop_reason: 'end_turn', usage: { input_tokens: 1, output_tokens: 1 } });
+    const s = service(said('Done.', [thought]), claude, said('Done.'));
+    const { extra } = await run(s, [first]);
+    const chat = after(extra);
+    const r = await accountProvider('haiku', s.io, s.on).complete({ system: 'S', messages: chat as never, tools: [], signal: new AbortController().signal, onText: () => {} });
+    expect(r.text).toBe('Warmer.');
+    expect(JSON.stringify(s.asked[1].body)).not.toContain('sealed');
+    await run(s, [...chat, { role: 'assistant', text: r.text, toolCalls: [], extra: r.extra, extraFrom: r.extraFrom }, first]);
+    const sent = JSON.stringify(s.asked[2].body);
+    expect(sent).toContain('sealed');
+    expect(sent).not.toContain('signed');
   });
 
   const refusal = (message: string) => ({ status: 400, body: { error: { code: 'invalid_request_error', message } }, credits_left: null });
@@ -298,7 +312,7 @@ describe('GPT-6 Luna', () => {
       { role: 'assistant', text: '', toolCalls: [{ id: `c${n}`, name: 'preview', args: { n } }] },
       { role: 'tool', callId: `c${n}`, name: 'preview', text: 'ok', images: [{ data: `AAA${n}`, mimeType: 'image/jpeg' }], isError: false }
     ];
-    await accountProvider('luna', s.io, s.on).complete({
+    await accountProvider('luna', s.io, s.on, 'chat-1').complete({
       system: 'S',
       messages: [first, ...[1, 2, 3, 4, 5, 6].flatMap(step)] as never,
       tools: [{ name: 'preview', description: 'Shows it', inputSchema: { type: 'object', properties: {} } }],
@@ -312,7 +326,7 @@ describe('GPT-6 Luna', () => {
     ]);
     expect(JSON.stringify(body.input).match(/"input_image"/g)).toHaveLength(6);
     expect(body.tools).toEqual([{ type: 'function', name: 'preview', description: 'Shows it', parameters: { type: 'object', properties: {} }, strict: false }]);
-    expect(body.prompt_cache_key).toMatch(/^[\w-]{1,64}$/);
+    expect(body.prompt_cache_key).toBe('chat-1');
   });
 });
 
