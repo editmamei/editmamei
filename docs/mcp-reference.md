@@ -78,32 +78,32 @@ editmamei config set editor photoshop
 editmamei config set team.strength light
 ```
 
-| Setting                                     | Default  | What it does                                                                                                                                      |
-| ------------------------------------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `telemetry.usage`                           | `true`   | Content-free usage events (see [Network requests](#network-requests))                                                                             |
-| `telemetry.diagnostics`                     | `false`  | Sanitized error detail, opt-in                                                                                                                    |
-| `privacy.send_previews_to_llm`              | `true`   | `false` strips preview images from every tool result                                                                                              |
-| `update_check`                              | `true`   | Ask the npm registry for a newer version at startup                                                                                               |
-| `editor`                                    | `auto`   | `photoshop`, `gimp` or `photocraft` loads that editor only                                                                                        |
-| `team.<setting>`                            | `auto`   | How the experts of your team work, the same as on their pages in Editmamei Desktop. `editmamei config list` names them, and `auto` takes one away |
-| `gimp_path`                                 | detected | Absolute path to the `gimp-console` binary (for Photoshop, use `PHOTOSHOP_PATH` below)                                                            |
-| `automation.allow_execute_script`           | `true`   | `false` makes `actions` (`op=play`) and Pro's `execute_script` refuse                                                                             |
-| `automation.allow_adobe_generative_credits` | `true`   | `false` leaves out tools that spend Adobe generative AI credits, such as Relight                                                                  |
+| Setting | Default | What it does |
+| --- | --- | --- |
+| `telemetry.usage` | `true` | Content-free usage events (see [Network requests](#network-requests)) |
+| `telemetry.diagnostics` | `false` | Sanitized error detail, opt-in |
+| `privacy.send_previews_to_llm` | `true` | `false` strips preview images from every tool result |
+| `update_check` | `true` | Ask the npm registry for a newer version at startup |
+| `editor` | `auto` | `photoshop`, `gimp` or `photocraft` loads that editor only |
+| `team.<setting>` | `auto` | How the experts of your team work, the same as on their pages in Editmamei Desktop. `editmamei config list` names them, and `auto` takes one away |
+| `gimp_path` | detected | Absolute path to the `gimp-console` binary (for Photoshop, use `PHOTOSHOP_PATH` below) |
+| `automation.allow_execute_script` | `true` | `false` makes `actions` (`op=play`) and Pro's `execute_script` refuse |
+| `automation.allow_adobe_generative_credits` | `true` | `false` leaves out tools that spend Adobe generative AI credits, such as Relight |
 
 ## Environment variables
 
 These are typically set in the client's `env` block:
 
-| Variable                                                                                 | Purpose                                                                                                                                                                    |
-| ---------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `PHOTOSHOP_PATH`                                                                         | Photoshop binary, when auto-detection can't find it (`editmamei install --photoshop-path` writes this for you)                                                             |
-| `EDITMAMEI_GIMP_PATH`                                                                    | The `gimp-console` binary, or `flatpak` to launch GIMP's Flatpak on Linux                                                                                                  |
-| `EDITMAMEI_EDITOR`                                                                       | `photoshop`, `gimp` or `photocraft`, as the `editor` setting                                                                                                               |
-| `EDITMAMEI_PHOTOCRAFT` and `EDITMAMEI_PHOTOCRAFT_*`                                      | Change how PhotoCraft runs (`off`, `headless`, `bridge`), where `photocraft-cli` is, and its folders; none are needed. See [photocraft.md](photocraft.md#all-the-settings) |
-| `EDITMAMEI_SCRIPT_TIMEOUT_MS`                                                            | Base script timeout in milliseconds (30000 is the default); every tool's budget scales with it, up to 10×                                                                  |
-| `EDITMAMEI_TELEMETRY_USAGE`, `EDITMAMEI_TELEMETRY_DIAGNOSTICS`, `EDITMAMEI_UPDATE_CHECK` | `true` or `false`, as the settings above, without writing the file                                                                                                         |
-| `EDITMAMEI_LICENSE_KEY`                                                                  | Activates Pro at startup (how the Claude Desktop extension passes its license field)                                                                                       |
-| `EDITMAMEI_SESSION_LOG_DIR`                                                              | Where per-session logs go (default `~/.editmamei/sessions/`)                                                                                                               |
+| Variable | Purpose |
+| --- | --- |
+| `PHOTOSHOP_PATH` | Photoshop binary, when auto-detection can't find it (`editmamei install --photoshop-path` writes this for you) |
+| `EDITMAMEI_GIMP_PATH` | The `gimp-console` binary, or `flatpak` to launch GIMP's Flatpak on Linux |
+| `EDITMAMEI_EDITOR` | `photoshop`, `gimp` or `photocraft`, as the `editor` setting |
+| `EDITMAMEI_PHOTOCRAFT` and `EDITMAMEI_PHOTOCRAFT_*` | Change how PhotoCraft runs (`off`, `headless`, `bridge`), where `photocraft-cli` is, and its folders; none are needed. See [photocraft.md](photocraft.md#all-the-settings) |
+| `EDITMAMEI_SCRIPT_TIMEOUT_MS` | Base script timeout in milliseconds (30000 is the default); every tool's budget scales with it, up to 10× |
+| `EDITMAMEI_TELEMETRY_USAGE`, `EDITMAMEI_TELEMETRY_DIAGNOSTICS`, `EDITMAMEI_UPDATE_CHECK` | `true` or `false`, as the settings above, without writing the file |
+| `EDITMAMEI_LICENSE_KEY` | Activates Pro at startup (how the Claude Desktop extension passes its license field) |
+| `EDITMAMEI_SESSION_LOG_DIR` | Where per-session logs go (default `~/.editmamei/sessions/`) |
 
 ## Network requests
 
