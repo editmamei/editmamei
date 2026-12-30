@@ -11,7 +11,7 @@ import { isVerbSurface } from './chat/verbs';
 import type { ToolInfo } from './chat/types';
 import { EDITOR_ID, drivenEditor, editorAwaitingRestart, openChoices, openTool, pingFromStatus, pingTool, type EditorName } from './tool-names';
 import { moduleUpdateIn } from './module-update';
-import { editorConnected, noEditorIn, type MissingEditor } from './guidance';
+import { editorConnected, editorStarting, noEditorIn, type MissingEditor } from './guidance';
 import type { TeamKey, TeamSettings } from '../../../src/core/team-settings';
 
 /** What the chat needs to know about one engine tool; defined with the chat's shared core, which runs outside the app too. */
@@ -31,6 +31,11 @@ export interface PingResult {
   text: string;
   data: unknown;
 }
+
+/** How long after an answer that did not come in time the editor is asked again. */
+const ASK_AGAIN = 15_000;
+/** How many times: a few minutes, the longest a first start takes. After that the editor counts as not answering. */
+const ASK_TIMES = 16;
 
 /** Tools that leave every photo alone, so a restart after them loses nothing. */
 const TOUCHES_NO_PHOTO: ReadonlySet<string> = new Set(['status', 'tool_guide', 'guides', 'my_mindset', 'ps_my_mindset', 'gimp_my_mindset']);
@@ -363,7 +368,32 @@ class EngineSession {
     if (this.status !== 'ready') throw new Error(this.error || 'The engine is not running.');
   }
 
-  async runPing(): Promise<void> {
+  private again: ReturnType<typeof setTimeout> | undefined;
+  private asked = 0;
+
+  /** An editor that may still be starting is asked again until it answers: nobody has to press Check again for it. */
+  private askAgain(): void {
+    clearTimeout(this.again);
+    if (!editorStarting(this.ping)) return;
+    if (this.asked >= ASK_TIMES) {
+      this.ping = { ...this.ping!, data: { ...(this.ping!.data as Record<string, unknown>), starting: false } };
+      return;
+    }
+    const client = this.client;
+    this.again = setTimeout(() => {
+      if (!client || client !== this.client || !editorStarting(this.ping)) return;
+      this.asked++;
+      void this.askEditor();
+    }, ASK_AGAIN);
+  }
+
+  /** Asks the editor now, and again for a while if it does not answer in time. */
+  runPing(): Promise<void> {
+    this.asked = 0;
+    return this.askEditor();
+  }
+
+  private async askEditor(): Promise<void> {
     if (!this.client) return;
     // Which editor to ask depends on whether Photoshop is installed.
     await this.checkEditors();
@@ -408,6 +438,7 @@ class EngineSession {
       this.ping = { isError: true, text: errorText(e), data: null };
     }
     this.pingMs = Math.round(performance.now() - t0);
+    this.askAgain();
   }
 
   private restarts: Promise<void> = Promise.resolve();

@@ -16,10 +16,21 @@ const TRASH_PREFIX: &str = ".trash-";
 /// What an engine folder from before per-install folders (0.11.7 and earlier) held directly in `engine/`.
 const FLAT_ENTRIES: [&str; 4] = ["node.exe", "dist", "node_modules", "package.json"];
 
+/// The app's name, which is the name of its folder in a Linux package (`productName` in `tauri.conf.json`).
+const PRODUCT: &str = "Editmamei Desktop";
+
+/// The app's folder for a launcher in `/usr/bin`: a .deb or .rpm puts a copy of the launcher there, for a terminal, and
+/// everything else in `/usr/lib/<productName>/`.
+fn package_dir(exe: &Path) -> Option<PathBuf> {
+    let dir = exe.parent()?;
+    let bin = dir.file_name().is_some_and(|n| n == "bin");
+    bin.then(|| dir.parent().map(|p| p.join("lib").join(PRODUCT)))?
+}
+
 /// Engine folders to probe, relative to the directory of `exe`, in priority order:
 /// installed layout (`engine/` beside the exe), a `resources/` subfolder, the macOS app bundle
-/// (`Contents/MacOS/<exe>` with the engine in `Contents/Resources/engine`), and (debug builds) the
-/// `cargo tauri dev` layout (`target/<profile>/` under `src-tauri/`).
+/// (`Contents/MacOS/<exe>` with the engine in `Contents/Resources/engine`), a Linux package's folder for a launcher in
+/// `/usr/bin`, and (debug builds) the `cargo tauri dev` layout (`target/<profile>/` under `src-tauri/`).
 pub fn candidates(exe: &Path) -> Vec<PathBuf> {
     let dir = match exe.parent() {
         Some(d) => d,
@@ -34,6 +45,7 @@ pub fn candidates(exe: &Path) -> Vec<PathBuf> {
     if let Some(contents) = dir.parent() {
         out.push(contents.join("Resources").join("engine"));
     }
+    out.extend(package_dir(exe).map(|d| d.join("engine")));
     // Dev layout (debug builds only): <repo>/desktop/src-tauri/target/<profile>/exe -> src-tauri/resources/engine
     #[cfg(debug_assertions)]
     if let Some(src_tauri) = dir.parent().and_then(|p| p.parent()) {
@@ -227,8 +239,8 @@ pub fn render_helper_name() -> &'static str {
 }
 
 /// The bundled render helper near `exe`: beside it (the Windows install folder, and the macOS bundle's
-/// `Contents/Resources`, where the launcher itself lives), in a `resources/` subfolder, or in `Contents/Resources`
-/// when `exe` is the app in `Contents/MacOS`.
+/// `Contents/Resources`, where the launcher itself lives), in a `resources/` subfolder, in `Contents/Resources`
+/// when `exe` is the app in `Contents/MacOS`, or in a Linux package's folder for a launcher in `/usr/bin`.
 pub fn find_render_helper(exe: &Path) -> Option<PathBuf> {
     let dir = exe.parent()?;
     let name = render_helper_name();
@@ -236,6 +248,7 @@ pub fn find_render_helper(exe: &Path) -> Option<PathBuf> {
     if let Some(contents) = dir.parent() {
         tried.push(contents.join("Resources").join(name));
     }
+    tried.extend(package_dir(exe).map(|d| d.join(name)));
     tried.into_iter().find(|p| p.is_file())
 }
 
@@ -299,6 +312,30 @@ mod tests {
             find_render_helper(&exe),
             Some(root.join(render_helper_name()))
         );
+    }
+
+    #[test]
+    fn a_launcher_in_usr_bin_finds_the_package_folder() {
+        let usr = scratch("usr-bin");
+        let app = usr.join("lib").join(PRODUCT);
+        make_engine_with(&app.join("engine"), "node");
+        fs::write(app.join(render_helper_name()), b"").unwrap();
+        let exe = usr.join("bin").join("editmamei-engine");
+        assert_eq!(find_engine(&exe), Some(app.join("engine")));
+        assert_eq!(
+            find_render_helper(&exe),
+            Some(app.join(render_helper_name()))
+        );
+        // From any other folder it is not looked for.
+        let other = usr.join("tools").join("editmamei-engine");
+        assert_eq!(find_engine(&other), None);
+        assert_eq!(find_render_helper(&other), None);
+    }
+
+    #[test]
+    fn the_package_folder_has_the_name_of_the_app() {
+        let conf = include_str!("../tauri.conf.json");
+        assert!(conf.contains(&format!("\"productName\": \"{PRODUCT}\"")));
     }
 
     #[test]

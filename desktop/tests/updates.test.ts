@@ -80,6 +80,89 @@ describe('when the app opens', () => {
   });
 });
 
+describe('once a day while it stays open', () => {
+  const HOUR = 60 * 60_000;
+  afterEach(() => vi.useRealTimers());
+
+  it('looks again after a day, not before, and offers a version that is newer than the one put off', async () => {
+    vi.useFakeTimers();
+    const { calls, u } = make('check');
+    await u.start();
+    u.putOff();
+    await vi.advanceTimersByTimeAsync(23.5 * HOUR);
+    expect(calls.checkAtLaunch).toHaveBeenCalledTimes(1);
+    vi.mocked(calls.checkAtLaunch).mockResolvedValue(V3);
+    await vi.advanceTimersByTimeAsync(0.5 * HOUR);
+    expect(calls.checkAtLaunch).toHaveBeenCalledTimes(2);
+    expect(u.offered).toEqual(V3);
+    expect(calls.install).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(24 * HOUR);
+    expect(calls.checkAtLaunch).toHaveBeenCalledTimes(3);
+  });
+
+  it('goes by the clock, so a computer that slept looks soon after it wakes', async () => {
+    vi.useFakeTimers();
+    const { calls, u } = make('check');
+    await u.start();
+    vi.setSystemTime(Date.now() + 48 * HOUR);
+    await vi.advanceTimersByTimeAsync(0.5 * HOUR);
+    expect(calls.checkAtLaunch).toHaveBeenCalledTimes(2);
+  });
+
+  it('reads the setting again first: off, not answered yet or offline, nothing is asked of the server', async () => {
+    for (const launch of ['quiet', 'ask'] as const) {
+      vi.useFakeTimers();
+      const { calls, u } = make('check');
+      await u.start();
+      vi.mocked(calls.settings).mockResolvedValue(says(launch));
+      await vi.advanceTimersByTimeAsync(72 * HOUR);
+      expect(calls.checkAtLaunch).toHaveBeenCalledTimes(1);
+      vi.mocked(calls.settings).mockResolvedValue(says('check'));
+      await vi.advanceTimersByTimeAsync(0.5 * HOUR);
+      expect(calls.checkAtLaunch).toHaveBeenCalledTimes(2);
+      vi.useRealTimers();
+    }
+  });
+
+  it('looks again when the clock was set back', async () => {
+    vi.useFakeTimers();
+    const { calls, u } = make('check');
+    await u.start();
+    vi.setSystemTime(Date.now() - 48 * HOUR);
+    await vi.advanceTimersByTimeAsync(0.5 * HOUR);
+    expect(calls.checkAtLaunch).toHaveBeenCalledTimes(2);
+  });
+
+  it('says nothing when it fails, and waits a day for the next one', async () => {
+    vi.useFakeTimers();
+    const { calls, u } = make('check', { checkAtLaunch: vi.fn(async () => Promise.reject(new Error('down'))) });
+    await u.start();
+    await vi.advanceTimersByTimeAsync(24 * HOUR);
+    expect(calls.checkAtLaunch).toHaveBeenCalledTimes(2);
+    expect([u.offered, u.note]).toEqual([null, '']);
+    await vi.advanceTimersByTimeAsync(23.5 * HOUR);
+    expect(calls.checkAtLaunch).toHaveBeenCalledTimes(2);
+  });
+
+  it('leaves a check that the person started alone', async () => {
+    vi.useFakeTimers();
+    const { calls, u } = make('check', { check: () => new Promise(() => {}) });
+    await u.start();
+    void u.check();
+    await vi.advanceTimersByTimeAsync(48 * HOUR);
+    expect(calls.checkAtLaunch).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaves an install alone', async () => {
+    vi.useFakeTimers();
+    const { calls, u } = make('check', { install: () => new Promise(() => {}) });
+    await u.start();
+    void u.install();
+    await vi.advanceTimersByTimeAsync(48 * HOUR);
+    expect(calls.checkAtLaunch).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('the answer', () => {
   it('yes saves it and checks right away', async () => {
     const { calls, u } = make('ask');

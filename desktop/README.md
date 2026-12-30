@@ -37,7 +37,7 @@ desktop/
     src/account_ai.rs      account_credits / account_models / account_chat: Editmamei AI on the signed-in account
     src/ai.rs              Model providers: Ollama (loopback by default) and Anthropic (key in the OS keychain)
     src/updater.rs         update_check / update_check_at_launch / update_install over tauri-plugin-updater
-    src/update_prefs.rs    Whether the app checks for updates at launch, and the question to earlier installs
+    src/update_prefs.rs    Whether the app checks for updates by itself, and the question to earlier installs
     src/fonts.rs           Puts the bundled compose fonts in ~/.editmamei/fonts before the engine starts
     src/locate.rs          Engine-folder lookup (used by the launcher; unit tested)
     src/bin/editmamei-engine.rs   Tiny console launcher (no Tauri code)
@@ -129,7 +129,8 @@ reports a failure as no update. The answer is in `update-check.json` in the app'
 launch writes the file: yes for a new install, and no answer yet (`null`) for one that ran before or could not check then,
 which is asked at each launch (`update_prefs.rs` says how it tells them apart). A Nix copy writes no file.
 A start without a window looks too, under the same setting (`check_unseen`, a few tries while there is no network), and the icon beside
-the clock offers what it found. Nothing looks again while the app runs.
+the clock offers what it found. With a window, the app looks again once a day while it runs (`Updates.daily`), by the clock and not by a
+timer of a day, which would stand still while the computer sleeps.
 
 An install asks first when it would close a chat, or stop an AI app that works here through remote control. What was on before it is on
 after it, remote control and the photo folder both, also when the install fails (`remote::before_update` and `remote::resume`).
@@ -144,7 +145,7 @@ On Windows the installer closes the app and starts the new version.
 
 ## The launcher
 
-`editmamei-engine.exe` runs `<engine>/node.exe <engine>/dist/index.js <args...>` with inherited stdio, sets `EDITMAMEI_INSTALL_CHANNEL=desktop`, and exits with the child's exit code. It looks for `engine/` beside itself, then `resources/engine`, then the parent's `resources/engine`, then the `src-tauri/resources/engine` dev layout.
+`editmamei-engine.exe` runs `<engine>/node.exe <engine>/dist/index.js <args...>` with inherited stdio, sets `EDITMAMEI_INSTALL_CHANNEL=desktop`, and exits with the child's exit code. It looks for `engine/` beside itself, then `resources/engine`, then the parent's `resources/engine`, then `../lib/Editmamei Desktop/engine` when it is in a `bin` folder (the copy a Linux package puts in `/usr/bin`), then the `src-tauri/resources/engine` dev layout.
 
 Installed path (NSIS, per-user): `%LOCALAPPDATA%\Editmamei Desktop\editmamei-engine.exe`, with `engine\` beside it and the app at `editmamei-desktop.exe`. This is the command an AI app's MCP config should point at on Windows, where the uninstaller runs `restore`.
 

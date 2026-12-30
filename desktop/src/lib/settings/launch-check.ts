@@ -1,6 +1,6 @@
 import type { UpdateSettings } from '../cli';
 
-/** Why the app is not checking for its own updates at launch, whatever the switch was set to; '' when nothing stops it. */
+/** Why the app is not checking for its own updates by itself, whatever the switch was set to; '' when nothing stops it. */
 export function launchCheckLock(blocked: UpdateSettings['blocked']): string {
   switch (blocked) {
     case 'offline':

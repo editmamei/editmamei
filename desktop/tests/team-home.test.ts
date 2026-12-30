@@ -197,7 +197,8 @@ describe('what to ask for', () => {
     const box = () => /<textarea[^>]*data-testid="chat-input"[^>]*>([^<]*)</.exec(html(Chat))?.[1];
     expect(box()).toBe('Make this photo better');
     expect(chat.messages).toEqual([]);
-    expect(box()).toBe('');
+    // Not sent, so it is still there the next time, and there once.
+    expect(box()).toBe('Make this photo better');
     expect(takeAsk()).toBe('');
   });
 });

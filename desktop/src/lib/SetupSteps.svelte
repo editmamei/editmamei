@@ -52,7 +52,7 @@
           ? 'border-brand bg-brand text-accent hover:bg-brand-light'
           : 'border-prompt-border bg-cream hover:bg-sage'}"
       >
-        {s.action.label}
+        {s.action.id === 'recheck' && setup.rechecking ? 'Looking...' : s.action.label}
       </button>
     </li>
   {/each}

@@ -79,6 +79,12 @@ export async function chatExportDir(chosen: string, resolve: () => Promise<strin
   }
 }
 
+/** The system prompt's rule for PhotoCraft, which writes in one folder of its own only. The engine puts a bare name there. */
+export const PHOTOCRAFT_SAVES_LINE =
+  'PhotoCraft saves only in its own output folder, so the folders above do not work for a photo that is open in it: give ' +
+  'export_photo a file name without a folder (for example "portrait.jpg"), for a temporary file too. The answer has the ' +
+  'full path: use that one from then on.';
+
 /** The system prompt's rule for files the person asks for. */
 export function exportDirLine(dir: string): string {
   return (

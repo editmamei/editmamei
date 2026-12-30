@@ -45,7 +45,7 @@
   /** A failed call's sentence shows whole (two lines at most), not cut to one. */
   const failed = $derived(call.isError && !call.pending && call.approval?.state !== 'denied');
   const argText = $derived(JSON.stringify(call.args));
-  const pathLines = $derived(pathArgLines(call.args));
+  const pathLines = $derived(pathArgLines(call.args, call.name));
   const grantFolder = $derived(asking && answers ? answers.folderToGrant(call.name, call.args) : null);
   const outside = $derived(call.approval?.outside === true);
   const writeOutside = $derived(call.approval?.writeOutside === true);
