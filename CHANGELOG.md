@@ -18,9 +18,9 @@ earlier versions are preserved in the archived wiki repository's
   working, it no longer looks in their cloud photos or adds a photo to them. This holds with every AI provider.
 - **A message that waits in the chat is held when someone signs in or out.** It stays in the chat with **Send now** and **Remove**, and no
   longer goes out by itself for the next person.
-- **A long chat with Claude keeps going in Editmamei Desktop.** After many previews it stopped with "This is more than Editmamei AI can read
-  at once", even with much of its memory free. The oldest previews now stay behind when there are too many, and the assistant can take a
-  new one. Photos you attached stay with the chat for as long as they fit. You still see every picture in the chat.
+- **A long chat with Claude or GPT-6 Luna keeps going in Editmamei Desktop.** After many previews it stopped with "This is more than
+  Editmamei AI can read at once", even with much of its memory free. The oldest previews now stay behind when there are too many, and the
+  assistant can take a new one. Photos you attached stay with the chat for as long as they fit. You still see every picture in the chat.
 
 ## [Editmamei Desktop 0.12.8] — 2026-12-30
 

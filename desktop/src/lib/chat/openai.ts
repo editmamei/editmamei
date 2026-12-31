@@ -1,6 +1,6 @@
 // OpenAI-compatible provider (Chat Completions or Responses). The app reaches it through the Rust command
 // (openai-tauri.ts), so the key and the address stay in Rust; a server reaches it with fetchOpenAIIO.
-import { NO_IMAGE_NOTE, OLDER_IMAGE_NOTE, newestImageIndex } from './images';
+import { getsWholeChat, IMAGES, imagesLeftOut, imagesOf, NO_IMAGE_NOTE, OLDER_IMAGE_NOTE, olderNote, newestImageIndex } from './images';
 import {
   type ChatMsg,
   type Provider,
@@ -120,7 +120,7 @@ export interface OpenAIOptions {
   model: string;
   /** Images are sent to the model (off for a text-only model). */
   sendsImages: boolean;
-  /** Keep the newest images up to this many in the conversation; left out, only the newest message's (the default). */
+  /** How many images a request may carry (imageBudget says which go); left out, only the newest message's go (the default). */
   maxImages?: number;
   /** Try PDFs as files (OpenAI's file input); a provider that refuses them gets their text from then on. */
   sendsFiles?: boolean;
@@ -221,6 +221,7 @@ export function toOpenAIMessages(
     : maxImages === undefined
       ? new Set([newestImageIndex(messages)])
       : imageBudget(messages, maxImages);
+  const wholeChat = maxImages !== undefined && getsWholeChat(maxImages);
   const docsAt = sendsFiles ? newestDocIndex(messages) : -1;
   let held: Part[] = [];
   let heldBy = '';
@@ -230,7 +231,7 @@ export function toOpenAIMessages(
   };
   for (const [idx, m] of messages.entries()) {
     if (m.role !== 'tool') flush();
-    const note = !sendsImages ? NO_IMAGE_NOTE : kept.has(idx) ? '' : OLDER_IMAGE_NOTE;
+    const note = !sendsImages ? NO_IMAGE_NOTE : kept.has(idx) ? '' : wholeChat ? olderNote(m) : OLDER_IMAGE_NOTE;
     if (m.role === 'user') {
       const docs = idx === docsAt ? sendable(m.documents ?? []) : [];
       const text = docs.length ? textWithoutPdfText(m.text, docs) : m.text;
@@ -299,22 +300,30 @@ export function withCacheMarks(messages: OMsg[]): OMsg[] {
 }
 
 /**
- * The messages whose images are sent: the newest first, as many whole messages as fit in `max` images (always the
- * newest one). Earlier images stay in place instead of turning into notes each time a new one arrives, so the
- * conversation's start doesn't change from call to call: the provider's prompt cache keeps working, and the model
- * still has the "before" to compare with.
+ * The messages whose images are sent. A model with room for those of a whole chat (getsWholeChat) gets them all, up to
+ * what one request can hold (imagesLeftOut). Any other gets the newest, as many whole messages as fit in `max` images and
+ * in one request (always the newest one). Earlier images stay in place instead of turning into notes each time a new one
+ * arrives, so the conversation's start doesn't change from call to call: the provider's prompt cache keeps working, and
+ * the model still has the "before" to compare with.
  */
 export function imageBudget(messages: ChatMsg[], max: number): Set<number> {
   const kept = new Set<number>();
+  if (getsWholeChat(max)) {
+    const leftOut = imagesLeftOut(messages);
+    for (const [i, m] of messages.entries()) if (imagesOf(m).length && !leftOut.has(i)) kept.add(i);
+    return kept;
+  }
   let used = 0;
+  let size = 0;
   for (let i = messages.length - 1; i >= 0; i--) {
     const m = messages[i];
     if (m.role !== 'user' && m.role !== 'tool') continue;
-    const n = (m.images ?? []).filter((im) => IMAGE_TYPES.has(im.mimeType)).length;
-    if (!n) continue;
-    if (kept.size && used + n > max) break;
+    const images = imagesOf(m);
+    if (!images.length) continue;
+    used += images.length;
+    size += images.reduce((sum, im) => sum + im.data.length, 0);
+    if (kept.size && (used > max || size > IMAGES.FULL.size)) break;
     kept.add(i);
-    used += n;
   }
   return kept;
 }
@@ -520,7 +529,7 @@ export function openaiProvider(io: OpenAIIO, opts: OpenAIOptions): OpenAIProvide
         return {
           model: opts.model,
           instructions: req.system,
-          input: toResponsesInput(req.messages, { keptImages, sendsImages: opts.sendsImages, providerId: opts.providerId, model: opts.model, sendsFiles: files, carryReasoning, unreadable }),
+          input: toResponsesInput(req.messages, { keptImages, wholeChat: opts.maxImages !== undefined && getsWholeChat(opts.maxImages), sendsImages: opts.sendsImages, providerId: opts.providerId, model: opts.model, sendsFiles: files, carryReasoning, unreadable }),
           ...(tools.length ? { tools: toResponsesTools(tools) } : {}),
           ...(chosen ? { reasoning: { effort: chosen } } : {}),
           ...(carryReasoning ? { include: ['reasoning.encrypted_content'] } : {}),

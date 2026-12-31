@@ -264,10 +264,10 @@ Without an editor to work in, nothing goes to a model (`missingEditor` in `lib/e
 offers an editor or the web chat (`NoEditor.svelte`). It blocks only once the status report and the engine have both answered, and a
 turn waits for those answers before its first request when there may be none. An editor that is only closed does not block.
 
-Claude gets every picture of the chat with each request, up to a size and a number (`imagesLeftOut` in `lib/chat/images.ts`): a request
-has limits that the memory meter, which counts tokens, does not show. Past them the oldest previews go, many at once, and a note takes their
-place, so the start of the request stays the same in between and the provider's cache keeps working. Photos the person attached go only when
-the request would not fit.
+A model with room for the pictures of a whole chat (today Claude and GPT-6 Luna) gets all of them with each request, up to a size and a
+number (`imagesLeftOut` in `lib/chat/images.ts`): a request has limits that the memory meter, which counts tokens, does not show. Past them
+the oldest previews go, many at once, and a note takes their place, so the start of the request stays the same in between and the
+provider's cache keeps working. Photos the person attached go only when the request would not fit.
 
 A picture a tool returns stays small, in its step. Two kinds show in full in the conversation (`picturesToShow` in `lib/chat/steps.ts`):
 the letters of a font, and the before and after of `compare`.

@@ -16,15 +16,22 @@ export function imagesOf(m: ChatMsg): ImagePart[] {
 }
 
 /**
- * What the images of one request to Claude may come to, in base64 characters and in number. Past `MOST` old previews go until `LEFT`
- * is met. `FULL` is as far as a request can go: Editmamei AI takes 16 MiB with up to 600 kB of text, and 100 images. An own key with
- * Anthropic takes larger requests and has the same limits here, since each preview is paid for again with every request.
+ * What the images of one request may come to, for a model that gets those of the whole chat, in base64 characters and in number. Past
+ * `MOST` old previews go until `LEFT` is met. `FULL` is as far as a request can go: Editmamei AI takes 16 MiB with up to 600 kB of
+ * text, and 100 images. An own key with Anthropic takes larger requests and has the same limits here, since each preview is paid for
+ * again with every request.
  */
 export const IMAGES = {
   FULL: { size: 16_000_000, count: 98 },
   MOST: { size: 12_000_000, count: 90 },
   LEFT: { size: 6_000_000, count: 45 }
 };
+
+/** Whether a model that takes up to `max` images gets those of the whole chat, and not only the newest few. */
+export const getsWholeChat = (max: number): boolean => max >= IMAGES.FULL.count;
+
+/** What stands in for a message's images that stay behind: a new preview does not bring back a photo the person attached. */
+export const olderNote = (m: ChatMsg): string => (m.role === 'user' && !m.fromPanel ? OLDER_PHOTO_NOTE : OLDER_IMAGE_NOTE);
 
 /**
  * The messages whose images stay behind, for a model that otherwise gets all of them. Old previews go first and many at once, since the
