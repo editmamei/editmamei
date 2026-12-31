@@ -10,6 +10,11 @@ earlier versions are preserved in the archived wiki repository's
 
 ## [Unreleased]
 
+### Fixed
+
+- **A chat reply from Editmamei AI ends when someone else signs in to Editmamei Desktop.** On a computer that two people share, the reply
+  could go on with the second person's sign-in. The check for Pro ends with its sign-in too.
+
 ## [Editmamei Desktop 0.12.8] — 2026-12-30
 
 ### Added

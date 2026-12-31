@@ -270,7 +270,8 @@ describe('asking for it', () => {
   });
 
   it('names the kind of request and the model to Rust, and no address', async () => {
+    invoke.mockImplementation(async (cmd) => (cmd === 'library_era' ? 7 : null));
     await tauriAccountIO().chat('1', MODELS.luna, { q: 1 });
-    expect(invoke).toHaveBeenLastCalledWith('account_chat', { id: '1', api: 'responses', model: 'luna', body: { q: 1 } });
+    expect(invoke).toHaveBeenLastCalledWith('account_chat', { id: '1', api: 'responses', model: 'luna', body: { q: 1 }, era: 7 });
   });
 });

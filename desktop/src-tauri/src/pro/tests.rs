@@ -1,7 +1,7 @@
 //! Pro from the account against the fake account of connect/tests.rs and a license that lives in a folder of the test.
 
 use super::*;
-use crate::connect::tests::{Fake, fake, linked, undeletable, unlinked};
+use crate::connect::tests::{Fake, changing_hands, fake, linked, undeletable, unlinked};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
 
@@ -452,6 +452,36 @@ async fn a_sign_in_that_ran_out_is_renewed_and_one_that_ended_leaves_pro_on() {
 }
 
 #[tokio::test]
+async fn pro_of_one_person_is_never_turned_on_for_the_next() {
+    // The question is refused while the other person signs in, or the answer still comes, with the key of the one before.
+    for takes in ["theirs", "mine"] {
+        let f = fake().await;
+        has_pro(&f);
+        let connect = changing_hands(&f, takes);
+        let (pro, here) = (ProState::default(), Fixture::new());
+        assert_eq!(pro.turn_on(&connect, &here).await, Found::SignedOut);
+        assert_eq!(f.state.lock().unwrap().pro_asked, ["Bearer mine"]);
+        assert!(here.keys().is_empty() && !from_account(&here));
+        // The question for them goes with their own sign-in.
+        f.state.lock().unwrap().access = "theirs".into();
+        assert_eq!(pro.turn_on(&connect, &here).await, Found::On);
+        assert_eq!(f.state.lock().unwrap().pro_asked[1..], ["Bearer theirs"]);
+    }
+}
+
+#[tokio::test]
+async fn what_one_person_is_told_about_pro_is_not_the_answer_for_the_next() {
+    for (status, said) in [(200, json!({ "pro": false })), (503, json!({}))] {
+        let f = fake().await;
+        answers(&f, status, said);
+        let connect = changing_hands(&f, "mine");
+        let (pro, here) = (ProState::default(), Fixture::new());
+        assert_eq!(pro.turn_on(&connect, &here).await, Found::SignedOut);
+        assert_eq!(f.state.lock().unwrap().pro_asked, ["Bearer mine"]);
+    }
+}
+
+#[tokio::test]
 async fn nobody_signed_in_asks_nothing() {
     let f = fake().await;
     has_pro(&f);
@@ -474,6 +504,8 @@ async fn a_sign_out_during_the_question_ends_it_and_nothing_is_turned_on() {
     let (pro, here) = (ProState::default(), Fixture::new());
     let (found, out) = tokio::join!(pro.turn_on(&connect, &here), async {
         started.notified().await;
+        // As `connect_unlink` does it. What the person did themselves is "stopped", also once their sign-in is over.
+        connect.end_work();
         tokio::time::timeout(Duration::from_secs(10), pro.sign_out(&connect, &here))
             .await
             .expect("the sign-out waited for the account")
