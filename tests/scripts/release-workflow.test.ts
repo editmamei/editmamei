@@ -141,7 +141,7 @@ describe('release workflow guard and publishing steps', () => {
   /** One top-level job's text, from its key to the next job's. */
   const job = (key: string) => {
     const rest = workflow.slice(workflow.indexOf(`\n  ${key}:\n`) + 1);
-    const next = rest.search(/\n {2}[a-z][a-z-]*:\n/);
+    const next = rest.search(/\n {2}[\w-]+:\n/);
     return next === -1 ? rest : rest.slice(0, next + 1);
   };
 
@@ -149,26 +149,28 @@ describe('release workflow guard and publishing steps', () => {
     expect(job('ref')).toMatch(
       /\n {8}env:\n {10}REF: \$\{\{ github\.ref \}\}\n {10}DRY_RUN: \$\{\{ inputs\.dry_run \}\}\n {8}run: node scripts\/check-release-ref\.mjs\n/
     );
-    expect(job('ref')).not.toMatch(/continue-on-error|\bif:|permissions:/);
-    const keys = [...workflow.slice(workflow.indexOf('\njobs:')).matchAll(/^ {2}([a-z-]+):$/gm)];
+    expect(job('ref')).not.toMatch(/\bif:|permissions:/);
+    const keys = [...workflow.slice(workflow.indexOf('\njobs:')).matchAll(/^ {2}([\w-]+):$/gm)];
     expect(keys.map((m) => m[1])).toEqual(['ref', 'render-helper', 'release', 'registry']);
     expect(job('render-helper')).toMatch(/^ {4}needs: ref$/m);
     expect(job('release')).toMatch(/^ {4}needs: \[ref, render-helper\]$/m);
     expect(job('registry')).toMatch(/^ {4}needs: release$/m);
+    expect(workflow).not.toContain('continue-on-error');
     // A job with a status function in its `if` would run although the ref was refused.
     expect(workflow).not.toMatch(/always\(\)|cancelled\(\)|failure\(\)/);
   });
 
-  it('publishes only when dry_run is false', () => {
+  it('publishes only from main with dry_run false', () => {
+    const live = `if: inputs.dry_run == 'false' && github.ref == 'refs/heads/main'\n`;
     const steps = job('release')
       .split(/\n(?= {6}- )/)
-      .filter((s) => /npm publish|gh release (?:create|upload)/.test(s));
+      .filter((s) => /npm publish|gh release (?!view)|gh api|git push|git tag/.test(s));
     expect(steps.map((s) => s.match(/- name: ([^\n(]+?)(?: \(|\n)/)?.[1])).toEqual([
       'Publish to npm',
       "Publish distribution to this repository's Release",
       'Publish wrapper packages',
     ]);
-    for (const step of steps) expect(step).toMatch(/\n {8}if: inputs\.dry_run == 'false'\n/);
-    expect(job('registry')).toMatch(/\n {4}if: inputs\.dry_run == 'false'\n/);
+    for (const step of steps) expect(step).toContain(`\n        ${live}`);
+    expect(job('registry')).toContain(`\n    ${live}`);
   });
 });

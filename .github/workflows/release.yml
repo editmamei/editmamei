@@ -73,7 +73,8 @@ jobs:
     permissions:
       contents: read
     strategy:
-      fail-fast: true
+      # One build without a machine must not stop the others halfway.
+      fail-fast: false
       matrix:
         include:
           - name: windows
@@ -293,7 +294,7 @@ jobs:
           done
 
       - name: Publish to npm (OIDC trusted publishing, with provenance)
-        if: inputs.dry_run == 'false'
+        if: inputs.dry_run == 'false' && github.ref == 'refs/heads/main'
         working-directory: packages/ce
         # Idempotent: if this exact version is already on npm — a re-run to retry
         # a later step — skip rather than erroring "cannot publish over existing
@@ -310,7 +311,7 @@ jobs:
       # Runs AFTER npm publish, so a version that failed to publish never
       # appears on a Release.
       - name: Publish distribution to this repository's Release
-        if: inputs.dry_run == 'false'
+        if: inputs.dry_run == 'false' && github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -347,7 +348,7 @@ jobs:
       # names this workflow as its publisher. A wrapper not yet on npm is skipped
       # with a warning; its first version is published by hand.
       - name: Publish wrapper packages (OIDC trusted publishing, with provenance)
-        if: inputs.dry_run == 'false'
+        if: inputs.dry_run == 'false' && github.ref == 'refs/heads/main'
         run: |
           FAILED=0
           for dir in packages/wrappers/*/; do
@@ -367,7 +368,7 @@ jobs:
   # A separate job, so a registry hiccup never fails the npm release itself.
   registry:
     needs: release
-    if: inputs.dry_run == 'false'
+    if: inputs.dry_run == 'false' && github.ref == 'refs/heads/main'
     permissions:
       contents: read
       id-token: write # the registry's GitHub OIDC login
