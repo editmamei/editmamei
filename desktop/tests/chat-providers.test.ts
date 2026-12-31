@@ -19,6 +19,7 @@ import {
   toAnthropicTools,
   type AnthropicIO
 } from '../src/lib/chat/anthropic';
+import { IMAGES, OLDER_IMAGE_NOTE, OLDER_PHOTO_NOTE } from '../src/lib/chat/images';
 import { parseSettings, DEFAULT_SETTINGS } from '../src/lib/chat/settings.svelte';
 import type { ChatMsg } from '../src/lib/chat/types';
 
@@ -194,6 +195,141 @@ describe('Anthropic messages', () => {
     expect(JSON.stringify(again).match(/cache_control/g)).toHaveLength(3);
     const bare = anthropicBody('m', { system: '', messages: [], tools: [] });
     expect(bare).toEqual({ model: 'm', max_tokens: 4096, system: '', messages: [] });
+  });
+});
+
+describe('a long chat with Claude', () => {
+  /** The most a request to Claude on Editmamei AI may be with its text, that text, and the images it may carry. */
+  const SERVICE = { bytes: 16_777_216, text: 600_000, images: 100 };
+  const { FULL, MOST, LEFT } = IMAGES;
+  const img = (n: number, size: number) => ({ data: `N${n}N`.padEnd(size, 'A'), mimeType: 'image/jpeg' });
+  const photos = (n: number, count: number, size: number): ChatMsg => ({ role: 'user', text: 'Look', images: Array.from({ length: count }, (_, i) => img(n + i, size)) });
+  const calls = (n: number, count = 1): ChatMsg => ({ role: 'assistant', text: '', toolCalls: Array.from({ length: count }, (_, i) => ({ id: `c${n + i}`, name: 'preview', args: {} })) });
+  const result = (n: number, images: { data: string; mimeType: string }[]): ChatMsg => ({ role: 'tool', callId: `c${n}`, name: 'preview', args: {}, text: `preview ${n}`, images, isError: false });
+  const step = (n: number, size: number): ChatMsg[] => [calls(n), result(n, [img(n, size)])];
+  const steps = (count: number, size: number, from = 1): ChatMsg[] => Array.from({ length: count }, (_, i) => step(from + i, size)).flat();
+  const say = (text: string): ChatMsg => ({ role: 'user', text });
+  const body = (messages: ChatMsg[]) => JSON.stringify(anthropicBody('claude-haiku-5-5', { system: 'S', messages, tools: [] }));
+  /** The images that go along, by their numbers. */
+  const sent = (messages: ChatMsg[]) => (body(messages).match(/"N\d+N/g) ?? []).map((s) => Number(s.slice(2, -1)));
+  const notes = (messages: ChatMsg[], note: string) => body(messages).split(JSON.stringify(note)).length - 1;
+  const upTo = (n: number, from = 0) => Array.from({ length: n - from + 1 }, (_, i) => from + i);
+
+  it('sends every picture of a chat that is not long, with no note', () => {
+    const chat = [photos(0, 1, 400_000), ...steps(20, 400_000)];
+    expect(sent(chat)).toEqual(upTo(20));
+    expect(notes(chat, OLDER_IMAGE_NOTE) + notes(chat, OLDER_PHOTO_NOTE)).toBe(0);
+  });
+
+  it.each([
+    ['large', 60, 412_000],
+    ['small', 250, 2_000]
+  ])('never outgrows the service with %s previews, and always sends the photo and the newest', (_, previews, size) => {
+    const all = [photos(0, 1, size), ...steps(previews, size)];
+    let cuts = 0;
+    let first = 1;
+    for (let n = 1; n <= previews; n++) {
+      const chat = all.slice(0, 1 + 2 * n);
+      const [photo, ...rest] = sent(chat);
+      expect(body(chat).length).toBeLessThan(SERVICE.bytes - SERVICE.text);
+      expect(rest.length + 1).toBeLessThanOrEqual(SERVICE.images);
+      expect(photo).toBe(0);
+      expect(rest).toEqual(upTo(n, rest[0]));
+      expect(notes(chat, OLDER_IMAGE_NOTE)).toBe(n - rest.length);
+      if (rest[0] !== first) cuts++;
+      first = rest[0]!;
+    }
+    expect(cuts).toBeGreaterThan(0);
+    // Many go at once, so the cache is lost seldom.
+    expect(cuts).toBeLessThan(previews / 10);
+  });
+
+  it('begins each request like the one before it until the next cut', () => {
+    const all = [photos(0, 1, 412_000), ...steps(40, 412_000)];
+    // Without the mark on the newest message, which moves.
+    const start = (n: number) => JSON.stringify(toAnthropicMessages(all.slice(0, 1 + 2 * n))).slice(0, -1);
+    const alike = Array.from({ length: 39 }, (_, i) => start(i + 2).startsWith(start(i + 1)));
+    expect(alike.filter((a) => !a)).toHaveLength(1);
+  });
+
+  it('cuts just past each limit, and down to the other one', () => {
+    const left = (messages: ChatMsg[]) => sent(messages).length;
+    expect(left(steps(MOST.count, 10))).toBe(MOST.count);
+    expect(left(steps(MOST.count + 1, 10))).toBe(LEFT.count);
+    const tenth = MOST.size / 10;
+    expect(left(steps(10, tenth))).toBe(10);
+    expect(left([...steps(9, tenth), ...step(10, tenth + 1)])).toBe(4);
+    expect(LEFT.size / tenth).toBe(5);
+    // Photos alone stay until a request is full.
+    const attached = (count: number) => [photos(0, count, 10), calls(1), photos(500, 1, 10)];
+    expect(left(attached(FULL.count - 1))).toBe(FULL.count);
+    expect(sent(attached(FULL.count))).toEqual([500]);
+    const quarter = FULL.size / 4;
+    expect(sent([photos(1, 1, quarter), calls(1), photos(2, 3, quarter)])).toEqual([1, 2, 3, 4]);
+    expect(sent([photos(1, 1, quarter + 1), calls(1), photos(2, 3, quarter)])).toEqual([2, 3, 4]);
+  });
+
+  it('leaves room for the text, whatever a request is full of', () => {
+    expect(FULL.size + SERVICE.text).toBeLessThan(SERVICE.bytes);
+    expect(FULL.count).toBeLessThanOrEqual(SERVICE.images);
+  });
+
+  it('keeps the photos the person attached while the model works on them, and lets previews go instead', () => {
+    const many = photos(100, 8, 1_600_000);
+    const all = upTo(107, 100);
+    expect(sent([many, calls(1), result(1, [])])).toEqual(all);
+    const later = [many, ...steps(6, 400_000)];
+    expect(sent(later)).toEqual([...all, 6]);
+    expect(notes(later, OLDER_IMAGE_NOTE)).toBe(5);
+    // Fewer of them leave room for some previews too.
+    expect(sent([photos(100, 4, 1_600_000), ...steps(10, 400_000)])).toEqual([...upTo(103, 100), ...upTo(10, 1)]);
+  });
+
+  it('lets a picture of a panel go like a preview', () => {
+    const panel = { ...photos(50, 1, 10), fromPanel: true } as ChatMsg;
+    const chat = [photos(0, 1, 10), panel, ...steps(MOST.count, 10)];
+    // The 89th preview is one too many. The panel's picture and 45 previews go, which leaves 45 with the photo.
+    expect(sent(chat)).toEqual([0, ...upTo(90, 46)]);
+    expect(notes(chat, OLDER_PHOTO_NOTE)).toBe(0);
+    expect(notes(chat, OLDER_IMAGE_NOTE)).toBe(1 + 45);
+  });
+
+  it('goes on after a message that was too large for any request', () => {
+    const huge = photos(100, 4, 4_300_000);
+    expect(sent([huge])).toHaveLength(4);
+    const next = [huge, say('Never mind them')];
+    expect(sent(next)).toEqual([]);
+    expect(notes(next, OLDER_PHOTO_NOTE)).toBe(1);
+  });
+
+  it('lets the model see all it has just asked for before anything of that goes', () => {
+    const old = steps(40, 10);
+    const wide = [...old, calls(200, 20), ...Array.from({ length: 20 }, (_, i) => result(200 + i, upTo(3).map((k) => img(1000 + 4 * i + k, 10))))];
+    // 120 in all: the old ones go, and the 80 new ones stay.
+    expect(sent(wide)).toEqual(upTo(1079, 1000));
+    // More than any request takes, in one step: the last ones stay.
+    const wider = [calls(200, 26), ...Array.from({ length: 26 }, (_, i) => result(200 + i, upTo(3).map((k) => img(1000 + 4 * i + k, 10))))];
+    expect(sent(wider).length).toBeLessThanOrEqual(SERVICE.images);
+    expect(sent(wider).at(-1)).toBe(1103);
+  });
+
+  it('sends the reasoning back as it was after a cut, and says what to do about it', () => {
+    const model = 'claude-sonnet-5-5';
+    const chat = steps(40, 412_000).map((m) =>
+      m.role === 'assistant'
+        ? { ...m, extraFrom: 'anthropic', extra: { anthropic_model: model, anthropic_content: [{ type: 'thinking', thinking: 'hm', signature: `s${m.toolCalls[0]!.id}` }, { type: 'tool_use', id: m.toolCalls[0]!.id, name: 'preview', input: {} }] } }
+        : m
+    ) as ChatMsg[];
+    const out = anthropicBody(model, { system: 'S', messages: chat, tools: [] }, featuresFor(model));
+    const json = JSON.stringify(out);
+    expect(json).toContain(JSON.stringify(OLDER_IMAGE_NOTE));
+    expect(json.match(/"signature":"sc\d+"/g)).toHaveLength(40);
+    expect((out as { thinking?: unknown }).thinking).toMatchObject({ block_binding: { prefix_mismatch_behavior: 'drop_block' } });
+  });
+
+  it('passes over what is no image in a saved chat', () => {
+    const odd = [{ role: 'user', text: 'hi', images: 'x' }, calls(1), result(1, [null, {}, { mimeType: 'image/jpeg' }, { data: 'N9N', mimeType: 'image/heic' }, img(1, 10)] as never)] as ChatMsg[];
+    expect(sent(odd)).toEqual([1]);
   });
 });
 
