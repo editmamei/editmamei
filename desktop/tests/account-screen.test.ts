@@ -1,5 +1,5 @@
 // The Account page, the sidebar button and the sign-in card, rendered in each state.
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render } from 'svelte/server';
 
 const invoke = vi.fn(async (_cmd: string, _args?: unknown): Promise<unknown> => null);
@@ -382,6 +382,37 @@ describe('signing in', () => {
     vi.restoreAllMocks();
   });
 
+  it('sends what waited with the sign-in it was typed under, also when someone signs in right after the look at it', async () => {
+    let looks = 0;
+    const eras: unknown[] = [];
+    let end: () => void = () => {};
+    answers();
+    const usual = invoke.getMockImplementation()!;
+    const done = { status: 200, credits_left: 3, body: { stop_reason: 'end_turn', content: [{ type: 'text', text: 'Done.' }] } };
+    invoke.mockImplementation((cmd: string, args?: unknown) => {
+      // For the turn, for the message as it is typed, and to compare the two. Then someone else signs in.
+      if (cmd === 'library_era') return Promise.resolve(++looks > 3 ? 8 : 7);
+      if (cmd !== 'account_chat') return usual(cmd, args);
+      eras.push((args as { era: unknown }).era);
+      return eras.length === 1 ? new Promise((r) => (end = () => r(done))) : Promise.reject({ code: 'signed_out', message: 'Your sign-in has ended.' });
+    });
+    vi.spyOn(engine, 'ready').mockResolvedValue(undefined as never);
+    vi.spyOn(engine, 'checkEditors').mockResolvedValue(undefined as never);
+    chat.clear();
+    link.status = status(true);
+    aiSettings.provider = 'editmamei';
+    aiSettings.editmameiModel = 'haiku';
+    const turn = chat.send('Warm this up');
+    await vi.waitFor(() => expect(eras).toHaveLength(1));
+    chat.enqueue('Then crop it');
+    end();
+    await turn;
+    await vi.waitFor(() => expect(eras).toEqual([7, 7]));
+    await vi.waitFor(() => expect(chat.busy).toBe(false));
+    chat.clear();
+    vi.restoreAllMocks();
+  });
+
   it('asks for every step of a turn with the sign-in the turn began under', async () => {
     let era = 7;
     let ready: () => void = () => {};
@@ -412,6 +443,169 @@ describe('signing in', () => {
     expect(chat.busy).toBe(false);
     expect(JSON.stringify(chat.messages.at(-1))).toContain(SIGNED_OUT_TEXT);
     vi.restoreAllMocks();
+  });
+
+  it('keeps a message that waits in the queue from going out by itself for the next person', async () => {
+    const asked: { body: string; answer: (v: unknown) => void }[] = [];
+    answers();
+    const usual = invoke.getMockImplementation()!;
+    invoke.mockImplementation((cmd: string, args?: unknown) => {
+      if (cmd !== 'account_chat') return usual(cmd, args);
+      return new Promise((answer) => asked.push({ body: JSON.stringify(args), answer }));
+    });
+    const done = { status: 200, credits_left: 3, body: { stop_reason: 'end_turn', content: [{ type: 'text', text: 'Done.' }] } };
+    vi.spyOn(engine, 'ready').mockResolvedValue(undefined as never);
+    vi.spyOn(engine, 'checkEditors').mockResolvedValue(undefined as never);
+    chat.clear();
+    await signIn();
+    aiSettings.provider = 'editmamei';
+    aiSettings.editmameiModel = 'haiku';
+    const first = chat.send('Warm this up');
+    await vi.waitFor(() => expect(asked).toHaveLength(1));
+    const typed = chat.enqueue('Then crop it')!;
+    // "Send now", and the person signs out before the turn has stopped.
+    chat.steer(typed);
+    await signOut();
+    asked[0]!.answer(done);
+    await first;
+    await signIn();
+    const theirs = chat.send('Brighten mine');
+    await vi.waitFor(() => expect(asked).toHaveLength(2));
+    chat.enqueue('And sharpen it');
+    asked[1]!.answer(done);
+    await theirs;
+    // Their own goes out by itself. The one before's stays, for whoever wants it.
+    await vi.waitFor(() => expect(asked).toHaveLength(3));
+    expect(asked[2]!.body).toContain('And sharpen it');
+    asked[2]!.answer(done);
+    await vi.waitFor(() => expect(chat.busy).toBe(false));
+    await new Promise((r) => setTimeout(r));
+    expect(asked).toHaveLength(3);
+    for (const a of asked) expect(a.body).not.toContain('Then crop it');
+    expect(chat.pending).toMatchObject([{ text: 'Then crop it', held: true }]);
+    chat.steer(typed);
+    await vi.waitFor(() => expect(asked).toHaveLength(4));
+    expect(asked[3]!.body).toContain('Then crop it');
+    asked[3]!.answer(done);
+    await vi.waitFor(() => expect(chat.busy).toBe(false));
+    expect(chat.pending).toEqual([]);
+    chat.clear();
+    vi.restoreAllMocks();
+  });
+
+  describe('with the person\'s own key, whose turns no sign-in stops', () => {
+    let asked: { id: string; body: string; end: () => void; cancel: () => void }[];
+    const sent = () => asked.map((a) => ['First', 'Second', 'Third'].filter((t) => a.body.includes(t)).at(-1));
+    const settle = () => new Promise((r) => setTimeout(r));
+
+    /** A turn that waits for its answer, with a message in the queue. `more`: what else the app answers. */
+    const working = async (more: Record<string, unknown> = {}) => {
+      asked = [];
+      answers({ library_era: 7, ...more });
+      const usual = invoke.getMockImplementation()!;
+      invoke.mockImplementation((cmd: string, args?: unknown) => {
+        if (typeof more[cmd] === 'function') return (more[cmd] as () => Promise<unknown>)();
+        const { id } = (args ?? {}) as { id: string };
+        if (cmd === 'ai_cancel') asked.find((a) => a.id === id)?.cancel();
+        if (cmd !== 'anthropic_chat') return usual(cmd, args);
+        const done = { stop_reason: 'end_turn', content: [{ type: 'text', text: 'Done.' }] };
+        return new Promise((r, no) => asked.push({ id, body: JSON.stringify(args), end: () => r(done), cancel: () => no({ code: 'cancelled', message: 'Stopped.' }) }));
+      });
+      vi.spyOn(engine, 'ready').mockResolvedValue(undefined as never);
+      vi.spyOn(engine, 'checkEditors').mockResolvedValue(undefined as never);
+      chat.clear();
+      link.status = status(true);
+      aiSettings.provider = 'anthropic';
+      aiSettings.anthropicChosen = ['claude-x'];
+      aiSettings.anthropicModel = 'claude-x';
+      chat.keySet = true;
+      const turn = chat.send('First');
+      await vi.waitFor(() => expect(asked).toHaveLength(1));
+      chat.enqueue('Second');
+      // Not the turn itself: whoever waits for this would wait for its end.
+      return { turn };
+    };
+    afterEach(async () => {
+      for (const a of asked) a.end();
+      chat.clear();
+      await vi.waitFor(() => expect(chat.busy).toBe(false));
+      aiSettings.anthropicChosen = [];
+      chat.keySet = false;
+      vi.restoreAllMocks();
+    });
+
+    it('sends what waits when the same person is signed in all the while', async () => {
+      const { turn } = await working();
+      asked[0]!.end();
+      await turn;
+      await vi.waitFor(() => expect(sent()).toEqual(['First', 'Second']));
+    });
+
+    it('holds what waits when someone signs in', async () => {
+      const { turn } = await working({ anthropic_key_is_set: true });
+      await signIn();
+      expect(chat.pending).toMatchObject([{ text: 'Second', held: true }]);
+      asked[0]!.end();
+      await turn;
+      await settle();
+      expect(sent()).toEqual(['First']);
+    });
+
+    it('holds what was typed while a sign-out was under way', async () => {
+      let unlink!: () => void;
+      const { turn } = await working({ connect_unlink: () => new Promise((r) => (unlink = () => r(status(false)))) });
+      const leaving = signOut();
+      await vi.waitFor(() => expect(unlink).toBeDefined());
+      chat.enqueue('Third');
+      expect(chat.pending.map((m) => !!m.held)).toEqual([true, false]);
+      unlink();
+      await leaving;
+      expect(chat.pending.map((m) => !!m.held)).toEqual([true, true]);
+      asked[0]!.end();
+      await turn;
+      await settle();
+      expect(sent()).toEqual(['First']);
+    });
+
+    it('holds what the one before typed when this window has not heard of the new sign-in', async () => {
+      let era = 7;
+      const { turn } = await working({ library_era: () => Promise.resolve(era) });
+      era = 8;
+      chat.enqueue('Third');
+      asked[0]!.end();
+      await turn;
+      // The one that was typed since goes, and with its own sign-in.
+      await vi.waitFor(() => expect(sent()).toEqual(['First', 'Third']));
+      expect(chat.pending).toMatchObject([{ text: 'Second', held: true }]);
+    });
+
+    it.each([false, true])('stops the turn and sends one of the one before when the person says so (held already: %s)', async (held) => {
+      let era = 7;
+      const { turn } = await working({ library_era: () => Promise.resolve(era) });
+      era = 8;
+      if (held) chat.holdQueue();
+      chat.enqueue('Third');
+      chat.steer(chat.pending[0]!.id);
+      await turn;
+      await vi.waitFor(() => expect(sent()).toEqual(['First', 'Second']));
+    });
+
+    it('sends one of the one before at once when the person says so, unless that sign-in is over by then too', async () => {
+      let era = 7;
+      const { turn } = await working({ library_era: () => Promise.resolve(era) });
+      const id = chat.pending[0]!.id;
+      era = 8;
+      chat.steer(id);
+      era = 9;
+      chat.enqueue('Third');
+      await turn;
+      await settle();
+      expect(sent()).toEqual(['First']);
+      // The turn was stopped, so nothing else goes by itself either.
+      expect(chat.pending).toMatchObject([{ text: 'Second', held: true }, { text: 'Third' }]);
+      chat.steer(id);
+      await vi.waitFor(() => expect(sent()).toEqual(['First', 'Second']));
+    });
   });
 
   it('gives Inkling the small tools, and Claude Haiku and GPT-6 Luna the full ones, all with the tighter limits', () => {
