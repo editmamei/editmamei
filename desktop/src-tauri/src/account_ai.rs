@@ -294,7 +294,7 @@ pub async fn account_chat(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::connect::tests::{fake, linked, unlinked};
+    use crate::connect::tests::{changing_hands, fake, linked, unlinked};
     use serde_json::json;
 
     fn go() -> AtomicBool {
@@ -431,7 +431,10 @@ mod tests {
         let f = fake().await;
         let (connect, _) = linked(&f).await;
         let ai = AccountAi::new(f.base.parse().unwrap());
-        let out = ai.ask(&connect.sign_in(), &get("/v1/models"), &go()).await.unwrap();
+        let out = ai
+            .ask(&connect.sign_in(), &get("/v1/models"), &go())
+            .await
+            .unwrap();
         assert_eq!(out.status, 200);
         let s = f.state.lock().unwrap();
         assert_eq!(s.ai_auth, vec!["Bearer at1"]);
@@ -495,9 +498,34 @@ mod tests {
         let f = fake().await;
         let (connect, _) = unlinked(&f);
         let ai = AccountAi::new(f.base.parse().unwrap());
-        let e = ai.ask(&connect.sign_in(), &credits(), &go()).await.unwrap_err();
+        let e = ai
+            .ask(&connect.sign_in(), &credits(), &go())
+            .await
+            .unwrap_err();
         assert_eq!(failure(&connect.sign_in(), e).code, "signed_out");
         assert!(f.state.lock().unwrap().ai_auth.is_empty());
+    }
+
+    #[tokio::test]
+    async fn no_step_of_a_turn_is_paid_for_by_whoever_signs_in_next() {
+        let f = fake().await;
+        let app = changing_hands(&f, "theirs");
+        let ai = AccountAi::new(f.base.parse().unwrap());
+        let turn = app.sign_in();
+        let step = chat_ask(AccountApi::Chat, "some_model1", &hello()).unwrap();
+        // Refused while the other person signs in, so it would be sent again.
+        let e = ai.ask(&turn, &step, &go()).await.unwrap_err();
+        // Someone is signed in, and the turn is over all the same.
+        assert!(app.status().linked);
+        assert_eq!(failure(&turn, e).code, "signed_out");
+        // The next step, asked for before the window has heard of it.
+        let e = ai.ask(&app.sign_in_of(turn.era()), &step, &go()).await;
+        assert!(e.is_err());
+        assert_eq!(f.state.lock().unwrap().ai_auth, ["Bearer mine"]);
+        // Their own turn goes with their own sign-in.
+        let out = ai.ask(&app.sign_in(), &step, &go()).await.unwrap();
+        assert_eq!(out.status, 200);
+        assert_eq!(f.state.lock().unwrap().ai_auth[1..], ["Bearer theirs"]);
     }
 
     #[tokio::test]
@@ -603,7 +631,10 @@ mod tests {
         let f = fake().await;
         let (connect, _) = linked(&f).await;
         let ai = AccountAi::new(LIVE_BASE.parse().unwrap());
-        let e = ai.ask(&connect.sign_in(), &credits(), &go()).await.unwrap_err();
+        let e = ai
+            .ask(&connect.sign_in(), &credits(), &go())
+            .await
+            .unwrap_err();
         assert!(e.contains("test server"));
     }
 
@@ -612,7 +643,10 @@ mod tests {
         let f = fake().await;
         let (connect, _) = linked(&f).await;
         let ai = AccountAi::new("http://127.0.0.1:9/".parse().unwrap());
-        let e = ai.ask(&connect.sign_in(), &credits(), &go()).await.unwrap_err();
+        let e = ai
+            .ask(&connect.sign_in(), &credits(), &go())
+            .await
+            .unwrap_err();
         assert_eq!(failure(&connect.sign_in(), e).code, "error");
     }
 }

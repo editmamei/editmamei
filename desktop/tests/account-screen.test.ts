@@ -18,6 +18,7 @@ import { aiSettings } from '../src/lib/chat/settings.svelte';
 import { engine } from '../src/lib/engine.svelte';
 import { signIn, signOut } from '../src/lib/sign-in';
 import { LIST, MENU } from './account-list';
+import { SIGNED_OUT_TEXT } from '../src/lib/chat/account-ai';
 
 const status = (linked: boolean, message: string | null = null) => ({ linked, message }) as never;
 /** The page's HTML without the comments Svelte leaves between its parts. */
@@ -378,6 +379,38 @@ describe('signing in', () => {
     expect(asked).toHaveLength(1);
     expect(chat.busy).toBe(false);
     expect(account.left).not.toBe(3);
+    vi.restoreAllMocks();
+  });
+
+  it('asks for every step of a turn with the sign-in the turn began under', async () => {
+    let era = 7;
+    let ready: () => void = () => {};
+    const eras: unknown[] = [];
+    answers();
+    const usual = invoke.getMockImplementation()!;
+    invoke.mockImplementation((cmd: string, args?: unknown) => {
+      if (cmd === 'library_era') return Promise.resolve(era);
+      if (cmd !== 'account_chat') return usual(cmd, args);
+      eras.push((args as { era: unknown }).era);
+      // Busy at first, so it is asked again. Then what Rust says once the turn's sign-in is over.
+      return eras.length === 1
+        ? Promise.resolve({ status: 429, body: { error: { code: 'model_busy', wait_ms: 1 } }, credits_left: 3 })
+        : Promise.reject({ code: 'signed_out', message: 'Your sign-in has ended.' });
+    });
+    vi.spyOn(engine, 'ready').mockImplementation(() => new Promise<never>((r) => (ready = r as () => void)));
+    vi.spyOn(engine, 'checkEditors').mockResolvedValue(undefined as never);
+    link.status = status(true);
+    aiSettings.provider = 'editmamei';
+    aiSettings.editmameiModel = 'inkling';
+    const turn = chat.send('Warm this up');
+    await vi.waitFor(() => expect(invoke.mock.calls.map((c) => c[0])).toContain('library_era'));
+    // Someone else signs in while the engine starts, and this window has not heard of it.
+    era = 8;
+    ready();
+    await turn;
+    expect(eras).toEqual([7, 7]);
+    expect(chat.busy).toBe(false);
+    expect(JSON.stringify(chat.messages.at(-1))).toContain(SIGNED_OUT_TEXT);
     vi.restoreAllMocks();
   });
 

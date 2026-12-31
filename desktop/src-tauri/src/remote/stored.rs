@@ -222,7 +222,7 @@ pub async fn included(connect: &ConnectState) -> Option<Included> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::connect::tests::{fake, linked, unlinked};
+    use crate::connect::tests::{changing_hands, fake, linked, unlinked};
     use serde_json::json;
 
     const JPEG: &[u8] = b"\xff\xd8\xff\xe0 the bytes of a photo";
@@ -294,6 +294,17 @@ mod tests {
         for bad in ["", "../folder", &id[..16], &id.to_uppercase()] {
             assert!(!is_id(bad), "{bad}");
         }
+    }
+
+    #[tokio::test]
+    async fn the_plan_of_the_next_person_is_not_the_answer_for_the_one_before() {
+        let f = fake().await;
+        let app = changing_hands(&f, "theirs");
+        let plan = json!({ "computer": true, "storage": true });
+        f.state.lock().unwrap().included = Some((200, plan));
+        assert_eq!(included(&app).await, None);
+        // Asked for them, it is theirs.
+        assert!(included(&app).await.unwrap().storage);
     }
 
     #[tokio::test]

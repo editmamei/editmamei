@@ -465,7 +465,7 @@ async fn a_photo_on_its_way_ends_with_the_sign_in() {
     // A sign-in that the server refuses is over for all that goes with it.
     let app = signed_in_until_now(&f);
     let account = app.sign_in();
-    assert!(app.access_token().await.is_err());
+    assert!(account.access_token().await.is_err());
     assert!(account.is_over());
     // Signed out, and nobody was told in time to stop it.
     let (app, _) = linked(&f).await;

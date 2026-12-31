@@ -389,6 +389,8 @@ pub(crate) struct FakeState {
     /// What each of them said.
     pub(crate) devices_said: Vec<serde_json::Value>,
     refuse_code: bool,
+    /// Another person signs in to this app while its next request is here.
+    changes_hands: Option<Arc<ConnectState>>,
 }
 
 pub(crate) struct Fake {
@@ -438,6 +440,11 @@ fn query_of(s: &str) -> HashMap<String, String> {
 fn handle(base: &str, st: &Mutex<FakeState>, r: Req) -> Resp {
     let (path, query) = r.target.split_once('?').unwrap_or((&r.target, ""));
     let mut s = st.lock().unwrap();
+    if (path == "/mcp" || path.starts_with("/v1/") || path.starts_with("/desktop/"))
+        && let Some(app) = s.changes_hands.take()
+    {
+        someone_else(&app, "theirs");
+    }
     let issue = |s: &mut FakeState| {
         s.n += 1;
         s.access = format!("at{}", s.n);
@@ -808,6 +815,18 @@ fn with_token(token: &str) -> Stored {
 pub(crate) fn someone_else(app: &ConnectState, token: &str) {
     let save = || app.store.save(&with_token(token));
     app.hand_over(save).unwrap();
+}
+
+/// An app that holds `mine`. Another person signs in to it, and gets `theirs`, while its first request is at this service,
+/// which takes the token `takes` and no other.
+pub(crate) fn changing_hands(service: &Fake, takes: &str) -> Arc<ConnectState> {
+    let store = MemStore(Mutex::new(Some(with_token("mine"))));
+    let endpoints = Endpoints::new(&service.base).unwrap();
+    let app = Arc::new(ConnectState::new(endpoints, Arc::new(store)));
+    let mut s = service.state.lock().unwrap();
+    s.access = takes.into();
+    s.changes_hands = Some(app.clone());
+    app
 }
 
 /// An app whose sign-in has to be renewed now, which this service refuses.
@@ -1576,4 +1595,19 @@ fn another_server_gets_its_own_keychain_entry() {
     let fake = KeyringStore::for_endpoints(&Endpoints::new("http://127.0.0.1:9").unwrap());
     assert_eq!(live.account, KEY_ACCOUNT);
     assert_eq!(fake.account, "editmamei-connect@http://127.0.0.1:9");
+}
+
+#[tokio::test]
+async fn a_request_that_is_refused_never_goes_again_with_the_sign_in_of_the_next_person() {
+    let f = fake().await;
+    let app = changing_hands(&f, "theirs");
+    let url = format!("{}/mcp", f.base);
+    let body = r#"{"jsonrpc":"2.0","id":1,"method":"initialize"}"#;
+    let said = app.proxy("POST", &url, &[], Some(body)).await;
+    assert_eq!(said.err().as_deref(), Some(SIGNED_OUT));
+    assert_eq!(f.state.lock().unwrap().mcp_auth, ["Bearer mine"]);
+    // Their own goes with their own.
+    let said = app.proxy("POST", &url, &[], Some(body)).await.unwrap();
+    assert_eq!(said.status, 200);
+    assert_eq!(f.state.lock().unwrap().mcp_auth[1..], ["Bearer theirs"]);
 }
