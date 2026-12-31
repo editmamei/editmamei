@@ -421,12 +421,16 @@ impl ProState {
         if stopped(&stop) {
             return Found::Stopped;
         }
+        if account.is_over() {
+            return Found::SignedOut;
+        }
         if at_start && held(license) {
             return Found::Waits;
         }
         let path = if at_start { PATH_AT_START } else { PATH };
         let answer = ask(&account, &mut stop, path).await;
-        if stopped(&stop) {
+        // `ask` has already seen the step that ended it, so `stop` alone no longer tells.
+        if stopped(&stop) || matches!(answer, Answer::Ended(Found::Stopped)) {
             return Found::Stopped;
         }
         // Also a "no" is only for the person who asked. The window asks again for whoever is signed in now.

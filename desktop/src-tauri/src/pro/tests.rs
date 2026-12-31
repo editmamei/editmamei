@@ -504,6 +504,8 @@ async fn a_sign_out_during_the_question_ends_it_and_nothing_is_turned_on() {
     let (pro, here) = (ProState::default(), Fixture::new());
     let (found, out) = tokio::join!(pro.turn_on(&connect, &here), async {
         started.notified().await;
+        // As `connect_unlink` does it. What the person did themselves is "stopped", also once their sign-in is over.
+        connect.end_work();
         tokio::time::timeout(Duration::from_secs(10), pro.sign_out(&connect, &here))
             .await
             .expect("the sign-out waited for the account")
