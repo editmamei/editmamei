@@ -252,7 +252,7 @@ async fn an_added_photo_brings_its_name_its_hash_and_its_album() {
     assert_eq!((&*seen[0].album, &*seen[1].album), (OTHER, ""));
 }
 
-#[tokio::test(start_paused = true)]
+#[tokio::test]
 async fn an_added_photo_whose_answer_was_lost_is_sent_again_as_the_same_one() {
     let ok = json!({ "ok": true, "id": ID, "already": false });
     let busy = json!({ "ok": false, "error": "busy" });
@@ -401,7 +401,7 @@ async fn an_upload_that_is_stopped_sends_no_more_of_the_photo() {
     assert!(all < LARGE / 2, "{all} of {LARGE} went");
 }
 
-#[tokio::test(start_paused = true)]
+#[tokio::test]
 async fn what_one_person_began_never_goes_to_the_account_of_the_next() {
     let ok = json!({ "ok": true, "id": ID, "already": false });
     let (a, _) = person("lib-next", vec![answer(503, "", 0, b""), says(200, &ok)]).await;
@@ -409,11 +409,10 @@ async fn what_one_person_began_never_goes_to_the_account_of_the_next() {
     let photo = photo(&a, "a.jpg");
     let account = app.sign_in();
     let swap = async {
-        // It waits to be sent again by now.
+        // The account has it, and gives an answer after which it is sent again.
         while a.seen.lock().unwrap().is_empty() {
-            tokio::time::sleep(Duration::from_millis(20)).await;
+            tokio::time::sleep(Duration::from_millis(5)).await;
         }
-        tokio::time::sleep(Duration::from_millis(500)).await;
         someone_else(&app, "theirs");
     };
     let (said, ()) = tokio::join!(add(&account, &photo, None), swap);

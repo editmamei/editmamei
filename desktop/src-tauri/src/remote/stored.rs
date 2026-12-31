@@ -23,7 +23,11 @@ pub(super) const MAX_STORED: u64 = 2 * 1024 * 1024 * 1024;
 /// The most one request can carry to the account.
 const MAX_ADD: u64 = 100 * 1000 * 1000;
 /// Someone waits for it, so it is tried again sooner, and less often, than a finished photo.
-pub(super) const ADD_AGAIN: [Duration; 2] = [Duration::from_secs(2), Duration::from_secs(10)];
+pub(super) const ADD_AGAIN: [Duration; 2] = if cfg!(test) {
+    [Duration::from_millis(300); 2]
+} else {
+    [Duration::from_secs(2), Duration::from_secs(10)]
+};
 
 /// What the person's plan has.
 #[derive(Deserialize, Serialize, Clone, PartialEq, Debug, Default)]
