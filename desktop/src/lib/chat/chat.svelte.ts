@@ -8,7 +8,7 @@ import { accountModels } from '../account-models.svelte';
 import { connectLinkState as link } from '../connect-state.svelte';
 import { edition } from '../edition.svelte';
 import { toolsOnPlan } from '../gating';
-import { accountProvider, MODEL_GONE_TEXT } from './account-ai';
+import { accountProvider, MODEL_GONE_TEXT, type AccountIO } from './account-ai';
 import type { AccountModel } from './account-models';
 import { sanitizeBlocks } from '../panel-host';
 import { anthropicProvider } from './anthropic';
@@ -557,11 +557,11 @@ class ChatStore {
     }
   }
 
-  private provider(): Provider {
+  private provider(io?: AccountIO): Provider {
     if (this.usingAccount) {
       const model = this.accountModel;
       if (!model) throw new Error(MODEL_GONE_TEXT);
-      return accountProvider(model, tauriAccountIO(), {
+      return accountProvider(model, io ?? tauriAccountIO(), {
         left: account.listen(),
         waiting: (people) => (this.sharing = people),
         signedOut: () => void link.refresh(),
@@ -752,6 +752,8 @@ class ChatStore {
     const abort = new AbortController();
     this.abort = abort;
     this.onAccount = this.usingAccount;
+    // Before the waits below, in which someone else may sign in.
+    const io = this.onAccount ? tauriAccountIO() : undefined;
     const from = this.messages.length;
     const mode = this.workMode;
     const target = this.target();
@@ -765,7 +767,7 @@ class ChatStore {
       // A message sent before the app knew: nothing goes to the model without an editor.
       await engine.lookForEditor();
       if (this.editorBlocker) throw new Error('There is no photo editor to work in yet, so the AI has not seen this message. It goes along with your next one.');
-      const provider = this.provider();
+      const provider = this.provider(io);
       this.turnOpen = this.usingOpenModel;
       const hosted = provider.id !== 'ollama';
       // The same tools in Plan and Edit mode; runTool refuses a call that could change the photo in Plan mode. They load

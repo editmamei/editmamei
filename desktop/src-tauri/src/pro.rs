@@ -20,7 +20,7 @@ use tokio::sync::{Mutex, MutexGuard, watch};
 
 use crate::chats::write_atomic;
 use crate::cli::{self, CliOutput};
-use crate::connect::{ConnectState, Status};
+use crate::connect::{ConnectState, SignIn, Status};
 use crate::error::AppError;
 use crate::providers::collect_capped;
 
@@ -314,16 +314,17 @@ fn read_answer(status: u16, body: &[u8]) -> Answer {
 }
 
 /// Asks the account. `stop` changes when the person does something else about their license.
-async fn ask(connect: &ConnectState, stop: &mut watch::Receiver<u64>, path: &str) -> Answer {
+async fn ask(account: &SignIn<'_>, stop: &mut watch::Receiver<u64>, path: &str) -> Answer {
+    let connect = account.account();
     let ended = || {
-        Answer::Ended(if connect.status().linked {
+        Answer::Ended(if !account.is_over() && connect.status().linked {
             Found::Unchecked
         } else {
             Found::SignedOut
         })
     };
     // Renewing the sign-in is never broken off: the renewed one would be lost.
-    let Ok(mut token) = connect.access_token().await else {
+    let Ok(mut token) = account.access_token().await else {
         return ended();
     };
     for again in [false, true] {
@@ -344,7 +345,7 @@ async fn ask(connect: &ConnectState, stop: &mut watch::Receiver<u64>, path: &str
             got = answered => got,
         };
         match got {
-            Some((401, _)) if !again => match connect.refresh(Some(&token)).await {
+            Some((401, _)) if !again => match account.refresh(&token).await {
                 Ok(t) => token = t,
                 Err(_) => return ended(),
             },
@@ -388,14 +389,15 @@ impl ProState {
     }
 
     async fn find(&self, connect: &ConnectState, license: &impl License, at_start: bool) -> Found {
-        // Before the wait for a turn: a sign-out while waiting counts.
+        // Before the wait for a turn: a sign-out while waiting counts, and so does someone else who signs in.
         let mut stop = self.steps.subscribe();
+        let account = connect.sign_in();
         let stopped = |s: &watch::Receiver<u64>| s.has_changed().unwrap_or(true);
         let _turn = self.turn.lock().await;
         if stopped(&stop) {
             return Found::Stopped;
         }
-        if !connect.status().linked {
+        if account.is_over() || !connect.status().linked {
             return Found::SignedOut;
         }
         // Settles a note that a closed app left open.
@@ -423,7 +425,7 @@ impl ProState {
             return Found::Waits;
         }
         let path = if at_start { PATH_AT_START } else { PATH };
-        let key = match ask(connect, &mut stop, path).await {
+        let key = match ask(&account, &mut stop, path).await {
             Answer::Pro(key) => key,
             Answer::None => return Found::None,
             Answer::Ended(why) => return why,
@@ -443,6 +445,10 @@ impl ProState {
         }
         if stopped(&stop) {
             return Found::Stopped;
+        }
+        // The key is of the person who asked, and Pro here would be taken for that of whoever is signed in now.
+        if account.is_over() {
+            return Found::SignedOut;
         }
         let was_accounts = from_account(license);
         // Before the activation, so that it also holds when the app is closed during it.

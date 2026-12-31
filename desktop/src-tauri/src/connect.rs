@@ -1256,8 +1256,9 @@ impl ConnectState {
         }
     }
 
-    /// The access token to use now; refreshes first when it is about to end.
-    pub(crate) async fn access_token(&self) -> Result<String, String> {
+    /// The access token to use now; refreshes first when it is about to end. Work gets it from its `SignIn`, so that it never
+    /// has the token of whoever signed in since.
+    async fn access_token(&self) -> Result<String, String> {
         let s = self.stored()?;
         if let (Some(at), Some(exp)) = (&s.access_token, s.expires_at)
             && exp > now_secs() + EXPIRY_SLACK
@@ -1268,8 +1269,8 @@ impl ConnectState {
     }
 
     /// Gets a new access token. One refresh at a time: a caller that waited finds the new token and uses it.
-    /// `stale` is the token a 401 just refused.
-    pub(crate) async fn refresh(&self, stale: Option<&str>) -> Result<String, String> {
+    /// `stale` is the token a 401 just refused. For `SignIn` only, as `access_token`.
+    async fn refresh(&self, stale: Option<&str>) -> Result<String, String> {
         let _turn = self.refresh_lock.lock().await;
         let s = self.stored()?;
         if let Some(cur) = &s.access_token {
@@ -1337,7 +1338,8 @@ impl ConnectState {
         let mcp = self.endpoints.mcp();
         check_request(&mcp, method, url, body)?;
         let method_up = method.to_ascii_uppercase();
-        let mut token = self.access_token().await?;
+        let account = self.sign_in();
+        let mut token = account.access_token().await?;
         let mut retried = false;
         loop {
             let mut req = self
@@ -1369,7 +1371,7 @@ impl ConnectState {
                 .map_err(|_| "Editmamei could not be reached.".to_string())?;
             if res.status().as_u16() == 401 && !retried {
                 retried = true;
-                token = self.refresh(Some(&token)).await?;
+                token = account.refresh(&token).await?;
                 continue;
             }
             let status = res.status().as_u16();

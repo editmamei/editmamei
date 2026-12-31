@@ -479,7 +479,8 @@ pub async fn library_set_small(
     .await
 }
 
-/// The number of the sign-in there is now. Photos that wait in the window go with it (`library_add`).
+/// The number of the sign-in there is now. Work that waits in the window goes with it: photos (`library_add`) and the steps of a
+/// chat's turn (`account_chat`).
 #[tauri::command]
 pub fn library_era(app: AppHandle) -> u64 {
     app.state::<ConnectState>().sign_in().era()

@@ -196,20 +196,21 @@ pub fn ready(raw: &str) -> Result<Ready, NotReady> {
 
 /// Asked with the person's sign-in to the app itself, since a computer that is in no account has nothing to sign with. None
 /// when it could not be asked.
-pub async fn included(account: &ConnectState) -> Option<Included> {
-    if !account.status().linked {
+pub async fn included(connect: &ConnectState) -> Option<Included> {
+    let account = connect.sign_in();
+    if !connect.status().linked {
         return Some(Included::default());
     }
     let mut token = account.access_token().await.ok()?;
     for again in [false, true] {
-        let ask = account.request(reqwest::Method::GET, INCLUDED);
+        let ask = connect.request(reqwest::Method::GET, INCLUDED);
         let res = ask.bearer_auth(&token).timeout(ASK).send().await.ok()?;
         match res.status().as_u16() {
             200 => {
                 let said: Value = serde_json::from_slice(&body(res, MAX_SAID).await?).ok()?;
                 return serde_json::from_value(said).ok();
             }
-            401 if !again => token = account.refresh(Some(&token)).await.ok()?,
+            401 if !again => token = account.refresh(&token).await.ok()?,
             // A server that has nothing of this.
             404 => return Some(Included::default()),
             _ => return None,

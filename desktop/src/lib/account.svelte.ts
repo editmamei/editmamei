@@ -9,23 +9,29 @@ import { connectLinkState as link } from './connect-state.svelte';
 /** Opens a page of the account on the web. Rust holds the addresses; the window only names the page. */
 export const openAccountPage = (page: 'credits' | 'settings' | 'photo-links') => invoke<void>('open_account_page', { page });
 
-export const tauriAccountIO = (): AccountIO => ({
-  chat: (id, model, body) => invoke<AccountAnswer>('account_chat', { id, api: model.api, model: model.id, body }),
-  cancel: (id) => void invoke('ai_cancel', { id }),
-  wait: (ms, signal) =>
-    new Promise((resolve, reject) => {
-      const stop = () => {
-        clearTimeout(timer);
-        reject(signal.reason as Error);
-      };
-      const timer = setTimeout(() => {
-        signal.removeEventListener('abort', stop);
-        resolve();
-      }, ms);
-      if (signal.aborted) return stop();
-      signal.addEventListener('abort', stop, { once: true });
-    })
-});
+/** For one chat turn, made as it begins: every step goes with the sign-in there is then, and fails once that is over. */
+export const tauriAccountIO = (): AccountIO => {
+  // Asked now and not at each step: someone else may be signed in by then, before this window has heard of it.
+  const asked = invoke<number>('library_era');
+  asked.catch(() => undefined);
+  return {
+    chat: async (id, model, body) => invoke<AccountAnswer>('account_chat', { id, api: model.api, model: model.id, body, era: await asked }),
+    cancel: (id) => void invoke('ai_cancel', { id }),
+    wait: (ms, signal) =>
+      new Promise((resolve, reject) => {
+        const stop = () => {
+          clearTimeout(timer);
+          reject(signal.reason as Error);
+        };
+        const timer = setTimeout(() => {
+          signal.removeEventListener('abort', stop);
+          resolve();
+        }, ms);
+        if (signal.aborted) return stop();
+        signal.addEventListener('abort', stop, { once: true });
+      })
+  };
+};
 
 class Account {
   /** The credits left, as last heard; null before the first word. */

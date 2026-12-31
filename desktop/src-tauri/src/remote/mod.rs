@@ -865,7 +865,7 @@ async fn own_token(account: &ConnectState, connect: &ConnectState) -> Option<Str
     if account.origin() != connect.origin() {
         return None;
     }
-    account.access_token().await.ok()
+    account.sign_in().access_token().await.ok()
 }
 
 /// Adds this computer without a browser, when the person signed in to the app only minutes ago: Connect decides whether that

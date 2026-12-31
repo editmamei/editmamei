@@ -19,7 +19,7 @@ use std::time::Duration;
 use tauri::{AppHandle, Manager, State, Url};
 
 use crate::ai::{AiState, anthropic_body, client};
-use crate::connect::ConnectState;
+use crate::connect::{ConnectState, SignIn};
 use crate::error::AppError;
 use crate::providers::{chat_body, collect_capped, responses_body};
 
@@ -138,20 +138,20 @@ impl AccountAi {
         u
     }
 
-    /// One request as the signed-in person. A sign-in the service refuses is renewed once. `stopped` is asked right
-    /// before each send.
+    /// One request with this sign-in and no later one. A sign-in the service refuses is renewed once. `stopped` is asked
+    /// right before each send.
     async fn ask(
         &self,
-        connect: &ConnectState,
+        account: &SignIn<'_>,
         ask: &Ask,
         stopped: &AtomicBool,
     ) -> Result<Answer, String> {
         // A sign-in made with a test server is never shown to the live service.
-        if !connect.is_live() && self.base.as_str().trim_end_matches('/') == LIVE_BASE {
+        if !account.account().is_live() && self.base.as_str().trim_end_matches('/') == LIVE_BASE {
             return Err("This sign-in is for a test server.".into());
         }
         let http = client(self.base.as_str(), 10, None)?;
-        let mut token = connect.access_token().await?;
+        let mut token = account.access_token().await?;
         let mut renewed = false;
         loop {
             if stopped.load(Ordering::SeqCst) {
@@ -187,7 +187,7 @@ impl AccountAi {
             let status = res.status().as_u16();
             if status == 401 && !renewed {
                 renewed = true;
-                token = connect.refresh(Some(&token)).await?;
+                token = account.refresh(&token).await?;
                 continue;
             }
             let credits_left = res
@@ -212,22 +212,28 @@ impl AccountAi {
     }
 }
 
-/// A failure with the code `signed_out` when there is no sign-in (any more), so the window can offer one.
-fn failure(connect: &ConnectState, message: String) -> AppError {
-    if connect.status().linked {
+/// A failure with the code `signed_out` when there is no sign-in, or this one is over, so the window can offer one.
+fn failure(account: &SignIn<'_>, message: String) -> AppError {
+    if !account.is_over() && account.account().status().linked {
         AppError::from(message)
     } else {
         AppError::new("signed_out", message)
     }
 }
 
-/// Sends `ask` as the signed-in person.
-async fn sent(app: AppHandle, ask: Ask, stopped: Arc<AtomicBool>) -> Result<Answer, AppError> {
+/// Sends `ask` as the signed-in person. `era`: with the sign-in of that number, which may be over; else the one there is.
+async fn sent(
+    app: AppHandle,
+    ask: Ask,
+    era: Option<u64>,
+    stopped: Arc<AtomicBool>,
+) -> Result<Answer, AppError> {
     let connect = app.state::<ConnectState>();
+    let account = era.map_or_else(|| connect.sign_in(), |n| connect.sign_in_of(n));
     app.state::<AccountAi>()
-        .ask(&connect, &ask, &stopped)
+        .ask(&account, &ask, &stopped)
         .await
-        .map_err(|e| failure(&connect, e))
+        .map_err(|e| failure(&account, e))
 }
 
 /// Runs a request in a task of its own and waits for it until `reg` is aborted. The task goes on then: a renewal of the
@@ -254,16 +260,17 @@ where
 /// What the person has left, and what the account page shows beside it.
 #[tauri::command]
 pub async fn account_credits(app: AppHandle) -> Result<Answer, AppError> {
-    sent(app, get("/v1/credits"), Arc::default()).await
+    sent(app, get("/v1/credits"), None, Arc::default()).await
 }
 
 /// The models the person can pick, as the service lists them. The window checks each entry.
 #[tauri::command]
 pub async fn account_models(app: AppHandle) -> Result<Answer, AppError> {
-    sent(app, get("/v1/models"), Arc::default()).await
+    sent(app, get("/v1/models"), None, Arc::default()).await
 }
 
-/// One model request, paid for with the person's credits. `ai_cancel` with the same id stops waiting for it.
+/// One model request, paid for with the person's credits. `ai_cancel` with the same id stops waiting for it. `era` is of the
+/// sign-in the chat's turn began under (`library_era`): no step of it is paid for by another.
 #[tauri::command]
 pub async fn account_chat(
     app: AppHandle,
@@ -272,11 +279,12 @@ pub async fn account_chat(
     api: AccountApi,
     model: String,
     body: Value,
+    era: u64,
 ) -> Result<Answer, AppError> {
     // Before the body is encoded, which takes a moment with photos in it: a Stop in that time counts.
     let reg = state.register(&id)?;
     let out = match chat_ask(api, &model, &body) {
-        Ok(ask) => stoppable(reg, |stopped| sent(app, ask, stopped)).await,
+        Ok(ask) => stoppable(reg, |stopped| sent(app, ask, Some(era), stopped)).await,
         Err(e) => Err(e.into()),
     };
     state.unregister(&id);
@@ -410,7 +418,7 @@ mod tests {
         let (connect, _) = linked(&f).await;
         let ai = AccountAi::new(f.base.parse().unwrap());
         let ask = chat_ask(AccountApi::Responses, "luna", &question()).unwrap();
-        let out = ai.ask(&connect, &ask, &go()).await.unwrap();
+        let out = ai.ask(&connect.sign_in(), &ask, &go()).await.unwrap();
         assert_eq!((out.status, out.credits_left), (200, Some(41.5)));
         let s = f.state.lock().unwrap();
         assert_eq!(s.ai_auth, vec!["Bearer at1"]);
@@ -423,7 +431,7 @@ mod tests {
         let f = fake().await;
         let (connect, _) = linked(&f).await;
         let ai = AccountAi::new(f.base.parse().unwrap());
-        let out = ai.ask(&connect, &get("/v1/models"), &go()).await.unwrap();
+        let out = ai.ask(&connect.sign_in(), &get("/v1/models"), &go()).await.unwrap();
         assert_eq!(out.status, 200);
         let s = f.state.lock().unwrap();
         assert_eq!(s.ai_auth, vec!["Bearer at1"]);
@@ -437,7 +445,7 @@ mod tests {
         let (connect, _) = linked(&f).await;
         let ai = AccountAi::new(f.base.parse().unwrap());
         let ask = chat_ask(AccountApi::Chat, "inkling", &hello()).unwrap();
-        let out = ai.ask(&connect, &ask, &go()).await.unwrap();
+        let out = ai.ask(&connect.sign_in(), &ask, &go()).await.unwrap();
         assert_eq!((out.status, out.credits_left), (200, Some(41.5)));
         assert!(!serde_json::to_string(&out).unwrap().contains("at1"));
         let s = f.state.lock().unwrap();
@@ -455,7 +463,7 @@ mod tests {
         ));
         let ai = AccountAi::new(f.base.parse().unwrap());
         let ask = chat_ask(AccountApi::Messages, "haiku", &hello()).unwrap();
-        let out = ai.ask(&connect, &ask, &go()).await.unwrap();
+        let out = ai.ask(&connect.sign_in(), &ask, &go()).await.unwrap();
         assert_eq!(out.status, 429);
         assert_eq!(out.body["error"]["wait_ms"], 4000);
         assert_eq!(out.credits_left, None);
@@ -467,7 +475,7 @@ mod tests {
         let (connect, _) = linked(&f).await;
         f.state.lock().unwrap().access = "elsewhere".into();
         let ai = AccountAi::new(f.base.parse().unwrap());
-        let out = ai.ask(&connect, &credits(), &go()).await.unwrap();
+        let out = ai.ask(&connect.sign_in(), &credits(), &go()).await.unwrap();
         assert_eq!(out.status, 200);
         assert_eq!(
             f.state.lock().unwrap().ai_auth,
@@ -476,7 +484,7 @@ mod tests {
         // refused again after the renewal: an answer like any other, not a loop, and the sign-in is kept
         f.state.lock().unwrap().ai_refusal =
             Some((401, json!({"error": {"code": "invalid_api_key"}})));
-        let out = ai.ask(&connect, &credits(), &go()).await.unwrap();
+        let out = ai.ask(&connect.sign_in(), &credits(), &go()).await.unwrap();
         assert_eq!(out.status, 401);
         assert_eq!(f.state.lock().unwrap().ai_auth.len(), 4);
         assert!(connect.status().linked);
@@ -487,8 +495,8 @@ mod tests {
         let f = fake().await;
         let (connect, _) = unlinked(&f);
         let ai = AccountAi::new(f.base.parse().unwrap());
-        let e = ai.ask(&connect, &credits(), &go()).await.unwrap_err();
-        assert_eq!(failure(&connect, e).code, "signed_out");
+        let e = ai.ask(&connect.sign_in(), &credits(), &go()).await.unwrap_err();
+        assert_eq!(failure(&connect.sign_in(), e).code, "signed_out");
         assert!(f.state.lock().unwrap().ai_auth.is_empty());
     }
 
@@ -498,7 +506,7 @@ mod tests {
         let (connect, _) = linked(&f).await;
         let ai = AccountAi::new(f.base.parse().unwrap());
         assert!(
-            ai.ask(&connect, &credits(), &AtomicBool::new(true))
+            ai.ask(&connect.sign_in(), &credits(), &AtomicBool::new(true))
                 .await
                 .is_err()
         );
@@ -516,7 +524,7 @@ mod tests {
         let (ai, connect) = (ai.clone(), connect.clone());
         move |stopped| {
             Box::pin(async move {
-                ai.ask(&connect, &credits(), &stopped)
+                ai.ask(&connect.sign_in(), &credits(), &stopped)
                     .await
                     .map_err(AppError::from)
             })
@@ -595,7 +603,7 @@ mod tests {
         let f = fake().await;
         let (connect, _) = linked(&f).await;
         let ai = AccountAi::new(LIVE_BASE.parse().unwrap());
-        let e = ai.ask(&connect, &credits(), &go()).await.unwrap_err();
+        let e = ai.ask(&connect.sign_in(), &credits(), &go()).await.unwrap_err();
         assert!(e.contains("test server"));
     }
 
@@ -604,7 +612,7 @@ mod tests {
         let f = fake().await;
         let (connect, _) = linked(&f).await;
         let ai = AccountAi::new("http://127.0.0.1:9/".parse().unwrap());
-        let e = ai.ask(&connect, &credits(), &go()).await.unwrap_err();
-        assert_eq!(failure(&connect, e).code, "error");
+        let e = ai.ask(&connect.sign_in(), &credits(), &go()).await.unwrap_err();
+        assert_eq!(failure(&connect.sign_in(), e).code, "error");
     }
 }
