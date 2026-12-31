@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { PANEL_CSP } from '../src/lib/panel-host';
 
 const probe = readFileSync(new URL('../src-tauri/src/ipc_probe.js', import.meta.url), 'utf8');
-const host = readFileSync(new URL('../src/lib/PanelHost.svelte', import.meta.url), 'utf8');
+const host = (name: string) => readFileSync(new URL(`../src/lib/${name}.svelte`, import.meta.url), 'utf8');
 
 describe('the panel-isolation probe', () => {
   it('uses the panel CSP', () => {
@@ -15,13 +15,16 @@ describe('the panel-isolation probe', () => {
     expect(parts.join('; ')).toBe(PANEL_CSP);
   });
 
-  it('uses the panel sandbox, on the frame and as its CSP attribute and meta', () => {
-    const panel = /<iframe[\s\S]*?sandbox="([^"]*)"/.exec(host);
-    const mine = /const SANDBOX = '([^']*)';/.exec(probe);
-    expect(panel?.[1]).toBe('allow-scripts');
-    expect(mine?.[1]).toBe(panel?.[1]);
-    expect(host).toContain('{...{ csp: PANEL_CSP }}');
-    expect(probe).toContain("f.setAttribute('sandbox', SANDBOX);");
+  it.each([
+    ['panel', 'PanelHost', 'allow-scripts'],
+    ['photos', 'PhotosFrame', 'allow-scripts allow-forms']
+  ])('uses the sandbox of the %s frame, and the CSP as its attribute and meta', (which, name, sandbox) => {
+    const panel = /<iframe[\s\S]*?sandbox="([^"]*)"/.exec(host(name));
+    const mine = new RegExp(`const SANDBOXES = \\{.*\\b${which}: '([^']*)'`).exec(probe);
+    expect(panel?.[1]).toBe(sandbox);
+    expect(mine?.[1]).toBe(sandbox);
+    expect(host(name)).toContain('{...{ csp: PANEL_CSP }}');
+    expect(probe).toContain("f.setAttribute('sandbox', sandbox);");
     expect(probe).toContain("f.setAttribute('csp', PANEL_CSP);");
     expect(probe).toContain('<meta http-equiv="Content-Security-Policy" content="');
   });
@@ -34,7 +37,8 @@ describe('the panel-isolation probe', () => {
       "'chrome.webview'",
       "'webkit.ipc'",
       "'ipc://localhost/chat_save'",
-      "'http://ipc.localhost/chat_save'"
+      "'http://ipc.localhost/chat_save'",
+      'send.submit();'
     ]) {
       expect(probe).toContain(route);
     }

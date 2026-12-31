@@ -789,6 +789,27 @@ pub(crate) fn signed_in(service: &ConnectState, tokens: &[&str]) -> ConnectState
     ConnectState::new(endpoints, Arc::new(Turns(Mutex::new(tokens))))
 }
 
+/// An app that holds this token until `someone_else` signs in.
+pub(crate) fn holding(service: &ConnectState, token: &str) -> ConnectState {
+    let store = MemStore(Mutex::new(Some(with_token(token))));
+    ConnectState::new(Endpoints::new(&service.origin()).unwrap(), Arc::new(store))
+}
+
+fn with_token(token: &str) -> Stored {
+    Stored {
+        client_id: Some(CLIENT_ID.into()),
+        access_token: Some(token.into()),
+        refresh_token: None,
+        expires_at: Some(now_secs() + 3600),
+    }
+}
+
+/// Another person signs in to this app, and gets this token.
+pub(crate) fn someone_else(app: &ConnectState, token: &str) {
+    let save = || app.store.save(&with_token(token));
+    app.hand_over(save).unwrap();
+}
+
 /// An app whose sign-in has to be renewed now, which this service refuses.
 pub(crate) fn signed_in_until_now(service: &Fake) -> ConnectState {
     let ended = Stored {
@@ -938,8 +959,11 @@ async fn the_link_flow_signs_in_as_this_app_and_stores_tokens_in_the_store() {
     assert_eq!(redirect.host_str(), Some("127.0.0.1"));
     assert_eq!((redirect.scheme(), redirect.path()), ("http", "/callback"));
     assert!(redirect.port().is_some());
-    // signing in again replaces the tokens
+    // signing in again replaces the tokens, and ends the work of the one before
+    let before = app.sign_in();
     app.link(browser(false)).await.unwrap();
+    assert!(before.is_over());
+    assert!(before.access_token().await.is_err());
     assert_eq!(
         store
             .0
@@ -1451,7 +1475,7 @@ async fn signing_in_once_more_replaces_the_older_sign_in_and_revokes_it() {
     let mut revoked = f.state.lock().unwrap().revoked.clone();
     revoked.sort();
     assert_eq!(revoked, vec!["old-access", "old-refresh"]);
-    // a sign-in of this app is replaced without revoking anything (no screen offers that: it signs out first)
+    // a sign-in of this app is replaced without revoking anything
     app.link(browser(false)).await.unwrap();
     assert_eq!(f.state.lock().unwrap().revoked.len(), 2);
 }

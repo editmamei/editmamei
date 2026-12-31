@@ -14,8 +14,8 @@ pub(in crate::remote) struct Seen {
     pub(in crate::remote) bearer: String,
     pub(in crate::remote) name: String,
     from: String,
-    pub(in crate::remote) kind: String,
     pub(in crate::remote) hash: String,
+    pub(in crate::remote) album: String,
     pub(in crate::remote) body: Vec<u8>,
 }
 
@@ -79,8 +79,8 @@ pub(in crate::remote) async fn account(tag: &str, answers: Vec<Vec<u8>>) -> Acco
                     bearer: field("authorization"),
                     name: field("x-auth-filename"),
                     from: field("x-made-from"),
-                    kind: field("x-photo-kind"),
                     hash: field("x-photo-hash"),
+                    album: field("x-photo-album"),
                     body: buf[end..].to_vec(),
                 });
                 all.len() - 1

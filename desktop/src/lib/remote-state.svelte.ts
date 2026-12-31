@@ -40,6 +40,8 @@ class Remote {
   /** What went wrong last on the page of remote control, and with the photo folder. */
   error = $state('');
   folderError = $state('');
+  /** Photos that could not be added after the person left the page, and the sign-in (`account.era`) they were added with. */
+  notAdded = $state.raw<{ era: number; sentence: string } | null>(null);
   /** The command in progress. */
   busy = $state<string>('');
 
@@ -122,12 +124,6 @@ class Remote {
   /** Only a clear no is one: an account that could not be asked may well have it, and so may someone who is signed out. */
   get hasStorage(): boolean {
     return !link.linked || this.has?.storage !== false;
-  }
-
-  /** The account has photo storage, and this computer is not in the account. Where there is a photo folder, that has the button. */
-  get toAdd(): boolean {
-    const s = this.status;
-    return link.linked && this.shown && !!s && !s.linked && !s.photo_folder && this.has?.storage === true;
   }
 
   /** Keeps the tab here, as a preview, once the person is signed out. */

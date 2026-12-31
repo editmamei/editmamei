@@ -4,6 +4,7 @@
   import ToolCard from '../lib/chat/ToolCard.svelte';
   import type { CardAnswers } from '../lib/chat/approvals';
   import ChatPanel from '../lib/chat/ChatPanel.svelte';
+  import CloudPicker from '../lib/chat/CloudPicker.svelte';
   import { chat } from '../lib/chat/chat.svelte';
   import CopyLine from '../lib/chat/CopyLine.svelte';
   import ChatHistory from '../lib/chat/ChatHistory.svelte';
@@ -174,6 +175,15 @@
     }
   }
 
+  /** The cloud photos are open to choose from. */
+  let choosing = $state(false);
+  /** The photo is on this computer now, so it goes with the message like any other file. */
+  function fromCloud(path: string) {
+    choosing = false;
+    void addAll([() => fromPath(path)]);
+    box?.focus();
+  }
+
   function onPaste(e: ClipboardEvent) {
     // Word, Excel and Outlook put a picture of the text beside it (with HTML or RTF): there the text is what was
     // copied. A file copied in Finder or Explorer carries its name as text: there the file is.
@@ -201,7 +211,8 @@
     const listening = (async () =>
       getCurrentWebview().onDragDropEvent((ev) => {
         const p = ev.payload;
-        if (p.type === 'enter' || p.type === 'over') dragging = true;
+        if (choosing) dragging = false;
+        else if (p.type === 'enter' || p.type === 'over') dragging = true;
         else if (p.type === 'leave') dragging = false;
         else {
           dragging = false;
@@ -579,6 +590,19 @@
           ><path d="M21.4 11.1l-9.2 9.2a6 6 0 0 1-8.5-8.5l9.2-9.2a4 4 0 0 1 5.7 5.7l-9.2 9.2a2 2 0 0 1-2.8-2.8l8.5-8.5" /></svg
         >
       </button>
+      <button
+        type="button"
+        onclick={() => (choosing = true)}
+        disabled={draft.files.length >= MAX_ATTACHMENTS}
+        aria-label="Add a cloud photo"
+        title="Add a photo from your cloud photos"
+        data-testid="chat-cloud"
+        class="rounded-lg border border-prompt-border bg-white p-2 text-brand hover:bg-sage disabled:opacity-40"
+      >
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"
+          ><path d="M7 18.5a4.5 4.5 0 0 1-.6-8.96A6 6 0 0 1 18 10.6a4 4 0 0 1-.5 7.9z" /></svg
+        >
+      </button>
       <textarea
         bind:this={box}
         bind:value={draft.text}
@@ -665,3 +689,5 @@
     </div>
   </footer>
 </div>
+
+{#if choosing}<CloudPicker onpick={fromCloud} onclose={() => (choosing = false)} />{/if}

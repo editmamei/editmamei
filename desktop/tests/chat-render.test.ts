@@ -108,7 +108,7 @@ describe('the chat screen', () => {
     expect(root.filter((c) => /^h-/.test(c))).toEqual([]);
     expect(read('screens/Chat.svelte')).toContain('onloadcapture={onPicture}');
     expect(read('screens/Chat.svelte')).toContain('follows(lastTop, list, following)');
-    expect(read('App.svelte')).toMatch(/<main [^>]*nav\.current === 'chat' \? 'flex flex-col'/);
+    expect(read('App.svelte')).toMatch(/<main [^>]*nav\.current === 'chat' [^?]*\? 'flex flex-col'/);
   });
 
   it('gives every tool card the answers, or a call that asks first would wait with no buttons', () => {

@@ -731,6 +731,53 @@ pub struct ConnectState {
     discovery: Mutex<Option<Discovery>>,
     /// Ends the open sign-in (`connect_link_cancel`).
     cancel: Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
+    /// Goes up when the sign-in is over or another one takes its place, in one step with the keychain (`hand_over`).
+    era: tokio::sync::watch::Sender<u64>,
+}
+
+/// The sign-in there was when a piece of work began. It gives that person's tokens and never those of whoever signs in next.
+pub(crate) struct SignIn<'a> {
+    account: &'a ConnectState,
+    era: u64,
+    ended: tokio::sync::watch::Receiver<u64>,
+}
+
+impl SignIn<'_> {
+    pub(crate) fn is_over(&self) -> bool {
+        // Waits while the keychain changes hands, so a token read before this is of this sign-in when it is not over.
+        *self.account.era.borrow() != self.era
+    }
+
+    /// Ends once this sign-in is over.
+    pub(crate) async fn over(&self) {
+        if !self.is_over() {
+            let _ = self.ended.clone().changed().await;
+        }
+    }
+
+    /// Its number, for work that waits in the window.
+    pub(crate) fn era(&self) -> u64 {
+        self.era
+    }
+
+    fn mine(&self, token: Result<String, String>) -> Result<String, String> {
+        if self.is_over() {
+            return Err(SIGNED_OUT.to_string());
+        }
+        token
+    }
+
+    pub(crate) async fn access_token(&self) -> Result<String, String> {
+        self.mine(self.account.access_token().await)
+    }
+
+    pub(crate) async fn refresh(&self, stale: &str) -> Result<String, String> {
+        self.mine(self.account.refresh(Some(stale)).await)
+    }
+
+    pub(crate) fn account(&self) -> &ConnectState {
+        self.account
+    }
 }
 
 impl Default for ConnectState {
@@ -782,7 +829,38 @@ impl ConnectState {
             notice: Mutex::new(None),
             discovery: Mutex::new(None),
             cancel: Mutex::new(None),
+            era: tokio::sync::watch::Sender::new(0),
         }
+    }
+
+    /// The sign-in there is now, for one piece of work.
+    pub(crate) fn sign_in(&self) -> SignIn<'_> {
+        let era = *self.era.borrow();
+        self.sign_in_of(era)
+    }
+
+    /// The sign-in with this number (`SignIn::era`), for work that waited. It may be over.
+    pub(crate) fn sign_in_of(&self, era: u64) -> SignIn<'_> {
+        SignIn {
+            account: self,
+            era,
+            ended: self.era.subscribe(),
+        }
+    }
+
+    /// Changes whose sign-in is kept. Work of the one before ends, and cannot read the new one.
+    fn hand_over(&self, change: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
+        let mut done = Ok(());
+        self.era.send_modify(|n| {
+            *n += 1;
+            done = change();
+        });
+        done
+    }
+
+    /// Ends the work that goes with the sign-in, before that is taken away.
+    pub(crate) fn end_work(&self) {
+        let _ = self.hand_over(|| Ok(()));
     }
 
     fn set_notice(&self, m: Option<&str>) {
@@ -969,12 +1047,13 @@ impl ConnectState {
             // Not while a refresh or an unlink is in flight: neither may write over a fresh sign-in, or the reverse.
             let _turn = self.refresh_lock.lock().await;
             let before = self.store.load().ok().flatten();
-            self.store.save(&Stored {
+            let new = Stored {
                 client_id: Some(CLIENT_ID.to_string()),
                 access_token: Some(reply.access_token),
                 refresh_token: reply.refresh_token,
                 expires_at: Some(now_secs() + reply.expires_in),
-            })?;
+            };
+            self.hand_over(|| self.store.save(&new))?;
             before
         };
         // A sign-in under another client id is not used again: the server need not keep it.
@@ -1131,7 +1210,7 @@ impl ConnectState {
         if let Some(s) = &stored {
             let _ = tokio::time::timeout(Duration::from_secs(12), self.revoke(s)).await;
         }
-        self.store.delete()?;
+        self.hand_over(|| self.store.delete())?;
         self.set_notice(None);
         Ok(self.status())
     }
@@ -1237,7 +1316,7 @@ impl ConnectState {
 
     /// The server refused the refresh token: delete the entry and say so.
     fn sign_out(&self) -> String {
-        let _ = self.store.delete();
+        let _ = self.hand_over(|| self.store.delete());
         self.set_notice(Some(SIGNED_OUT));
         SIGNED_OUT.to_string()
     }

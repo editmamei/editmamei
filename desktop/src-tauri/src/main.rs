@@ -253,15 +253,16 @@ fn main() {
             remote::remote_folder_open,
             remote::remote_folder_at_login,
             remote::remote_included,
-            remote::remote_stored,
-            remote::remote_stored_small,
-            remote::remote_stored_whole,
-            remote::remote_stored_draw,
-            remote::remote_stored_file,
             editor_window::open_in_window,
-            remote::remote_stored_save,
             remote::remote_stored_pick,
-            remote::remote_stored_add
+            remote::library::library_page,
+            remote::library::library_ask,
+            remote::library::library_bytes,
+            remote::library::library_set_small,
+            remote::library::library_era,
+            remote::library::library_add,
+            remote::library::library_save,
+            remote::library::library_file
         ])
         .build(context)
         .expect("error while building Editmamei Desktop");

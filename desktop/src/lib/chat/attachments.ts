@@ -128,7 +128,7 @@ interface ReadAttachment {
   pages?: number;
 }
 
-const bytesOf = (b64: string): Uint8Array<ArrayBuffer> => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+export const bytesOf = (b64: string): Uint8Array<ArrayBuffer> => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
 
 /** A file dropped on the chat, read by the app from where it is. */
 export async function fromPath(path: string): Promise<Attachment> {

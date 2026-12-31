@@ -21,6 +21,7 @@ mod engine;
 mod folder;
 mod hash;
 mod jws;
+pub mod library;
 mod link;
 mod photos;
 mod place;
@@ -332,10 +333,6 @@ pub struct RemoteState {
     turn: tokio::sync::Mutex<()>,
     /// Ends the sign-in that is open in the browser for the photo folder.
     signing: Mutex<Option<watch::Sender<bool>>>,
-    /// Changes when someone signs out or this computer leaves the account: a photo on its way for the window ends then.
-    signed_out: watch::Sender<()>,
-    /// Whether the person who is signed in is the one whose account this computer is in.
-    checked: place::Checked,
     /// The icon as it is now.
     #[cfg(feature = "remote")]
     drawn: Mutex<Option<background::Look>>,
@@ -359,8 +356,6 @@ impl Default for RemoteState {
             keys: Mutex::default(),
             turn: tokio::sync::Mutex::new(()),
             signing: Mutex::default(),
-            signed_out: watch::Sender::new(()),
-            checked: place::Checked::default(),
             #[cfg(feature = "remote")]
             drawn: Mutex::default(),
         }
@@ -746,7 +741,6 @@ async fn add_computer(
     let other = Some(before).filter(|b| b.was_another(&id.user));
     let mut said = Vec::from_iter(others);
     if other.is_some() {
-        end_stored(app);
         let a = app.clone();
         let off = move || folder::is_on(&a).then(|| folder::turn_off(&a));
         match tokio::task::spawn_blocking(off).await {
@@ -758,8 +752,6 @@ async fn add_computer(
     }
     state.keep(&id)?;
     if let Some(old) = other {
-        // Also what began meanwhile.
-        end_stored(app);
         forget_photos(app);
         if old.place != Role::Out && !leave(connect, &old).await {
             said.push(STILL_LISTED.into());
@@ -1956,7 +1948,6 @@ pub async fn remote_clear_activity(app: AppHandle) -> Result<Status, AppError> {
 /// it, nothing can connect as this computer.
 #[tauri::command]
 pub async fn remote_forget(app: AppHandle) -> Result<Status, AppError> {
-    end_stored(&app);
     // One that waits for the browser would hold this up until the person is done there.
     end_sign_in(&app);
     let a = app.clone();
@@ -1972,8 +1963,6 @@ pub async fn remote_forget(app: AppHandle) -> Result<Status, AppError> {
     if let Some(id) = state.kept()? {
         told = id.place == Role::Out || leave(connect, &id).await;
         state.forget_identity()?;
-        // Also what began while it was leaving.
-        end_stored(&app);
     } else {
         // Someone took the key out of the keychain already.
         state.now.lock().unwrap().forgotten(true);
@@ -2110,10 +2099,11 @@ pub async fn remote_included(app: AppHandle) -> Result<Option<stored::Included>,
         look_soon(&app);
     }
     let Some(connect) = &state.connect else {
-        // This version has none of it, and still shows the name of the plan.
+        // This version has no remote control, and still shows the photos of the account and the name of the plan.
         let has = stored::included(&account).await;
         return Ok(has.map(|has| stored::Included {
             plan: has.plan,
+            storage: has.storage,
             ..Default::default()
         }));
     };
@@ -2128,115 +2118,16 @@ pub async fn remote_included(app: AppHandle) -> Result<Option<stored::Included>,
     Ok(stored::included(&account).await)
 }
 
-/// This computer, for the photos of the account it is in: only while the person of that account is signed in to the app. To its
-/// end even when nobody waits for it any more, since it may renew the sign-in.
-async fn as_computer(app: &AppHandle) -> Result<(Arc<ConnectState>, Identity), AppError> {
-    let app = app.clone();
-    tokio::spawn(async move {
-        let a = app.clone();
-        let (connect, id) = off_thread(move || {
-            let state = a.state::<RemoteState>();
-            let id = state.identity()?;
-            let id = id.ok_or("This computer is not in your account.")?;
-            Ok::<_, AppError>((state.connect()?.clone(), id))
-        })
-        .await??;
-        let key = DeviceKey::from_text(&id.key)?;
-        let state = app.state::<RemoteState>();
-        let account = app.state::<ConnectState>();
-        let me = me(&connect, &id, &key);
-        state.checked.theirs(&me, &account).await?;
-        Ok((connect, id))
-    })
-    .await
-    .map_err(|_| "Your cloud photos could not be reached. Try again.")?
-}
-
-/// Ends every photo that is on its way for the window: nothing of the account comes or goes after a sign-out.
-pub fn end_stored(app: &AppHandle) {
-    app.state::<RemoteState>().signed_out.send_replace(());
-}
-
-/// Does this unless someone signs out meanwhile. `out` has to be older than the look at whose computer this is.
-async fn while_signed_in<T>(
-    mut out: watch::Receiver<()>,
-    work: impl Future<Output = Result<T, AppError>>,
-) -> Result<T, AppError> {
-    tokio::select! {
-        biased;
-        _ = out.changed() => Err("It was stopped by signing out.".into()),
-        r = work => r,
-    }
-}
-
-/// What the person keeps in their account, newest first, a page at a time.
-#[tauri::command]
-pub async fn remote_stored(
-    app: AppHandle,
-    after: Option<String>,
-) -> Result<stored::Page, AppError> {
-    let (connect, id) = as_computer(&app).await?;
-    let key = DeviceKey::from_text(&id.key)?;
-    let mut page = stored::page(&me(&connect, &id, &key), after.as_deref()).await?;
-    for p in &mut page.photos {
-        if let Some((_, album)) = folder::place(&app, &p.id) {
-            (p.here, p.album) = (true, album);
-        }
-    }
-    Ok(page)
-}
-
-#[tauri::command]
-pub async fn remote_stored_small(app: AppHandle, id: String) -> Result<String, AppError> {
-    let (connect, who) = as_computer(&app).await?;
-    let key = DeviceKey::from_text(&who.key)?;
-    Ok(stored::small(&me(&connect, &who, &key), &id).await?)
-}
-
-/// A photo whose small picture the account lacks, for the window to draw one.
-#[tauri::command]
-pub async fn remote_stored_whole(
-    app: AppHandle,
-    id: String,
-) -> Result<tauri::ipc::Response, AppError> {
-    let out = app.state::<RemoteState>().signed_out.subscribe();
-    while_signed_in(out, async {
-        let (connect, who) = as_computer(&app).await?;
-        let key = DeviceKey::from_text(&who.key)?;
-        let photo = stored::whole(&me(&connect, &who, &key), &id).await?;
-        Ok(tauri::ipc::Response::new(photo))
-    })
-    .await
-}
-
-/// Keeps the small picture that the window drew with its photo in the account. False when the account takes none now.
-#[tauri::command]
-pub async fn remote_stored_draw(
-    app: AppHandle,
-    id: String,
-    picture: String,
-) -> Result<bool, AppError> {
-    let out = app.state::<RemoteState>().signed_out.subscribe();
-    while_signed_in(out, async {
-        let (connect, who) = as_computer(&app).await?;
-        let key = DeviceKey::from_text(&who.key)?;
-        Ok(stored::draw(&me(&connect, &who, &key), &id, &picture).await?)
-    })
-    .await
-}
-
 /// Where a photo is opened from.
 enum Place {
     Here(PathBuf),
     CopyTo(PathBuf),
 }
 
-/// The file that this photo is in the photo folder, downloaded if it was not. Without the folder, a copy of it in the app's own
-/// folder for photos from the account.
-#[tauri::command]
-pub async fn remote_stored_file(app: AppHandle, id: String) -> Result<PathBuf, AppError> {
-    let out = app.state::<RemoteState>().signed_out.subscribe();
-    let (a, i) = (app.clone(), id.clone());
+/// The file that this photo is in the photo folder, downloaded if it was not. Without the folder, where a copy of it goes: the
+/// app's own folder for photos from the account.
+async fn place_of(app: &AppHandle, id: &str) -> Result<Place, AppError> {
+    let (a, i) = (app.clone(), id.to_string());
     let there = off_thread(move || {
         let file = folder::place(&a, &i).map(|(file, _)| file);
         if file.as_ref().is_some_and(|f| !folder::bring(f)) {
@@ -2249,55 +2140,8 @@ pub async fn remote_stored_file(app: AppHandle, id: String) -> Result<PathBuf, A
         let home = home.map_err(|_| "Your home folder could not be found.")?;
         let dir = private_dir(&home.join(".editmamei").join("connect"))?;
         Ok(Place::CopyTo(local_path(&dir.to_string_lossy())?))
-    })
-    .await??;
-    let dir = match there {
-        Place::Here(file) => return Ok(file),
-        Place::CopyTo(dir) => dir,
-    };
-    while_signed_in(out, async {
-        let (connect, who) = as_computer(&app).await?;
-        let key = DeviceKey::from_text(&who.key)?;
-        Ok(stored::copy(&me(&connect, &who, &key), &id, &dir).await?)
-    })
-    .await
-}
-
-/// Saves a photo where the person wants it. The file, or None when they chose none. The window only says what the photo is
-/// called: the place comes from the system's own dialog.
-#[tauri::command]
-pub async fn remote_stored_save(
-    app: AppHandle,
-    window: tauri::WebviewWindow,
-    id: String,
-    name: String,
-) -> Result<Option<PathBuf>, AppError> {
-    use tauri_plugin_dialog::DialogExt;
-    let out = app.state::<RemoteState>().signed_out.subscribe();
-    let (connect, who) = as_computer(&app).await?;
-    let name = policy::photo_file_name(&name).ok_or("That is not a photo.")?;
-    let suggested = name.clone();
-    let chosen = off_thread(move || {
-        window
-            .dialog()
-            .file()
-            .set_title("Download a photo")
-            .set_file_name(suggested)
-            .set_parent(&window)
-            .blocking_save_file()
-            .and_then(|p| p.into_path().ok())
-    })
-    .await?;
-    let Some(chosen) = chosen else {
-        return Ok(None);
-    };
-    let to = stored::target(chosen, &name)?;
-    while_signed_in(out, async {
-        let key = DeviceKey::from_text(&who.key)?;
-        stored::save(&me(&connect, &who, &key), &id, &to).await?;
-        Ok(Some(to))
-    })
-    .await
+    });
+    Ok(there.await??)
 }
 
 /// The system's file picker, for photos to add to the account. It answers the paths the person chose.
@@ -2316,19 +2160,6 @@ pub async fn remote_stored_pick(window: tauri::WebviewWindow) -> Result<Vec<Path
             .into_iter()
             .filter_map(|p| p.into_path().ok())
             .collect()
-    })
-    .await
-}
-
-/// Adds one photo that the person picked or dropped on the page to their account. Its id there.
-#[tauri::command]
-pub async fn remote_stored_add(app: AppHandle, path: String) -> Result<String, AppError> {
-    let out = app.state::<RemoteState>().signed_out.subscribe();
-    while_signed_in(out, async {
-        let (connect, who) = as_computer(&app).await?;
-        let photo = off_thread(move || stored::ready(&path)).await??;
-        let key = DeviceKey::from_text(&who.key)?;
-        Ok(stored::add(&me(&connect, &who, &key), &photo).await?)
     })
     .await
 }
@@ -2372,31 +2203,6 @@ fn cut_off(app: &AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[tokio::test]
-    async fn a_photo_on_its_way_ends_when_someone_signs_out() {
-        let out = watch::Sender::new(());
-        let done = while_signed_in(out.subscribe(), async { Ok(1) }).await;
-        assert_eq!(done.ok(), Some(1));
-
-        let (seen, arrived) = (out.subscribe(), Arc::new(Mutex::new(false)));
-        let late = arrived.clone();
-        let going = tokio::spawn(while_signed_in(seen, async move {
-            tokio::time::sleep(Duration::from_millis(200)).await;
-            *late.lock().unwrap() = true;
-            Ok(())
-        }));
-        tokio::task::yield_now().await;
-        out.send_replace(());
-        assert!(going.await.unwrap().is_err());
-        tokio::time::sleep(Duration::from_millis(300)).await;
-        assert!(!*arrived.lock().unwrap());
-
-        // Signed out between the first look and the work: none of it is done.
-        let seen = out.subscribe();
-        out.send_replace(());
-        assert!(while_signed_in(seen, async { Ok(()) }).await.is_err());
-    }
 
     #[test]
     fn a_later_notice_does_not_take_the_place_of_one_not_read_yet() {

@@ -176,7 +176,7 @@ async fn another_storage_with_the_same_count_is_not_the_one_that_is_known() {
 
 #[tokio::test]
 async fn another_storage_is_told_apart_from_a_plan_without_one() {
-    let none = || Fail::Later(photos::NO_STORAGE.into());
+    let none = || Fail::Later(NO_STORAGE.into());
     for (tag, status, said, is) in [
         (
             "other",

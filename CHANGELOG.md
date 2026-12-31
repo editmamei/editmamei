@@ -10,8 +10,18 @@ earlier versions are preserved in the archived wiki repository's
 
 ## [Unreleased]
 
+### Added
+
+- **Cloud photos in Editmamei Desktop is the same Photos page as in your browser.** Albums, search, sorting, renaming, the trash and your
+  storage are in the app now, and new things on that page reach the app without an update.
+  - Look at a photo large, go from one to the next, and choose several at once to download, trash or put in an album.
+  - Drop photos on an open album to add them to it. Links to share are still made in your browser.
+- **A button in the chat of Editmamei Desktop chooses one of your cloud photos.** It is beside the one for files, and the photo goes with
+  your message.
+
 ### Changed
 
+- **The chat and Cloud photos in Editmamei Desktop need only your sign-in.** You no longer have to add the computer to your account first.
 - **Editmamei Desktop looks for a new version once a day while it stays open.** Until now it looked only when it opened. The
   setting is now called "Check for app updates" and turns both off.
 

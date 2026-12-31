@@ -26,6 +26,9 @@ const ASK: Duration = Duration::from_secs(60);
 const MAX_PAGE: usize = 4 * 1024 * 1024;
 /// More pages than anyone's storage has.
 const MAX_PAGES: usize = 1000;
+/// What a 403 says.
+const NO_STORAGE: &str =
+    "Your Editmamei plan does not include cloud photos now. Nothing on this computer was deleted.";
 
 #[derive(Deserialize)]
 struct Page {
@@ -78,7 +81,7 @@ pub fn is_id(id: &str) -> bool {
 fn refused(status: u16) -> Fail {
     Fail::Later(match status {
         404 => "Your account does not offer the photo folder yet.".into(),
-        403 => photos::NO_STORAGE.into(),
+        403 => NO_STORAGE.into(),
         s => photos::refused(s),
     })
 }

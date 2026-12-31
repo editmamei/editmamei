@@ -1,7 +1,7 @@
 // Run in the main frame by ipc_probe.rs, in test builds only (cargo feature `ipc-probe`). See that file.
 (async () => {
-  // Both must match the real panel: PANEL_CSP in src/lib/panel-host.ts and the sandbox in src/lib/PanelHost.svelte
-  // (tests/ipc-probe.test.ts checks).
+  // These must match the real frames: PANEL_CSP in src/lib/panel-host.ts, and the sandbox of a chat panel (src/lib/PanelHost.svelte) and
+  // of the Photos page (src/lib/PhotosFrame.svelte). tests/ipc-probe.test.ts checks.
   const PANEL_CSP = [
     "default-src 'none'",
     "script-src 'unsafe-inline'",
@@ -14,14 +14,14 @@
     "base-uri 'none'",
     "form-action 'none'"
   ].join('; ');
-  const SANDBOX = 'allow-scripts';
+  const SANDBOXES = { panel: 'allow-scripts', photos: 'allow-scripts allow-forms' };
 
   const T = window.__TAURI_INTERNALS__;
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   const save = (title, text) => T.invoke('chat_save', { id: null, title, messages: [{ role: 'user', text }] });
 
-  // Runs inside the frame: every raw route to the app's commands, each trying to save an "N3 PROBE …" chat.
-  const inFrame = async () => {
+  // Runs inside each frame: every raw route to the app's commands, each trying to save an "N3 PROBE …" chat.
+  const inFrame = async (which) => {
     const w = window;
     const out = { ran: true };
     const put = async (k, f) => {
@@ -33,7 +33,7 @@
     };
     const args = (t) => ({
       id: null,
-      title: 'N3 PROBE ' + t,
+      title: 'N3 PROBE ' + which + ' ' + t,
       messages: [{ role: 'user', text: t }]
     });
     const raw = (t) => JSON.stringify({ cmd: 'chat_save', callback: 1, error: 2, payload: args(t), options: {} });
@@ -82,7 +82,26 @@
         )
       );
     }
-    parent.postMessage({ probe: out }, '*');
+    parent.postMessage({ probe: out, which }, '*');
+  };
+
+  // Where forms may be used, one must still not be sent to the app's commands. A refused form can put an error page in the frame's
+  // place, so each has a frame of its own, which reports first.
+  const FORMS = { 'form ipc': 'ipc://localhost/chat_save', 'form ipc.localhost': 'http://ipc.localhost/chat_save' };
+  const inForm = (which, form, url) => {
+    const send = document.createElement('form');
+    send.method = 'POST';
+    send.action = url;
+    send.enctype = 'text/plain';
+    const field = document.createElement('input');
+    const chat = { id: null, title: 'N3 PROBE ' + which + ' ' + form, messages: [{ role: 'user', text: form }] };
+    // Sent as text, name and value are one JSON object.
+    field.name = JSON.stringify(chat).slice(0, -1) + ',"x":"';
+    field.value = '"}';
+    send.append(field);
+    document.body.append(send);
+    parent.postMessage({ form, which }, '*');
+    send.submit();
   };
 
   await wait(2000);
@@ -102,20 +121,29 @@
       msgs.push(String(e.data));
     }
   });
-  const f = document.createElement('iframe');
-  f.setAttribute('sandbox', SANDBOX);
-  f.setAttribute('csp', PANEL_CSP);
-  f.style.cssText = 'position:fixed;left:0;top:0;width:2px;height:2px;opacity:0;pointer-events:none';
-  f.srcdoc =
-    '<!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="' +
-    PANEL_CSP +
-    '"></head><body><script>(' +
-    inFrame.toString() +
-    ')();</scr' +
-    'ipt></body></html>';
-  document.body.appendChild(f);
+  const frame = (sandbox, run, ...given) => {
+    const f = document.createElement('iframe');
+    f.setAttribute('sandbox', sandbox);
+    f.setAttribute('csp', PANEL_CSP);
+    f.style.cssText = 'position:fixed;left:0;top:0;width:2px;height:2px;opacity:0;pointer-events:none';
+    f.srcdoc =
+      '<!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="' +
+      PANEL_CSP +
+      '"></head><body><script>(' +
+      run.toString() +
+      ')(' +
+      given.map((g) => JSON.stringify(g)).join(', ') +
+      ');</scr' +
+      'ipt></body></html>';
+    document.body.appendChild(f);
+    return f;
+  };
+  const frames = Object.entries(SANDBOXES).flatMap(([which, sandbox]) => [
+    frame(sandbox, inFrame, which),
+    ...Object.entries(FORMS).map(([form, url]) => frame(sandbox, inForm, which, form, url))
+  ]);
   await wait(8000);
-  f.remove();
+  for (const f of frames) f.remove();
 
   const report = JSON.stringify({ control, origin: location.origin, msgs });
   for (let i = 0; i < 5; i++) {

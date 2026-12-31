@@ -2,13 +2,13 @@ import { describe, expect, it } from 'vitest';
 import { PANEL_CSP, buildSrcdoc, hasPanel, panelHtml, sanitizeBlocks } from '../src/lib/panel-host';
 
 describe('buildSrcdoc', () => {
-  it('puts the CSP first in an existing head', () => {
-    const out = buildSrcdoc('<!doctype html><html><head><title>x</title></head><body></body></html>');
-    expect(out).toContain(`<head><meta http-equiv="Content-Security-Policy" content="${PANEL_CSP}"><title>`);
-  });
-  it('adds a head after the doctype, or in front of a bare fragment', () => {
-    expect(buildSrcdoc('<!doctype html><body>a</body>')).toMatch(/^<!doctype html><head><meta http-equiv/);
-    expect(buildSrcdoc('<p>a</p>')).toMatch(/^<!doctype html><head><meta http-equiv.*<\/head><p>a<\/p>$/);
+  it('puts the CSP in front of the whole page, whatever that begins with', () => {
+    const first = `<!doctype html><meta http-equiv="Content-Security-Policy" content="${PANEL_CSP}">`;
+    const page = '<html><head><title>x</title></head><body></body></html>';
+    expect(buildSrcdoc(`<!doctype html>${page}`)).toBe(first + page);
+    expect(buildSrcdoc(`\n<!DOCTYPE html>${page}`)).toBe(first + page);
+    // A head that is only written in a comment, or that begins with a script.
+    for (const html of ['<p>a</p>', `<!-- <head> -->${page}`, `<script>1</script>${page}`]) expect(buildSrcdoc(html)).toBe(first + html);
   });
   it('allows no network and no frames', () => {
     expect(PANEL_CSP).toContain("default-src 'none'");
