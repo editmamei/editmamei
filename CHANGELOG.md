@@ -10,6 +10,8 @@ earlier versions are preserved in the archived wiki repository's
 
 ## [Unreleased]
 
+## [Editmamei Desktop 0.12.8] — 2026-12-30
+
 ### Added
 
 - **Cloud photos in Editmamei Desktop is the same Photos page as in your browser.** Albums, search, sorting, renaming, the trash and your
