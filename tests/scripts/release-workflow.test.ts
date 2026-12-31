@@ -1,8 +1,10 @@
 import { describe, it, expect } from 'vitest';
+import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { renderHelperName } from '@editmamei/platform/render-helper.ts';
+import { refusal } from '../../scripts/check-release-ref.mjs';
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const workflow = readFileSync(join(REPO_ROOT, '.github', 'workflows', 'release.yml'), 'utf8');
@@ -71,6 +73,104 @@ describe('release workflow render helpers', () => {
   });
 
   it('makes the publish job wait for the helper builds', () => {
-    expect(workflow).toMatch(/^ {2}release:\n {4}needs: render-helper$/m);
+    expect(workflow).toMatch(/^ {2}release:\n {4}needs: \[ref, render-helper\]$/m);
+  });
+});
+
+describe('which ref a release may run from', () => {
+  const version = '2.3.0';
+  const main = 'refs/heads/main';
+  const tag = 'refs/tags/v2.3.0';
+
+  it.each([
+    [main, 'false'],
+    [main, 'true'],
+    [tag, 'true'],
+  ])('%s with dry_run=%s may run', (ref, dryRun) => {
+    expect(refusal({ ref, dryRun, version })).toBeNull();
+  });
+
+  it.each([
+    ['the tag', tag],
+    ['dev', 'refs/heads/dev'],
+    ['a branch named like the tag', 'refs/heads/v2.3.0'],
+    ['a tag named main', 'refs/tags/main'],
+    ['no ref', undefined],
+  ])('publishing from %s is refused', (_, ref) => {
+    expect(refusal({ ref, dryRun: 'false', version })).toMatch(/run from main only/);
+  });
+
+  it.each([
+    ['another version', 'refs/tags/v2.2.2'],
+    ['a longer version', 'refs/tags/v2.3.0-rc.1'],
+    ['a Desktop tag', 'refs/tags/desktop-v2.3.0'],
+    ['dev', 'refs/heads/dev'],
+    ['a branch named like the tag', 'refs/heads/v2.3.0'],
+    ['no ref', undefined],
+  ])('a dry run from %s is refused', (_, ref) => {
+    expect(refusal({ ref, dryRun: 'true', version })).toMatch(/from main or from the tag v2\.3\.0/);
+  });
+
+  it.each([undefined, '', 'TRUE', 'no'])('dry_run=%s is refused, from main too', (dryRun) => {
+    expect(refusal({ ref: main, dryRun, version })).toMatch(/dry_run has to be/);
+    expect(refusal({ ref: tag, dryRun, version })).toMatch(/dry_run has to be/);
+  });
+
+  it('a package without a version matches no tag', () => {
+    const ref = 'refs/tags/vundefined';
+    expect(refusal({ ref, dryRun: 'true', version: undefined })).not.toBeNull();
+  });
+
+  it('the script exits 1 on a refusal and 0 otherwise', () => {
+    const script = join(REPO_ROOT, 'scripts', 'check-release-ref.mjs');
+    const pkg = JSON.parse(readFileSync(join(REPO_ROOT, 'package.json'), 'utf8'));
+    const run = (REF: string, DRY_RUN: string) =>
+      spawnSync(process.execPath, [script], {
+        env: { ...process.env, REF, DRY_RUN },
+        encoding: 'utf8',
+      });
+    const own = `refs/tags/v${pkg.version}`;
+    expect(run(own, 'true')).toMatchObject({ status: 0 });
+    const refused = run(own, 'false');
+    expect(refused.status).toBe(1);
+    expect(refused.stdout).toContain('::error title=Release ref::releases run from main only');
+  });
+});
+
+describe('release workflow guard and publishing steps', () => {
+  /** One top-level job's text, from its key to the next job's. */
+  const job = (key: string) => {
+    const rest = workflow.slice(workflow.indexOf(`\n  ${key}:\n`) + 1);
+    const next = rest.search(/\n {2}[\w-]+:\n/);
+    return next === -1 ? rest : rest.slice(0, next + 1);
+  };
+
+  it('checks the ref in a job of its own that every other job waits for', () => {
+    expect(job('ref')).toMatch(
+      /\n {8}env:\n {10}REF: \$\{\{ github\.ref \}\}\n {10}DRY_RUN: \$\{\{ inputs\.dry_run \}\}\n {8}run: node scripts\/check-release-ref\.mjs\n/
+    );
+    expect(job('ref')).not.toMatch(/\bif:|permissions:/);
+    const keys = [...workflow.slice(workflow.indexOf('\njobs:')).matchAll(/^ {2}([\w-]+):$/gm)];
+    expect(keys.map((m) => m[1])).toEqual(['ref', 'render-helper', 'release', 'registry']);
+    expect(job('render-helper')).toMatch(/^ {4}needs: ref$/m);
+    expect(job('release')).toMatch(/^ {4}needs: \[ref, render-helper\]$/m);
+    expect(job('registry')).toMatch(/^ {4}needs: release$/m);
+    expect(workflow).not.toContain('continue-on-error');
+    // A job with a status function in its `if` would run although the ref was refused.
+    expect(workflow).not.toMatch(/always\(\)|cancelled\(\)|failure\(\)/);
+  });
+
+  it('publishes only from main with dry_run false', () => {
+    const live = `if: inputs.dry_run == 'false' && github.ref == 'refs/heads/main'\n`;
+    const steps = job('release')
+      .split(/\n(?= {6}- )/)
+      .filter((s) => /npm publish|gh release (?!view)|gh api|git push|git tag/.test(s));
+    expect(steps.map((s) => s.match(/- name: ([^\n(]+?)(?: \(|\n)/)?.[1])).toEqual([
+      'Publish to npm',
+      "Publish distribution to this repository's Release",
+      'Publish wrapper packages',
+    ]);
+    for (const step of steps) expect(step).toContain(`\n        ${live}`);
+    expect(job('registry')).toContain(`\n    ${live}`);
   });
 });
