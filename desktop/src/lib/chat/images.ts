@@ -16,9 +16,10 @@ export function imagesOf(m: ChatMsg): ImagePart[] {
 }
 
 /**
- * What the images of one request to Claude may come to, in base64 characters and in number. Past `MOST` old previews go until `LEFT`
- * is met. `FULL` is as far as a request can go: Editmamei AI takes 16 MiB with up to 600 kB of text, and 100 images. An own key with
- * Anthropic takes larger requests and has the same limits here, since each preview is paid for again with every request.
+ * What the images of one request may come to, for a model that gets those of the whole chat, in base64 characters and in number. Past
+ * `MOST` old previews go until `LEFT` is met. `FULL` is as far as a request can go: Editmamei AI takes 16 MiB with up to 600 kB of
+ * text, and 100 images. An own key with Anthropic takes larger requests and has the same limits here, since each preview is paid for
+ * again with every request.
  */
 export const IMAGES = {
   FULL: { size: 16_000_000, count: 98 },

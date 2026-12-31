@@ -14,6 +14,7 @@ import {
   type AccountAnswer
 } from '../src/lib/chat/account-ai';
 import { PAY_TEXT } from '../src/lib/chat/credits';
+import { OLDER_IMAGE_NOTE } from '../src/lib/chat/images';
 import { TurnHalt } from '../src/lib/chat/loop';
 import { CancelledError } from '../src/lib/chat/types';
 import type { AccountModel } from '../src/lib/chat/account-models';
@@ -295,6 +296,67 @@ describe('GPT-6 Luna', () => {
     const sent = JSON.stringify(s.asked[2].body);
     expect(sent).toContain('sealed');
     expect(sent).not.toContain('signed');
+  });
+
+  describe('in a long chat', () => {
+    /** The most a request may be with its text, that text, and the images it may carry. */
+    const SERVICE = { bytes: 16_777_216, text: 600_000, images: 100 };
+    const img = (n: number, size: number) => ({ data: `N${n}N`.padEnd(size, 'A'), mimeType: 'image/jpeg' });
+    const photo = (size: number) => ({ role: 'user', text: 'Look', images: [img(0, size)] });
+    const steps = (count: number, size: number) =>
+      Array.from({ length: count }, (_, i) => i + 1).flatMap((n) => [
+        { role: 'assistant', text: '', toolCalls: [{ id: `c${n}`, name: 'preview', args: {} }] },
+        { role: 'tool', callId: `c${n}`, name: 'preview', args: {}, text: `preview ${n}`, images: [img(n, size)], isError: false }
+      ]);
+    /** The request as it goes out. */
+    const body = async (messages: unknown[]) => {
+      const s = service(said('Done.'));
+      await run(s, messages);
+      return JSON.stringify(s.asked[0].body);
+    };
+    const sent = (json: string) => (json.match(/base64,N\d+N/g) ?? []).map((s) => Number(s.slice(8, -1)));
+    const upTo = (n: number, from: number) => Array.from({ length: n - from + 1 }, (_, i) => from + i);
+
+    it('gets every picture while the chat is not long', async () => {
+      const json = await body([photo(400_000), ...steps(20, 400_000)]);
+      expect(sent(json)).toEqual(upTo(20, 0));
+      expect(json).not.toContain(JSON.stringify(OLDER_IMAGE_NOTE).slice(1, -1));
+    });
+
+    it.each([
+      ['large', 60, 412_000],
+      ['small', 200, 2_000]
+    ])('never outgrows the service with %s previews, and always gets the photo and the newest', async (_, previews, size) => {
+      const all = [photo(size), ...steps(previews, size)];
+      let cuts = 0;
+      let oldest = 1;
+      for (let n = 1; n <= previews; n++) {
+        const json = await body(all.slice(0, 1 + 2 * n));
+        const [attached, ...rest] = sent(json);
+        expect(json.length).toBeLessThan(SERVICE.bytes - SERVICE.text);
+        expect(rest.length + 1).toBeLessThanOrEqual(SERVICE.images);
+        expect(attached).toBe(0);
+        expect(rest).toEqual(upTo(n, rest[0]!));
+        expect(json.split(JSON.stringify(OLDER_IMAGE_NOTE).slice(1, -1)).length - 1).toBe(n - rest.length);
+        if (rest[0] !== oldest) cuts++;
+        oldest = rest[0]!;
+      }
+      expect(cuts).toBeGreaterThan(0);
+      // Many go at once, so the start of the request seldom changes and the cache keeps working.
+      expect(cuts).toBeLessThan(previews / 10);
+    });
+
+    it('leaves the four newest to Inkling, as in any chat', async () => {
+      const s = service(ok({ choices: [{ message: { role: 'assistant', content: 'Done.' } }] }));
+      await accountProvider(MODELS.inkling, s.io, s.on).complete({
+        system: 'S',
+        messages: [photo(412_000), ...steps(40, 412_000)] as never,
+        tools: [],
+        signal: new AbortController().signal,
+        onText: () => {}
+      });
+      expect(sent(JSON.stringify(s.asked[0].body))).toEqual([37, 38, 39, 40]);
+    });
   });
 
   const refusal = (message: string) => ({ status: 400, body: { error: { code: 'invalid_request_error', message } }, credits_left: null });

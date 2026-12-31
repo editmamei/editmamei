@@ -1,6 +1,6 @@
 // OpenAI-compatible provider (Chat Completions or Responses). The app reaches it through the Rust command
 // (openai-tauri.ts), so the key and the address stay in Rust; a server reaches it with fetchOpenAIIO.
-import { NO_IMAGE_NOTE, OLDER_IMAGE_NOTE, newestImageIndex } from './images';
+import { IMAGES, imagesLeftOut, imagesOf, NO_IMAGE_NOTE, OLDER_IMAGE_NOTE, newestImageIndex } from './images';
 import {
   type ChatMsg,
   type Provider,
@@ -302,10 +302,16 @@ export function withCacheMarks(messages: OMsg[]): OMsg[] {
  * The messages whose images are sent: the newest first, as many whole messages as fit in `max` images (always the
  * newest one). Earlier images stay in place instead of turning into notes each time a new one arrives, so the
  * conversation's start doesn't change from call to call: the provider's prompt cache keeps working, and the model
- * still has the "before" to compare with.
+ * still has the "before" to compare with. A model with room for the pictures of a whole chat gets them all, up to what
+ * one request can hold (imagesLeftOut).
  */
 export function imageBudget(messages: ChatMsg[], max: number): Set<number> {
   const kept = new Set<number>();
+  if (max >= IMAGES.FULL.count) {
+    const leftOut = imagesLeftOut(messages);
+    for (const [i, m] of messages.entries()) if (imagesOf(m).length && !leftOut.has(i)) kept.add(i);
+    return kept;
+  }
   let used = 0;
   for (let i = messages.length - 1; i >= 0; i--) {
     const m = messages[i];
