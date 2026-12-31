@@ -418,6 +418,10 @@ async fn what_one_person_began_never_goes_to_the_account_of_the_next() {
     };
     let (said, ()) = tokio::join!(add(&account, &photo, None), swap);
     assert_eq!(said, Err(SIGNED_OUT.into()));
+    // One that waited in the window all the while: its sign-in is asked for by its number.
+    let late = app.sign_in_of(account.era());
+    let sent = while_signed_in(&late, async { Ok(add(&late, &photo, None).await.unwrap()) });
+    assert_eq!(sent.await.unwrap_err().code, SIGNED_OUT);
     // A question that was only just asked, and one whose token is refused now.
     let q = Asked::Summary {};
     assert_eq!(ask(&account, &q).await, Err(SIGNED_OUT));
@@ -485,7 +489,9 @@ async fn a_photo_that_is_gone_does_not_keep_the_others_from_being_saved() {
     let why = save_all(&app.sign_in(), &ids, &a.out).await.unwrap_err();
     // The page has no word for it, and an account that is down is not asked for each of the rest.
     assert!(
-        why.code == "error" && why.message.starts_with("2 of 6 "),
+        why.code == "error"
+            && why.message.starts_with("2 of 6 ")
+            && why.message.ends_with(&no(TRY_AGAIN).message),
         "{}",
         why.message
     );

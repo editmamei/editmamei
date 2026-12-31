@@ -99,6 +99,7 @@
     "allow-library-ask",
     "allow-library-bytes",
     "allow-library-set-small",
+    "allow-library-era",
     "allow-library-add",
     "allow-library-save",
     "allow-library-file",

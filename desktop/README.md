@@ -484,7 +484,8 @@ identifier `com.editmamei.desktop`. A trial needs an identifier of its own (as i
   - A photo without a small picture gets one when the page shows it. A HEIC works on a Mac only, since the webview of Windows does not
     read one. TIFFs, raw files and PSDs get none here.
   - Work belongs to the sign-in it began with (`SignIn` in `connect.rs`). Signing out, or in again, ends a photo that is on its way, from
-    any page, and starts the page anew. What one person began never gets the token of the next.
+    any page, and starts the page anew. What one person began with their cloud photos never gets the token of the next: photos that wait in the
+    window carry the number of their sign-in (`library_era`).
   - The photo folder and Remote control stay with the account the computer is in, which can be another person's than the sign-in. "Open in"
     looks for the photo in the folder by its id, so someone else's photo is opened as a copy.
   - `ipc_probe.rs` tries from inside such a frame, and from inside a panel, to reach the app and the network. `desktop.yml` runs it.

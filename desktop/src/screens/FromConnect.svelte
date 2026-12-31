@@ -44,17 +44,22 @@
   const folderWaits = $derived(tab !== 'folder' && tabs.some((t) => t.id === 'folder') && !!(folder?.message || folder?.question || folder?.found || folder?.left_count || remote.folderError));
 
   async function load() {
+    const mine = account.era;
     loading = true;
     error = '';
     try {
-      photos = await listConnectPhotos();
+      const all = await listConnectPhotos();
+      // Someone else is signed in by now, and gets their own.
+      if (mine === account.era) photos = all;
     } catch (e) {
+      if (mine !== account.era) return;
       error = errorText(e);
       photos = null;
       // A sign-in that ended shows the link prompt again.
       await link.noteFailure();
     } finally {
       loading = false;
+      if (mine !== account.era && tab === 'exports') void load();
     }
   }
 
@@ -75,7 +80,7 @@
   });
   let of = untrack(() => account.era);
   $effect(() => {
-    if (account.era === of) return;
+    if (account.era === of && link.linked) return;
     of = account.era;
     photos = null;
     notice = '';

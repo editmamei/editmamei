@@ -959,8 +959,11 @@ async fn the_link_flow_signs_in_as_this_app_and_stores_tokens_in_the_store() {
     assert_eq!(redirect.host_str(), Some("127.0.0.1"));
     assert_eq!((redirect.scheme(), redirect.path()), ("http", "/callback"));
     assert!(redirect.port().is_some());
-    // signing in again replaces the tokens
+    // signing in again replaces the tokens, and ends the work of the one before
+    let before = app.sign_in();
     app.link(browser(false)).await.unwrap();
+    assert!(before.is_over());
+    assert!(before.access_token().await.is_err());
     assert_eq!(
         store
             .0
@@ -1472,7 +1475,7 @@ async fn signing_in_once_more_replaces_the_older_sign_in_and_revokes_it() {
     let mut revoked = f.state.lock().unwrap().revoked.clone();
     revoked.sort();
     assert_eq!(revoked, vec!["old-access", "old-refresh"]);
-    // a sign-in of this app is replaced without revoking anything (no screen offers that: it signs out first)
+    // a sign-in of this app is replaced without revoking anything
     app.link(browser(false)).await.unwrap();
     assert_eq!(f.state.lock().unwrap().revoked.len(), 2);
 }

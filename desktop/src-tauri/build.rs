@@ -116,6 +116,7 @@ const APP_COMMANDS: &[&str] = &[
     "library_ask",
     "library_bytes",
     "library_set_small",
+    "library_era",
     "library_add",
     "library_save",
     "library_file",

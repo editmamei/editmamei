@@ -53,7 +53,7 @@ const refusal = (code: string, message = 'A sentence.') => ({ code, message });
 const lists = () => invoke.mock.calls.filter(([c, a]) => c === 'library_ask' && (a as Asked).asked.do === 'list').length;
 
 beforeEach(() => {
-  answers = { library_ask: account([]) };
+  answers = { library_ask: account([]), library_era: 7 };
   invoke.mockReset().mockImplementation(async (cmd: string, args: Args) => {
     const a = answers[cmd];
     if (a instanceof Error || (a as { code?: string } | null)?.code) throw a;
@@ -333,7 +333,7 @@ describe('adding a photo', () => {
   it('sends the file that was named, and passes on why it was not taken', async () => {
     answers.library_add = { ok: true, id: id(9), already: false };
     expect((await run('add_to_cloud_photos', { file_path: '/me/boat.jpg' })).text).toBe(`"boat.jpg" is in the user's cloud photos now.`);
-    expect(invoke).toHaveBeenCalledWith('library_add', { path: '/me/boat.jpg', album: null });
+    expect(invoke).toHaveBeenCalledWith('library_add', { path: '/me/boat.jpg', album: null, era: 7 });
     answers.library_add = { ok: false, error: 'file_too_large' };
     expect(await run('add_to_cloud_photos', { file_path: '/me/boat.jpg' })).toMatchObject({ isError: true, text: expect.stringMatching(/over 100 MB.*Nothing was added/) });
     expect((await run('add_to_cloud_photos', {})).isError).toBe(true);

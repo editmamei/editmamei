@@ -38,7 +38,7 @@ describe('the panel-isolation probe', () => {
       "'webkit.ipc'",
       "'ipc://localhost/chat_save'",
       "'http://ipc.localhost/chat_save'",
-      'form.submit();'
+      'send.submit();'
     ]) {
       expect(probe).toContain(route);
     }

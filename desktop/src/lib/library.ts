@@ -61,8 +61,9 @@ export const sentenceOf = (e: unknown): string => {
 
 const PICTURE = 'data:image/jpeg;base64,';
 
-export const setSmall = (id: string, jpeg: Uint8Array): Promise<Reply> =>
-  replyOf(invoke('library_set_small', jpeg, { headers: { photo: id } }));
+/** `of`: the sign-in it is for, if that may be over by now. */
+export const setSmall = (id: string, jpeg: Uint8Array, of?: number): Promise<Reply> =>
+  replyOf(invoke('library_set_small', jpeg, { headers: { photo: id, ...(of === undefined ? {} : { era: String(of) }) } }));
 
 /** Goes up when someone signs in or out: nothing that began before belongs to whoever is signed in now. */
 let era = 0;
@@ -79,14 +80,14 @@ export function whenAdded(run: () => void): () => void {
 /** Someone signs out or in: the photos that wait to be added stay here. */
 export const endAdding = (): void => void era++;
 
-/** Adds one photo. With it goes the small picture that can be drawn of it here. */
-async function addPhoto(path: string, album?: string): Promise<Reply> {
+/** Adds one photo for the sign-in `of`. With it goes the small picture that can be drawn of it here. */
+async function addPhoto(path: string, album: string | undefined, of: number): Promise<Reply> {
   const mine = era;
-  const said = await replyOf(invoke('library_add', { path, album: album ?? null }));
+  const said = await replyOf(invoke('library_add', { path, album: album ?? null, era: of }));
   if (!said.ok || said.already === true || typeof said.id !== 'string') return said;
   const picture = await smallPicture(path);
   // The account takes one when the photo is looked at, too.
-  if (picture?.startsWith(PICTURE) && mine === era) await setSmall(said.id, bytesOf(picture.slice(PICTURE.length))).catch(() => undefined);
+  if (picture?.startsWith(PICTURE) && mine === era) await setSmall(said.id, bytesOf(picture.slice(PICTURE.length)), of).catch(() => undefined);
   return said;
 }
 
@@ -101,16 +102,20 @@ const nameOf = (path: string): string => path.split(/[\\/]/).pop() || path;
  */
 export function addPhotos(paths: readonly string[], album: string | undefined, tell: (done: number, of: number) => void, stopped = () => false): Promise<Reply> {
   const mine = era;
+  // Asked now and not when it is their turn: someone else may be signed in by then, before this window has heard of it.
+  const asked = invoke<number>('library_era').catch(() => null);
   const work = line.then(async (): Promise<Reply> => {
+    const of = await asked;
     const failed: { name: string; error: string }[] = [];
     let [added, already] = [0, 0];
     let over = '';
     for (const [i, path] of paths.entries()) {
-      if (mine !== era) over = 'signed_out';
+      if (of === null) over = 'try_again';
+      else if (mine !== era) over = 'signed_out';
       else if (stopped()) over = 'stopped';
-      if (!over) {
+      if (!over && of !== null) {
         tell(i, paths.length);
-        const said = await addPhoto(path, album).catch((): Reply => ({ ok: false, error: 'try_again' }));
+        const said = await addPhoto(path, album, of).catch((): Reply => ({ ok: false, error: 'try_again' }));
         if (said.ok) {
           if (said.already === true) already++;
           else added++;

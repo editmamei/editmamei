@@ -259,6 +259,7 @@ fn main() {
             remote::library::library_ask,
             remote::library::library_bytes,
             remote::library::library_set_small,
+            remote::library::library_era,
             remote::library::library_add,
             remote::library::library_save,
             remote::library::library_file

@@ -27,9 +27,12 @@ console.log(JSON.stringify({ error: report.error, timedOut: report.timedOut, tit
 if (report.error) fail(report.error);
 if (report.timedOut) fail('timed out: the main frame never finished (or could not save a chat at all)');
 if (!titles.includes('N3 CONTROL main frame')) fail('the control failed: the main frame could not save a chat');
+const said = (detail?.msgs ?? []).filter((m) => m && typeof m === 'object');
 for (const which of ['panel', 'photos']) {
-  const probe = (detail?.msgs ?? []).find((m) => m && typeof m === 'object' && m.probe && m.which === which)?.probe;
-  if (!probe?.ran) fail(`the ${which} frame never ran its script, so nothing was tested`);
+  if (!said.some((m) => m.which === which && m.probe?.ran)) fail(`the ${which} frame never ran its script, so nothing was tested`);
+  for (const form of ['form ipc', 'form ipc.localhost']) {
+    if (!said.some((m) => m.which === which && m.form === form)) fail(`the ${which} frame never tried "${form}"`);
+  }
 }
 const leaked = titles.filter((t) => t.startsWith('N3 PROBE'));
 if (leaked.length) fail('a frame ran chat_save: ' + leaked.join(', '));

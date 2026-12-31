@@ -27,7 +27,7 @@ let answers: Record<string, unknown>;
 let host: { [K in keyof PhotosHost]: ReturnType<typeof vi.fn> };
 let sent: { message: Record<string, unknown>; give?: Transferable[] }[];
 beforeEach(() => {
-  answers = { library_ask: { ok: true } };
+  answers = { library_ask: { ok: true }, library_era: 7 };
   invoke.mockReset().mockImplementation(async (cmd: string, args: unknown) => {
     const a = answers[cmd];
     return typeof a === 'function' ? a(args) : a;
@@ -160,7 +160,7 @@ describe('adding photos from the page', () => {
     await ask(d, 'hello');
     // A name that the page gives counts for nothing.
     expect(await ask(d, 'add', { album: ID, paths: ['/etc/passwd'] })).toEqual({ ok: true, added: 1, already: 1, failed: [{ name: 'b.txt', error: 'unsupported_file' }] });
-    expect(added()).toEqual(['C:\\Photos\\a.jpg', '/Users/sample/b.txt', '/p/c.jpg'].map((path) => ({ path, album: ID })));
+    expect(added()).toEqual(['C:\\Photos\\a.jpg', '/Users/sample/b.txt', '/p/c.jpg'].map((path) => ({ path, album: ID, era: 7 })));
     expect(sent.filter((s) => s.message.tell === 'adding').map((s) => s.message)).toEqual([0, 1, 2].map((done) => ({ photos: 1, tell: 'adding', done, of: 3 })));
   });
 
@@ -232,11 +232,11 @@ describe('adding photos from the page', () => {
     smallPicture.mockResolvedValue(`data:image/jpeg;base64,${btoa('abc')}`);
     answers.library_add = { ok: true, id: ID, already: false };
     await addPhotos(['/p/a.jpg'], undefined, () => {});
-    expect(invoke).toHaveBeenLastCalledWith('library_set_small', new TextEncoder().encode('abc'), { headers: { photo: ID } });
+    expect(invoke).toHaveBeenLastCalledWith('library_set_small', new TextEncoder().encode('abc'), { headers: { photo: ID, era: '7' } });
     invoke.mockClear();
     answers.library_add = { ok: true, id: ID, already: true };
     await addPhotos(['/p/a.jpg'], undefined, () => {});
-    expect(invoke).toHaveBeenCalledOnce();
+    expect(invoke).not.toHaveBeenCalledWith('library_set_small', expect.anything(), expect.anything());
   });
 
   it('sends no more of them once none can go, and says it of each', async () => {
@@ -279,7 +279,32 @@ describe('adding photos from the page', () => {
     first.done({ ok: true, id: ID, already: false });
     expect(await going).toMatchObject({ ok: false, error: 'signed_out', added: 1, failed: [{ name: 'b.jpg', error: 'signed_out' }] });
     expect(await waiting).toMatchObject({ ok: false, error: 'signed_out', added: 0 });
-    expect(invoke).toHaveBeenCalledOnce();
+    expect(added()).toHaveLength(1);
+    expect(invoke).not.toHaveBeenCalledWith('library_set_small', expect.anything(), expect.anything());
+  });
+
+  it('sends photos that waited as those of the person who chose them, before the window has heard of another', async () => {
+    const first = later<unknown>();
+    answers.library_add = ({ path }: { path: string }) => (path === '/p/a.jpg' ? first.promise : { ok: false, error: 'signed_out' });
+    const going = addPhotos(['/p/a.jpg'], undefined, () => {});
+    const waiting = addPhotos(['/p/b.jpg'], undefined, () => {});
+    await vi.waitFor(() => expect(added()).toHaveLength(1));
+    answers.library_era = 8;
+    first.done({ ok: false, error: 'signed_out' });
+    await going;
+    expect(await waiting).toMatchObject({ ok: false, error: 'signed_out', added: 0 });
+    await addPhotos(['/p/c.jpg'], undefined, () => {});
+    expect(added()).toEqual([
+      { path: '/p/a.jpg', album: null, era: 7 },
+      { path: '/p/b.jpg', album: null, era: 7 },
+      { path: '/p/c.jpg', album: null, era: 8 }
+    ]);
+  });
+
+  it('sends nothing when it cannot be told whose photos they are', async () => {
+    answers.library_era = () => Promise.reject(refusal('error'));
+    expect(await addPhotos(['/p/a.jpg'], undefined, () => {})).toMatchObject({ ok: true, added: 0, failed: [{ error: 'try_again' }] });
+    expect(added()).toEqual([]);
   });
 });
 

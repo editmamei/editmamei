@@ -357,6 +357,9 @@ fn free(dir: &Path, name: &str) -> Result<PathBuf, AppError> {
     free.next().ok_or_else(|| DISK.into())
 }
 
+/// What is wrong with one photo and says nothing of the others.
+const ALONE: [&str; 3] = ["not_found", "too_large", "unsupported_file"];
+
 /// Saves these photos in a folder, beside what is there. One that is gone, or is no photo, does not keep the others from it.
 async fn save_all(account: &SignIn<'_>, ids: &[String], dir: &Path) -> Result<(), AppError> {
     let mut saved = 0;
@@ -370,7 +373,7 @@ async fn save_all(account: &SignIn<'_>, ids: &[String], dir: &Path) -> Result<()
         match one.await {
             Ok(()) => saved += 1,
             Err(e) => {
-                let alone = ["not_found", "too_large", "unsupported_file"].contains(&e.code);
+                let alone = ALONE.contains(&e.code);
                 why = Some(e);
                 if !alone {
                     break;
@@ -382,9 +385,15 @@ async fn save_all(account: &SignIn<'_>, ids: &[String], dir: &Path) -> Result<()
         None => Ok(()),
         Some(e) if saved == 0 => Err(e),
         Some(e) if e.code == SIGNED_OUT => Err(e),
-        Some(_) => Err(format!(
+        Some(e) if ALONE.contains(&e.code) => Err(format!(
             "{saved} of {} photos were saved. Look in the folder which ones are missing, then try those again.",
             ids.len()
+        )
+        .into()),
+        Some(e) => Err(format!(
+            "{saved} of {} photos were saved. {}",
+            ids.len(),
+            e.message
         )
         .into()),
     }
@@ -447,7 +456,7 @@ pub async fn library_bytes(
     .await
 }
 
-/// The bytes come as the body, and the photo's id in a header.
+/// The bytes come as the body, and the photo's id in a header. So does the sign-in it is for (`library_era`), if not the one there is.
 #[tauri::command]
 pub async fn library_set_small(
     app: AppHandle,
@@ -457,8 +466,12 @@ pub async fn library_set_small(
     let tauri::ipc::InvokeBody::Raw(jpeg) = request.body() else {
         return Err(no(BAD));
     };
+    let of = request.headers().get("era");
     let account = app.state::<ConnectState>();
-    let account = account.sign_in();
+    let account = match of.map(|v| v.to_str().ok().and_then(|v| v.parse().ok())) {
+        Some(era) => account.sign_in_of(era.ok_or_else(|| no(BAD))?),
+        None => account.sign_in(),
+    };
     let (id, jpeg) = (id.unwrap_or_default().to_string(), jpeg.clone());
     while_signed_in(&account, async {
         set_small(&account, &id, jpeg).await.map_err(no)
@@ -466,18 +479,25 @@ pub async fn library_set_small(
     .await
 }
 
-/// Adds one photo that the person chose or dropped on the page.
+/// The number of the sign-in there is now. Photos that wait in the window go with it (`library_add`).
+#[tauri::command]
+pub fn library_era(app: AppHandle) -> u64 {
+    app.state::<ConnectState>().sign_in().era()
+}
+
+/// Adds one photo that the person chose or dropped on the page. `era` is of the sign-in it was chosen under: none other takes it.
 #[tauri::command]
 pub async fn library_add(
     app: AppHandle,
     path: String,
     album: Option<String>,
+    era: u64,
 ) -> Result<Value, AppError> {
     if album.as_deref().is_some_and(|a| !is_id(a)) {
         return Err(no(BAD));
     }
     let account = app.state::<ConnectState>();
-    let account = account.sign_in();
+    let account = account.sign_in_of(era);
     while_signed_in(&account, async {
         let photo = match off_thread(move || stored::ready(&path)).await? {
             Ok(photo) => photo,

@@ -750,7 +750,14 @@ impl SignIn<'_> {
 
     /// Ends once this sign-in is over.
     pub(crate) async fn over(&self) {
-        let _ = self.ended.clone().changed().await;
+        if !self.is_over() {
+            let _ = self.ended.clone().changed().await;
+        }
+    }
+
+    /// Its number, for work that waits in the window.
+    pub(crate) fn era(&self) -> u64 {
+        self.era
     }
 
     fn mine(&self, token: Result<String, String>) -> Result<String, String> {
@@ -828,12 +835,16 @@ impl ConnectState {
 
     /// The sign-in there is now, for one piece of work.
     pub(crate) fn sign_in(&self) -> SignIn<'_> {
-        let mut ended = self.era.subscribe();
-        let era = *ended.borrow_and_update();
+        let era = *self.era.borrow();
+        self.sign_in_of(era)
+    }
+
+    /// The sign-in with this number (`SignIn::era`), for work that waited. It may be over.
+    pub(crate) fn sign_in_of(&self, era: u64) -> SignIn<'_> {
         SignIn {
             account: self,
             era,
-            ended,
+            ended: self.era.subscribe(),
         }
     }
 
