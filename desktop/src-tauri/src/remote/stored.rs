@@ -202,21 +202,24 @@ pub async fn included(connect: &ConnectState) -> Option<Included> {
         return Some(Included::default());
     }
     let mut token = account.access_token().await.ok()?;
-    for again in [false, true] {
+    let mut again = false;
+    let said = loop {
         let ask = connect.request(reqwest::Method::GET, INCLUDED);
         let res = ask.bearer_auth(&token).timeout(ASK).send().await.ok()?;
         match res.status().as_u16() {
             200 => {
                 let said: Value = serde_json::from_slice(&body(res, MAX_SAID).await?).ok()?;
-                return serde_json::from_value(said).ok();
+                break serde_json::from_value(said).ok()?;
             }
             401 if !again => token = account.refresh(&token).await.ok()?,
             // A server that has nothing of this.
-            404 => return Some(Included::default()),
+            404 => break Included::default(),
             _ => return None,
         }
-    }
-    None
+        again = true;
+    };
+    // The plan of the person who asked says nothing about whoever is signed in now.
+    (!account.is_over()).then_some(said)
 }
 
 #[cfg(test)]
@@ -298,13 +301,17 @@ mod tests {
 
     #[tokio::test]
     async fn the_plan_of_the_next_person_is_not_the_answer_for_the_one_before() {
-        let f = fake().await;
-        let app = changing_hands(&f, "theirs");
-        let plan = json!({ "computer": true, "storage": true });
-        f.state.lock().unwrap().included = Some((200, plan));
-        assert_eq!(included(&app).await, None);
-        // Asked for them, it is theirs.
-        assert!(included(&app).await.unwrap().storage);
+        // The question is refused while the other person signs in, or the answer still comes.
+        for takes in ["theirs", "mine"] {
+            let f = fake().await;
+            let app = changing_hands(&f, takes);
+            let plan = json!({ "computer": true, "storage": true });
+            f.state.lock().unwrap().included = Some((200, plan));
+            assert_eq!(included(&app).await, None);
+            // Asked for them, it is theirs.
+            f.state.lock().unwrap().access = "theirs".into();
+            assert!(included(&app).await.unwrap().storage);
+        }
     }
 
     #[tokio::test]

@@ -470,6 +470,18 @@ async fn pro_of_one_person_is_never_turned_on_for_the_next() {
 }
 
 #[tokio::test]
+async fn what_one_person_is_told_about_pro_is_not_the_answer_for_the_next() {
+    for (status, said) in [(200, json!({ "pro": false })), (503, json!({}))] {
+        let f = fake().await;
+        answers(&f, status, said);
+        let connect = changing_hands(&f, "mine");
+        let (pro, here) = (ProState::default(), Fixture::new());
+        assert_eq!(pro.turn_on(&connect, &here).await, Found::SignedOut);
+        assert_eq!(f.state.lock().unwrap().pro_asked, ["Bearer mine"]);
+    }
+}
+
+#[tokio::test]
 async fn nobody_signed_in_asks_nothing() {
     let f = fake().await;
     has_pro(&f);

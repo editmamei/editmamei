@@ -12,8 +12,8 @@ earlier versions are preserved in the archived wiki repository's
 
 ### Fixed
 
-- **Work begun in Editmamei Desktop ends when someone else signs in.** On a computer that two people share, a reply in the chat could go
-  on with the second person's sign-in.
+- **A chat reply from Editmamei AI ends when someone else signs in to Editmamei Desktop.** On a computer that two people share, the reply
+  could go on with the second person's sign-in. The check for Pro ends with its sign-in too.
 
 ## [Editmamei Desktop 0.12.8] — 2026-12-30
 

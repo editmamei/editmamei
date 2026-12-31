@@ -57,7 +57,7 @@ pub enum Found {
     Failed,
     /// The account, or the license on this computer, could not be checked. Never a "no".
     Unchecked,
-    /// Nobody is signed in (any more).
+    /// The sign-in the question belongs to is over. Someone else may be signed in.
     SignedOut,
     /// The person signed out, pasted a key or deactivated in the meantime.
     Stopped,
@@ -425,14 +425,19 @@ impl ProState {
             return Found::Waits;
         }
         let path = if at_start { PATH_AT_START } else { PATH };
-        let key = match ask(&account, &mut stop, path).await {
+        let answer = ask(&account, &mut stop, path).await;
+        if stopped(&stop) {
+            return Found::Stopped;
+        }
+        // Also a "no" is only for the person who asked. The window asks again for whoever is signed in now.
+        if account.is_over() {
+            return Found::SignedOut;
+        }
+        let key = match answer {
             Answer::Pro(key) => key,
             Answer::None => return Found::None,
             Answer::Ended(why) => return why,
         };
-        if stopped(&stop) {
-            return Found::Stopped;
-        }
         let before = license.activation();
         // The engine cannot tell a key that is gone from a license service it did not reach, and calls both ended after a
         // while. A license that answers by now is not replaced.

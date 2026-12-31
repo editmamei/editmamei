@@ -481,7 +481,8 @@ pub async fn library_set_small(
 
 /// The number of the sign-in there is now. Work that waits in the window goes with it: photos (`library_add`) and the steps of a
 /// chat's turn (`account_chat`).
-#[tauri::command]
+// Off the main thread: a sign-in that is being saved holds it up.
+#[tauri::command(async)]
 pub fn library_era(app: AppHandle) -> u64 {
     app.state::<ConnectState>().sign_in().era()
 }
