@@ -14,7 +14,7 @@ import {
   type AccountAnswer
 } from '../src/lib/chat/account-ai';
 import { PAY_TEXT } from '../src/lib/chat/credits';
-import { OLDER_IMAGE_NOTE } from '../src/lib/chat/images';
+import { OLDER_IMAGE_NOTE, OLDER_PHOTO_NOTE } from '../src/lib/chat/images';
 import { TurnHalt } from '../src/lib/chat/loop';
 import { CancelledError } from '../src/lib/chat/types';
 import type { AccountModel } from '../src/lib/chat/account-models';
@@ -336,6 +336,7 @@ describe('GPT-6 Luna', () => {
         expect(json.length).toBeLessThan(SERVICE.bytes - SERVICE.text);
         expect(rest.length + 1).toBeLessThanOrEqual(SERVICE.images);
         expect(attached).toBe(0);
+        expect(rest.at(-1)).toBe(n);
         expect(rest).toEqual(upTo(n, rest[0]!));
         expect(json.split(JSON.stringify(OLDER_IMAGE_NOTE).slice(1, -1)).length - 1).toBe(n - rest.length);
         if (rest[0] !== oldest) cuts++;
@@ -344,6 +345,32 @@ describe('GPT-6 Luna', () => {
       expect(cuts).toBeGreaterThan(0);
       // Many go at once, so the start of the request seldom changes and the cache keeps working.
       expect(cuts).toBeLessThan(previews / 10);
+    });
+
+    it('begins each request like the one before it until the next cut', async () => {
+      const all = [photo(412_000), ...steps(40, 412_000)];
+      const start = async (n: number) => {
+        const s = service(said('Done.'));
+        await run(s, all.slice(0, 1 + 2 * n));
+        return JSON.stringify((s.asked[0].body as { input: unknown }).input).slice(0, -1);
+      };
+      let changes = 0;
+      let before = await start(1);
+      for (let n = 2; n <= 40; n++) {
+        const now = await start(n);
+        if (!now.startsWith(before)) changes++;
+        before = now;
+      }
+      expect(changes).toBe(1);
+    });
+
+    it('is told to ask for a photo that stayed behind, which no preview brings back', async () => {
+      const photos = (from: number) => ({ role: 'user', text: 'These', images: [0, 1, 2].map((i) => img(from + i, 3_000_000)) });
+      const answer = { role: 'assistant', text: 'Nice.', toolCalls: [] };
+      const json = await body([photos(100), answer, photos(200)]);
+      expect(sent(json)).toEqual([200, 201, 202]);
+      expect(json).toContain(JSON.stringify(OLDER_PHOTO_NOTE).slice(1, -1));
+      expect(json).not.toContain(JSON.stringify(OLDER_IMAGE_NOTE).slice(1, -1));
     });
 
     it('leaves the four newest to Inkling, as in any chat', async () => {

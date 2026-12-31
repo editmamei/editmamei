@@ -10,7 +10,7 @@ import {
   type ToolSpec,
   type Usage
 } from './types';
-import { imagesLeftOut, imagesOf, OLDER_IMAGE_NOTE, OLDER_PHOTO_NOTE } from './images';
+import { imagesLeftOut, imagesOf, olderNote } from './images';
 import { newestDocIndex, sendable, textWithoutPdfText } from './documents';
 
 /** The model chosen when the user has not picked one. Any model id can be typed in Settings. */
@@ -159,7 +159,7 @@ function keptBlocks(m: Extract<ChatMsg, { role: 'assistant' }>, model: string): 
 
 /** A message's images, or a note in their place when they stay behind. */
 const imageBlocks = (m: ChatMsg, leftOut: boolean): Block[] =>
-  leftOut ? [{ type: 'text', text: m.role === 'user' && !m.fromPanel ? OLDER_PHOTO_NOTE : OLDER_IMAGE_NOTE }] : imagesOf(m).map(imageBlock);
+  leftOut ? [{ type: 'text', text: olderNote(m) }] : imagesOf(m).map(imageBlock);
 
 /**
  * `replayTo`: the model the request goes to, when its own earlier replies go back as they arrived. `deferred`: the

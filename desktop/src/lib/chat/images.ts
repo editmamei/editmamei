@@ -27,6 +27,12 @@ export const IMAGES = {
   LEFT: { size: 6_000_000, count: 45 }
 };
 
+/** Whether a model that takes up to `max` images gets those of the whole chat, and not only the newest few. */
+export const getsWholeChat = (max: number): boolean => max >= IMAGES.FULL.count;
+
+/** What stands in for a message's images that stay behind: a new preview does not bring back a photo the person attached. */
+export const olderNote = (m: ChatMsg): string => (m.role === 'user' && !m.fromPanel ? OLDER_PHOTO_NOTE : OLDER_IMAGE_NOTE);
+
 /**
  * The messages whose images stay behind, for a model that otherwise gets all of them. Old previews go first and many at once, since the
  * model can take a new one; those it has not answered yet stay. Only when the request would not fit do they go too, and the photos that

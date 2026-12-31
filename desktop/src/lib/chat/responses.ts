@@ -1,7 +1,7 @@
 // OpenAI's Responses API, for providers whose newer models take tools only there. The request is stateless: the
 // provider stores nothing (Rust forces `store: false`), so the whole conversation goes each time, and a reasoning
 // model's encrypted reasoning goes back with it to keep its train of thought between tool calls.
-import { NO_IMAGE_NOTE, OLDER_IMAGE_NOTE } from './images';
+import { NO_IMAGE_NOTE, OLDER_IMAGE_NOTE, olderNote } from './images';
 import { newestDocIndex, sendable, textWithoutPdfText } from './documents';
 import type { ChatMsg, DocumentPart, ProviderReply, ToolCall, ToolSpec, Usage } from './types';
 
@@ -30,6 +30,8 @@ const filePart = (d: DocumentPart): InPart => ({ type: 'input_file', filename: d
 export interface ResponsesInputOptions {
   /** Messages whose images are sent (the caller's image budget). */
   keptImages: Set<number>;
+  /** The model gets the images of the whole chat, so one that stays behind did not fit. */
+  wholeChat?: boolean;
   sendsImages: boolean;
   /** The saved provider and model: kept reasoning goes back only to the provider and model that made it. */
   providerId: string;
@@ -65,7 +67,7 @@ export function toResponsesInput(messages: ChatMsg[], o: ResponsesInputOptions):
   };
   for (const [idx, m] of messages.entries()) {
     if (m.role !== 'tool') flush();
-    const note = !o.sendsImages ? NO_IMAGE_NOTE : o.keptImages.has(idx) ? '' : OLDER_IMAGE_NOTE;
+    const note = !o.sendsImages ? NO_IMAGE_NOTE : o.keptImages.has(idx) ? '' : o.wholeChat ? olderNote(m) : OLDER_IMAGE_NOTE;
     if (m.role === 'user') {
       const docs = idx === docsAt ? sendable(m.documents ?? []) : [];
       const text = docs.length ? textWithoutPdfText(m.text, docs) : m.text;

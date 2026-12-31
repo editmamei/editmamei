@@ -92,6 +92,21 @@ describe('image history for Editmamei AI', () => {
     expect(EDITMAMEI_AI_MAX_IMAGES).toBe(4);
   });
 
+  it('gets the images of the whole chat from 98 on, and the newest up to any smaller number', () => {
+    const long = chat(95);
+    expect(imageBudget(long, 97).size).toBe(95);
+    // More than 90 previews: the oldest go, many at once.
+    expect(imageBudget(long, 98).size).toBe(49);
+    expect(imagesIn(toOpenAIMessages('S', long, true, 'p', 100))).toBe(49);
+    expect(imagesIn(toOpenAIMessages('S', long, true, 'p', 97))).toBe(95);
+  });
+
+  it('stops at what one request can hold, whatever the number', () => {
+    const large = chat(20).map((m) => (m.role === 'tool' ? { ...m, images: [{ data: 'A'.repeat(2_000_000), mimeType: 'image/jpeg' }] } : m)) as ChatMsg[];
+    expect(imageBudget(large, 50).size).toBe(8);
+    expect(imageBudget(large, 4).size).toBe(4);
+  });
+
   it('sends at most the budget, and other providers still get only the newest message', () => {
     expect(imagesIn(toOpenAIMessages('s', chat(6), true, 'p', 4))).toBe(4);
     expect(imagesIn(toOpenAIMessages('s', chat(6), true, 'p'))).toBe(1);
