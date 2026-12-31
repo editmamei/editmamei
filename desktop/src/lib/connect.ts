@@ -31,8 +31,19 @@ export const connectLink = () => invoke<ConnectStatus>('connect_link');
 export const connectUnlink = () => invoke<ConnectStatus>('connect_unlink');
 /** Ends the sign-in that is waiting for the browser (the pending `connectLink` then fails with a sentence). */
 export const connectLinkCancel = () => invoke<void>('connect_link_cancel');
-/** Streams one of Connect's download links to disk (Rust checks the link) and returns the file's path. */
-export const connectDownload = (url: string) => invoke<string>('connect_download', { url });
+/** Streams one of Connect's download links to disk (Rust checks the link) and returns the file's path. `era`: the sign-in it is for, if that may be over by now. */
+export const connectDownload = (url: string, era?: number) => invoke<string>('connect_download', { url, ...(era === undefined ? {} : { era }) });
+
+/**
+ * The number of the sign-in there is now. Work that waits takes it as it begins and goes with it: someone else may be signed in
+ * by then, before this window has heard of it.
+ */
+export const signInEra = (): Promise<number> => {
+  const asked = invoke<number>('library_era');
+  // It may never be needed. Whoever waits for it hears what went wrong.
+  asked.catch(() => undefined);
+  return asked;
+};
 
 type Invoke = (cmd: string, args: Record<string, unknown>) => Promise<unknown>;
 
@@ -44,9 +55,9 @@ const sentence = errorText;
 /**
  * The MCP client's `fetch`, carried by the one Rust command. The window never sets Authorization (Rust adds
  * it) and opens no connection of its own. A GET (the optional server-to-client stream) is answered with a
- * local 405: this window only asks questions and reads the answers.
+ * local 405: this window only asks questions and reads the answers. `era`: the sign-in it is for, if that may be over by now.
  */
-export function makeConnectFetch(call: Invoke = invoke as Invoke): FetchLike {
+export function makeConnectFetch(call: Invoke = invoke as Invoke, era?: number): FetchLike {
   return async (input, init) => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.href : (input as Request).url;
     const method = (init?.method ?? 'GET').toUpperCase();
@@ -56,7 +67,7 @@ export function makeConnectFetch(call: Invoke = invoke as Invoke): FetchLike {
     const body = typeof init?.body === 'string' ? init.body : null;
     let out: HttpOut;
     try {
-      out = (await call('connect_http', { method, url, headers, body })) as HttpOut;
+      out = (await call('connect_http', { method, url, headers, body, ...(era === undefined ? {} : { era }) })) as HttpOut;
     } catch (e) {
       throw new Error(sentence(e));
     }
@@ -147,9 +158,9 @@ export function sizeLabel(bytes: number): string {
   return bytes >= 1048576 ? `${(bytes / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`;
 }
 
-/** Asks Connect for the person's photos (`my_photos`: free, read-only) through a short MCP session. */
-export async function listConnectPhotos(call: Invoke = invoke as Invoke): Promise<PhotoLists> {
-  const transport = new StreamableHTTPClientTransport(new URL(CONNECT_MCP_URL), { fetch: makeConnectFetch(call) });
+/** Asks Connect for the person's photos (`my_photos`: free, read-only) through a short MCP session, all of it for the sign-in `era`. */
+export async function listConnectPhotos(call: Invoke = invoke as Invoke, era?: number): Promise<PhotoLists> {
+  const transport = new StreamableHTTPClientTransport(new URL(CONNECT_MCP_URL), { fetch: makeConnectFetch(call, era) });
   const client = new Client({ name: 'editmamei-desktop', version }, { capabilities: {} });
   try {
     await client.connect(transport);

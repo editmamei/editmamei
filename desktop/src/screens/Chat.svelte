@@ -495,7 +495,7 @@
           {q.text}{#if q.attachments.length}<span class="ml-1 text-xs">(+{q.attachments.length} {q.attachments.length === 1 ? 'file' : 'files'})</span>{/if}
         </div>
         <div class="flex items-center gap-3 text-[11px] text-brand-light">
-          <span>{chat.busy ? 'Queued: sends when the assistant finishes' : 'Queued'}</span>
+          <span>{q.held ? 'Held after a sign-in or sign-out: send it yourself' : chat.busy ? 'Queued: sends when the assistant finishes' : 'Queued'}</span>
           <button
             type="button"
             data-testid="queued-send-now"

@@ -14,6 +14,10 @@ earlier versions are preserved in the archived wiki repository's
 
 - **A chat reply from Editmamei AI ends when someone else signs in to Editmamei Desktop.** On a computer that two people share, the reply
   could go on with the second person's sign-in. The check for Pro ends with its sign-in too.
+- **Cloud photos in a chat reply stay with the person who asked.** If someone else signs in to Editmamei Desktop while the assistant is
+  working, it no longer looks in their cloud photos or adds a photo to them. This holds with every AI provider.
+- **A message that waits in the chat is held when someone signs in or out.** It stays in the chat with **Send now** and **Remove**, and no
+  longer goes out by itself for the next person.
 
 ## [Editmamei Desktop 0.12.8] — 2026-12-30
 

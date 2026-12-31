@@ -4,6 +4,7 @@ import { engine } from '../engine.svelte';
 import { missingEditorText } from '../guidance';
 import { updates } from '../updates.svelte';
 import { account, tauriAccountIO } from '../account.svelte';
+import { signInEra } from '../connect';
 import { accountModels } from '../account-models.svelte';
 import { connectLinkState as link } from '../connect-state.svelte';
 import { edition } from '../edition.svelte';
@@ -638,7 +639,8 @@ class ChatStore {
     this.policy.allowAllPending();
   }
 
-  private async runTool(call: ToolCall, signal: AbortSignal, runMode: WorkMode = this.workMode): Promise<ToolRun> {
+  /** `era`: the sign-in the turn began under, which its cloud photos go with. */
+  private async runTool(call: ToolCall, signal: AbortSignal, runMode: WorkMode, era: Promise<number>): Promise<ToolRun> {
     if (isChatDenied(call.name)) throw new Error(`"${call.name}" is not available in the chat.`);
     const plain = (name: string, args: Record<string, unknown>) => engine.proxyCall({ name, arguments: args }, signal);
     if (call.name === LIST_TOOL || call.name === CHECK_TOOL) {
@@ -647,6 +649,7 @@ class ChatStore {
     }
     if (isCloudTool(call.name)) {
       return cloudPhotos.run(call, {
+        era,
         signal,
         editing: isEditing(runMode, this.workMode),
         mayRead: (path) => this.policy.allowFiles([path])
@@ -747,13 +750,13 @@ class ChatStore {
     return chatTarget(aiSettings, this.savedTarget);
   }
 
-  private async runLoop(): Promise<void> {
+  /** `era`: the sign-in the turn is for, asked before the waits below, in which someone else may sign in. */
+  private async runLoop(era: Promise<number> = signInEra()): Promise<void> {
     this.busy = true;
     const abort = new AbortController();
     this.abort = abort;
     this.onAccount = this.usingAccount;
-    // Before the waits below, in which someone else may sign in.
-    const io = this.onAccount ? tauriAccountIO() : undefined;
+    const io = this.onAccount ? tauriAccountIO(era) : undefined;
     const from = this.messages.length;
     const mode = this.workMode;
     const target = this.target();
@@ -857,7 +860,7 @@ ${PHOTOCRAFT_SAVES_LINE}` : ''),
           thinkingModel: !hosted && this.thinking,
           ...(this.metered ? { maxSteps: METERED_MAX_STEPS, maxFailures: METERED_MAX_FAILURES } : {}),
           ...(small ? { smallTools: true } : {}),
-          runTool: (c, s) => this.runTool(c, s, mode),
+          runTool: (c, s) => this.runTool(c, s, mode, era),
           // A call Plan mode refuses is never asked about: runTool turns it down straight away.
           needsApproval: (c) =>
             !APP_LOOKS.has(c.name) && planRefuses(engine.tools.find((t) => t.name === c.name), mode, this.workMode) ? null : this.needsApproval(c),
@@ -896,7 +899,7 @@ ${PHOTOCRAFT_SAVES_LINE}` : ''),
       if (this.usingAccount) void account.refresh();
       const next = nextQueued(this.pending, end, this.steerTo);
       this.steerTo = null;
-      if (next !== null) void this.sendQueued(next);
+      if (next !== null) void this.sendByItself(next, end);
     }
   }
 
@@ -919,7 +922,7 @@ ${PHOTOCRAFT_SAVES_LINE}` : ''),
     const t = text.trim();
     if (!t && !attachments.length) return null;
     const id = this.nextQueuedId++;
-    this.pending.push({ id, text: t, attachments: [...attachments] });
+    this.pending.push({ id, text: t, attachments: [...attachments], era: signInEra() });
     return id;
   }
 
@@ -935,21 +938,39 @@ ${PHOTOCRAFT_SAVES_LINE}` : ''),
       void this.sendQueued(id);
       return;
     }
+    // The person says so now, whoever wrote it.
+    this.pending = this.pending.map((m) => (m.id === id ? { ...m, held: false, era: signInEra() } : m));
     this.steerTo = id;
     this.stop();
   }
 
+  /**
+   * Sends this message now that a turn has ended, or the next one that may go. One that was typed under another sign-in than there is
+   * now is held: this window may not have heard yet that someone else signed in.
+   */
+  private async sendByItself(first: number, end: TurnEnd): Promise<void> {
+    for (let id: number | null = first; id !== null; id = nextQueued(this.pending, end, null)) {
+      const { era } = this.pending.find((m) => m.id === id) ?? {};
+      const same = await Promise.all([era, signInEra()]).then(([typed, now]) => typed === now, () => false);
+      const m = this.pending.find((m) => m.id === id);
+      if (same && m && !m.held) return this.sendQueued(id, era);
+      // "Send now" meanwhile gives it another number, and that one was not compared.
+      this.pending = this.pending.map((m) => (m.id === id && m.era === era ? { ...m, held: true } : m));
+      if (this.busy) return;
+    }
+  }
+
   /** Sends one queued message, unless a turn runs or the chat cannot send (it then stays queued). */
-  private async sendQueued(id: number): Promise<void> {
+  private async sendQueued(id: number, era?: Promise<number>): Promise<void> {
     if (this.busy || this.blocker) return;
     const i = this.pending.findIndex((m) => m.id === id);
     if (i < 0) return;
     const [m] = this.pending.splice(i, 1);
-    await this.send(m.text, m.attachments);
+    await this.send(m.text, m.attachments, era);
   }
 
-  /** Sends what the user typed, with any files they attached. */
-  async send(text: string, attachments: readonly Attachment[] = []): Promise<void> {
+  /** Sends what the user typed, with any files they attached. `era`: the sign-in it is for, if not the one there is now. */
+  async send(text: string, attachments: readonly Attachment[] = [], era?: Promise<number>): Promise<void> {
     const t = text.trim();
     if ((!t && !attachments.length) || this.busy || this.blocker) return;
     const ctx = this.panelContext;
@@ -970,7 +991,7 @@ ${PHOTOCRAFT_SAVES_LINE}` : ''),
     } else {
       this.messages.push({ role: 'user', text: t });
     }
-    await this.runLoop();
+    await this.runLoop(era);
   }
 
   private blocksOf(content: unknown, fallbackText: string) {
@@ -1004,8 +1025,15 @@ ${PHOTOCRAFT_SAVES_LINE}` : ''),
     await this.runLoop();
   }
 
+  /** Someone signs in or out: what waits was typed before that, and would go out by itself for whoever is signed in by then. */
+  holdQueue(): void {
+    this.pending = this.pending.map((m) => ({ ...m, held: true }));
+    this.steerTo = null;
+  }
+
   /** The person signs out, or someone signs in: a turn their account pays for ends here, whatever the picker says now. */
   stopAccountTurn(): void {
+    this.holdQueue();
     if (this.busy && this.onAccount) this.stop();
   }
 

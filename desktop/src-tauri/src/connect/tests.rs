@@ -1179,7 +1179,7 @@ async fn my_photos_goes_through_with_the_bearer_token_and_the_session_header() {
         ("Cookie".to_string(), "x=1".to_string()),
     ];
     let out = app
-        .proxy("POST", mcp.as_str(), &h, Some(&init))
+        .proxy(None, "POST", mcp.as_str(), &h, Some(&init))
         .await
         .unwrap();
     assert_eq!(out.status, 200);
@@ -1194,7 +1194,7 @@ async fn my_photos_goes_through_with_the_bearer_token_and_the_session_header() {
             .all(|(k, _)| k != "set-cookie" && k != "www-authenticate")
     );
     let out = app
-        .proxy("POST", mcp.as_str(), &h, Some(&call("my_photos")))
+        .proxy(None, "POST", mcp.as_str(), &h, Some(&call("my_photos")))
         .await
         .unwrap();
     assert!(
@@ -1221,13 +1221,14 @@ async fn a_billable_tool_never_reaches_the_server() {
     let mcp = app.endpoints.mcp();
     for t in ["export_photo", "open_photo"] {
         assert!(
-            app.proxy("POST", mcp.as_str(), &[], Some(&call(t)))
+            app.proxy(None, "POST", mcp.as_str(), &[], Some(&call(t)))
                 .await
                 .is_err()
         );
     }
     assert!(
         app.proxy(
+            None,
             "POST",
             "https://evil.example/mcp",
             &[],
@@ -1250,7 +1251,7 @@ async fn an_expiring_token_is_refreshed_before_use_and_the_new_pair_is_kept() {
         s.as_mut().unwrap().expires_at = Some(now_secs() + 10);
     }
     let mcp = app.endpoints.mcp();
-    app.proxy("POST", mcp.as_str(), &[], Some(&call("my_photos")))
+    app.proxy(None, "POST", mcp.as_str(), &[], Some(&call("my_photos")))
         .await
         .unwrap();
     let s = store.0.lock().unwrap().clone().unwrap();
@@ -1267,7 +1268,7 @@ async fn a_401_refreshes_once_and_retries_once() {
     f.state.lock().unwrap().access = "elsewhere".into();
     let mcp = app.endpoints.mcp();
     let out = app
-        .proxy("POST", mcp.as_str(), &[], Some(&call("my_photos")))
+        .proxy(None, "POST", mcp.as_str(), &[], Some(&call("my_photos")))
         .await
         .unwrap();
     assert_eq!(out.status, 200);
@@ -1294,8 +1295,8 @@ async fn parallel_calls_share_one_refresh() {
     store.0.lock().unwrap().as_mut().unwrap().expires_at = Some(0);
     let mcp = app.endpoints.mcp();
     let body = call("my_photos");
-    let one = app.proxy("POST", mcp.as_str(), &[], Some(&body));
-    let two = app.proxy("POST", mcp.as_str(), &[], Some(&body));
+    let one = app.proxy(None, "POST", mcp.as_str(), &[], Some(&body));
+    let two = app.proxy(None, "POST", mcp.as_str(), &[], Some(&body));
     let (a, b) = tokio::join!(one, two);
     assert!(a.is_ok() && b.is_ok());
     assert_eq!(f.state.lock().unwrap().refresh_calls, 1);
@@ -1309,7 +1310,7 @@ async fn a_refused_refresh_signs_out_and_keeps_nothing() {
     f.state.lock().unwrap().reject_refresh = true;
     let mcp = app.endpoints.mcp();
     let e = app
-        .proxy("POST", mcp.as_str(), &[], Some(&call("my_photos")))
+        .proxy(None, "POST", mcp.as_str(), &[], Some(&call("my_photos")))
         .await
         .unwrap_err();
     assert!(e.contains("sign-in has ended"));
@@ -1320,7 +1321,7 @@ async fn a_refused_refresh_signs_out_and_keeps_nothing() {
     // and nothing more is sent until the person links again
     let before = f.state.lock().unwrap().mcp_auth.len();
     assert!(
-        app.proxy("POST", mcp.as_str(), &[], Some(&call("my_photos")))
+        app.proxy(None, "POST", mcp.as_str(), &[], Some(&call("my_photos")))
             .await
             .is_err()
     );
@@ -1336,7 +1337,7 @@ async fn an_unreachable_server_does_not_sign_out() {
     drop(f); // the server goes away
     let mcp = app.endpoints.mcp();
     assert!(
-        app.proxy("POST", mcp.as_str(), &[], Some(&call("my_photos")))
+        app.proxy(None, "POST", mcp.as_str(), &[], Some(&call("my_photos")))
             .await
             .is_err()
     );
@@ -1372,7 +1373,7 @@ async fn a_never_linked_app_is_told_so() {
     let (app, _) = unlinked(&f);
     let mcp = app.endpoints.mcp();
     let e = app
-        .proxy("POST", mcp.as_str(), &[], Some(&call("my_photos")))
+        .proxy(None, "POST", mcp.as_str(), &[], Some(&call("my_photos")))
         .await
         .unwrap_err();
     assert!(e.contains("not signed in"));
@@ -1409,8 +1410,8 @@ async fn a_download_is_streamed_without_credentials_and_never_overwrites() {
     let (app, _) = linked(&f).await;
     let dir = temp("dl");
     let url = format!("{}/files/{TOKEN}/edited.jpg", f.base);
-    let a = app.download(&url, &dir, MAX_DOWNLOAD).await.unwrap();
-    let b = app.download(&url, &dir, MAX_DOWNLOAD).await.unwrap();
+    let a = app.download(None, &url, &dir, MAX_DOWNLOAD).await.unwrap();
+    let b = app.download(None, &url, &dir, MAX_DOWNLOAD).await.unwrap();
     assert_eq!(a.file_name().unwrap(), "edited.jpg");
     assert_eq!(b.file_name().unwrap(), "edited-1.jpg");
     assert_eq!(std::fs::metadata(&a).unwrap().len(), 2048);
@@ -1424,7 +1425,7 @@ async fn a_download_over_the_cap_is_refused_and_leaves_nothing() {
     let (app, _) = linked(&f).await;
     let dir = temp("cap");
     let url = format!("{}/files/{TOKEN}/edited.jpg", f.base);
-    let e = app.download(&url, &dir, 1000).await.unwrap_err();
+    let e = app.download(None, &url, &dir, 1000).await.unwrap_err();
     assert!(e.contains("larger"));
     assert!(
         std::fs::read_dir(&dir)
@@ -1437,7 +1438,7 @@ async fn a_download_over_the_cap_is_refused_and_leaves_nothing() {
         format!("{}/files/{TOKEN}/edited.jpg?x=1", f.base),
         format!("{}/mcp", f.base),
     ] {
-        assert!(app.download(&bad, &dir, MAX_DOWNLOAD).await.is_err());
+        assert!(app.download(None, &bad, &dir, MAX_DOWNLOAD).await.is_err());
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -1463,7 +1464,7 @@ async fn a_sign_in_under_another_client_id_is_not_used_and_says_why() {
     assert!(st.message.unwrap().contains("Sign in once more"));
     let mcp = app.endpoints.mcp();
     let e = app
-        .proxy("POST", mcp.as_str(), &[], Some(&call("my_photos")))
+        .proxy(None, "POST", mcp.as_str(), &[], Some(&call("my_photos")))
         .await
         .unwrap_err();
     assert!(e.contains("Sign in once more"));
@@ -1520,7 +1521,7 @@ async fn unlinking_during_a_refresh_stays_unlinked() {
     let body = call("my_photos");
     let a = app.clone();
     let refreshing = tokio::spawn(async move {
-        a.proxy("POST", mcp.as_str(), &[], Some(&body))
+        a.proxy(None, "POST", mcp.as_str(), &[], Some(&body))
             .await
             .map(|o| o.status)
     });
@@ -1569,14 +1570,14 @@ async fn a_redirect_from_the_server_is_not_followed() {
     f.state.lock().unwrap().redirect_to = Some(other.base.clone());
     let mcp = app.endpoints.mcp();
     let out = app
-        .proxy("POST", mcp.as_str(), &[], Some(&call("my_photos")))
+        .proxy(None, "POST", mcp.as_str(), &[], Some(&call("my_photos")))
         .await
         .unwrap();
     assert_eq!(out.status, 302);
     assert!(out.headers.iter().all(|(k, _)| k != "location"));
     let dir = temp("redir");
     let url = format!("{}/files/{TOKEN}/edited.jpg", f.base);
-    assert!(app.download(&url, &dir, MAX_DOWNLOAD).await.is_err());
+    assert!(app.download(None, &url, &dir, MAX_DOWNLOAD).await.is_err());
     assert!(
         std::fs::read_dir(&dir)
             .map(|d| d.count() == 0)
@@ -1603,11 +1604,38 @@ async fn a_request_that_is_refused_never_goes_again_with_the_sign_in_of_the_next
     let app = changing_hands(&f, "theirs");
     let url = format!("{}/mcp", f.base);
     let body = r#"{"jsonrpc":"2.0","id":1,"method":"initialize"}"#;
-    let said = app.proxy("POST", &url, &[], Some(body)).await;
+    let said = app.proxy(None, "POST", &url, &[], Some(body)).await;
     assert_eq!(said.err().as_deref(), Some(SIGNED_OUT));
     assert_eq!(f.state.lock().unwrap().mcp_auth, ["Bearer mine"]);
     // Their own goes with their own.
-    let said = app.proxy("POST", &url, &[], Some(body)).await.unwrap();
+    let said = app
+        .proxy(None, "POST", &url, &[], Some(body))
+        .await
+        .unwrap();
     assert_eq!(said.status, 200);
     assert_eq!(f.state.lock().unwrap().mcp_auth[1..], ["Bearer theirs"]);
+}
+
+#[tokio::test]
+async fn a_request_for_a_sign_in_that_is_over_is_not_sent_at_all() {
+    let f = fake().await;
+    let (app, _) = linked(&f).await;
+    let era = Some(app.sign_in().era());
+    let url = format!("{}/mcp", f.base);
+    let body = r#"{"jsonrpc":"2.0","id":1,"method":"initialize"}"#;
+    let said = app.proxy(era, "POST", &url, &[], Some(body)).await;
+    assert_eq!(said.unwrap().status, 200);
+    let sent = f.state.lock().unwrap().mcp_auth.len();
+    someone_else(&app, "theirs");
+    let said = app.proxy(era, "POST", &url, &[], Some(body)).await;
+    assert_eq!(said.err().as_deref(), Some(SIGNED_OUT));
+    assert_eq!(f.state.lock().unwrap().mcp_auth.len(), sent);
+    // Nor is an export fetched, though its link needs no token.
+    let dir = std::env::temp_dir().join(format!("connect-over-{}", std::process::id()));
+    let url = format!("{}/files/{TOKEN}/edited.jpg", f.base);
+    let none = app.download(era, &url, &dir, MAX_DOWNLOAD).await;
+    assert_eq!(none.err().as_deref(), Some(SIGNED_OUT));
+    assert!(!dir.exists());
+    assert!(app.download(None, &url, &dir, MAX_DOWNLOAD).await.is_ok());
+    let _ = std::fs::remove_dir_all(&dir);
 }

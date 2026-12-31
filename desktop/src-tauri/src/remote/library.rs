@@ -421,11 +421,16 @@ pub async fn library_page(app: AppHandle) -> Result<Page, AppError> {
     page(&app.state::<ConnectState>()).await.map_err(no)
 }
 
-/// One of the page's questions about the account, and its answer.
+/// One of the page's questions about the account, and its answer. `era` is of the sign-in it is for (`library_era`), if not the
+/// one there is: a chat's turn asks with the one it began under.
 #[tauri::command]
-pub async fn library_ask(app: AppHandle, asked: Asked) -> Result<Value, AppError> {
+pub async fn library_ask(
+    app: AppHandle,
+    asked: Asked,
+    era: Option<u64>,
+) -> Result<Value, AppError> {
     let account = app.state::<ConnectState>();
-    let account = account.sign_in();
+    let account = account.sign_in_or_now(era);
     while_signed_in(&account, async { ask(&account, &asked).await.map_err(no) }).await
 }
 
@@ -480,7 +485,7 @@ pub async fn library_set_small(
 }
 
 /// The number of the sign-in there is now. Work that waits in the window goes with it: photos (`library_add`) and the steps of a
-/// chat's turn (`account_chat`).
+/// chat's turn (`account_chat`, and its cloud photos).
 // Off the main thread: a sign-in that is being saved holds it up.
 #[tauri::command(async)]
 pub fn library_era(app: AppHandle) -> u64 {
@@ -574,13 +579,18 @@ pub struct Opened {
 }
 
 /// The file of a photo in the photo folder, downloaded if it was not. Without the folder, a copy in the app's own folder.
+/// `era` as for `library_ask`.
 #[tauri::command]
-pub async fn library_file(app: AppHandle, id: String) -> Result<Opened, AppError> {
+pub async fn library_file(
+    app: AppHandle,
+    id: String,
+    era: Option<u64>,
+) -> Result<Opened, AppError> {
     if !is_id(&id) {
         return Err(no(BAD));
     }
     let account = app.state::<ConnectState>();
-    let account = account.sign_in();
+    let account = account.sign_in_or_now(era);
     while_signed_in(&account, async {
         let dir = match super::place_of(&app, &id).await? {
             super::Place::Here(path) => return Ok(Opened { path, here: true }),

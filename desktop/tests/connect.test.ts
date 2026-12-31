@@ -174,6 +174,18 @@ describe('listConnectPhotos', () => {
     expect(sent.length).toBeGreaterThan(2);
     for (const m of sent) expect(allowed(m), m).toBe(true);
   });
+  it('names the sign-in it is for in every request of the session, and none when it was given none', async () => {
+    for (const era of [7, undefined]) {
+      const eras: unknown[] = [];
+      const rust = fakeRust([]);
+      await listConnectPhotos((cmd, args) => {
+        eras.push(args.era);
+        return rust(cmd, args);
+      }, era);
+      expect(eras.length).toBeGreaterThan(2);
+      expect(new Set(eras)).toEqual(new Set([era]));
+    }
+  });
   it('says what Connect said when the tool fails', async () => {
     const rust = async (_c: string, args: Record<string, unknown>) => {
       const msg = JSON.parse((args.body as string) ?? '{}') as { id?: number; method?: string };

@@ -2,6 +2,7 @@
 // and holds every address: the window names a photo by its id. The Photos page (photos-door.ts) and the chat both ask here.
 import { invoke } from '@tauri-apps/api/core';
 import { bytesOf, smallPicture } from './chat/attachments';
+import { signInEra } from './connect';
 import { errorCode, errorText } from './errors';
 
 /** `{ ok: true, ... }`, or `{ ok: false, error }` with a word that the Photos page knows. */
@@ -24,12 +25,13 @@ export async function replyOf(work: Promise<unknown>): Promise<Reply> {
   }
 }
 
-/** One question to the account. What each may ask, and with which fields, Rust checks. */
-export const askLibrary = (what: string, fields: Record<string, unknown> = {}): Promise<Reply> =>
-  replyOf(invoke('library_ask', { asked: { ...fields, do: what } }));
+/** One question to the account. What each may ask, and with which fields, Rust checks. `of`: the sign-in it is for, if that may be over by now. */
+export const askLibrary = (what: string, fields: Record<string, unknown> = {}, of?: number): Promise<Reply> =>
+  replyOf(invoke('library_ask', { asked: { ...fields, do: what }, ...(of === undefined ? {} : { era: of }) }));
 
-/** A photo's file on this computer: the one in the photo folder (`here`), or else a copy that is downloaded now. */
-export const libraryFile = (id: string) => invoke<{ path: string; here: boolean }>('library_file', { id });
+/** A photo's file on this computer: the one in the photo folder (`here`), or else a copy that is downloaded now. `of` as in `askLibrary`. */
+export const libraryFile = (id: string, of?: number) =>
+  invoke<{ path: string; here: boolean }>('library_file', { id, ...(of === undefined ? {} : { era: of }) });
 
 /** The system's file picker: the paths the person chose. */
 export const pickPhotos = () => invoke<string[]>('remote_stored_pick');
@@ -98,12 +100,18 @@ const nameOf = (path: string): string => path.split(/[\\/]/).pop() || path;
 
 /**
  * Adds photos one at a time, after those that are on their way. `tell` hears how far it is, first when it is their turn. `stopped`: those
- * that have not begun by then are not sent. The answer the Photos page waits for.
+ * that have not begun by then are not sent. `under`: the sign-in they go with, which is the one there is now if none is given and never
+ * the one there is when it is their turn. The answer the Photos page waits for.
  */
-export function addPhotos(paths: readonly string[], album: string | undefined, tell: (done: number, of: number) => void, stopped = () => false): Promise<Reply> {
+export function addPhotos(
+  paths: readonly string[],
+  album: string | undefined,
+  tell: (done: number, of: number) => void,
+  stopped = () => false,
+  under: Promise<number> = signInEra()
+): Promise<Reply> {
   const mine = era;
-  // Asked now and not when it is their turn: someone else may be signed in by then, before this window has heard of it.
-  const asked = invoke<number>('library_era').catch(() => null);
+  const asked = under.catch(() => null);
   const work = line.then(async (): Promise<Reply> => {
     const of = await asked;
     const failed: { name: string; error: string }[] = [];

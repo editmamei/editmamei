@@ -229,7 +229,7 @@ async fn sent(
     stopped: Arc<AtomicBool>,
 ) -> Result<Answer, AppError> {
     let connect = app.state::<ConnectState>();
-    let account = era.map_or_else(|| connect.sign_in(), |n| connect.sign_in_of(n));
+    let account = connect.sign_in_or_now(era);
     app.state::<AccountAi>()
         .ask(&account, &ask, &stopped)
         .await

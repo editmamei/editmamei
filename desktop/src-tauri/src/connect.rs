@@ -1327,9 +1327,16 @@ impl ConnectState {
         self.endpoints.is_live()
     }
 
-    /// One request to the MCP endpoint, checked first, with the bearer token added and one refresh on a 401.
+    /// The sign-in with this number, or else the one there is now.
+    pub(crate) fn sign_in_or_now(&self, era: Option<u64>) -> SignIn<'_> {
+        era.map_or_else(|| self.sign_in(), |n| self.sign_in_of(n))
+    }
+
+    /// One request to the MCP endpoint, checked first, with the bearer token added and one refresh on a 401. `era` is of the
+    /// sign-in it is for, if that may be over by now.
     pub async fn proxy(
         &self,
+        era: Option<u64>,
         method: &str,
         url: &str,
         headers: &[(String, String)],
@@ -1338,7 +1345,7 @@ impl ConnectState {
         let mcp = self.endpoints.mcp();
         check_request(&mcp, method, url, body)?;
         let method_up = method.to_ascii_uppercase();
-        let account = self.sign_in();
+        let account = self.sign_in_or_now(era);
         let mut token = account.access_token().await?;
         let mut retried = false;
         loop {
@@ -1393,8 +1400,18 @@ impl ConnectState {
         }
     }
 
-    /// Streams one of Connect's own download links into `dir`. `max` is the size cap in bytes.
-    pub async fn download(&self, raw_url: &str, dir: &Path, max: u64) -> Result<PathBuf, String> {
+    /// Streams one of Connect's own download links into `dir`. `max` is the size cap in bytes. The link needs no token, so nothing
+    /// but this keeps it from work whose sign-in (`era`) is over.
+    pub async fn download(
+        &self,
+        era: Option<u64>,
+        raw_url: &str,
+        dir: &Path,
+        max: u64,
+    ) -> Result<PathBuf, String> {
+        if self.sign_in_or_now(era).is_over() {
+            return Err(SIGNED_OUT.to_string());
+        }
         let url = check_download_url(&self.endpoints, raw_url)?;
         let name = sanitize_file_name(url.path().rsplit('/').next().unwrap_or(""))?;
         let res = self
@@ -1510,9 +1527,10 @@ pub async fn connect_http(
     url: String,
     headers: Vec<(String, String)>,
     body: Option<String>,
+    era: Option<u64>,
 ) -> Result<HttpOut, AppError> {
     state
-        .proxy(&method, &url, &headers, body.as_deref())
+        .proxy(era, &method, &url, &headers, body.as_deref())
         .await
         .map_err(AppError::from)
 }
@@ -1522,13 +1540,14 @@ pub async fn connect_download(
     app: AppHandle,
     state: State<'_, ConnectState>,
     url: String,
+    era: Option<u64>,
 ) -> Result<String, AppError> {
     let home = app
         .path()
         .home_dir()
         .map_err(|_| "Your home folder could not be found.".to_string())?;
     let dir = home.join(".editmamei").join("connect");
-    let path = state.download(&url, &dir, MAX_DOWNLOAD).await?;
+    let path = state.download(era, &url, &dir, MAX_DOWNLOAD).await?;
     Ok(path.to_string_lossy().into_owned())
 }
 

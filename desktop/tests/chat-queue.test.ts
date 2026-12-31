@@ -22,6 +22,13 @@ describe('message queue', () => {
     expect(nextQueued(q(4), 'stopped', 7)).toBeNull();
   });
 
+  it('a message from before a sign-in or sign-out waits for the person, and holds up none typed since', () => {
+    const held = q(4, 5).map((m) => ({ ...m, held: true }));
+    expect(nextQueued(held, 'done', null)).toBeNull();
+    expect(nextQueued([...held, ...q(7)], 'done', null)).toBe(7);
+    expect(nextQueued(held, 'stopped', 5)).toBe(5);
+  });
+
   it('an empty queue sends nothing', () => {
     expect(nextQueued([], 'done', null)).toBeNull();
   });

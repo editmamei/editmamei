@@ -76,7 +76,7 @@ const run = (name: string, args: Args, opts: { signal?: AbortSignal; editing?: b
   return go(name, args, opts);
 };
 const go = (name: string, args: Args, opts: { signal?: AbortSignal; editing?: boolean } = {}) =>
-  cloud.run({ id: 'call', name, args }, { signal: opts.signal ?? live(), editing: opts.editing ?? true, mayRead: (p) => read.push(p) });
+  cloud.run({ id: 'call', name, args }, { era: Promise.resolve(7), signal: opts.signal ?? live(), editing: opts.editing ?? true, mayRead: (p) => read.push(p) });
 const find = (name: string) => run('find_cloud_photos', { name });
 
 describe('a name', () => {
@@ -251,7 +251,7 @@ describe('getting a photo', () => {
     answers.connect_download = '/me/.editmamei/connect/boat.png';
     await find('boat');
     await run('get_cloud_photo', { id: 'export-1' });
-    expect(invoke).toHaveBeenCalledWith('connect_download', { url: LINK });
+    expect(invoke).toHaveBeenCalledWith('connect_download', { url: LINK, era: 7 });
     expect(read).toEqual(['/me/.editmamei/connect/boat.png']);
   });
 
@@ -424,7 +424,7 @@ describe('adding a photo', () => {
 
 describe('the chat', () => {
   const inside = chat as unknown as {
-    runTool(c: { id: string; name: string; args: Args }, s: AbortSignal, m: string): Promise<{ text: string; isError: boolean }>;
+    runTool(c: { id: string; name: string; args: Args }, s: AbortSignal, m: string, era: Promise<number>): Promise<{ text: string; isError: boolean }>;
     needsApproval(c: { id: string; name: string; args: Args }): Promise<Args | null>;
   };
   let count = 0;
@@ -495,13 +495,13 @@ describe('the chat', () => {
     answers.real_path = ({ path }: Args) => path;
     const opens = (file_path: string) => inside.needsApproval(call('open_photo', { file_path }));
     expect(await opens(at)).toMatchObject({ outside: true });
-    await inside.runTool(call('find_cloud_photos', { name: 'boat' }), live(), 'edit');
-    expect((await inside.runTool(call('get_cloud_photo', { id: id(1) }), live(), 'edit')).text).toContain(at);
+    await inside.runTool(call('find_cloud_photos', { name: 'boat' }), live(), 'edit', Promise.resolve(7));
+    expect((await inside.runTool(call('get_cloud_photo', { id: id(1) }), live(), 'edit', Promise.resolve(7))).text).toContain(at);
     expect(await opens(at)).toBeNull();
     expect(await opens('/me/.editmamei/connect/other.jpg')).toMatchObject({ outside: true });
     // A new chat has found and may read nothing.
     chat.clear();
-    expect((await inside.runTool(call('get_cloud_photo', { id: id(1) }), live(), 'edit')).isError).toBe(true);
+    expect((await inside.runTool(call('get_cloud_photo', { id: id(1) }), live(), 'edit', Promise.resolve(7))).isError).toBe(true);
     expect(await opens(at)).toMatchObject({ outside: true });
   });
 
@@ -538,6 +538,64 @@ describe('the chat', () => {
     chat.decide('up', 'add_to_cloud_photos', answer);
     await turn;
     expect(invoke.mock.calls.filter(([c]) => c === 'library_add')).toHaveLength(times);
+  });
+
+  /** A turn on the person's own Anthropic key, in which the model calls these tools one after the other. What it was told of each. */
+  const ownKeyTurn = async (calls: [string, Args][], before: () => void) => {
+    aiSettings.provider = 'anthropic';
+    aiSettings.anthropicChosen = ['claude-x'];
+    aiSettings.anthropicModel = 'claude-x';
+    chat.keySet = true;
+    vi.spyOn(engine, 'ready').mockImplementation(async () => before() as never);
+    vi.spyOn(engine, 'checkEditors').mockResolvedValue(undefined as never);
+    let n = 0;
+    answers.anthropic_chat = () => {
+      const next = calls[n++];
+      return next
+        ? { stop_reason: 'tool_use', content: [{ type: 'tool_use', id: `t${n}`, name: next[0], input: next[1] }] }
+        : { stop_reason: 'end_turn', content: [{ type: 'text', text: 'Done.' }] };
+    };
+    const turn = chat.send('Work on the boat in my cloud photos');
+    if (calls.some(([name]) => name === 'add_to_cloud_photos')) {
+      await vi.waitFor(() => expect(chat.waitingForApproval).toBe(true));
+      chat.decide(`t${calls.length}`, 'add_to_cloud_photos', 'allow');
+    }
+    await turn;
+    return chat.messages.flatMap((m) => (m.role === 'tool' ? [m] : []));
+  };
+  const all: [string, Args][] = [
+    ['find_cloud_photos', { name: 'boat' }],
+    ['get_cloud_photo', { id: id(1) }],
+    ['add_to_cloud_photos', { file_path: '/me/boat.jpg' }]
+  ];
+
+  it('asks for every cloud photo of a turn with the sign-in the turn began under, with any provider', async () => {
+    answers.library_ask = account([photo(1, 'boat.jpg')], [{ id: id(90), name: 'Boat trip', photos: [] }]);
+    answers.library_file = { path: '/me/.editmamei/connect/boat.jpg', here: false };
+    answers.library_add = { ok: true, id: id(9), already: false };
+    // Someone else signs in while the engine starts, and this window has not heard of it.
+    const told = await ownKeyTurn(all, () => (answers.library_era = 8));
+    expect(told.map((m) => m.isError)).toEqual([false, false, false]);
+    const sent = invoke.mock.calls.filter(([c]) => ['library_ask', 'library_file', 'library_add'].includes(c));
+    // The newest, the albums, the album of that name, the file and the upload.
+    expect(sent).toHaveLength(5);
+    for (const [c, args] of sent) expect(args, c).toMatchObject({ era: 7 });
+    expect(listConnectPhotos).toHaveBeenCalledWith(undefined, 7);
+  });
+
+  it('tells the model that nothing was done once the sign-in of the turn is over', async () => {
+    answers.library_ask = account([photo(1, 'boat.jpg')]);
+    answers.library_file = refusal('signed_out');
+    answers.library_add = refusal('signed_out');
+    const told = await ownKeyTurn(all, () => {});
+    expect(told[0]!.isError).toBe(false);
+    for (const m of told.slice(1)) {
+      expect(m.isError).toBe(true);
+      expect(JSON.stringify(m)).toContain('ended or changed after their last message');
+    }
+    answers.library_ask = refusal('signed_out');
+    listConnectPhotos.mockRejectedValue(new Error('Your sign-in has ended.'));
+    expect(await find('boat')).toMatchObject({ isError: true, text: expect.stringContaining('ended or changed after their last message') });
   });
 
   it('gives a panel none of the three', async () => {

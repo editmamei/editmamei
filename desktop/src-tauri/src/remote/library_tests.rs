@@ -421,8 +421,12 @@ async fn what_one_person_began_never_goes_to_the_account_of_the_next() {
     let late = app.sign_in_of(account.era());
     let sent = while_signed_in(&late, async { Ok(add(&late, &photo, None).await.unwrap()) });
     assert_eq!(sent.await.unwrap_err().code, SIGNED_OUT);
-    // A question that was only just asked, and one whose token is refused now.
+    // So is that of a chat's turn, for its questions and for the photo it opens.
     let q = Asked::Summary {};
+    let turn = app.sign_in_or_now(Some(account.era()));
+    assert_eq!(ask(&turn, &q).await, Err(SIGNED_OUT));
+    assert_eq!(begin(&turn, ID, "file", 99).await.err(), Some(SIGNED_OUT));
+    // A question that was only just asked, and one whose token is refused now.
     assert_eq!(ask(&account, &q).await, Err(SIGNED_OUT));
     assert!(account.refresh("mine").await.is_err());
     {
@@ -431,7 +435,7 @@ async fn what_one_person_began_never_goes_to_the_account_of_the_next() {
         assert_eq!(seen[0].bearer, "Bearer mine");
     }
     // Their own work goes with their own sign-in.
-    assert_eq!(ask(&app.sign_in(), &q).await, Ok(ok));
+    assert_eq!(ask(&app.sign_in_or_now(None), &q).await, Ok(ok));
     assert_eq!(a.seen.lock().unwrap()[1].bearer, "Bearer theirs");
 }
 
