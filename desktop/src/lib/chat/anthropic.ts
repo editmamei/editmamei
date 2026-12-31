@@ -2,6 +2,7 @@
 // reaches this code; a server reaches it with fetchAnthropicIO.
 import {
   type ChatMsg,
+  type ImagePart,
   type Provider,
   type ProviderReply,
   type ProviderRequest,
@@ -9,6 +10,7 @@ import {
   type ToolSpec,
   type Usage
 } from './types';
+import { imagesLeftOut, imagesOf, OLDER_IMAGE_NOTE, OLDER_PHOTO_NOTE } from './images';
 import { newestDocIndex, sendable, textWithoutPdfText } from './documents';
 
 /** The model chosen when the user has not picked one. Any model id can be typed in Settings. */
@@ -132,9 +134,7 @@ type Block = (
 /** A `system` message in the conversation carries tool additions (inline-tools); it is never a prompt. */
 type AMsg = { role: 'user' | 'assistant' | 'system'; content: Block[] };
 
-const IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
-
-const imageBlock = (i: { data: string; mimeType: string }): Block => ({
+const imageBlock = (i: ImagePart): Block => ({
   type: 'image',
   source: { type: 'base64', media_type: i.mimeType, data: i.data }
 });
@@ -156,6 +156,10 @@ function keptBlocks(m: Extract<ChatMsg, { role: 'assistant' }>, model: string): 
   if (!blocks.some((b) => b.type === 'text' || b.type === 'tool_use')) return null;
   return blocks.map((b) => ({ ...b }) as unknown as Block);
 }
+
+/** A message's images, or a note in their place when they stay behind. */
+const imageBlocks = (m: ChatMsg, leftOut: boolean): Block[] =>
+  leftOut ? [{ type: 'text', text: m.role === 'user' && !m.fromPanel ? OLDER_PHOTO_NOTE : OLDER_IMAGE_NOTE }] : imagesOf(m).map(imageBlock);
 
 /**
  * `replayTo`: the model the request goes to, when its own earlier replies go back as they arrived. `deferred`: the
@@ -180,6 +184,7 @@ export function toAnthropicMessages(messages: ChatMsg[], replayTo?: string, defe
   };
   // Only the newest message's PDFs go as documents; earlier ones stay as their text.
   const docsAt = newestDocIndex(messages);
+  const leftOut = imagesLeftOut(messages);
   for (const [idx, m] of messages.entries()) {
     if (m.role === 'user') {
       const blocks: Block[] = [];
@@ -190,7 +195,7 @@ export function toAnthropicMessages(messages: ChatMsg[], replayTo?: string, defe
       }
       const text = docs.length ? textWithoutPdfText(m.text, docs) : m.text;
       if (text) blocks.push({ type: 'text', text });
-      for (const i of m.images ?? []) if (IMAGE_TYPES.has(i.mimeType)) blocks.push(imageBlock(i));
+      blocks.push(...imageBlocks(m, leftOut.has(idx)));
       add('user', blocks);
     } else if (m.role === 'assistant') {
       flush();
@@ -204,8 +209,7 @@ export function toAnthropicMessages(messages: ChatMsg[], replayTo?: string, defe
       for (const c of m.toolCalls) blocks.push({ type: 'tool_use', id: c.id, name: c.name, input: c.args });
       add('assistant', blocks);
     } else if (m.role === 'tool') {
-      const content: Block[] = [{ type: 'text', text: m.text || '(no output)' }];
-      for (const i of m.images) if (IMAGE_TYPES.has(i.mimeType)) content.push(imageBlock(i));
+      const content: Block[] = [{ type: 'text', text: m.text || '(no output)' }, ...imageBlocks(m, leftOut.has(idx))];
       add('user', [{ type: 'tool_result', tool_use_id: m.callId, content, ...(m.isError ? { is_error: true } : {}) }]);
       for (const name of Array.isArray(m.loaded) ? m.loaded : []) {
         if (!deferred?.has(name) || surfaced.has(name)) continue;
