@@ -13,7 +13,7 @@ import { getContextInfo } from '../api/extendscript/_helpers.js';
 import { jsLit, jsNum } from '../utils/jsx.js';
 import { closeLeftoverWorkingCopiesJsx } from '../utils/temp-doc-cleanup.js';
 import { runScript } from '../utils/run-script.js';
-import { TempDir, userOwnedTempRoot } from '../utils/temp.js';
+import { TempDir } from '../utils/temp.js';
 import { decodeJpegBuffer, type DecodedImage } from './runtime.js';
 import {
   mapDetectionToDoc,
@@ -99,10 +99,7 @@ export async function detectActiveDoc(
   const readFileFn = deps.readFile ?? readFile;
   const decodeFn = deps.decode ?? decodeJpegBuffer;
   const maxDimension = opts.maxDimension ?? 1024;
-  const dir =
-    process.platform === 'darwin'
-      ? await TempDir.createWithRoot(userOwnedTempRoot(), 'editmamei-detect-')
-      : await TempDir.create('editmamei-detect-');
+  const dir = await TempDir.createForPhotoshop('editmamei-detect-');
   try {
     const tempPath = dir.path('detect.jpg');
     const script = `

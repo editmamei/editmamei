@@ -14,7 +14,7 @@ import {
 import { jsLit, jsNum } from '../utils/jsx.js';
 import { closeLeftoverWorkingCopiesJsx } from '../utils/temp-doc-cleanup.js';
 import { runScript } from '../utils/run-script.js';
-import { TempDir, userOwnedTempRoot } from '../utils/temp.js';
+import { TempDir } from '../utils/temp.js';
 import { validateArgs, type JsonSchemaObject } from '../utils/validate.js';
 import { ANNOTATED_PREVIEW_TIMEOUT_MS } from '../utils/operation-timeouts.js';
 import { toolErrorResult, runSnippetTool } from '../utils/tool-helpers.js';
@@ -990,18 +990,7 @@ async function getPreview(
           shown = { left: rgL, top: rgT, right: rgR, bottom: rgB };`
       : '';
 
-    // 2026-06-08: on macOS, `tmpdir()` can return `/tmp` and Photoshop's
-    // saveAs to `/tmp` paths silently fails — saveAs returns success but
-    // no file is written, then the readFile below throws ENOENT. Confirmed
-    // against a v0.5.3 Mac session NDJSON where two get_preview calls hit
-    // exactly this. The userOwnedTempRoot() helper resolves to
-    // `~/Library/Caches/editmamei/tmp` on macOS, which is a user-owned
-    // cache directory PS can definitely write to. On Windows and Linux
-    // the default tmpdir() path is fine; only macOS needs the override.
-    const dir =
-      process.platform === 'darwin'
-        ? await TempDir.createWithRoot(userOwnedTempRoot(), 'editmamei-preview-')
-        : await TempDir.create('editmamei-preview-');
+    const dir = await TempDir.createForPhotoshop('editmamei-preview-');
     try {
       const tempPath = dir.path('preview.jpg');
 

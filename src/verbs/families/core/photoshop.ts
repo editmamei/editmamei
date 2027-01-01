@@ -255,11 +255,14 @@ const selectAi = (tool: string) =>
     return r;
   });
 
-/** What is selected, measured on a temporary channel; the history steps back over that channel. */
-const READ_SELECTION_INFO = `if(!app.documents.length)return {has_selection:false};
+/**
+ * What is selected, measured on a temporary channel; the history steps back over that channel.
+ * Photoshop set to keep very few history states can't: the channel is gone by then all the same.
+ */
+export const READ_SELECTION_INFO = `if(!app.documents.length)return {has_selection:false};
 ${getSelectionInfo}
 var dh=app.activeDocument;var h0=dh.activeHistoryState;
-try{return getSelectionInfo();}finally{if(dh.activeHistoryState!==h0)dh.activeHistoryState=h0;}`;
+try{return getSelectionInfo();}finally{try{if(dh.activeHistoryState!==h0)dh.activeHistoryState=h0;}catch(e){}}`;
 
 async function readSelection(ctx: BindContext): Promise<ToolResult> {
   const info = await runAside(ctx, READ_SELECTION_INFO);

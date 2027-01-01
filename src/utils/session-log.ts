@@ -449,6 +449,32 @@ export const ERROR_CLASS_TABLE: Array<{ errorClass: string; pattern: RegExp }> =
   // channel_not_found above rather than widening that pattern.
   { errorClass: 'channel_not_visible', pattern: /histogram for visible channels/i },
   // ── PS-native outcomes ───────────────────────────────────────────────────
+  // The selection preview names the step that failed (look/photoshop.ts). First, as its message
+  // can also say that a command is not available.
+  {
+    errorClass: 'selection_preview_store_failed',
+    pattern: /\(selection preview step: store;/,
+  },
+  {
+    errorClass: 'selection_preview_copy_failed',
+    pattern: /\(selection preview step: copy;/,
+  },
+  {
+    errorClass: 'selection_preview_restore_failed',
+    pattern: /\(selection preview step: restore;/,
+  },
+  {
+    errorClass: 'selection_preview_resize_failed',
+    pattern: /\(selection preview step: resize;/,
+  },
+  {
+    errorClass: 'selection_preview_draw_failed',
+    pattern: /\(selection preview step: draw;/,
+  },
+  {
+    errorClass: 'selection_preview_save_failed',
+    pattern: /\(selection preview step: save;/,
+  },
   { errorClass: 'ps_command_unavailable', pattern: /not currently available/i },
   {
     errorClass: 'timeout',

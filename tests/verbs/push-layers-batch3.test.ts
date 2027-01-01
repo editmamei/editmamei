@@ -384,7 +384,7 @@ describe('get_histogram selected_only on a multi-layer document', () => {
     expect(s).toContain('dup.selection.load(sel)');
     // The source is brought forward before its history steps back past the temp channel, and the
     // copy is brought forward again before it is measured.
-    expect(s).toContain('app.activeDocument=src;src.activeHistoryState=hs');
+    expect(s).toContain('app.activeDocument=src;try{src.activeHistoryState=hs;}');
     expect(s.indexOf('undoKeep();\napp.activeDocument=dup')).toBeGreaterThan(
       s.indexOf('src.duplicate(')
     );

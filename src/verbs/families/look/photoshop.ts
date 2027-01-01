@@ -5,7 +5,7 @@
  * of a document reads only the active layer, and ps_compare_regions replaced the selection.
  */
 import { readFile } from 'node:fs/promises';
-import { TempDir, userOwnedTempRoot } from '../../../utils/temp.js';
+import { TempDir } from '../../../utils/temp.js';
 import { VerbError, type AdapterBindings, type Binding } from '../../types.js';
 import { HAS_SELECTION, script } from '../../adapters/photoshop-lib.js';
 import { must, ok, sc } from '../../adapters/util.js';
@@ -24,6 +24,13 @@ const bind = (tool: string, run: Binding['run'], extra: Partial<Binding> = {}): 
 });
 
 /**
+ * The body that takes the temp selection channel `ch` out of `src` again: the history steps back to
+ * `hs`, so nothing is left to undo. Photoshop set to keep very few history states has dropped `hs`
+ * by then, and the channel is removed by hand.
+ */
+const TAKE_CHANNEL_OUT = `app.activeDocument=src;try{src.activeHistoryState=hs;}catch(e){if(ch)ch.remove();src.activeChannels=src.componentChannels;}`;
+
+/**
  * The 256 counts of luminance, red, green and blue for each region (or the whole image, for
  * null), read from a merged RGB copy that is closed before the script returns. With selectedOnly
  * the copy keeps the document's selection and a region narrows it.
@@ -35,12 +42,12 @@ var R=${list};
 for(var i=0;i<R.length;i++){var r=R[i];if(r&&(r.x<0||r.y<0||r.x+r.width>W||r.y+r.height>H))throw new Error('Each region must lie inside the image, which is '+W+' x '+H+' px.');}
 function a(h){var o=[];for(var k=0;k<h.length;k++)o.push(h[k]);return o;}
 var SEL=${selectedOnly};
-var keep=false,hs=src.activeHistoryState;
-function undoKeep(){if(!keep)return;keep=false;app.activeDocument=src;src.activeHistoryState=hs;}
-if(SEL){if(!${HAS_SELECTION})throw new Error('Nothing is selected: selected_only needs a selection.');
-keep=true;var ch=src.channels.add();ch.name='editmamei-measure-sel';src.selection.store(ch);}
+var keep=false,ch=null,hs=src.activeHistoryState;
+function undoKeep(){if(!keep)return;keep=false;${TAKE_CHANNEL_OUT}}
+if(SEL&&!${HAS_SELECTION})throw new Error('Nothing is selected: selected_only needs a selection.');
 var dup=null;var out=[];
 try{
+if(SEL){keep=true;ch=src.channels.add();ch.name='editmamei-measure-sel';src.selection.store(ch);}
 dup=src.duplicate('editmamei-measure',true);
 // Stepping the source's history back to before the temp channel removes it and restores the
 // selection exactly; the source must be frontmost for that.
@@ -152,35 +159,41 @@ const putLiveBack = (kept: boolean) =>
  * The live selection drawn twice in a small merged copy: `overlay` red over the photo, `mask`
  * black on white. The copy gets the selection as a channel, as a merged copy keeps none; stepping
  * the photo's history back takes the channel out again, so the drawing adds nothing to undo.
+ * A general Photoshop error names the step it came from; `session-log.ts` reads the step.
  */
 export function seeScript(overlay: string, mask: string, maxPx: number): string {
   const save = (path: string) => `dup.saveAs(new File(${JSON.stringify(path)}),jpg,true);`;
   return `if(!${HAS_SELECTION})return {rendered:false};
-var src=app.activeDocument,hs=src.activeHistoryState,dup=null,kept=false;
-function back(){if(!kept)return;kept=false;app.activeDocument=src;src.activeHistoryState=hs;}
+var src=app.activeDocument,hs=src.activeHistoryState,dup=null,ch=null,kept=false,step='store';
+var kind='mode '+String(src.mode).replace('DocumentMode.','')+', depth '+String(src.bitsPerChannel).replace('BitsPerChannelType.','');
+function back(){if(!kept)return;kept=false;${TAKE_CHANNEL_OUT}}
 function rgb(r,g,b){var k=new SolidColor();k.rgb.red=r;k.rgb.green=g;k.rgb.blue=b;return k;}
 var jpg=new JPEGSaveOptions();jpg.quality=7;jpg.embedColorProfile=false;
 try{
-kept=true;var ch=src.channels.add();ch.name='editmamei-see';src.selection.store(ch);
-dup=src.duplicate('editmamei-see',true);back();app.activeDocument=dup;
+kept=true;ch=src.channels.add();ch.name='editmamei-see';src.selection.store(ch);
+step='copy';dup=src.duplicate('editmamei-see',true);step='restore';back();app.activeDocument=dup;step='resize';
 if(dup.bitsPerChannel!=BitsPerChannelType.EIGHT)dup.bitsPerChannel=BitsPerChannelType.EIGHT;
 if(dup.mode!=DocumentMode.RGB)dup.changeMode(ChangeMode.RGB);
 var W=dup.width.as('px'),H=dup.height.as('px'),k=${maxPx}/Math.max(W,H);
 if(k<1)dup.resizeImage(UnitValue(Math.max(1,Math.round(W*k)),'px'),UnitValue(Math.max(1,Math.round(H*k)),'px'),null,ResampleMethod.BICUBIC);
-dup.activeChannels=dup.componentChannels;
+step='draw';dup.activeChannels=dup.componentChannels;
 var sel=dup.channels.getByName('editmamei-see');
 dup.artLayers.add();dup.selection.load(sel);dup.selection.fill(rgb(255,0,0),ColorBlendMode.NORMAL,50,false);
-dup.selection.deselect();${save(overlay)}
-dup.selection.selectAll();dup.selection.fill(rgb(255,255,255));
+dup.selection.deselect();step='save';${save(overlay)}
+step='draw';dup.selection.selectAll();dup.selection.fill(rgb(255,255,255));
 dup.selection.load(sel);dup.selection.fill(rgb(0,0,0));
-dup.selection.deselect();${save(mask)}
+dup.selection.deselect();step='save';${save(mask)}
+}catch(e){
+var said=String(e.message);
+if(e.number!==8800&&e.number!==-25920&&e.number!==-25923&&!/general photoshop error/i.test(said))throw e;
+var named=new Error(said+' (selection preview step: '+step+'; '+kind+')');try{named.number=e.number;named.line=e.line;}catch(x){}throw named;
 }finally{if(dup)dup.close(SaveOptions.DONOTSAVECHANGES);back();app.activeDocument=src;}
 return {rendered:true};`;
 }
 
 async function previewCurrent(a: Record<string, unknown>, ctx: Parameters<Binding['run']>[1]) {
   const view = String(a.view ?? 'overlay');
-  const dir = await TempDir.createWithRoot(userOwnedTempRoot(), 'editmamei-see-');
+  const dir = await TempDir.createForPhotoshop('editmamei-see-');
   try {
     const at = { overlay: dir.path('overlay.jpg'), mask: dir.path('mask.jpg') };
     const r = (await runAside(ctx, seeScript(at.overlay, at.mask, Number(a.max_px ?? 1024)))) as

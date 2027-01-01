@@ -73,6 +73,27 @@ describe('the Photoshop history tracker', () => {
     }
   });
 
+  it('a read that could not step back ends the record, so undo never brings its channel back', async () => {
+    const before = { names: ['A', 'B', 'C'], index: 2 };
+    for (const names of [
+      ['Set Selection', 'New Channel', 'Delete Channel'],
+      ['C', 'New Channel', 'Delete Channel'],
+    ]) {
+      setTrackedHistory(doc, { undo: [1, 1], redo: [], last: before });
+      const c = ctx([{ result: 'drawn', before, after: { names, index: 2 } }] as never);
+      expect(await runAside(c, 'return 1;')).toBe('drawn');
+      expect(trackedHistory(doc)).toBeUndefined();
+    }
+  });
+
+  it('a read keeps the record when Photoshop dropped its oldest states for it', async () => {
+    const before = { names: ['A', 'B', 'C', 'D', 'E'], index: 4 };
+    const after = { names: ['D', 'E', 'New Channel', 'Rename', 'Set Selection'], index: 1 };
+    setTrackedHistory(doc, { undo: [1], redo: [], last: before });
+    await runAside(ctx([{ result: 'drawn', before, after }] as never), 'return 1;');
+    expect(trackedHistory(doc)).toEqual({ undo: [1], redo: [], last: after });
+  });
+
   it('records each call, and drops the record when the history changed in between', async () => {
     const c = ctx([
       { names: ['Open'], index: 0 },
