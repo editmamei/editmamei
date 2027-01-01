@@ -30,6 +30,12 @@ describe('several open documents', () => {
   let next: number;
   /** Whether the editor's documents belong to one conversation, so that two can use one id. */
   let ownDocuments = false;
+  /** What the editor answers, for now, when it is asked about a document it has open. */
+  let busy: string | undefined;
+  /** The one document it answers so about. All of them when undefined. */
+  let busyWith: string | undefined;
+  /** Whether the editor can't list its documents, for now. */
+  let unlisted = false;
   /** Runs while the engine reads a document's size. */
   let meanwhile: (() => Promise<unknown>) | undefined;
 
@@ -49,6 +55,9 @@ describe('several open documents', () => {
     chat = 'one';
     next = 1;
     ownDocuments = false;
+    busy = undefined;
+    busyWith = undefined;
+    unlisted = false;
     meanwhile = undefined;
     const run = (f: (a: Args, d: Doc, ctx: BindContext) => ToolResult) => ({
       run: async (a: Args, ctx: BindContext) => {
@@ -63,7 +72,10 @@ describe('several open documents', () => {
       editor,
       presenceTool: 'there',
       documentsPerConversation: () => ownDocuments,
-      listDocuments: async () => [...docs.keys()].map((id) => ({ id, name: id, active: false })),
+      listDocuments: async () => {
+        if (unlisted) throw new Error('no answer');
+        return [...docs.keys()].map((id) => ({ id, name: id, active: false }));
+      },
       bindings: {
         open_photo: { default: opens },
         new_canvas: { default: opens },
@@ -84,6 +96,8 @@ describe('several open documents', () => {
               const f = meanwhile;
               meanwhile = undefined;
               await f?.();
+              if (busy !== undefined && (busyWith ?? ctx.doc!.id) === ctx.doc!.id)
+                return { isError: true, content: busy ? [{ type: 'text', text: busy }] : [] };
               const d = docs.get(ctx.doc!.id);
               return d ? did(d.size) : { isError: true, content: [] };
             },
@@ -147,6 +161,36 @@ describe('several open documents', () => {
     const critic = r.structuredContent?.critic as { checklist: { goal: string }[] } | undefined;
     return (critic?.checklist ?? []).map((p) => p.goal);
   };
+
+  it('says why an open document could not be read, and only calls one that is gone not open', async () => {
+    const a = await open();
+    const unread = `The checklist was not kept: ${a} could not be read just now.`;
+    // The editor may give no reason, or not be able to list its documents either.
+    for (const [said, lists] of [
+      ['The editor is printing.', true],
+      ['The editor is printing.', false],
+      ['', true],
+    ] as const) {
+      busy = said;
+      unlisted = !lists;
+      const r = await plan({ document: a, checklist: [CUP] });
+      expect(r).toMatchObject({ isError: true, structuredContent: { code: 'edit_failed' } });
+      expect(textOf(r)).toContain(`${unread} ${said}`.trim());
+      expect(textOf(r)).not.toContain('No open document');
+    }
+    unlisted = false;
+    // Nothing is kept for a set when one of it can't be read.
+    const b = await open();
+    busy = 'The editor is printing.';
+    busyWith = '2';
+    const set = await plan({ documents: [a, b], checklist: [CUP] });
+    expect(textOf(set)).toContain(`The checklist was not kept: ${b} could not be read just now.`);
+    busyWith = undefined;
+    docs.clear();
+    const gone = await plan({ document: a, checklist: [CUP] });
+    expect(gone).toMatchObject({ isError: true, structuredContent: { code: 'no_document' } });
+    expect(textOf(gone)).toContain(`No open document is "${a}"`);
+  });
 
   it('are planned with their list alone where each point can be measured, also when a job is named', async () => {
     const a = await open();
@@ -356,6 +400,13 @@ describe('several open documents', () => {
       const said = `${c} has no checklist and no edits. ps:77 is not open.`;
       expect(r.structuredContent!.warning).toBe(said);
       expect(textOf(r)).toContain(said);
+      busy = 'The editor is printing.';
+      busyWith = '3';
+      const later = await review([a, c, 'ps:77'], noMindset);
+      busy = undefined;
+      expect(later.structuredContent!.warning).toBe(
+        `${c} could not be read just now. ps:77 is not open.`
+      );
       // Its own warning stays beside that of a mindset's critic.
       const warned = await review([a, c], () => did({ warning: 'Too dark.' }));
       expect(warned.structuredContent!.warning).toBe(

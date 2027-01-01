@@ -471,8 +471,20 @@ export class VerbEngine {
     const ctx = await this.lookingAt(doc);
     if (!ctx) return undefined;
     const save = this.router.available(doc.editor, 'export_photo', 'default');
+    let why = '';
     return {
-      read: this.reader(doc.editor, ctx),
+      read: this.reader(doc.editor, ctx, (message) => (why = message)),
+      unread: async () => {
+        try {
+          const open = await this.router
+            .adapter(doc.editor)
+            ?.listDocuments({ ...ctx, doc: undefined });
+          return open?.some((d) => d.id === doc.id) ? why : undefined;
+        } catch {
+          // Nothing says that it is not open.
+          return why;
+        }
+      },
       smallerCopies: save?.fullSizeOnly !== true,
       picture: async (region) => {
         if (!this.measuring()) return undefined;
@@ -1030,9 +1042,10 @@ export class VerbEngine {
     };
   }
 
-  private reader(editor: EditorId, ctx: BindContext): DocReader {
+  /** `why` is told what a read that failed said. */
+  private reader(editor: EditorId, ctx: BindContext, why?: (message: string) => void): DocReader {
     return new DocReader(
-      (verb, op, args) => this.side(editor, ctx, verb, op, args),
+      (verb, op, args) => this.side(editor, ctx, verb, op, args, why),
       (verb, op) => this.router.available(editor, verb, op) !== undefined
     );
   }

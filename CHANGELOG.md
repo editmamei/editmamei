@@ -12,6 +12,8 @@ earlier versions are preserved in the archived wiki repository's
 
 ### Fixed
 
+- **`plan_edit` says why a photo could not be read.** When the editor was busy with other work, it told the assistant that the photo was
+  not open, though it was. The assistant now gets the editor's own reason and can send the checklist again.
 - **A chat reply from Editmamei AI ends when someone else signs in to Editmamei Desktop.** On a computer that two people share, the reply
   could go on with the second person's sign-in. The check for Pro ends with its sign-in too.
 - **Cloud photos in a chat reply stay with the person who asked.** If someone else signs in to Editmamei Desktop while the assistant is
