@@ -57,8 +57,8 @@ try {
   await request('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'mindset-teasers', version: '1.0.0' } });
   send({ jsonrpc: '2.0', method: 'notifications/initialized' });
   const tools = (await request('tools/list', {})).tools.map((t) => t.name);
-  const tool = tools.includes('ps_my_mindset') ? 'ps_my_mindset' : tools.includes('gimp_my_mindset') ? 'gimp_my_mindset' : null;
-  if (!tool) throw new Error('this engine has no mindset tool: pass a Pro engine');
+  const tool = 'my_mindset';
+  if (!tools.includes(tool)) throw new Error('this engine has no mindset tool: pass a Pro engine');
   const call = async (args) => {
     const r = await request('tools/call', { name: tool, arguments: args });
     if (r.isError) throw new Error(JSON.stringify(r.content));
