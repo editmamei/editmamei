@@ -23,6 +23,8 @@ earlier versions are preserved in the archived wiki repository's
 - **A long chat with Claude or GPT-6 Luna keeps going in Editmamei Desktop.** After many previews it stopped with "This is more than
   Editmamei AI can read at once", even with much of its memory free. The oldest previews now stay behind when there are too many, and the
   assistant can take a new one. Photos you attached stay with the chat for as long as they fit. You still see every picture in the chat.
+- **The Mindsets preview in Editmamei Desktop says the Portraitist.** On the free plan it still showed the mindset's old name, the
+  Retoucher.
 
 ## [Editmamei Desktop 0.12.8] — 2026-12-30
 

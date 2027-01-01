@@ -17,7 +17,7 @@ const desktop = resolve(here, '..');
 const argv = process.argv.slice(2);
 const opt = (n, d) => (argv.indexOf(n) >= 0 ? argv[argv.indexOf(n) + 1] : d);
 const source = opt('--engine-source', undefined);
-if (!source) throw new Error('pass --engine-source <built Pro engine tree> (the public engine has no mindset tools)');
+if (!source) throw new Error('pass --engine-source <built Pro engine tree> (the public engine refuses the mindset calls)');
 const out = resolve(opt('--out', join(desktop, 'src-tauri', 'resources', 'teasers')));
 const entry = join(resolve(source), 'dist', 'index.js');
 if (!existsSync(entry)) throw new Error(`no built engine at ${entry}; build it first`);
@@ -57,8 +57,8 @@ try {
   await request('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'mindset-teasers', version: '1.0.0' } });
   send({ jsonrpc: '2.0', method: 'notifications/initialized' });
   const tools = (await request('tools/list', {})).tools.map((t) => t.name);
-  const tool = tools.includes('ps_my_mindset') ? 'ps_my_mindset' : tools.includes('gimp_my_mindset') ? 'gimp_my_mindset' : null;
-  if (!tool) throw new Error('this engine has no mindset tool: pass a Pro engine');
+  const tool = 'my_mindset';
+  if (!tools.includes(tool)) throw new Error('this engine does not offer my_mindset: pass a built Pro engine, 2.0 or later');
   const call = async (args) => {
     const r = await request('tools/call', { name: tool, arguments: args });
     if (r.isError) throw new Error(JSON.stringify(r.content));
