@@ -25,8 +25,12 @@ import { lookOf, PlanKeeper, sameList, sameSize, type Photo, type Size } from '.
 
 /** What can be read of a document. `picture`: of all of it, or of a part; none when they are off. */
 export interface PlanSight {
+  /** Whether the editor could turn to the document. Nothing of it can be read when it could not. */
+  reached: boolean;
   read: DocReader;
   picture(region?: Box): Promise<ToolResult | undefined>;
+  /** What the last failed read said (it may be nothing). Undefined when the editor says that the document is not open. */
+  unread(): Promise<string | undefined>;
   /** Whether a save can write a copy smaller than the document. */
   smallerCopies: boolean;
 }
@@ -278,7 +282,17 @@ export class PlanDesk {
       if (size) {
         // One photo named twice is no set.
         if (!at.some((a) => a.photo === one!.photo)) at.push({ ...one!, sight: sight!, size });
-      } else if (document !== undefined) {
+      } else {
+        const why = await sight?.unread();
+        // The one in use that gives no reason may be of an editor that never tells a size.
+        if (document === undefined ? why : why !== undefined) {
+          const name = this.deps.nameOf(one!.doc);
+          throw new VerbError(
+            `The checklist was not kept: ${name} could not be read just now. ${why}`.trim(),
+            'edit_failed'
+          );
+        }
+        if (document === undefined) continue;
         throw new VerbError(
           `No open document is ${JSON.stringify(document)}. inspect what=documents lists them.`,
           'no_document'
@@ -352,7 +366,10 @@ export class PlanDesk {
     const p = this.keeper.get(at.photo);
     if (p?.mindset) return {};
     const sight = await this.deps.sight(at.doc);
-    if (!sight || !(await sizeOf(sight))) return { instead: 'is not open' };
+    if (!sight || !(await sizeOf(sight))) {
+      const open = (await sight?.unread()) !== undefined;
+      return { instead: open ? 'could not be read just now' : 'is not open' };
+    }
     if (!this.toCheck(p)) return { instead: 'has no checklist and no edits' };
     return { instead: 'has no checklist; nothing is off in it' };
   }
@@ -390,7 +407,7 @@ export class PlanDesk {
     const p = this.keeper.get(photo);
     if (!p || !this.toCheck(p)) return undefined;
     const sight = await this.deps.sight(doc);
-    if (!sight) return undefined;
+    if (!sight?.reached) return undefined;
     const strict = this.deps.strict();
     const picture = await sight.picture();
     const size = await sizeOf(sight);

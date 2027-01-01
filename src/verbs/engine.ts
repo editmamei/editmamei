@@ -466,16 +466,36 @@ export class VerbEngine {
     return doc && photo !== undefined ? { doc, photo } : undefined;
   }
 
-  /** What can be read of a document for a check of its plan. Undefined when it can't be reached. */
-  private async sightOf(doc: DocRef): Promise<PlanSight | undefined> {
-    const ctx = await this.lookingAt(doc);
-    if (!ctx) return undefined;
+  /** What can be read of a document for a check of its plan. */
+  private async sightOf(doc: DocRef): Promise<PlanSight> {
+    let why = '';
+    const failed = (message: string) => (why = message);
+    const there = await this.lookingAt(doc, failed);
+    const ctx = there ?? this.context(doc, doc.editor);
     const save = this.router.available(doc.editor, 'export_photo', 'default');
     return {
-      read: this.reader(doc.editor, ctx),
+      reached: there !== undefined,
+      // Without the document in front, a read could be of another one.
+      read: there
+        ? this.reader(doc.editor, ctx, failed)
+        : new DocReader(
+            async () => undefined,
+            () => false
+          ),
+      unread: async () => {
+        try {
+          const open = await this.router
+            .adapter(doc.editor)
+            ?.listDocuments({ ...ctx, doc: undefined });
+          return open?.some((d) => d.id === doc.id) ? why : undefined;
+        } catch {
+          // Nothing says that it is not open.
+          return why;
+        }
+      },
       smallerCopies: save?.fullSizeOnly !== true,
       picture: async (region) => {
-        if (!this.measuring()) return undefined;
+        if (!there || !this.measuring()) return undefined;
         try {
           const look = this.router.available(doc.editor, 'preview', 'default');
           const seen = await look?.run({ max_px: SEEN_PX, ...(region ? { region } : {}) }, ctx);
@@ -567,13 +587,20 @@ export class VerbEngine {
     return this.plans.withAsk(shown, photo);
   }
 
-  /** The context for reading `doc`, made the one the editor acts on. Undefined when it can't be. */
-  private async lookingAt(doc: DocRef): Promise<BindContext | undefined> {
+  /**
+   * The context for reading `doc`, made the one the editor acts on. Undefined when it can't be, and
+   * `why` is told what the editor said.
+   */
+  private async lookingAt(
+    doc: DocRef,
+    why?: (message: string) => void
+  ): Promise<BindContext | undefined> {
     const ctx = this.context(doc, doc.editor);
     try {
       await this.deps.adapters.find((a) => a.editor === doc.editor)?.focus?.(doc, ctx);
       return ctx;
-    } catch {
+    } catch (e) {
+      if (e instanceof Error) why?.(e.message);
       return undefined;
     }
   }
@@ -987,8 +1014,8 @@ export class VerbEngine {
       const said = r.content?.find((c) => c.type === 'text');
       if (said?.type === 'text') why?.(said.text);
     } catch (e) {
-      if (e instanceof VerbError && e.message.includes(RESTARTED)) throw e;
       if (e instanceof Error) why?.(e.message);
+      if (e instanceof VerbError && e.message.includes(RESTARTED)) throw e;
     }
     return undefined;
   }
@@ -1030,9 +1057,10 @@ export class VerbEngine {
     };
   }
 
-  private reader(editor: EditorId, ctx: BindContext): DocReader {
+  /** `why` is told what a read that failed said. */
+  private reader(editor: EditorId, ctx: BindContext, why?: (message: string) => void): DocReader {
     return new DocReader(
-      (verb, op, args) => this.side(editor, ctx, verb, op, args),
+      (verb, op, args) => this.side(editor, ctx, verb, op, args, why),
       (verb, op) => this.router.available(editor, verb, op) !== undefined
     );
   }
