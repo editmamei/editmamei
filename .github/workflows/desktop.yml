@@ -555,8 +555,8 @@ jobs:
       - name: mindset examples
         shell: bash
         env:
-          TEASERS_URL: https://downloads.editmamei.com/desktop/assets/teasers-5bc75c24e6ba0d2c.zip
-          TEASERS_SHA256: 5bc75c24e6ba0d2c00899fc66ec7300a01307c7473f73c508335efdfbc23c35b
+          TEASERS_URL: https://downloads.editmamei.com/desktop/assets/teasers-6e9425e5a3bc0c15.zip
+          TEASERS_SHA256: 6e9425e5a3bc0c150033d59a1c4a227aaf28f10f1b6ad2c506b7d446fbb136ae
         run: |
           curl -fsSL --retry 3 "$TEASERS_URL" -o "$RUNNER_TEMP/teasers.zip"
           py=$(command -v python3 || command -v python)
