@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { readFile, mkdtemp as realMkdtemp } from 'node:fs/promises';
+import { readFile, readdir, mkdtemp as realMkdtemp } from 'node:fs/promises';
 import { tmpdir, homedir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -177,6 +177,44 @@ describe('TempDir', () => {
     expect(seenPaths[0]).toBe(join(explicitRoot, 'editmamei-preview-'));
     // mkdtemp should NOT have been called with tmpdir() — the whole point.
     expect(seenPaths.some((p) => p.startsWith(tmpdir()))).toBe(false);
+  });
+
+  // On Windows a packaged app (Claude Desktop) gets a private copy of a new folder in
+  // %LOCALAPPDATA%, which Photoshop can't see, so its saves there fail.
+  it.each([
+    ['win32', () => tmpdir()],
+    ['darwin', () => userOwnedTempRoot()],
+  ] as const)(
+    'createForPhotoshop on %s uses a folder Photoshop can see',
+    async (platform, root) => {
+      const real = Object.getOwnPropertyDescriptor(process, 'platform')!;
+      const seenPaths: string[] = [];
+      __setFsOpsForTests({
+        mkdir: (async () => undefined) as never,
+        mkdtemp: (async (pathPrefix: string) => {
+          seenPaths.push(String(pathPrefix));
+          return String(pathPrefix) + 'aaaaaa';
+        }) as unknown as typeof realMkdtemp,
+      });
+      Object.defineProperty(process, 'platform', { ...real, value: platform });
+      try {
+        await TempDir.createForPhotoshop('editmamei-see-');
+        expect(seenPaths).toEqual([join(root(), 'editmamei-see-')]);
+      } finally {
+        Object.defineProperty(process, 'platform', real);
+      }
+    }
+  );
+
+  it('nothing else picks the temp root for itself', async () => {
+    const src = join(import.meta.dirname, '../../src');
+    const files = (await readdir(src, { recursive: true })).filter((f) => f.endsWith('.ts'));
+    expect(files.length).toBeGreaterThan(100);
+    const own: string[] = [];
+    for (const f of files) {
+      if ((await readFile(join(src, f), 'utf8')).includes('TempDir.createWithRoot(')) own.push(f);
+    }
+    expect(own).toEqual([join('utils', 'temp.ts')]);
   });
 });
 

@@ -77,6 +77,22 @@ export class TempDir {
     return new TempDir(root);
   }
 
+  /**
+   * Create a temp dir for files Photoshop itself writes or reads.
+   *
+   * On macOS that is `userOwnedTempRoot()`: Photoshop's saveAs to a `/tmp` path reports success
+   * and writes nothing. Everywhere else it is the system temp dir, with `userOwnedTempRoot()` only
+   * as the fallback of `create`: on Windows an app installed as a package (MSIX), Claude Desktop
+   * among them, gets a private copy of any new folder it makes in %LOCALAPPDATA%. Photoshop runs
+   * outside the package, doesn't see the folder, and its save fails with a general error. %TEMP%
+   * is shared.
+   */
+  static async createForPhotoshop(prefix: string): Promise<TempDir> {
+    return process.platform === 'darwin'
+      ? TempDir.createWithRoot(userOwnedTempRoot(), prefix)
+      : TempDir.create(prefix);
+  }
+
   /** Absolute path to a file inside this temp dir (does not create it). */
   path(name: string): string {
     return join(this.root, name);

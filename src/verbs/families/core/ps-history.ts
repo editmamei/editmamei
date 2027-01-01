@@ -195,11 +195,18 @@ export async function runAside(ctx: BindContext, body: string): Promise<unknown>
   const h = ctx.doc && docs.get(key(ctx.doc));
   const after = asHistory(r?.after);
   if (h?.last && after && sameHistory(h.last, asHistory(r?.before))) {
-    docs.set(key(ctx.doc!), {
-      undo: h.undo,
-      redo: sameHistory(h.last, after) ? h.redo : [],
-      last: after,
-    });
+    // With very few history states kept, the script can't step back and tidies up with more states
+    // instead. An undo would then bring back what it took out, so the record ends here.
+    const steppedBack = after.index < 0 ? h.last.index < 0 : statesAdded(h.last, after) === 0;
+    if (steppedBack) {
+      docs.set(key(ctx.doc!), {
+        undo: h.undo,
+        redo: sameHistory(h.last, after) ? h.redo : [],
+        last: after,
+      });
+    } else {
+      docs.delete(key(ctx.doc!));
+    }
   }
   return r?.result;
 }

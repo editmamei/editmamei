@@ -26,7 +26,7 @@
 import * as fs from 'node:fs/promises';
 import type { PhotoshopConnection } from '../platform/connection.js';
 import { runScript } from '../utils/run-script.js';
-import { TempDir, userOwnedTempRoot } from '../utils/temp.js';
+import { TempDir } from '../utils/temp.js';
 import { getContextInfo } from '../api/extendscript/_helpers.js';
 import { jsLit, jsNum } from '../utils/jsx.js';
 
@@ -260,10 +260,7 @@ export async function loadMaskWith(
   selectionType: MaskSelectionType = 'replace'
 ): Promise<void> {
   const bmp = encodeMaskBmp(mask.data, mask.width, mask.height, mask.soft);
-  const dir =
-    process.platform === 'darwin'
-      ? await TempDir.createWithRoot(userOwnedTempRoot(), 'editmamei-mask-')
-      : await TempDir.create('editmamei-mask-');
+  const dir = await TempDir.createForPhotoshop('editmamei-mask-');
   try {
     const maskPath = dir.path('mask.bmp');
     await fs.writeFile(maskPath, bmp);

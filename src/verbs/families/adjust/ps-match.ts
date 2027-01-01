@@ -12,7 +12,7 @@ import {
   type Computed,
   type MatchRequest,
 } from '../../../editors/match-math.js';
-import { TempDir, userOwnedTempRoot } from '../../../utils/temp.js';
+import { TempDir } from '../../../utils/temp.js';
 import { VerbError, type BindContext, type Binding } from '../../types.js';
 import {
   AM,
@@ -150,7 +150,7 @@ return {curves:made.name,clipped:made.grouped,replaced:replaced};`;
 }
 
 async function measure(ctx: BindContext) {
-  const dir = await TempDir.createWithRoot(userOwnedTempRoot(), 'editmamei-match-');
+  const dir = await TempDir.createForPhotoshop('editmamei-match-');
   try {
     const at = { source: dir.path('layer.png'), below: dir.path('below.png') };
     const r = (await script(ctx, measureScript(at.source, at.below))) as { below?: boolean };
