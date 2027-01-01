@@ -34,6 +34,8 @@ describe('several open documents', () => {
   let busy: string | undefined;
   /** The one document it answers so about. All of them when undefined. */
   let busyWith: string | undefined;
+  /** What the editor answers, for now, when it is to turn to a document. */
+  let stuck: string | undefined;
   /** Whether the editor can't list its documents, for now. */
   let unlisted = false;
   /** Runs while the engine reads a document's size. */
@@ -57,6 +59,7 @@ describe('several open documents', () => {
     ownDocuments = false;
     busy = undefined;
     busyWith = undefined;
+    stuck = undefined;
     unlisted = false;
     meanwhile = undefined;
     const run = (f: (a: Args, d: Doc, ctx: BindContext) => ToolResult) => ({
@@ -75,6 +78,9 @@ describe('several open documents', () => {
       listDocuments: async () => {
         if (unlisted) throw new Error('no answer');
         return [...docs.keys()].map((id) => ({ id, name: id, active: false }));
+      },
+      focus: async () => {
+        if (stuck !== undefined) throw new Error(stuck);
       },
       bindings: {
         open_photo: { default: opens },
@@ -179,7 +185,7 @@ describe('several open documents', () => {
       expect(textOf(r)).not.toContain('No open document');
     }
     unlisted = false;
-    // Nothing is kept for a set when one of it can't be read.
+    // Of a set, the one that can't be read is named.
     const b = await open();
     busy = 'The editor is printing.';
     busyWith = '2';
@@ -190,6 +196,20 @@ describe('several open documents', () => {
     const gone = await plan({ document: a, checklist: [CUP] });
     expect(gone).toMatchObject({ isError: true, structuredContent: { code: 'no_document' } });
     expect(textOf(gone)).toContain(`No open document is "${a}"`);
+  });
+
+  it('says why the editor could not turn to an open document', async () => {
+    const a = await open();
+    stuck = 'A dialog is open.';
+    const named = await plan({ document: a, checklist: [CUP] });
+    expect(named).toMatchObject({ isError: true, structuredContent: { code: 'edit_failed' } });
+    expect(textOf(named)).toContain(`${a} could not be read just now. A dialog is open.`);
+    // The one in use, which the call does not name.
+    const inUse = await plan({ checklist: [CUP] });
+    expect(inUse).toMatchObject({ isError: true, structuredContent: { code: 'edit_failed' } });
+    docs.clear();
+    const gone = await plan({ document: a, checklist: [CUP] });
+    expect(gone).toMatchObject({ isError: true, structuredContent: { code: 'no_document' } });
   });
 
   it('are planned with their list alone where each point can be measured, also when a job is named', async () => {
