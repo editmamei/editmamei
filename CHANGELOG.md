@@ -59,6 +59,9 @@ earlier versions are preserved in the archived wiki repository's
 - **A Photoshop that was started without a screen is named as the reason for no answer, on Windows.** When a Remote Desktop session is
   closed or no monitor is connected, Photoshop can start and never answer. You were told that it may be starting, be busy or have a dialog
   open. Now you are told to connect a screen and open Photoshop again.
+- **A license key that is no longer accepted is named as the reason.** When Pro did not unlock because the license server had turned the
+  key down, `status` blamed an AI client that restarts too fast, and a restart never helped. It now says that the key is no longer
+  accepted and which key to use. `editmamei license` also no longer says "offline" when the server was reached and turned the check down.
 
 ## [Editmamei Desktop 0.12.8] — 2026-12-30
 

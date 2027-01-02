@@ -7,11 +7,11 @@ how you installed Editmamei, so start here.
 
 Two install types, and they update and store settings differently.
 
-| | **Claude Desktop extension** | **npm / npx** |
-|---|---|---|
-| You installed it by | installing `editmamei.mcpb` from Claude Desktop's extension settings | a config entry, or `npm install -g editmamei` |
-| Settings live in | Claude Desktop → **Settings → Desktop app → Manage (next to Extensions) → Editmamei** | `~/.editmamei/`, and the `editmamei` CLI |
-| Updates | only when you install a new bundle | see [Did my update apply?](#did-my-update-apply) |
+|                     | **Claude Desktop extension**                                                          | **npm / npx**                                    |
+| ------------------- | ------------------------------------------------------------------------------------- | ------------------------------------------------ |
+| You installed it by | installing `editmamei.mcpb` from Claude Desktop's extension settings                  | a config entry, or `npm install -g editmamei`    |
+| Settings live in    | Claude Desktop → **Settings → Desktop app → Manage (next to Extensions) → Editmamei** | `~/.editmamei/`, and the `editmamei` CLI         |
+| Updates             | only when you install a new bundle                                                    | see [Did my update apply?](#did-my-update-apply) |
 
 If you're not sure, run `editmamei status`. It reports which MCP clients Editmamei is registered
 with and how.
@@ -42,17 +42,20 @@ Editmamei license
 
 Read the reason in brackets and follow the matching row:
 
-| Reason | What it means | What to do |
-|---|---|---|
-| `granted` | Pro is unlocked | If tools are still missing, restart your AI client. A newly downloaded module only loads on the next start. |
-| `grace-expired` | Your license hasn't checked in recently enough | Usually [the restart loop](#the-restart-loop) below. If your system clock has been wrong, see [a clock set behind](#a-clock-set-behind) instead. |
-| `revoked` / `disabled` | The license is no longer active | Check your subscription status. Once it's running again, run `editmamei license` to re-check it, then restart your AI client so the Pro tools load. |
-| `activation-removed` | This device was removed from your license | If you removed it on purpose, also clear the key from your AI client's settings if it's set there, or Pro will activate on this device again. Otherwise, if your license is on its maximum of 2 devices, remove one in your account portal (the "Manage" link in your purchase email). Then run `editmamei activate YOUR-KEY` and restart your AI client so the Pro tools load. If your key is set in your AI client's settings, restarting the client is enough. |
-| `expired` | The license has an end date that has passed | Renew, then run `editmamei activate YOUR-KEY` and restart your AI client so the Pro tools load. |
+| Reason                 | What it means                                  | What to do                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| ---------------------- | ---------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `granted`              | Pro is unlocked                                | If tools are still missing, restart your AI client. A newly downloaded module only loads on the next start.                                                                                                                                                                                                                                                                                                                                                       |
+| `grace-expired`        | Your license hasn't checked in recently enough | Usually [the restart loop](#the-restart-loop) below. If your system clock has been wrong, see [a clock set behind](#a-clock-set-behind) instead.                                                                                                                                                                                                                                                                                                                  |
+| `revoked` / `disabled` | The license is no longer active                | Check your subscription status. Once it's running again, run `editmamei license` to re-check it, then restart your AI client so the Pro tools load.                                                                                                                                                                                                                                                                                                               |
+| `activation-removed`   | This device was removed from your license      | If you removed it on purpose, also clear the key from your AI client's settings if it's set there, or Pro will activate on this device again. Otherwise, if your license is on its maximum of 2 devices, remove one in your account portal (the "Manage" link in your purchase email). Then run `editmamei activate YOUR-KEY` and restart your AI client so the Pro tools load. If your key is set in your AI client's settings, restarting the client is enough. |
+| `expired`              | The license has an end date that has passed    | Renew, then run `editmamei activate YOUR-KEY` and restart your AI client so the Pro tools load.                                                                                                                                                                                                                                                                                                                                                                   |
 
-If a last line says that **the license server no longer accepts this key**, the reason above it is not about your
-connection or your clock. If your plan changed, run `editmamei activate YOUR-KEY` with the key from your newest purchase email.
+If a last line says that **the license server no longer accepts this key**, or the same words come with `status` in your
+AI client, the reason above it is not about your connection or your clock. If your plan changed, run `editmamei activate YOUR-KEY` with the key from your newest purchase email.
 Otherwise check your subscription status.
+
+If a last line says that **the license key has expired**, or that **the license check failed**, the license server was
+reached and turned the check down. A last line that says **offline** means that it could not be reached at all.
 
 If `editmamei license` says **"No license activated on this device"** instead of printing the
 block above, there's no license stored here at all. See [Activating Pro](installation.md#pro).

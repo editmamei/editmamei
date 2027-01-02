@@ -169,6 +169,32 @@ describe('licenseAdvisory — when it speaks', () => {
     for (const phrase of WAIT_CAVEAT_WORDS) expect(text).not.toContain(phrase);
   });
 
+  it.each([
+    ['past its grace', agedRec(GRACE_MS + DAY_MS)],
+    [
+      'on a clock that reads as behind',
+      rec({ high_water_mark: new Date(NOW + 9 * DAY_MS).toISOString() }),
+    ],
+    ['whose device was removed', rec({ activation_removed: true })],
+    ['still inside its grace', agedRec(REFRESH_AFTER_MS + DAY_MS)],
+  ])('names the key, and no restart loop or wait, when the server refused it: %s', (_name, r) => {
+    writeLicense(r, { dir });
+    updateCheckState({ validate_retry_after: NOW + 60_000, validate_refused: true }, { dir });
+    const text = licenseAdvisory({ dir, now }) ?? '';
+    expect(text).toContain('no longer accepts this key');
+    expect(text).toContain('newest purchase email');
+    expect(text).toContain('editmamei activate YOUR-KEY');
+    for (const phrase of [...RESTART_LOOP_WORDS, ...WAIT_CAVEAT_WORDS, 'clock', 'HTTP']) {
+      expect(text).not.toContain(phrase);
+    }
+  });
+
+  it('stays silent about a refused key while Pro works and no check is being held off', () => {
+    writeLicense(rec(), { dir });
+    updateCheckState({ validate_refused: true }, { dir });
+    expect(licenseAdvisory({ dir, now })).toBeNull();
+  });
+
   it('reads as future tense while the license is still inside its grace window', () => {
     writeLicense(agedRec(REFRESH_AFTER_MS + DAY_MS), { dir });
     updateCheckState({ validate_retry_after: NOW + 60_000 }, { dir });

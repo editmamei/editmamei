@@ -12,6 +12,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import {
+  refresh,
   refreshIfStale,
   evaluateEntitlement,
   REFRESH_AFTER_MS,
@@ -543,6 +544,50 @@ describe('refreshIfStale — persisted validate backoff', () => {
     await vi.waitFor(() => {
       expect(readCheckState({ dir }).validate_retry_after).toBe(NOW + VALIDATE_BACKOFF_DEFAULT_MS);
     });
+  });
+
+  /** A validate endpoint that answers every request with `status` and `detail`. */
+  const answering =
+    (status: number, detail: string): FetchLike =>
+    async () => ({ ok: false, status, text: async () => JSON.stringify({ detail }) });
+
+  it.each([
+    [404, 'License key is no longer active.', true],
+    [404, 'Not found', true],
+    [403, 'License key has expired.', true],
+    // A firewall or a proxy can answer this way: it says nothing about the key.
+    [403, 'Forbidden', undefined],
+    [422, 'Unprocessable', undefined],
+    [503, 'busy', undefined],
+  ])('remembers a refused key, and only that (HTTP %i: %s)', async (status, detail, mark) => {
+    const stored = agedRec(GRACE_MS + DAY_MS);
+    writeLicense(stored, { dir });
+    vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    await refreshIfStale(ops({ fetchImpl: answering(status, detail) }));
+    expect(readCheckState({ dir }).validate_refused).toBe(mark);
+    // Words only: the record, and with it the verdict, is what it was.
+    expect(readLicense({ dir })).toEqual(stored);
+  });
+
+  it('a refused key keeps its grace, and a check that gets through clears the mark', async () => {
+    writeLicense(agedRec(2 * DAY_MS), { dir });
+    vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    await refreshIfStale(ops({ fetchImpl: answering(404, 'License key is no longer active.') }));
+    await vi.waitFor(() => expect(readCheckState({ dir }).validate_refused).toBe(true));
+    expect(evaluateEntitlement(readLicense({ dir }), NOW).entitled).toBe(true);
+
+    await refresh(ops({ fetchImpl: validateFetch().fetchImpl }));
+    expect(readCheckState({ dir }).validate_refused).toBeUndefined();
+  });
+
+  it('keeps the mark off a license that was stored while the refused check ran', async () => {
+    writeLicense(agedRec(2 * DAY_MS), { dir });
+    const fetchImpl: FetchLike = async () => {
+      writeLicense(rec({ key: 'EDIT-22222222-2222-4222-8222-222222222222' }), { dir });
+      return { ok: false, status: 404, text: async () => '{"detail":"no longer active"}' };
+    };
+    await expect(refresh(ops({ fetchImpl }))).rejects.toThrow('no longer active');
+    expect(readCheckState({ dir }).validate_refused).toBeUndefined();
   });
 
   it('the wait can never exceed the ceiling, however long the server asks for', async () => {

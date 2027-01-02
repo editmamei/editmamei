@@ -22,6 +22,7 @@ import {
 import {
   PolarLicenseClient,
   PolarLicenseError,
+  refusesKey,
   unrefSleep,
   type FetchLike,
   type PolarClientOptions,
@@ -206,6 +207,19 @@ function noteValidateFailure(err: unknown, ops: RefreshIfStaleOptions): void {
   updateCheckState({ validate_retry_after: now + waitMs }, ops);
 }
 
+/**
+ * Remember that the server does not accept this key, so the advisory can name that
+ * instead of a check that did not finish. Words only, like the backoff marker: the
+ * cached verdict and its grace stay as they are. Skipped when another license was
+ * stored while the request ran, since the answer is about the one it replaced.
+ */
+function noteRefusedKey(err: unknown, rec: LicenseRecord, ops: LicenseOps): void {
+  if (!refusesKey(err)) return;
+  const current = readLicense(ops);
+  if (current?.key !== rec.key || current.activation_id !== rec.activation_id) return;
+  updateCheckState({ validate_refused: true }, ops);
+}
+
 /** Boot-path gate: is Pro entitled right now (from the cached verdict)? */
 export function isProEntitled(ops: LicenseStoreOptions = {}): boolean {
   return evaluateEntitlement(readLicense(ops), Date.now()).entitled;
@@ -250,8 +264,8 @@ export async function activate(key: string, ops: LicenseOps = {}): Promise<Licen
     high_water_mark: nextHighWaterMark(existing, nowMs),
   };
   writeLicense(rec, ops);
-  // Got through — drop any attempt-backoff a previous failure left behind.
-  updateCheckState({ validate_retry_after: null }, ops);
+  // Got through — drop what a previous failure left behind.
+  updateCheckState({ validate_retry_after: null, validate_refused: null }, ops);
   return rec;
 }
 
@@ -461,11 +475,17 @@ export async function refresh(ops: LicenseOps = {}): Promise<LicenseRecord | nul
     v = await polar.validate(rec.key, rec.activation_id);
   } catch (err) {
     if (!(err instanceof PolarLicenseError) || err.httpStatus !== 404 || !rec.activation_id) {
+      noteRefusedKey(err, rec, ops);
       throw err;
     }
     // A 404 here is either a removed activation or a dead key. Validating the key
     // alone tells them apart, and throws as before when the key is the problem.
-    v = await polar.validate(rec.key);
+    try {
+      v = await polar.validate(rec.key);
+    } catch (keyErr) {
+      noteRefusedKey(keyErr, rec, ops);
+      throw keyErr;
+    }
     activationRemoved = true;
   }
   // A deactivate or a new activation may have landed during those requests, and
@@ -485,8 +505,8 @@ export async function refresh(ops: LicenseOps = {}): Promise<LicenseRecord | nul
     high_water_mark: nextHighWaterMark(rec, nowMs),
   };
   writeLicense(updated, ops);
-  // Got through — drop any attempt-backoff a previous failure left behind.
-  updateCheckState({ validate_retry_after: null }, ops);
+  // Got through — drop what a previous failure left behind.
+  updateCheckState({ validate_retry_after: null, validate_refused: null }, ops);
   return updated;
 }
 

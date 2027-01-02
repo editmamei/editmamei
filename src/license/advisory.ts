@@ -106,7 +106,8 @@ export function licenseAdvisory(opts: LicenseAdvisoryOptions = {}): string | nul
   const stale = !Number.isFinite(last) || now - last > REFRESH_AFTER_MS;
   // A live backoff marker is the record of a check that did not get through. Once
   // it lapses the next attempt is imminent, so it stops counting as a symptom.
-  const retryAfter = readCheckState(opts).validate_retry_after;
+  const checkState = readCheckState(opts);
+  const retryAfter = checkState.validate_retry_after;
   const checksFailing = retryAfter !== undefined && retryAfter > now;
 
   if (entitlement.entitled && !(stale && checksFailing) && opts.moduleUpdateFailed !== true) {
@@ -115,6 +116,7 @@ export function licenseAdvisory(opts: LicenseAdvisoryOptions = {}): string | nul
   return advisoryText(rec, entitlement, now, {
     checksFailing,
     checksNotCompleting: stale && checksFailing,
+    keyRefused: checkState.validate_refused === true,
   });
 }
 
@@ -131,6 +133,11 @@ interface AdvisoryFacts {
   checksFailing: boolean;
   /** Overdue for a check AND the last attempt did not get through. */
   checksNotCompleting: boolean;
+  /**
+   * The last answer from the server was that it does not accept this key. The
+   * checks do finish then, so neither a restart nor waiting is the fix.
+   */
+  keyRefused: boolean;
 }
 
 /** The opening line whenever the Pro tools are not there at all. */
@@ -186,6 +193,12 @@ const MODULE_UPDATE_FAILED =
   'installed keeps working and the update is tried again on its own, so there is nothing to ' +
   'do now. If the Pro tools do stop working, run `editmamei repair` in a terminal and then ' +
   'restart your MCP client.';
+
+/** The cause and the fix when the server answers and does not accept the key. */
+const KEY_REFUSED_CAUSE_AND_FIX =
+  'The license server no longer accepts this key, and restarting will not change that. Fix: if ' +
+  'your plan changed, run `editmamei activate YOUR-KEY` in a terminal with the key from your ' +
+  `newest purchase email and ${RESTART_TO_LOAD}. Otherwise check your subscription status.`;
 
 /** Where to go when the fix above did not take. */
 const SUPPORT_TAIL =
@@ -264,6 +277,12 @@ function advisoryText(
   facts: AdvisoryFacts
 ): string {
   if (entitlement.entitled) {
+    if (facts.keyRefused) {
+      return (
+        `Pro is unlocked for now.${checkInWindow(rec, now, true)} ` +
+        `${KEY_REFUSED_CAUSE_AND_FIX} ${SUPPORT_TAIL}`
+      );
+    }
     // Entitled and still speaking, for one of two reasons. A module update that
     // failed is not a check that could not finish: the license checked in
     // seconds ago, so the restart-loop cause below would name something that
@@ -292,6 +311,7 @@ function advisoryText(
         'support@editmamei.com.'
       );
     case 'activation-removed':
+      if (facts.keyRefused) return `${NOT_UNLOCKING} ${KEY_REFUSED_CAUSE_AND_FIX} ${SUPPORT_TAIL}`;
       return (
         `${NOT_UNLOCKING} This device was removed from your license. If you removed it on ` +
         "purpose, also clear the key from your AI client's settings if it is set there, or Pro " +
@@ -316,6 +336,7 @@ function advisoryText(
     case 'grace-expired':
     case 'granted':
     case 'no-license':
+      if (facts.keyRefused) return `${NOT_UNLOCKING} ${KEY_REFUSED_CAUSE_AND_FIX} ${SUPPORT_TAIL}`;
       if (clockIsBehind(rec, now)) return CLOCK_BEHIND;
       return (
         `${NOT_UNLOCKING}${checkInWindow(rec, now, false)} ${RESTART_LOOP_CAUSE_AND_FIX}` +
