@@ -1,4 +1,7 @@
-/** open_photo on a raw file in PhotoCraft: developed first, and only from the folders it may read. */
+/**
+ * open_photo and develop op=open_raw on a raw file in PhotoCraft: developed first, and only from the
+ * folders it may read.
+ */
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -34,16 +37,22 @@ function setup() {
   }));
   const pc = fakePhotoCraft({ layers: [{ name: 'Photo' }], readRoots: [photos] });
   setPhotoCraft(pc.backend);
-  const verb = CORE_VERBS.find((v) => v.name === 'open_photo')!;
-  const open = (args: Record<string, unknown>) =>
-    photocraftAdapter.bindings.open_photo!.default!.run(checkVerbArgs(verb, 'default', args), {
-      doc: { editor: 'photocraft', id: '0' },
-      invoke: async (tool: string): Promise<never> => {
-        throw new Error(`called ${tool}`);
-      },
-      has: () => false,
-    });
-  return { raw, pc, open };
+  const run = (name: string, op: string) => (args: Record<string, unknown>) =>
+    photocraftAdapter.bindings[name]![op]!.run(
+      checkVerbArgs(
+        CORE_VERBS.find((v) => v.name === name)!,
+        op,
+        args
+      ),
+      {
+        doc: { editor: 'photocraft', id: '0' },
+        invoke: async (tool: string): Promise<never> => {
+          throw new Error(`called ${tool}`);
+        },
+        has: () => false,
+      }
+    );
+  return { raw, pc, open: run('open_photo', 'default'), develop: run('develop', 'open_raw') };
 }
 
 describe('open_photo on a raw file in PhotoCraft', () => {
@@ -69,19 +78,35 @@ describe('open_photo on a raw file in PhotoCraft', () => {
     });
   });
 
-  it('runs no developer on a file outside the folders it may read', async () => {
+  it('develop op=open_raw develops one from those folders with its settings', async () => {
+    const { raw, develop } = setup();
+    const r = await develop({
+      op: 'open_raw',
+      file_path: join(photos, 'harbor.CR2'),
+      exposure: 0.5,
+    });
+    expect(r.structuredContent).toMatchObject({ name: 'harbor.tiff', settings: { exposure: 0.5 } });
+    expect(raw.decodeCalls()).toHaveLength(1);
+  });
+
+  it.each([
+    ['open_photo', 'open'],
+    ['develop op=open_raw', 'develop'],
+  ] as const)('%s runs no developer on a file outside the folders it may read', async (_n, by) => {
     const said = new Set<string>();
     for (const f of [
       join(root, 'Private', 'other.CR2'),
       join(root, 'Private', 'none.CR2'),
       `${photos}/../Private/other.CR2`,
     ]) {
-      const { raw, pc, open } = setup();
+      const { raw, pc, ...run } = setup();
       await expect(
-        open({ file_path: f }).catch((e: Error) => {
-          said.add(e.message.replace(/\(.*\)/, ''));
-          throw e;
-        })
+        run[by]({ ...(by === 'develop' ? { op: 'open_raw' } : {}), file_path: f }).catch(
+          (e: Error) => {
+            said.add(e.message.replace(/\(.*\)/, ''));
+            throw e;
+          }
+        )
       ).rejects.toMatchObject({ code: 'bad_input' });
       expect(raw.calls).toEqual([]);
       expect(pc.log.some((l) => l.tool === 'doc_open')).toBe(false);

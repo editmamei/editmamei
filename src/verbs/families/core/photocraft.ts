@@ -5,14 +5,11 @@
  * (`pc:<index>`); layers by name. An adjustment is confined to the selection when this session
  * made one in that document.
  */
-import { resolve } from 'node:path';
 import { previewScale } from '../../../core/preview-scale.js';
 import { localPathProblem } from '../../../utils/local-path.js';
 import { photoCraft } from '../../../editors/photocraft/connection.js';
 import { openPhoto } from '../../../editors/photocraft/open-photo.js';
-import { openDeveloped } from '../../../editors/photocraft/develop.js';
 import { rawExtension } from '../../../raw/libraw.js';
-import { developAndOpen } from '../../raw-develop.js';
 import { closePhoto } from '../../../editors/photocraft/close-photo.js';
 import { inspectDocument } from '../../../editors/photocraft/inspect.js';
 import { previewImage } from '../../../editors/photocraft/preview.js';
@@ -106,6 +103,7 @@ import {
   direct,
   docIndex,
   blendName,
+  developReadable,
   localPath,
   openReadable,
   refuseUnsupported,
@@ -1406,35 +1404,7 @@ const SELECT_MODES: SelectMode[] = [
 /** A raw file, which PhotoCraft can't read: developed first, then opened. */
 async function openRaw(a: Record<string, unknown>): Promise<ToolResult> {
   refuseFields(E, 'open_photo', a, ['file_path', 'bit_depth']);
-  if (a.bit_depth === 32) {
-    throw new VerbError(
-      'A raw file develops at 8 or 16 bits: use bit_depth 8 or 16.',
-      'unsupported_field',
-      { editor: E, fields: ['bit_depth'] }
-    );
-  }
-  const pc = photoCraft();
-  await pc.connect();
-  // One spelling for the check and the read: the system follows a link before a `..` after it.
-  const file_path = resolve(localPath('file_path', a.file_path));
-  // PhotoCraft holds this line only for the files that it opens itself.
-  if (!pc.insideReadRoots(file_path)) {
-    throw new VerbError(pc.outsideReadRoots('Nothing was opened.'), 'bad_input', {
-      editor: E,
-      fields: ['file_path'],
-    });
-  }
-  return developAndOpen({ file_path, bit_depth: a.bit_depth }, E, {
-    openTiff: async (tiff) => {
-      const d = await openDeveloped(pc, tiff);
-      return result(`Opened ${d.name}.`, {
-        document: `pc:${d.index}`,
-        name: d.name,
-        width: d.width,
-        height: d.height,
-      });
-    },
-  });
+  return developReadable({ file_path: a.file_path, bit_depth: a.bit_depth });
 }
 
 export const photocraftCore: AdapterBindings = {

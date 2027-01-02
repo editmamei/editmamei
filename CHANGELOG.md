@@ -48,6 +48,8 @@ earlier versions are preserved in the archived wiki repository's
   lists the checkpoints made in this session, and closing any photo clears that list.
 - **PhotoCraft takes a file with `%20` or the like in its name.** Such a name was refused, as in Photoshop, which reads it as another
   name. PhotoCraft reads it as written. This also holds for mask, LUT and raw files there.
+- **`develop op=open_raw` in PhotoCraft keeps to the folders PhotoCraft may read,** as `open_photo` does on a raw file. It read a raw file
+  anywhere on the computer. Outside those folders it now says which they are and what to do.
 
 ## [Editmamei Desktop 0.12.8] — 2026-12-30
 

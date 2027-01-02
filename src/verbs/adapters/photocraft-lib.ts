@@ -5,9 +5,11 @@
 import type { ToolResult } from '../../core/tool-registry.js';
 import { resolve } from 'node:path';
 import type { PhotoCraftBackend } from '../../backends/photocraft/backend.js';
-import { asOneCall, asVerbError } from '../../editors/photocraft/connection.js';
+import { asOneCall, asVerbError, photoCraft } from '../../editors/photocraft/connection.js';
+import { openDeveloped } from '../../editors/photocraft/develop.js';
 import { BLEND_NAMES } from '../../editors/photocraft/steps.js';
 import { requireLocalPath } from '../../utils/local-path.js';
+import { developAndOpen } from '../raw-develop.js';
 import { VerbError, type BindContext, type Binding } from '../types.js';
 
 export const E = 'photocraft' as const;
@@ -54,6 +56,41 @@ export async function openReadable<T>(
     if (e instanceof Error && /automation read root/i.test(e.message)) throw outside();
     throw e;
   }
+}
+
+/**
+ * Develop the raw file at a.file_path, which PhotoCraft can't read, and open the picture. The engine
+ * reads the raw itself, so it holds the line of PhotoCraft's read folders, before any file is touched.
+ */
+export async function developReadable(a: Args): Promise<ToolResult> {
+  if (a.bit_depth === 32) {
+    throw new VerbError(
+      'A raw file develops at 8 or 16 bits: use bit_depth 8 or 16.',
+      'unsupported_field',
+      { editor: E, fields: ['bit_depth'] }
+    );
+  }
+  const pc = photoCraft();
+  await pc.connect();
+  // One spelling for the check and the read: the system follows a link before a `..` after it.
+  const file_path = resolve(localPath('file_path', a.file_path));
+  if (!pc.insideReadRoots(file_path)) {
+    throw new VerbError(pc.outsideReadRoots('Nothing was opened.'), 'bad_input', {
+      editor: E,
+      fields: ['file_path'],
+    });
+  }
+  return developAndOpen({ ...a, file_path }, E, {
+    openTiff: async (tiff) => {
+      const d = await openDeveloped(pc, tiff);
+      return result(`Opened ${d.name}.`, {
+        document: `pc:${d.index}`,
+        name: d.name,
+        width: d.width,
+        height: d.height,
+      });
+    },
+  });
 }
 
 export function result(

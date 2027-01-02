@@ -103,6 +103,7 @@ beforeAll(async () => {
     files[name] = join(home, owner, `${name}.png`);
     writeFileSync(files[name], encodePng(flat(v), { alpha: false }));
   }
+  writeFileSync(join(home, 'a', 'theirs.CR2'), 'not a real raw file');
   // Start both editors up front, so the timed calls below don't carry the start-up.
   await Promise.all([a.connect(), b.connect()]);
 }, START_TIMEOUT_MS);
@@ -158,6 +159,24 @@ describe('two conversations, one process', () => {
       expect((e as Error).message).toMatch(/outside the folders PhotoCraft may read/);
       const docs = await withPhotoCraft(b, () => b.session());
       expect(docs.documents).toHaveLength(0);
+    },
+    CALL_TIMEOUT_MS
+  );
+
+  it(
+    "runs no raw developer on a file in another conversation's folder",
+    async () => {
+      for (const name of ['theirs.CR2', 'missing.CR2']) {
+        const file_path = join(home, 'a', name);
+        for (const [verb, op] of [
+          ['open_photo', 'default'],
+          ['develop', 'open_raw'],
+        ] as const) {
+          await expect(call(b, verb, op, { file_path })).rejects.toThrow(
+            /outside the folders PhotoCraft may read/
+          );
+        }
+      }
     },
     CALL_TIMEOUT_MS
   );
