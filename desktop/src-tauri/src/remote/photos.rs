@@ -9,12 +9,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::VecDeque;
 use std::convert::Infallible;
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use super::jws::{self, DeviceKey};
-use super::{policy, stored};
+use super::policy;
+use super::stored::{self, Part};
 use crate::connect::ConnectState;
 use crate::files::local_path;
 use crate::util::now_secs;
@@ -375,14 +375,18 @@ fn raw_kind(ext: &str, head: &[u8]) -> bool {
     }
 }
 
-/// A file that is arriving. Gone again unless it is `done`.
+/// A file that is arriving. It gets its name once it is `done`, so that a photo is never there cut off.
 struct New {
-    file: Option<std::fs::File>,
-    at: PathBuf,
+    part: Part,
+    dir: PathBuf,
+    name: String,
+    ext: &'static str,
     size: u64,
     max: u64,
-    whole: bool,
 }
+
+const NOT_SAVED: &str = "The photo could not be saved on this computer.";
+const DISK: &str = "The photo could not be saved: the disk may be full.";
 
 impl New {
     /// `name`: what the account calls it. Its kind goes by its first bytes.
@@ -396,33 +400,20 @@ impl New {
             return Err(KIND.into());
         }
         // Most raw files begin as a TIFF does: only the name tells them apart.
-        let ext = if policy::is_raw(&ext) {
-            raw_kind(&ext, head).then_some(ext.as_str()).ok_or(KIND)?
+        let ext = if let Some(raw) = policy::raw(&ext) {
+            raw_kind(raw, head).then_some(raw).ok_or(KIND)?
         } else {
             let kinds = kinds(head).ok_or(KIND)?;
             kinds.iter().find(|k| **k == ext).unwrap_or(&kinds[0])
         };
-        const NO: &str = "The photo could not be saved on this computer.";
-        for _ in 0..3 {
-            let at = policy::free_file(name, ext, dir).ok_or(NO)?;
-            let mut options = std::fs::OpenOptions::new();
-            options.write(true).create_new(true);
-            match options.open(&at) {
-                Ok(f) => {
-                    return Ok(Self {
-                        file: Some(f),
-                        at,
-                        size: 0,
-                        max,
-                        whole: false,
-                    });
-                }
-                // Someone else took the name in between.
-                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
-                Err(_) => return Err(NO.into()),
-            }
-        }
-        Err(NO.into())
+        Ok(Self {
+            part: Part::within(dir).map_err(|_| NOT_SAVED)?,
+            dir: dir.into(),
+            name: name.into(),
+            ext,
+            size: 0,
+            max,
+        })
     }
 
     fn write(&mut self, b: &[u8]) -> Result<(), String> {
@@ -430,27 +421,20 @@ impl New {
         if self.size > self.max {
             return Err(TOO_LARGE.into());
         }
-        let file = self.file.as_mut().expect("open until it is done");
-        file.write_all(b)
-            .map_err(|_| "The photo could not be saved: the disk may be full.".to_string())
+        self.part.write(b).map_err(|_| DISK.into())
     }
 
-    fn done(mut self) -> Result<PathBuf, String> {
-        let file = self.file.take().expect("open until it is done");
-        file.sync_all()
-            .map_err(|_| "The photo could not be saved: the disk may be full.".to_string())?;
-        self.whole = true;
-        Ok(self.at.clone())
+    fn done(self) -> Result<PathBuf, String> {
+        let free = || policy::free_file(&self.name, self.ext, &self.dir).ok_or(NOT_SAVED.into());
+        self.part.done_new(free)
     }
 }
 
-impl Drop for New {
-    fn drop(&mut self) {
-        // Closed first: Windows deletes no open file.
-        drop(self.file.take());
-        if !self.whole {
-            let _ = std::fs::remove_file(&self.at);
-        }
+/// Removes what is left of photos that were arriving when the app ended. `output`: the folder for finished photos.
+pub fn sweep(own: Option<&Path>, output: Option<&Path>) {
+    let output = output.map(|o| o.join(FOLDER));
+    for dir in own.into_iter().chain(output.as_deref()) {
+        stored::sweep(dir, std::time::SystemTime::now());
     }
 }
 

@@ -65,6 +65,12 @@ earlier versions are preserved in the archived wiki repository's
   did not work. When only the computer's key could not be deleted, the app no longer says that the computer is still in your account.
 - **A problem report can be sent while the editing engine hangs.** **Send report** in Editmamei Desktop waited for the engine without an end. The
   report now goes without the engine's part after 10 seconds, and keeps the app's log when the engine's answer can't be read.
+- **A photo from your account is never left cut off.** When Editmamei Desktop or the computer was shut down while a photo was on its way,
+  the part that had come stayed under the photo's name. The photo now gets its name once all of it is there. This is for **Open in**, the
+  chat and remote control.
+- **Downloading several cloud photos never replaces a file.** A file that got a photo's name while it was downloading was written over. The
+  photo is now saved beside it, with a number.
+- **Photos with names like `con.a.jpg` can be opened from your account.** Windows keeps such names for itself, so they now start with `_`.
 
 ## [Editmamei Desktop 0.12.8] — 2026-12-30
 

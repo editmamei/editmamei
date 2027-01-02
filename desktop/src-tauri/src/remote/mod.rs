@@ -1730,6 +1730,11 @@ pub fn started_again(app: &AppHandle, args: &[String]) -> bool {
 
 /// What goes on from the last time the app ran, with a window or without. Also after an update that was not installed.
 pub fn resume(app: &AppHandle) {
+    let a = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let own = copies_dir(&a).ok();
+        photos::sweep(own.as_deref(), read_choices(&a).output.as_deref());
+    });
     let state = app.state::<RemoteState>();
     if state.connect.is_some() {
         let was = own_file(app, WAS_ON_FILE).and_then(|f| WasOn::take(&f, now_secs()));
@@ -2164,6 +2169,13 @@ enum Place {
     CopyTo(PathBuf),
 }
 
+/// The app's own folder for photos from the account.
+fn copies_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    let home = app.path().home_dir();
+    let home = home.map_err(|_| "Your home folder could not be found.")?;
+    Ok(home.join(".editmamei").join("connect"))
+}
+
 /// The file that this photo is in the photo folder, downloaded if it was not. Without the folder, where a copy of it goes: the
 /// app's own folder for photos from the account.
 async fn place_of(app: &AppHandle, id: &str) -> Result<Place, AppError> {
@@ -2176,9 +2188,7 @@ async fn place_of(app: &AppHandle, id: &str) -> Result<Place, AppError> {
         if let Some(file) = file {
             return Ok(Place::Here(file));
         }
-        let home = a.path().home_dir();
-        let home = home.map_err(|_| "Your home folder could not be found.")?;
-        let dir = private_dir(&home.join(".editmamei").join("connect"))?;
+        let dir = private_dir(&copies_dir(&a)?)?;
         Ok(Place::CopyTo(local_path(&dir.to_string_lossy())?))
     });
     Ok(there.await??)

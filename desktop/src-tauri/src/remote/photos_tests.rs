@@ -1,6 +1,7 @@
 use super::*;
 use crate::connect::{Endpoints, KeyringStore};
 use std::sync::{Arc, Mutex};
+use std::time::SystemTime;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 
@@ -128,6 +129,15 @@ pub(in crate::remote) fn to(base: &str) -> ConnectState {
     ConnectState::new(endpoints, store)
 }
 
+fn names_in(dir: &Path) -> Vec<String> {
+    let mut all: Vec<String> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    all.sort();
+    all
+}
+
 impl Account {
     pub(in crate::remote) fn me(&self) -> Me<'_> {
         Me {
@@ -200,7 +210,8 @@ async fn a_name_from_outside_is_only_ever_a_name() {
         ("..%5C..%5Cup.jpg", "_.._up.jpg"),
         ("C%3A%5Cx.jpg", "C__x.jpg"),
         ("x.jpg%3Ahidden.jpg", "x.jpg_hidden.jpg"),
-        ("con.jpg", "con (2).jpg"),
+        ("con.jpg", "_con.jpg"),
+        ("con.a.jpg", "_con.a.jpg"),
         ("%2Ehidden.jpg", "hidden.jpg"),
         ("%C3%89t%C3%A9.JPG", "\u{c9}t\u{e9}.jpg"),
         ("", "photo.jpg"),
@@ -298,10 +309,9 @@ fn a_photo_may_weigh_what_the_limit_says_and_not_a_byte_more() {
     f.size = MAX_BYTES - 1;
     assert!(f.write(b"x").is_ok());
     assert!(f.write(b"x").is_err());
-    let at = f.at.clone();
-    assert!(at.exists());
+    assert_eq!(names_in(&dir).len(), 1);
     drop(f);
-    assert!(!at.exists());
+    assert!(names_in(&dir).is_empty());
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -317,6 +327,44 @@ async fn stopping_while_it_arrives_leaves_nothing_behind() {
     let cut = tokio::time::timeout(Duration::from_millis(500), me.get(ID, &a.out)).await;
     assert!(cut.is_err());
     assert!(a.files().is_empty());
+}
+
+#[tokio::test]
+async fn an_app_that_ends_while_a_photo_arrives_leaves_no_file_with_its_name() {
+    let a = account("ends", vec![answer(200, "a.jpg", JPEG.len(), JPEG)]).await;
+    let begun = || {
+        let mut new = New::create(&a.out, "a.jpg", JPEG, 99).unwrap();
+        new.write(JPEG).unwrap();
+        new
+    };
+    drop(begun());
+    assert!(names_in(&a.out).is_empty());
+    // Nothing is cleaned up when the app ends at once.
+    std::mem::forget(begun());
+    let left = names_in(&a.out);
+    assert_eq!(left.len(), 1);
+    assert!(policy::photo_file_name(&left[0]).is_none(), "{left:?}");
+    // What is of no use any more goes at a later start, and nothing else does.
+    for other in ["a.part", ".editmamei-1.part", "b.jpg"] {
+        std::fs::write(a.out.join(other), b"x").unwrap();
+    }
+    let later = SystemTime::now() + Duration::from_secs(3600);
+    stored::sweep(&a.out, SystemTime::now());
+    assert_eq!(names_in(&a.out).len(), 4);
+    stored::sweep(&a.out, later);
+    assert_eq!(names_in(&a.out), [".editmamei-1.part", "a.part", "b.jpg"]);
+}
+
+#[tokio::test]
+async fn a_name_that_was_taken_while_the_photo_arrived_keeps_its_file() {
+    let a = account("meanwhile", vec![answer(200, "a.jpg", 0, b"")]).await;
+    let mut new = New::create(&a.out, "a.jpg", JPEG, 99).unwrap();
+    new.write(JPEG).unwrap();
+    std::fs::write(a.out.join("a.jpg"), b"theirs").unwrap();
+    assert_eq!(new.done().unwrap(), a.out.join("a (2).jpg"));
+    assert_eq!(std::fs::read(a.out.join("a.jpg")).unwrap(), b"theirs");
+    assert_eq!(std::fs::read(a.out.join("a (2).jpg")).unwrap(), JPEG);
+    assert_eq!(names_in(&a.out), ["a (2).jpg", "a.jpg"]);
 }
 
 #[tokio::test]

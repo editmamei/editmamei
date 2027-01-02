@@ -429,7 +429,8 @@ identifier `com.editmamei.desktop`. A trial needs an identifier of its own (as i
   photo that came from the account goes back there after it is saved, named as made from that one, and any other only when the
   app was asked to send it. Files with layers stay here. The files go over HTTPS to and from the Connect service, never over
   the line, and each request is signed with this computer's key. A name from outside is only ever a file name, its first bytes say what kind it
-  is, and nothing is written over.
+  is, and nothing is written over. The bytes go to a file called `.editmamei-<id>.part` in the same folder, which gets the photo's name once it
+  is whole. What an app that ended in the middle left of one goes at a later start.
 - **Raw camera files with PhotoCraft** (`libraw/`, the engine's `src/raw/sandbox.ts`): opened with `open_photo` and developed at 16 bits by LibRaw built to
   WebAssembly, because the file may be made by anyone and LibRaw is C++. It runs in a thread of its own with a time limit, sees one
   file in memory, and has no way to the disk, a program or the network. No other raw developer on the computer is used, and no
@@ -513,6 +514,7 @@ identifier `com.editmamei.desktop`. A trial needs an identifier of its own (as i
     in `~/.editmamei/connect`, and the page says that an edit of it is not in the account.
   - "Download" saves photos where the person says: one under a name, several in a folder. The app shows the system's dialog itself, so the
     window never names a place to write to. The bytes go to a file beside it first, which takes the name only once it is whole.
+    Of several photos, none takes a name that something got meanwhile.
   - "Add photos", or a drop on the page, adds files one at a time to the album that is open, up to 100 MB each. The app shows the file picker
     and keeps the paths of a drop to itself. Only a file that is a photo by its name and its first bytes goes. The app draws a small
     picture of a JPEG, PNG or WebP and the account keeps it.
