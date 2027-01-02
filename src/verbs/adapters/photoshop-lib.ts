@@ -7,11 +7,16 @@ import { must } from './util.js';
 import { jsLit } from '../../utils/jsx.js';
 import { kelvinToRgb, toLinear, toSrgb } from '../reference/ops.js';
 
-export async function script(ctx: BindContext, body: string): Promise<unknown> {
+export async function script(
+  ctx: BindContext,
+  body: string,
+  /** For a script that needs longer than the default. */
+  timeoutMs?: number
+): Promise<unknown> {
   if (!ctx.executeScript) {
     throw new VerbError('Photoshop scripting is not available on this host.', 'not_on_this_host');
   }
-  return ctx.executeScript(body);
+  return timeoutMs === undefined ? ctx.executeScript(body) : ctx.executeScript(body, timeoutMs);
 }
 
 /**

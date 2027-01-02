@@ -112,6 +112,7 @@ const EXPECTED_THROWS = new Set([
   'apply_image calculations photoshop',
   // A histogram's counts: the stats are worked out from them.
   'compare before_after gimp',
+  'compare before_after photoshop',
   'compare regions gimp',
   'compare regions photoshop',
   'get_histogram default gimp',

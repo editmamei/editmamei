@@ -27,6 +27,7 @@ import {
   nothingSelected,
   regionsResult,
   selectionImages,
+  withLiveEdits,
 } from './results.js';
 import { CHANNELS, PHOTOCRAFT_LUMINANCE, binsOf, statsOf } from './stats.js';
 
@@ -128,23 +129,12 @@ const beforeAfter = direct(async (a, ctx) => {
     PHOTOCRAFT_LUMINANCE,
     a.region
   );
-  const none = !live.adjustment_layers.length && !live.smart_filters.length;
-  const text = out.content?.find((c) => c.type === 'text');
-  const lead = none
-    ? 'No visible adjustment layer or enabled Smart Filter: before and after are the same image.\n'
-    : '';
-  return {
-    content: [
-      ...(a.include_previews === true
-        ? [
-            { type: 'image' as const, data: jpegBase64(before, 85), mimeType: 'image/jpeg' },
-            { type: 'image' as const, data: jpegBase64(after, 85), mimeType: 'image/jpeg' },
-          ]
-        : []),
-      { type: 'text' as const, text: lead + (text && 'text' in text ? String(text.text) : '') },
-    ],
-    structuredContent: { ...out.structuredContent, live_filters: live },
-  };
+  const pictures = a.include_previews === true ? [before, after] : [];
+  return withLiveEdits(
+    out,
+    live,
+    pictures.map((image) => jpegBase64(image, 85))
+  );
 });
 
 const selectionPreview = direct(async (a, ctx) => {

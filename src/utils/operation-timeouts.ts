@@ -183,6 +183,12 @@ export const PLAY_ACTION_TIMEOUT_MS = 120_000;
 /** Reading how a timed-out action ended, once Photoshop answers again. The script reads one record. */
 export const ACTION_OUTCOME_TIMEOUT_MS = 10_000;
 
+/**
+ * `compare` op=before_after: two or three copies of the whole document, one of them layered and
+ * drawn again without its Smart Filters. Matches the other pixel-heavy operations.
+ */
+export const BEFORE_AFTER_TIMEOUT_MS = 120_000;
+
 /** `ps_get_preview` with annotations — pre-existing inline literal, centralized. */
 export const ANNOTATED_PREVIEW_TIMEOUT_MS = 90_000;
 

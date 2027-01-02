@@ -90,6 +90,48 @@ export function beforeAfterResult(
   );
 }
 
+/** What a before_after read turned off: the live edits, by the names of their layers. */
+export interface LiveEdits {
+  adjustment_layers: string[];
+  smart_filters: string[];
+}
+
+const IN_THE_PIXELS =
+  'Edits made in the pixels themselves, as a retouch, a crop or a baked effect, show on both sides.';
+
+/**
+ * A before_after result with its pictures (JPEG, before then after) and the live edits that make
+ * the difference. Without any, both sides are the same image, and the text says so first.
+ */
+export function withLiveEdits(
+  out: ToolResult,
+  live: LiveEdits,
+  pictures: string[],
+  warning?: string
+): ToolResult {
+  const none = !live.adjustment_layers.length && !live.smart_filters.length;
+  const lead = none
+    ? 'No visible adjustment layer or enabled Smart Filter: before and after are the same image.\n'
+    : '';
+  const text = out.content?.find((c) => c.type === 'text');
+  const said = text && 'text' in text ? String(text.text) : '';
+  return {
+    content: [
+      ...pictures.map((data) => ({ type: 'image' as const, data, mimeType: 'image/jpeg' })),
+      {
+        type: 'text' as const,
+        text: `${lead}${said}\n${IN_THE_PIXELS}${warning ? `\n${warning}` : ''}`,
+      },
+    ],
+    structuredContent: {
+      ...out.structuredContent,
+      live_filters: live,
+      note: IN_THE_PIXELS,
+      ...(warning ? { warning } : {}),
+    },
+  };
+}
+
 /** What each view of selection_preview shows, in every editor. */
 export const VIEW_TEXT: Record<string, string> = {
   overlay: 'The selection: the SELECTED area is washed red; the rest of the image shows as it is.',

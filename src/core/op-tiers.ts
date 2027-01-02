@@ -226,6 +226,7 @@ export const OP_TIERS: Readonly<Record<string, Tier>> = {
   compare_regions_photocraft: 'community',
   compare_layer_to_region_photocraft: 'community',
   compare_before_after_photocraft: 'community',
+  compare_before_after_photoshop: 'dev',
   // selection_preview
   selection_preview_photocraft: 'community',
   // develop

@@ -70,7 +70,7 @@ export const compare = defineVerb({
       name: 'before_after',
       consistency: 'n/a',
       summary:
-        'The stats of the image without and with its live filters (GIMP; in PhotoCraft its adjustment layers and Smart Filters), and their difference, whole or in region.',
+        'The stats of the image without and with its live edits (adjustment layers and Smart Filters; in GIMP its live filters), and their difference, whole or in region.',
       fields: ['region', 'channels', 'max_px', 'include_previews'],
       example: { op: 'before_after' },
     },

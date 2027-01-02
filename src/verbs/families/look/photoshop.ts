@@ -12,6 +12,7 @@ import { must, ok, sc } from '../../adapters/util.js';
 import { decodeJpeg } from '../../reference/image.js';
 import { ltrb } from '../core/photoshop.js';
 import { runAside } from '../core/ps-history.js';
+import { beforeAfter } from './ps-before-after.js';
 import { histogramResult, nothingSelected, regionsResult, selectionImages } from './results.js';
 import { CHANNELS, PHOTOSHOP_LUMINANCE, binsOf, statsOf } from './stats.js';
 
@@ -237,6 +238,6 @@ const selectionPreview = bind(
 
 export const photoshopLook: AdapterBindings = {
   get_histogram: { default: histogram },
-  compare: { regions, layer_to_region: layerToRegion },
+  compare: { before_after: beforeAfter, regions, layer_to_region: layerToRegion },
   selection_preview: { default: selectionPreview },
 };
