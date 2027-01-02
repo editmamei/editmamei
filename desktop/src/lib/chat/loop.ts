@@ -176,6 +176,7 @@ export function settleInterrupted(history: ChatMsg[]): boolean {
       // A call still waiting for the person's answer never ran.
       const asking = m.approval?.state === 'asking';
       if (asking) m.approval = { ...m.approval!, state: 'denied' };
+      delete m.runs;
       finish(m, { text: asking ? NOT_STARTED_TEXT : INTERRUPTED_TEXT, images: [], isError: true });
       changed = true;
     }
@@ -183,11 +184,15 @@ export function settleInterrupted(history: ChatMsg[]): boolean {
   let at = history.length - 1;
   while (at >= 0 && history[at].role !== 'assistant') at--;
   if (at < 0) return changed;
+  // Each answer goes where it belongs in the order of the calls: a provider refuses one that comes after a later message.
   const reply = history[at] as Assistant;
-  const answered = new Set(history.slice(at + 1).flatMap((m) => (m.role === 'tool' ? [m.callId] : [])));
   for (const c of reply.toolCalls) {
-    if (answered.has(c.id)) continue;
-    history.push({ role: 'tool', callId: c.id, name: c.name, args: c.args, text: NOT_STARTED_TEXT, images: [], isError: true });
+    const answer = history.findIndex((m, i) => i > at && m.role === 'tool' && m.callId === c.id);
+    if (answer >= 0) {
+      at = answer;
+      continue;
+    }
+    history.splice(++at, 0, { role: 'tool', callId: c.id, name: c.name, args: c.args, text: NOT_STARTED_TEXT, images: [], isError: true });
     changed = true;
   }
   return changed;
@@ -464,6 +469,7 @@ async function run(history: ChatMsg[], deps: ServerTurnDeps, signal: AbortSignal
           continue;
         }
         card.approval = { ...need, state: 'asking' };
+        if (verbCall !== call) card.runs = { name: verbCall.name, args: verbCall.args };
         // Saved while it asks: cut short here, the call never ran.
         if (onChange) await onChange();
         let ok = false;
@@ -472,6 +478,7 @@ async function run(history: ChatMsg[], deps: ServerTurnDeps, signal: AbortSignal
         } catch {
           ok = false;
         }
+        delete card.runs;
         if (!ok || signal.aborted) {
           card.approval = { ...need, state: 'denied' };
           finish(

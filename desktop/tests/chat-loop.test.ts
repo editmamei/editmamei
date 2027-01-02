@@ -505,6 +505,25 @@ describe('runTurn', () => {
     });
   });
 
+  it('keeps what a small tool runs as on its card while it asks, and no longer', async () => {
+    for (const yes of [true, false]) {
+      const history: ChatMsg[] = [{ role: 'user', text: 'x' }];
+      const asking: unknown[] = [];
+      const script = scripted([{ text: '', toolCalls: [call('ps_ping', 'a')] }, { text: 'done', toolCalls: [] }]);
+      const extra: Partial<TurnDeps> = {
+        smallTools: (c) => ({ ...c, name: 'verb', args: { op: 'x' } }),
+        needsApproval: () => ({ destructive: false, everyTime: true }),
+        approve: async () => {
+          asking.push(structuredClone((history[2] as { runs?: unknown }).runs));
+          return yes;
+        }
+      };
+      await runTurn(history, deps(script, extra), new AbortController().signal);
+      expect(asking).toEqual([{ name: 'verb', args: { op: 'x' } }]);
+      expect(history[2]).not.toHaveProperty('runs');
+    }
+  });
+
   it("answers the call when a host's function throws, and goes on", async () => {
     for (const extra of [
       { smallTools: () => { throw new Error('no such tool here'); } },

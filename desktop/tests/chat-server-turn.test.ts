@@ -270,6 +270,33 @@ describe('settleInterrupted', () => {
     expect(history[2]).toMatchObject({ text: NOT_STARTED_TEXT, isError: true, pending: false, approval: { state: 'denied', destructive: true } });
   });
 
+  it('puts an answer with the answers of its reply, before what the person said after it', () => {
+    const answer = (id: string): ChatMsg => ({ role: 'tool', callId: id, name: 'preview', args: {}, text: 'ok', images: [], isError: false });
+    const order = (done: string[]) => {
+      const history: ChatMsg[] = [
+        { role: 'user', text: 'go' },
+        { role: 'assistant', text: '', toolCalls: [call('a'), call('b'), call('c')] },
+        ...done.map(answer),
+        { role: 'notice', text: 'Stopped.' },
+        { role: 'user', text: 'and now?' }
+      ];
+      expect(settleInterrupted(history)).toBe(true);
+      return history.slice(2).map((m) => (m.role === 'tool' ? `${m.callId}${m.text === NOT_STARTED_TEXT ? ' not run' : ''}` : m.role));
+    };
+    expect(order(['a'])).toEqual(['a', 'b not run', 'c not run', 'notice', 'user']);
+    expect(order([])).toEqual(['a not run', 'b not run', 'c not run', 'notice', 'user']);
+    expect(order(['b'])).toEqual(['a not run', 'b', 'c not run', 'notice', 'user']);
+  });
+
+  it('forgets what a waiting small tool would have run', () => {
+    const history: ChatMsg[] = [
+      { role: 'assistant', text: '', toolCalls: [call('a')] },
+      { role: 'tool', callId: 'a', name: 'preview', args: {}, text: '', images: [], isError: false, pending: true, approval: { state: 'asking', destructive: false }, runs: { name: 'inspect', args: {} } }
+    ];
+    settleInterrupted(history);
+    expect(history[1]).not.toHaveProperty('runs');
+  });
+
   it('changes nothing in a whole history', () => {
     const history: ChatMsg[] = [
       { role: 'user', text: 'go' },

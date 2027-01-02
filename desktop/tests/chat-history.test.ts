@@ -30,12 +30,13 @@ describe('serializeChat', () => {
     const msgs: ChatMsg[] = [
       { role: 'user', text: 'hi', images: [{ data: 'BBBB', mimeType: 'image/jpeg' }] },
       { role: 'assistant', text: 'ok', toolCalls: [{ id: 'c1', name: 'ps_mark_up', args: {}, extra: { sig: 's' }, extraFrom: 'p1' }], extra: { reasoning: [1] }, extraFrom: 'p1' },
-      tool({ pending: true, panel }),
+      tool({ pending: true, panel, runs: { name: 'layer', args: {} } }),
       { role: 'notice', text: 'Stopped.' }
     ];
     const out = serializeChat(msgs);
     const t = out[2] as Extract<ChatMsg, { role: 'tool' }>;
     expect('pending' in t).toBe(false);
+    expect('runs' in t).toBe(false);
     expect(t.panel).toEqual(panel);
     expect(out[1]).toEqual(msgs[1]);
     expect(out[0]).toEqual(msgs[0]);
@@ -64,7 +65,7 @@ describe('restoreChat', () => {
       { role: 'user', text: 'hi' },
       null,
       { role: 'weird' },
-      tool({ panel, pending: true, approval: { state: 'asking', destructive: false } }),
+      tool({ panel, pending: true, runs: { name: 'layer', args: {} }, approval: { state: 'asking', destructive: false } }),
       tool({ callId: 'c2' })
     ];
     const out = restoreChat(raw);
@@ -73,6 +74,7 @@ describe('restoreChat', () => {
     expect(t.panelClosed).toBe(true);
     expect(t.panel?.toolName).toBe('ps_mark_up');
     expect(t.pending).toBeUndefined();
+    expect(t.runs).toBeUndefined();
     expect(t.approval?.state).toBe('denied');
     expect((out[2] as Extract<ChatMsg, { role: 'tool' }>).panelClosed).toBeUndefined();
     expect(restoreChat('nope')).toEqual([]);

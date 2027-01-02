@@ -36,7 +36,10 @@ export function isSavable(messages: readonly ChatMsg[]): boolean {
 export function serializeChat(messages: readonly ChatMsg[]): ChatMsg[] {
   const copy = JSON.parse(JSON.stringify(messages)) as ChatMsg[];
   for (const m of copy) {
-    if (m.role === 'tool') delete m.pending;
+    if (m.role === 'tool') {
+      delete m.pending;
+      delete m.runs;
+    }
     // PDFs are not kept with the chat (their text is in the message).
     if (m.role === 'user') delete m.documents;
   }
@@ -83,6 +86,7 @@ export function restoreChat(raw: unknown): ChatMsg[] {
         { role: 'tool' }
       >;
       delete tool.pending;
+      delete tool.runs;
       if (tool.approval?.state === 'asking') tool.approval = { ...tool.approval, state: 'denied' };
       if (tool.panel) tool.panelClosed = true;
       out.push(tool);

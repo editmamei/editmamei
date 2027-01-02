@@ -321,7 +321,7 @@ watches, `moveOn` keeps a turn going: a tool that keeps failing is switched off 
 repeated without end is not run. `smallTools` may be a function, for a host with small tools of its own: it turns a small tool's call
 into the verb's call. The app uses neither.
 
-`lib/chat/`: `loop.ts` runs a turn (model call, tool calls through the window's engine client, repeat, 12-step cap, Stop), `tools.ts`
+`lib/chat/`: `loop.ts` runs a turn (model call, tool calls through the window's engine client, repeat, a step cap, Stop), `tools.ts`
 picks the tools the chat may offer, and `families.ts` sorts them into a small core and families the model loads with `load_tools`. On
 the engine's verb surface these are the engine's own families, except Editing, which the chat loads in smaller parts (`EDITING_PARTS`):
 whole, it is most of every tool schema. The core is the Help family and open, close, inspect, preview, history and folder listing (the system
@@ -339,7 +339,8 @@ only run a built-in recipe and may be offered where a server lists them; the app
 A tool whose MCP annotations do not say `readOnlyHint: true`
 shows an Allow / Deny card in the conversation before it runs; Deny gives the model "The user declined this action."; "Allow for this chat"
 is offered for non-destructive tools only (`destructiveHint: true` always asks). A tool whose ops differ too much for one annotation is
-asked about by op (`OP_NEEDS`), and an op missing there goes by the annotations. By default (`approvals: 'all'`) tools run without a card,
+asked about by op (`OP_NEEDS`), and an op missing there goes by the annotations. The card says in plain words what the
+assistant wants; its Details, files and folder are those of the call that was checked, so for a small tool the verb's. By default (`approvals: 'all'`) tools run without a card,
 except the calls that `alwaysAsks` names: a file opened or saved outside the allowed places, a file replaced, the settings file (.xmp)
 that a raw photo has already (once per photo and chat), Adobe credits, and a file that goes to the person's account. These read the arguments as the engine does, text values and
 `editor_options` included. An export to a plain file name counts as saved in an allowed place when the call goes to PhotoCraft

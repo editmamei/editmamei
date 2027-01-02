@@ -40,6 +40,8 @@ earlier versions are preserved in the archived wiki repository's
   the call worked, also when every step had failed.
 - **An edit keeps its mindset when Editmamei AI marks the subject.** The chat in Editmamei Desktop could pick another mindset halfway
   through the same photo, when the assistant worded your request a little differently the second time.
+- **Details on a question in the chat shows what your yes runs.** With Editmamei AI, the card in Editmamei Desktop showed the short step
+  that the assistant asked for, not the full one with all of its settings.
 
 ## [Editmamei Desktop 0.12.8] — 2026-12-30
 
