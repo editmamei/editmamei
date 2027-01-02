@@ -19,6 +19,7 @@ import { foundSentence, heardFound, leftSentence, type ProFound } from '../src/l
 import { pro } from '../src/lib/pro.svelte';
 import { signIn, signOut } from '../src/lib/sign-in';
 import { PRO_STUB_DESCRIPTION } from '../src/lib/tool-names';
+import { generalPlan } from '../src/lib/chat/preplan';
 
 const PRO_LICENSE = { activated: true, entitled: true, reason: 'granted', display_key: '****-A1B2C3' };
 const NO_LICENSE = { activated: false, entitled: false, reason: 'no-license' };
@@ -229,6 +230,25 @@ describe('an engine in use', () => {
     await engine.callTool('my_mindset', { op: 'list' });
     expect(engine.used).toBe(false);
     await engine.proxyCall({ name: 'open_photo' });
+    expect(engine.used).toBe(true);
+    (engine as unknown as { client: unknown }).client = null;
+  });
+
+  it('is not in use for the general plan, unless the engine keeps a checklist with it', async () => {
+    const callTool = vi.fn(async () => ({ content: [{ type: 'text', text: 'Look first.' }] }));
+    (engine as unknown as { client: unknown }).client = { callTool };
+    const call = (name: string, args: Record<string, unknown>) => engine.proxyCall({ name, arguments: args });
+    await generalPlan({ document: 'ps:5' }, call);
+    await generalPlan({ design: true }, call);
+    expect(callTool).toHaveBeenCalledTimes(2);
+    expect(engine.used).toBe(false);
+    for (const args of [{ op: 'plan', checklist: ['Warmer light'] }, { op: 'plan', mindset: 'romantic' }, { op: 'review' }, {}]) {
+      engine.used = false;
+      await call('plan_edit', args);
+      expect(engine.used, JSON.stringify(args)).toBe(true);
+    }
+    engine.used = false;
+    await generalPlan({ document: 'ps:5' }, call, ['Warmer light']);
     expect(engine.used).toBe(true);
     (engine as unknown as { client: unknown }).client = null;
   });

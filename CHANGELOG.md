@@ -94,6 +94,8 @@ earlier versions are preserved in the archived wiki repository's
   not the numbers and names beside them.
 - **The steps for Remote control say why the folder buttons are off while it starts.** A folder you just added also no longer goes away for a
   moment, and the keyboard stays at the button after **Leave it there**.
+- **Turning on Pro after a plan in the chat needs no restart by hand.** Editmamei Desktop asked for one although the free plan for an edit had
+  changed nothing.
 
 ## [Editmamei Desktop 0.12.8] — 2026-12-30
 

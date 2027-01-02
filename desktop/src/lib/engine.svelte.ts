@@ -40,6 +40,15 @@ const ASK_TIMES = 16;
 /** Tools that leave every photo alone, so a restart after them loses nothing. */
 const TOUCHES_NO_PHOTO: ReadonlySet<string> = new Set(['status', 'tool_guide', 'guides', 'my_mindset', 'ps_my_mindset', 'gimp_my_mindset']);
 
+/** What a plan that only answers is asked with. A checklist or a mindset is kept in the engine, which a restart would lose. */
+const PLAN_ONLY: ReadonlySet<string> = new Set(['op', 'document', 'job']);
+
+/** Whether a restart after this call may lose something: a photo that is open in the engine, or what it keeps of an edit. */
+function leavesWork(name: string, args: Record<string, unknown> = {}): boolean {
+  if (name === 'plan_edit' && args.op === 'plan') return Object.keys(args).some((k) => !PLAN_ONLY.has(k));
+  return !TOUCHES_NO_PHOTO.has(name);
+}
+
 /** Shared engine session state (Svelte 5 runes). One engine child per app. */
 class EngineSession {
   status = $state<EngineStatus>('idle');
@@ -342,7 +351,7 @@ class EngineSession {
   /** Calls a tool and flattens the result (structured data when there is some). */
   async callTool(name: string, args: Record<string, unknown> = {}): Promise<ToolOutcome> {
     if (!this.client) throw new Error('The engine is not running.');
-    this.used ||= !TOUCHES_NO_PHOTO.has(name);
+    this.used ||= leavesWork(name, args);
     const res = await this.client.callTool({ name, arguments: args });
     const content = Array.isArray(res.content) ? res.content : [];
     const text = content
@@ -356,7 +365,7 @@ class EngineSession {
   /** A raw tools/call (a panel's proxied request, or the chat's), with a long timeout and optional cancel. */
   async proxyCall(params: { name: string; arguments?: Record<string, unknown> }, signal?: AbortSignal) {
     if (!this.client) throw new Error('The engine is not running.');
-    this.used ||= !TOUCHES_NO_PHOTO.has(params.name);
+    this.used ||= leavesWork(params.name, params.arguments);
     return this.client.callTool(params, { timeout: 180_000, ...(signal ? { signal } : {}) });
   }
 
