@@ -1057,6 +1057,11 @@ ${PHOTOCRAFT_SAVES_LINE}` : ''),
     return this.history.id;
   }
 
+  /** Writes a turn that still waits to be saved. */
+  saveNow(): Promise<void> {
+    return this.history.settle();
+  }
+
   /** Replaces the conversation with a saved chat and continues from there (the provider and model stay as they are). */
   async openSaved(id: string): Promise<void> {
     if (this.busy) throw new Error('Wait for the reply to finish, or stop it, before opening another chat.');

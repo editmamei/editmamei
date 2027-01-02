@@ -20,7 +20,8 @@ use tauri_plugin_updater::{Update, UpdaterExt};
 /// The update `update_install` installs: the last one found, which is the one the window shows.
 pub struct Pending<T> {
     update: Option<T>,
-    /// Counts the button's checks, so a check at launch that ends after one does not replace its answer.
+    /// Counts the button's answers, so a check at launch that ends after one does not replace it. A check that failed is
+    /// none: what the one at launch found stays then.
     asked: u64,
 }
 

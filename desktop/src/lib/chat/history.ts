@@ -191,13 +191,13 @@ export class HistoryKeeper {
 
   /** New chat: a fresh id on the next save. What is waiting to be saved is written first. */
   reset(): void {
-    this.settle();
+    void this.settle();
     this.slot = { id: null, detached: false };
   }
 
   /** A saved chat was opened: later saves go to it. */
   adopt(id: string): void {
-    this.settle();
+    void this.settle();
     this.slot = { id, detached: false };
   }
 
@@ -208,10 +208,11 @@ export class HistoryKeeper {
     this.slot = { id: null, detached: true };
   }
 
-  private settle(): void {
-    if (this.timer === null) return;
+  /** Writes what waits to be saved, if anything does. */
+  settle(): Promise<void> {
+    if (this.timer === null) return this.chain;
     this.cancelTimer();
-    void this.flush();
+    return this.flush();
   }
 
   private cancelTimer(): void {

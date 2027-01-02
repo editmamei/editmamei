@@ -125,7 +125,8 @@ only from `install`; `tests/desktop/design-rule.test.ts` fails if the server pat
 Settings > About calls `update_check` / `update_install`; a check that gets no answer in 30 seconds ends as one that did not reach the
 server. When the window opens, the app calls `update_settings`, and
 `update_check_at_launch` when that says `check`; the command reads the setting again itself, gives up after 10 seconds and
-reports a failure as no update. The answer is in `update-check.json` in the app's config folder, not in the engine's
+reports a failure as no update. What it found gives way to an answer that the button got meanwhile, and not to a check of the button
+that failed. The answer is in `update-check.json` in the app's config folder, not in the engine's
 `settings.json`, because an older engine drops keys it does not know when it saves that file. The first
 launch writes the file: yes for a new install, and no answer yet (`null`) for one that ran before or could not check then,
 which is asked at each launch (`update_prefs.rs` says how it tells them apart). A Nix copy writes no file.
@@ -133,7 +134,8 @@ A start without a window looks too, under the same setting (`check_unseen`, a fe
 the clock offers what it found. With a window, the app looks again once a day while it runs (`Updates.daily`), by the clock and not by a
 timer of a day, which would stand still while the computer sleeps.
 
-An install asks first when it would close a chat, or stop an AI app that works here through remote control. What was on before it is on
+An install asks first when it would close a chat, or stop an AI app that works here through remote control. A reply that still waits
+to be saved is written first, for 3 seconds at most. What was on before it is on
 after it, remote control and the photo folder both, also when the install fails (`remote::before_update` and `remote::resume`).
 
 `EDITMAMEI_DESKTOP_UPDATE_URL` replaces the configured

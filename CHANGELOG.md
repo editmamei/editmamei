@@ -96,6 +96,9 @@ earlier versions are preserved in the archived wiki repository's
   moment, and the keyboard stays at the button after **Leave it there**.
 - **Turning on Pro after a plan in the chat needs no restart by hand.** Editmamei Desktop asked for one although the free plan for an edit had
   changed nothing.
+- **An update that Editmamei Desktop found by itself is offered also when Check for updates fails meanwhile.** It was dropped until the next
+  check.
+- **Installing an update right after a reply saves that reply first.** Editmamei Desktop said that the chat was saved a moment before it was.
 
 ## [Editmamei Desktop 0.12.8] — 2026-12-30
 
