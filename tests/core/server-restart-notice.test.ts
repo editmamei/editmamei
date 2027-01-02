@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { EditmameiServer } from '@editmamei/core/server.ts';
 import type { ToolResult } from '@editmamei/core/tool-registry.ts';
+import { FULL_NOTE } from '@editmamei/platform/restart-notice.ts';
 import { makeConnection, type FakePhotoshopConnection } from '../fixtures/fake-connection.ts';
 
 /** A result says that Photoshop has to be started again soon, once, and only when the call was one of Photoshop's. */
@@ -46,6 +47,18 @@ describe('the notice that Photoshop is nearly full', () => {
     const { server } = serving(0.86);
     for (let i = 0; i < 2; i++)
       expect((await server.handleToolCall('status', {})).content).toHaveLength(2);
+  });
+
+  it('is not said twice in a text that has it already, and still goes into the data', async () => {
+    const answer = {
+      ...DONE,
+      content: [{ type: 'text' as const, text: `Editors: x\n${FULL_NOTE}` }],
+    };
+    const { server } = serving(0.98, answer);
+    expect(await server.handleToolCall('status', {})).toEqual({
+      content: answer.content,
+      structuredContent: { applied: true, restart_photoshop: FULL_NOTE },
+    });
   });
 
   it('gives a result without data no data', async () => {

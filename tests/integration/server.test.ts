@@ -1592,6 +1592,10 @@ describe('telemetry: ps_ping success reflects whether Photoshop was actually rea
     const result = await server.handleToolCall('ps_ping', {});
 
     expect(JSON.stringify(result)).toContain(FULL_NOTE);
+    expect((result as { structuredContent: unknown }).structuredContent).toMatchObject({
+      connected: false,
+      restart_photoshop: FULL_NOTE,
+    });
     expect(telemetry.recordCall.mock.calls[0][0]).toMatchObject({ error_class: 'ps_full' });
   });
 

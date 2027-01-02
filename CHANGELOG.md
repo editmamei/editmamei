@@ -54,6 +54,8 @@ earlier versions are preserved in the archived wiki repository's
   own preview stops there. The picture now comes from an export, made small. It takes longer and more memory.
 - **Clarity goes below 0, which softens, in Photoshop and PhotoCraft.** `add_adjustment type=clarity` refused it in every editor. GIMP can
   only add clarity, so there it says so and names `surface_blur`.
+- **`status` no longer says "connected" when the editor did not answer.** It says "not answering". When Photoshop has run out of room for
+  its own controls, it also says that Photoshop has to be started again.
 
 ## [Editmamei Desktop 0.12.8] — 2026-12-30
 

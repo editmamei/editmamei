@@ -114,6 +114,10 @@ export interface EditorDetail {
   adobe_credit_tools_off?: string;
   notes: string[];
   starting?: boolean;
+  /** Set when its ping says that the editor did not answer. */
+  connected?: false;
+  /** Photoshop has to be started again: what to tell the person. */
+  restart_photoshop?: string;
   /** Whether the editor's session is new (cold), running (warm) or started again (restarted), when its ping says. */
   session_state?: 'cold' | 'warm' | 'restarted';
   /** Set when the editor was not asked, because asking would start it: not on this computer, or closed. */
@@ -143,7 +147,12 @@ export function editorDetail(
     degraded: Array.isArray(s.degraded) ? s.degraded.map(String) : [],
     update_available: s.update_available ?? null,
     ...(notice ? { update_notice: notice } : {}),
-    ...(s.starting === true ? { starting: true } : {}),
+    ...(s.starting === true
+      ? { starting: true }
+      : s.connected === false
+        ? { connected: false as const }
+        : {}),
+    ...(typeof s.restart_photoshop === 'string' ? { restart_photoshop: s.restart_photoshop } : {}),
     ...(SESSION_STATES.has(s.session_state)
       ? { session_state: s.session_state as EditorDetail['session_state'] }
       : {}),
@@ -919,13 +928,16 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
             : 'not found'
           : e.starting
             ? 'starting'
-            : `connected${e.version ? ` (${e.version})` : ''}`;
+            : e.connected === false
+              ? 'not answering'
+              : `connected${e.version ? ` (${e.version})` : ''}`;
       return `${editorSet.label(e.editor)} ${state}`;
     };
     const extra = editors.flatMap((e) => [
       ...(e.degraded?.length
         ? [`${editorSet.label(e.editor)}: some checks failed (${e.degraded.join(', ')}).`]
         : []),
+      ...(e.restart_photoshop ? [e.restart_photoshop] : []),
       ...(e.adobe_credit_tools_off ? [e.adobe_credit_tools_off] : []),
       ...(e.loaded && e.notes?.length
         ? [`${editorSet.label(e.editor)}: ${e.notes.join(' ')}`]
