@@ -33,6 +33,7 @@ import {
   readGrayscalePgm,
   pixelAt,
   writeColorSwatches,
+  writeFur,
   writeRgbaSquare,
   writeRgbaFlat,
   writeHardEdge,
@@ -1598,6 +1599,51 @@ describe.skipIf(!install)(
           for (const x of [45, 55, 63]) {
             expect(pgm[32 * 64 + x], `x=${x} should be hard-unselected`).toBe(0);
           }
+        } finally {
+          await callTool(tools, 'gimp_close_document', { image });
+        }
+      });
+
+      it('refine_edge follows the strands out of a box, and changes nothing where it cannot', async () => {
+        const fur = tempFile('png');
+        writeFur(fur);
+        const opened = await callTool(tools, 'gimp_open_document', { file_path: fur });
+        const image = structuredOf(opened).image as number;
+        try {
+          const box = { x: 40, y: 40, width: 80, height: 80 };
+          await callTool(tools, 'gimp_select', { image, mode: 'rectangle', name: 'Box', ...box });
+          const refine = (px: number) =>
+            callTool(tools, 'gimp_modify_selection', {
+              image,
+              channel: 'Box',
+              op: 'refine_edge',
+              px,
+              output: 'Hair',
+            });
+          const before = await exportChannel(image, 'Box');
+          const refined = await refine(16);
+          expect(refined.isError, JSON.stringify(refined.content)).toBeFalsy();
+          const hair = await exportChannel(image, 'Hair');
+          const at = (x: number, y: number) => hair[y * 160 + x]!;
+          expect(at(76, 33), 'halfway up a strand').toBeGreaterThan(90);
+          expect(at(80, 33), 'between two strands').toBeLessThan(40);
+          expect(at(80, 100), 'inside').toBe(255);
+          expect(at(10, 100), 'far off').toBe(0);
+          expect(
+            hair.some((v) => v > 0 && v < 255),
+            'partly selected pixels'
+          ).toBe(true);
+          expect(await exportChannel(image, 'Box')).toEqual(before);
+
+          // A radius that takes the whole box leaves nothing that is surely in.
+          const refused = await refine(60);
+          expect(refused.isError).toBe(true);
+          expect((refused.content?.[0] as { text: string }).text).toContain('is as it was');
+          expect(await exportChannel(image, 'Hair')).toEqual(hair);
+          expect(await selectionEmpty(image)).toBe(true);
+          const inspected = await callTool(tools, 'gimp_inspect', { what: 'channels', image });
+          const names = (structuredOf(inspected).channels as { name: string }[]).map((c) => c.name);
+          expect(names.sort()).toEqual(['Box', 'Hair']);
         } finally {
           await callTool(tools, 'gimp_close_document', { image });
         }

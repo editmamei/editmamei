@@ -6288,6 +6288,9 @@ def op_modify_mask(args):
     out = args.get('output') or name
     _refuse_mask_in_use(img, out)
     ch = _require_channel(img, name)
+    if how == 'refine_edge':
+        px = lib.validate_positive_px('px', lib.require(args, 'px'))
+        return _refine_edge(img, ch, out, px)
     try:
         img.select_item(Gimp.ChannelOps.REPLACE, ch)
         if how in ('expand', 'contract', 'border'):
@@ -6319,6 +6322,31 @@ def op_modify_mask(args):
         else:
             raise ValueError('unknown op %r' % how)
         return _selection_to_channel(img, out)
+    finally:
+        Gimp.Selection.none(img)
+
+
+def _refine_edge(img, ch, out, px):
+    """The selection in `ch` with its edge redrawn along hair or fur (see `_hair_edge`), saved as
+    `out`. Worked out in a scratch channel: when GIMP redraws nothing this raises, and `ch` and a
+    channel that `out` already names are as they were."""
+    w, h = img.get_width(), img.get_height()
+
+    def _redraw(scratch):
+        rect = Gegl.Rectangle.new(0, 0, w, h)
+        buf = scratch.get_buffer()
+        data = ch.get_buffer().get(rect, 1.0, "Y' u8", Gegl.AbyssPolicy.NONE)
+        buf.set(rect, "Y' u8", data)
+        buf.flush()
+        scratch.update(0, 0, w, h)
+        drawn, failed = _hair_edge(img, scratch, px)
+        if not drawn:
+            raise lib.OpError('gimp_op_failed', lib.refine_edge_refusal(px, failed))
+        img.select_item(Gimp.ChannelOps.REPLACE, scratch)
+        return _selection_to_channel(img, out)
+
+    try:
+        return _with_scratch_channel(img, w, h, _redraw)
     finally:
         Gimp.Selection.none(img)
 

@@ -1029,6 +1029,16 @@ def _hair_curve(low=0.12, high=0.95):
 HAIR_CURVE = _hair_curve()
 
 
+def refine_edge_refusal(px, failed=None):
+    """Why refine_edge changed nothing. `failed`: the kind of error that stopped the matting, if
+    one did."""
+    why = (
+        'GIMP could not redraw this edge (%s).' % failed if failed
+        else 'GIMP found no hair or fur to redraw within %g px of this edge.' % px
+    )
+    return why + ' The selection is as it was. Another radius, or a rougher selection nearer to the edge, may work.'
+
+
 # load_mask's own DoS floor on a SOURCE mask image's dimensions. Checked right after
 # `Gimp.file_load` decodes the file (GIMP's Python environment has no cheap way to read a PNG/
 # JPEG header's own width/height without decoding -- GdkPixbuf is not bound in this environment),

@@ -4311,6 +4311,16 @@ class TestBakedRender(unittest.TestCase):
         self.assertEqual(lib.padded_box(0, 0, 1000, 800, 0, 1000, 800), (0, 0, 1000, 800))
 
 
+class TestRefineEdgeRefusal(unittest.TestCase):
+    def test_it_says_that_the_selection_is_as_it_was_and_what_stopped_it(self):
+        nothing = lib.refine_edge_refusal(12.0)
+        self.assertIn('no hair or fur to redraw within 12 px', nothing)
+        failed = lib.refine_edge_refusal(12, 'MemoryError')
+        self.assertIn('(MemoryError)', failed)
+        for said in (nothing, failed):
+            self.assertIn('The selection is as it was.', said)
+
+
 class TestCopyRefusal(unittest.TestCase):
     def test_it_names_the_live_edits_and_both_ways_on_in_plain_words(self):
         said = lib.copy_refusal('Photo', ['Glow', 'Curves', 'Glow'])

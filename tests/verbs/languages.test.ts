@@ -93,6 +93,7 @@ function gimpReply(tool: string, args: Record<string, unknown>, name: string, is
 const INSTEAD: Record<string, Record<string, unknown>> = {
   'layer reorder layer gimp': { position: 'top', relative_to: undefined },
   'layer reorder relative_to gimp': { position: 'inside' },
+  'modify_selection refine_edge save_as gimp': { smoothness: undefined, decontaminate: undefined },
 };
 
 const VERBS = CORE_VERBS.filter((v) => !NOT_YET_IN_NEW_FORM.has(v.name));

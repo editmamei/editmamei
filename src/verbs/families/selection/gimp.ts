@@ -43,7 +43,7 @@ function current(img: number): string {
 }
 
 /** A changed selection: the current one, rewritten into a fresh channel that becomes current. */
-const modify = (op: string): Binding =>
+const modify = (op: string, px: 'px' | 'edge_radius_px' = 'px'): Binding =>
   bind(
     M,
     async (a, ctx) => {
@@ -65,7 +65,7 @@ const modify = (op: string): Binding =>
           image: img,
           channel: prev,
           op,
-          ...(op === 'harden' ? {} : { px: a.px }),
+          ...(op === 'harden' ? {} : { px: a[px] }),
           output: a.save_as,
         });
       }
@@ -74,7 +74,7 @@ const modify = (op: string): Binding =>
         image: img,
         channel: prev,
         op,
-        ...(op === 'harden' ? {} : { px: a.px }),
+        ...(op === 'harden' ? {} : { px: a[px] }),
         output: fresh,
       });
       if (r.isError) {
@@ -87,6 +87,33 @@ const modify = (op: string): Binding =>
     },
     { unsupportedFields: ['at_canvas_bounds'] }
   );
+
+const SLIDERS = ['smoothness', 'feather_px', 'contrast', 'shift_edge', 'decontaminate'];
+
+/** The edge redrawn along hair or fur. No `tool` here, so it has a tier of its own (op-tiers.ts). */
+const refineEdge: Binding = {
+  needs: [M],
+  unsupportedFields: SLIDERS,
+  run: (a, ctx) => {
+    const E = editorLabelFor(ctx, 'GIMP');
+    const given = SLIDERS.filter((k) => a[k] !== undefined && a[k] !== 0 && a[k] !== false);
+    if (given.length) {
+      throw new VerbError(
+        `${E} redraws the edge along hair and fur and has no other edge settings: leave out ${given.join(', ')}.`,
+        'unsupported_field',
+        { editor: 'gimp', fields: given }
+      );
+    }
+    if (!(Number(a.edge_radius_px) >= 1)) {
+      throw new VerbError(
+        `${E} needs edge_radius_px here, 1 or more: how far the hair or fur reaches from the edge.`,
+        'bad_input',
+        { fields: ['edge_radius_px'] }
+      );
+    }
+    return modify('refine_edge', 'edge_radius_px').run(a, ctx);
+  },
+};
 
 const savedOps: Record<string, Binding> = {
   save: bind('gimp_select', async (a, ctx) => {
@@ -166,6 +193,9 @@ const savedOps: Record<string, Binding> = {
 };
 
 export const gimpSelectionFamily: AdapterBindings = {
-  modify_selection: Object.fromEntries([...PX_OPS, 'harden'].map((op) => [op, modify(op)])),
+  modify_selection: {
+    ...Object.fromEntries([...PX_OPS, 'harden'].map((op) => [op, modify(op)])),
+    refine_edge: refineEdge,
+  },
   saved_selection: savedOps,
 };

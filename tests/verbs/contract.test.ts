@@ -124,6 +124,8 @@ const EXPECTED_THROWS = new Set([
   // What is selected comes from Photoshop's reply.
   'inspect selection photoshop',
   'manage_filters list photoshop',
+  // The example sets the edge settings GIMP lacks (layers-family.test.ts runs it without them).
+  'modify_selection refine_edge gimp',
   // A GIMP style is a filter found in the editor's own list: with none there, there is nothing to change.
   'layer_style set gimp',
   'layer_style remove gimp',
