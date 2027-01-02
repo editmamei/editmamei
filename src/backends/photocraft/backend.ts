@@ -334,6 +334,12 @@ export function sameHistory(a: HistoryRead | undefined, b: HistoryRead | undefin
   );
 }
 
+/** A checkpoint made through Editmamei: PhotoCraft does not list its snapshots. */
+export interface KeptCheckpoint {
+  checkpoint_id: string;
+  created_at: string;
+}
+
 export interface PhotoCraftBackendDeps {
   /** Opens the MCP link (default: spawn `photocraft-cli mcp …` over stdio). */
   openLink?: (config: PhotoCraftConfig) => Promise<PhotoCraftLink>;
@@ -366,6 +372,8 @@ export class PhotoCraftBackend {
   private activeIndex: number | null = null;
   /** The rows each verb call added, by document index (see `CallHistory`). */
   private readonly calls = new Map<number, CallHistory>();
+  /** The checkpoints of each document, oldest first, by document index. */
+  private readonly checkpoints = new Map<number, { name: string; kept: KeptCheckpoint[] }>();
   /** Inside a verb call: whether it has read the History yet. null: no verb call is open. */
   private callMarked: boolean | null = null;
   /** The History before the open call's first run, and the document it ran on. */
@@ -419,6 +427,8 @@ export class PhotoCraftBackend {
           throw e;
         }
         this.link = link;
+        // Another PhotoCraft may answer now, with other documents.
+        this.checkpoints.clear();
         return link;
       })().finally(() => {
         this.connecting = null;
@@ -655,6 +665,27 @@ export class PhotoCraftBackend {
   /** Drop every document's record: closing a document renumbers the ones after it. */
   forgetHistory(): void {
     this.calls.clear();
+    this.checkpoints.clear();
+  }
+
+  /** The checkpoints of a document, oldest first. */
+  checkpointsOf(doc: { index: number; name: string }): readonly KeptCheckpoint[] {
+    const had = this.checkpoints.get(doc.index);
+    // Another name: a document closed by hand renumbered the rest, so this list is another's.
+    return had?.name === doc.name ? had.kept : [];
+  }
+
+  keepCheckpoint(doc: { index: number; name: string }, id: string): void {
+    const kept = [
+      ...this.checkpointsOf(doc),
+      { checkpoint_id: id, created_at: new Date().toISOString() },
+    ];
+    this.checkpoints.set(doc.index, { name: doc.name, kept });
+  }
+
+  dropCheckpoint(doc: { index: number; name: string }, id: string): void {
+    const kept = this.checkpointsOf(doc).filter((c) => c.checkpoint_id !== id);
+    this.checkpoints.set(doc.index, { name: doc.name, kept });
   }
 
   private async markHistory(): Promise<void> {

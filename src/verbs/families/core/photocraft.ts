@@ -820,6 +820,25 @@ const inspectDoc = direct(async (_a, ctx) => {
   );
 });
 
+/** The document, with the checkpoints history can go back to. */
+const inspectHistory = direct(async (a, ctx) => {
+  const r = await inspectDoc.run(a, ctx);
+  const kept = photoCraft().checkpointsOf({
+    index: docIndex(ctx),
+    name: String(r.structuredContent?.name),
+  });
+  if (!kept.length) return r;
+  const ids = kept.map((c) => c.checkpoint_id);
+  return {
+    ...r,
+    content: [
+      ...r.content,
+      { type: 'text', text: `Checkpoints, oldest first: ${ids.join(', ')}.` },
+    ],
+    structuredContent: { ...r.structuredContent, checkpoints: [...kept] },
+  };
+});
+
 // ── inspect: one layer, metadata, smart object, fonts ──
 
 const COLOR_RANGES = ['shadows', 'midtones', 'highlights'];
@@ -1457,7 +1476,7 @@ export const photocraftCore: AdapterBindings = {
   inspect: {
     document: inspectDoc,
     layers: inspectDoc,
-    history: inspectDoc,
+    history: inspectHistory,
     selection: inspectDoc,
     layer: inspectLayer,
     metadata: inspectMetadata,

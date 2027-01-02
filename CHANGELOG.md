@@ -44,6 +44,8 @@ earlier versions are preserved in the archived wiki repository's
   color in one part and yellow in another. The assistant is now told both, and to correct only the yellow part.
 - **GIMP says plainly why it can't copy a layer that has live edits.** It names them and the two ways on: bake the layer first, or put the
   new edit on the layer itself.
+- **Going back to a checkpoint without naming one takes the newest in PhotoCraft too.** It was refused there. `inspect what=history` now
+  lists the checkpoints made in this session, and closing any photo clears that list.
 
 ## [Editmamei Desktop 0.12.8] — 2026-12-30
 
