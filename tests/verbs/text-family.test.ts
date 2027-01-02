@@ -522,8 +522,18 @@ describe('shape into a group', () => {
 
   it('draws, then moves the new layer into a group that exists', async () => {
     const r = recorder({ ps_shape: reply({ layer_name: 'Ellipse 1' }) });
-    const ctx = { ...r.ctx(), executeScript: async () => ({ found: true }) };
+    const after: string[][] = [];
+    const ctx = {
+      ...r.ctx(),
+      executeScript: async (body: string) => {
+        after.push([body, ...r.calls.map((c) => c.tool)]);
+        return { found: true };
+      },
+    };
     await ps('shape', 'ellipse').run(args, ctx);
-    expect(r.calls.map((c) => c.tool)).toEqual(['ps_shape', 'ps_group']);
+    expect(after).toEqual([
+      [expect.stringContaining('return {found:')],
+      [expect.stringContaining('l.move(g,ElementPlacement.INSIDE)'), 'ps_shape'],
+    ]);
   });
 });

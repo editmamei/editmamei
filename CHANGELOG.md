@@ -42,6 +42,8 @@ earlier versions are preserved in the archived wiki repository's
   comes with the advice to try again at once.
 - **A photo or new canvas that Photoshop opened is no longer reported as failed.** Photoshop sometimes opens it, reports an error from the
   same step and leaves no photo active, and then every later step failed too. Editmamei now makes the new one active and goes on.
+- **A new layer goes into its group in Photoshop, not an older layer with the same name.** With a layer of that name already there, a new
+  adjustment, fill, shape or copied selection could stay outside the group while the older layer moved into it.
 
 ## [Editmamei Desktop 0.12.8] — 2026-12-30
 

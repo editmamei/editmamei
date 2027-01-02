@@ -7,6 +7,7 @@
 import type { ToolResult } from '../../../core/tool-registry.js';
 import { VerbError, type AdapterBindings, type BindContext, type Binding } from '../../types.js';
 import {
+  moveActiveIntoGroup,
   requireGroup,
   AM,
   BLEND,
@@ -1076,8 +1077,6 @@ function gradientArgs(a: Args): Args {
   };
 }
 
-const ACTIVE_LAYER_NAME = `return {name:app.activeDocument.activeLayer.name};`;
-
 const fillLayer =
   (build: (a: Args) => Args): Binding['run'] =>
   async (a, ctx) => {
@@ -1107,12 +1106,8 @@ const fillLayer =
     if (r.isError) return r;
     if (selected) await script(ctx, INVERT_MASK);
     await setNewLayer(ctx, a);
-    // The new layer is the selected one: its name, then into the group at the group's top.
-    if (a.group !== undefined) {
-      const now = (await script(ctx, ACTIVE_LAYER_NAME)) as { name?: string } | undefined;
-      if (!now?.name) throw new VerbError("Couldn't read the new layer's name.", 'edit_failed');
-      await must(ctx, 'ps_group', { op: 'add_layer', layer_name: now.name, group_name: a.group });
-    }
+    // The new layer is the selected one.
+    if (a.group !== undefined) await moveActiveIntoGroup(ctx, a.group);
     return withFields(r, { layer: typeof a.name === 'string' ? a.name : layerOf(r) });
   };
 
@@ -1164,11 +1159,11 @@ const fillOps: Record<string, Binding> = {
       const [red, green, blue] = hexToRgb(a.color);
       return { fill_type: 'solid_color', red, green, blue };
     }),
-    { needs: ['ps_set_layer'], alsoTools: ['ps_group', 'ps_select'] }
+    { needs: ['ps_set_layer'], alsoTools: ['ps_select'] }
   ),
   gradient_layer: bind('ps_add_fill_layer', fillLayer(gradientArgs), {
     needs: ['ps_set_layer'],
-    alsoTools: ['ps_group', 'ps_select'],
+    alsoTools: ['ps_select'],
   }),
 };
 

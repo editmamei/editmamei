@@ -7,6 +7,7 @@
  */
 import { VerbError, type AdapterBindings, type BindContext, type Binding } from '../../types.js';
 import {
+  moveActiveIntoGroup,
   requireGroup,
   AM,
   script,
@@ -273,23 +274,15 @@ export function shapeArgs(a: Args): Args {
   };
 }
 
-const shapeOp = bind(
-  'ps_shape',
-  async (a, ctx) => {
-    if (a.group !== undefined) await requireGroup(ctx, a.group);
-    const r = await ctx.invoke('ps_shape', shapeArgs(a));
-    if (r.isError) return r;
-    const name = sc(r).layer_name;
-    if (a.group !== undefined) {
-      if (typeof name !== 'string') {
-        throw new VerbError("Couldn't read the new shape's name.", 'edit_failed');
-      }
-      await must(ctx, 'ps_group', { op: 'add_layer', layer_name: name, group_name: a.group });
-    }
-    return typeof name === 'string' ? withFields(r, { layer: name }) : r;
-  },
-  { alsoTools: ['ps_group'] }
-);
+const shapeOp = bind('ps_shape', async (a, ctx) => {
+  if (a.group !== undefined) await requireGroup(ctx, a.group);
+  const r = await ctx.invoke('ps_shape', shapeArgs(a));
+  if (r.isError) return r;
+  // The new shape is the selected layer.
+  if (a.group !== undefined) await moveActiveIntoGroup(ctx, a.group);
+  const name = sc(r).layer_name;
+  return typeof name === 'string' ? withFields(r, { layer: name }) : r;
+});
 
 // ── path ────────────────────────────────────────────────────────────────────
 

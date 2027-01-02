@@ -153,19 +153,17 @@ describe('fill group', () => {
 
   it('moves the new Photoshop layer into the group, at its top', async () => {
     expect(() => checkVerbArgs(fill, 'gradient_layer', grad)).not.toThrow();
-    const { calls, ctx } = harness('photoshop', {}, [{ found: true }, { name: 'Gradient Fill 1' }]);
+    const { calls, ctx } = harness('photoshop', {}, [{ found: true }]);
     await run(photoshopAdjust.fill!.gradient_layer, grad, ctx);
-    expect(calls.at(-1)).toEqual({
-      tool: 'ps_group',
-      args: { op: 'add_layer', layer_name: 'Gradient Fill 1', group_name: 'Sky' },
-    });
-    const solid = harness('photoshop', {}, [{ found: true }, { name: 'Color Fill 1' }]);
+    const moves = expect.stringMatching(/k\("Sky"\)[^]*l\.move\(g,ElementPlacement\.INSIDE\)/);
+    expect(calls.at(-1)).toEqual({ tool: 'script', args: { body: moves } });
+    const solid = harness('photoshop', {}, [{ found: true }]);
     await run(
       photoshopAdjust.fill!.color_layer,
       { op: 'color_layer', color: '#336699', group: 'Sky' },
       solid.ctx
     );
-    expect(solid.calls.at(-1)!.tool).toBe('ps_group');
+    expect(solid.calls.at(-1)).toEqual({ tool: 'script', args: { body: moves } });
   });
 
   it('in GIMP finds the group first, then moves the new layer into it', async () => {

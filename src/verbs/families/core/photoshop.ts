@@ -9,6 +9,7 @@ import { basename } from 'node:path';
 import type { ToolResult } from '../../../core/tool-registry.js';
 import { VerbError, type AdapterBindings, type BindContext, type Binding } from '../../types.js';
 import {
+  moveActiveIntoGroup,
   requireGroup,
   BLEND,
   COMBINE,
@@ -924,15 +925,6 @@ async function addAdjustment(type: string, a: Args, ctx: BindContext): Promise<T
   return ctx.invoke('ps_add_adjustment_layer', adjustmentArgs(a));
 }
 
-const ACTIVE_NAME = `return {name:app.activeDocument.activeLayer.name};`;
-
-/** Move the active layer into the group `group`, at its top. */
-async function moveActiveIntoGroup(ctx: BindContext, group: unknown) {
-  const now = (await script(ctx, ACTIVE_NAME)) as { name?: string } | undefined;
-  if (!now?.name) throw new VerbError("Couldn't read the new layer's name.", 'edit_failed');
-  await must(ctx, 'ps_group', { op: 'add_layer', layer_name: now.name, group_name: group });
-}
-
 /** Whether the active layer is clipped, and the groups it is in, outermost first. */
 const WHERE_ACTIVE = `var l=app.activeDocument.activeLayer,up=[];
 for(var p=l.parent;p&&p.typename==='LayerSet';p=p.parent)up.unshift(p.name);
@@ -948,7 +940,7 @@ const adjustment = (type: string): Binding => {
   const base = adjustmentBase(type);
   return {
     ...base,
-    alsoTools: ['ps_select', 'ps_group', 'ps_clipping_mask'],
+    alsoTools: ['ps_select', 'ps_clipping_mask'],
     async run(a, ctx) {
       if (a.edit !== undefined) return base.run(a, ctx);
       if (a.group !== undefined) await requireGroup(ctx, a.group);
@@ -1225,7 +1217,7 @@ const layerOps: Record<string, Binding> = {
       if (a.group !== undefined) await moveActiveIntoGroup(ctx, a.group);
       return last;
     },
-    { needs: ['ps_set_layer'], alsoTools: ['ps_group'] }
+    { needs: ['ps_set_layer'] }
   ),
 };
 

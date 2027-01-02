@@ -15,7 +15,6 @@ import {
   vignetteShape,
 } from '@editmamei/verbs/families/adjust/gimp-scales.ts';
 import { photoshopCore } from '@editmamei/verbs/families/core/photoshop.ts';
-import { photoshopText } from '@editmamei/verbs/families/text/photoshop.ts';
 import { addEffect } from '@editmamei/verbs/families/adjust/spec.ts';
 import { checkVerbArgs } from '@editmamei/verbs/check-args.ts';
 import { convertCall } from '@editmamei/verbs/convert.ts';
@@ -179,29 +178,7 @@ describe('old grain, group and reorder fields', () => {
     });
   });
 
-  it('shape and copy_selection put the new layer into the named group', async () => {
-    const shape = harness('photoshop', [{ found: true }], {
-      ps_shape: { layer_name: 'Rectangle 1' },
-    });
-    await run(
-      photoshopText.shape!.rectangle,
-      { op: 'rectangle', region: { x: 0, y: 0, width: 10, height: 10 }, group: 'Art' },
-      shape.ctx
-    );
-    expect(shape.calls.at(-1)).toEqual({
-      tool: 'ps_group',
-      args: { op: 'add_layer', layer_name: 'Rectangle 1', group_name: 'Art' },
-    });
-    const copy = harness('photoshop', [{ found: true }, { name: 'Layer 2' }]);
-    await run(
-      photoshopCore.layer!.copy_selection,
-      { op: 'copy_selection', group: 'Art' },
-      copy.ctx
-    );
-    expect(copy.calls.at(-1)).toEqual({
-      tool: 'ps_group',
-      args: { op: 'add_layer', layer_name: 'Layer 2', group_name: 'Art' },
-    });
+  it('copy_selection names the copy it made', async () => {
     const named = harness('photoshop', []);
     await run(
       photoshopCore.layer!.copy_selection,

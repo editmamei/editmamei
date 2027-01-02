@@ -80,9 +80,7 @@ describe('add_adjustment placement and mask flags', () => {
     await x.go();
     expect(sent(x.r, 'ps_add_adjustment_layer')).toHaveLength(1);
     expect(x.r.scripts.some((s) => s.includes("hasKey(charIDToTypeID('fsel'))"))).toBe(true);
-    expect(sent(x.r, 'ps_group')).toEqual([
-      { op: 'add_layer', layer_name: 'Curves 1', group_name: 'Sky edits' },
-    ]);
+    expect(x.r.scripts.at(-2)).toMatch(/k\("Sky edits"\)[^]*l\.move\(g,ElementPlacement\.INSIDE\)/);
     expect(sent(x.r, 'ps_clipping_mask')).toEqual([{ op: 'create' }]);
   });
 

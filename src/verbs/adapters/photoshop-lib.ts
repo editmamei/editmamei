@@ -15,16 +15,20 @@ export async function script(ctx: BindContext, body: string): Promise<unknown> {
 }
 
 /**
- * Refuse a group that isn't in the document, before anything is made. Names match as ps_group
+ * `f(container)`: the group of this name in it, at any depth, or null. Names match as ps_group
  * matches them: any dash is a hyphen, runs of space are one, and case is ignored.
  */
+const findGroup = (group: unknown) =>
+  `function k(s){return String(s).replace(/[\\u2010-\\u2015]/g,'-').replace(/\\s+/g,' ').replace(/^ | $/g,'').toLowerCase();}
+var w=k(${jsLit(String(group))});
+function f(c){for(var i=0;i<c.layerSets.length;i++){var s=c.layerSets[i];if(k(s.name)===w)return s;var n=f(s);if(n)return n;}return null;}`;
+
+/** Refuse a group that isn't in the document, before anything is made. */
 export async function requireGroup(ctx: BindContext, group: unknown): Promise<void> {
   const found = (await script(
     ctx,
-    `function k(s){return String(s).replace(/[\\u2010-\\u2015]/g,'-').replace(/\\s+/g,' ').replace(/^ | $/g,'').toLowerCase();}
-var w=k(${jsLit(String(group))});
-function f(c){for(var i=0;i<c.layerSets.length;i++){var s=c.layerSets[i];if(k(s.name)===w||f(s))return true;}return false;}
-return {found:f(app.activeDocument)};`
+    `${findGroup(group)}
+return {found:f(app.activeDocument)!==null};`
   )) as { found?: boolean } | undefined;
   if (!found?.found) {
     throw new VerbError(
@@ -35,6 +39,26 @@ return {found:f(app.activeDocument)};`
       }
     );
   }
+}
+
+/**
+ * Move the active layer into the group `group`, at its top: the layer itself, as another one can
+ * have its name. Photoshop refuses ElementPlacement.INSIDE for a group, so one goes in beside a
+ * layer made for it. A move that fails leaves the layer where it was.
+ */
+export async function moveActiveIntoGroup(ctx: BindContext, group: unknown): Promise<void> {
+  await script(
+    ctx,
+    `${findGroup(group)}
+var d=app.activeDocument,l=d.activeLayer,was=d.activeHistoryState,g=f(d);
+if(!g)throw new Error('The group is no longer in this document.');
+try{
+if(l.typename==='LayerSet'){var spot=g.artLayers.add();try{l.move(spot,ElementPlacement.PLACEBEFORE);}finally{spot.remove();}d.activeLayer=l;}
+else l.move(g,ElementPlacement.INSIDE);
+if(l.parent.typename!=='LayerSet'||l.parent.id!==g.id)throw new Error('Photoshop did not move "'+l.name+'" into "'+g.name+'".');
+}catch(e){try{d.activeHistoryState=was;d.activeLayer=l;}catch(eBack){}throw e;}
+return {moved:true};`
+  );
 }
 
 /**
