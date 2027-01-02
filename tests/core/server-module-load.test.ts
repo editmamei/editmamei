@@ -1066,32 +1066,42 @@ describe('module_update telemetry wiring', () => {
     }
   });
 
-  it('reprovisionIfModuleSkipped: errors with nothing installed (abi-too-new) → "failed"', async () => {
-    buildHome({ names: ['execute_script'], abi: KERNEL_ABI + 1 });
+  /** A delivery whose manifest offers only a module for a newer host; `also` adds entries to it. */
+  const tooNew = (also: Record<string, unknown> = {}) => {
+    const fake = fakeDelivery('9.9.10');
+    return {
+      config: cfg,
+      fetchImpl: async (...[url, init]: Parameters<typeof fake.fetchImpl>) => {
+        const res = await fake.fetchImpl(url, init);
+        if (!url.includes('/v1/modules/manifest')) return res;
+        const m = JSON.parse(await res.text()) as { modules: Record<string, { abi: number }> };
+        m.modules.pro!.abi = KERNEL_ABI + 1;
+        Object.assign(m.modules, also);
+        return jsonRes(200, m);
+      },
+      signingKeys: [fake.pubB64],
+      sleep: async () => {},
+    };
+  };
+
+  it.each([
+    ['reprovisionIfModuleSkipped', KERNEL_ABI + 1],
+    ['ensureEntitledModuleFresh', 3],
+  ] as const)('%s: a module for a newer host is no failed update', async (task, abi) => {
+    buildHome({ names: ['execute_script'], abi });
     const server = new EditmameiServer() as unknown as ServerProbe;
     await server.loadModules();
-    expect(server.moduleSkipReason).toBe('incompatible');
-
     const setModuleUpdate = vi.spyOn(TelemetryClient.prototype, 'setModuleUpdate');
     const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
     try {
-      const fake = fakeDelivery('9.9.10');
-      await server.reprovisionIfModuleSkipped({
-        config: cfg,
-        fetchImpl: async (url, init) => {
-          const res = await fake.fetchImpl(url, init);
-          if (!url.includes('/v1/modules/manifest')) return res;
-          const m = JSON.parse(await res.text()) as { modules: { pro: { abi: number } } };
-          m.modules.pro.abi = KERNEL_ABI + 1;
-          return jsonRes(200, m);
-        },
-        signingKeys: [fake.pubB64],
-        sleep: async () => {},
+      await server[task](tooNew());
+      expect(setModuleUpdate).not.toHaveBeenCalled();
+      // A real error beside it still counts.
+      await server[task]({
+        ...tooNew({ other: { version: '1.0.0', abi: 'x' } }),
+        ...(task === 'ensureEntitledModuleFresh' ? { host: 'another build' } : {}),
       });
-      // No exception was thrown — provisionModules ran, refused the too-new manifest entry,
-      // and installed nothing. A failed update used to be invisible here because this
-      // outcome never called onModuleUpdate at all.
-      expect(setModuleUpdate).toHaveBeenCalledWith('failed');
+      expect(setModuleUpdate).toHaveBeenCalledExactlyOnceWith('failed');
     } finally {
       stderr.mockRestore();
       setModuleUpdate.mockRestore();

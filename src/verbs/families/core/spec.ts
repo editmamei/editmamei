@@ -1149,9 +1149,10 @@ export const addAdjustment = defineVerb({
       },
       clarity: {
         type: 'number',
-        minimum: 0,
+        minimum: -100,
         maximum: 100,
-        description: '0-100: 25 is subtle, 50 clear, 100 strong.',
+        description:
+          '-100 to 100: 25 is subtle, 50 clear, 100 strong. Below 0 softens (Photoshop, PhotoCraft); GIMP takes 0-100.',
       },
       dehaze: {
         type: 'number',

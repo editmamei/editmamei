@@ -1,6 +1,8 @@
 /** run_steps: any editor, old names still run and are reported, rollback only where it's safe. */
 import { describe, expect, it } from 'vitest';
-import type { ToolResult } from '@editmamei/core/tool-registry.ts';
+import type { ToolDefinition, ToolResult } from '@editmamei/core/tool-registry.ts';
+import type { HostApi } from '@editmamei/kernel/host-api.ts';
+import { createVerbsModule } from '@editmamei/verbs/module.ts';
 import { runSteps } from '@editmamei/verbs/steps.ts';
 import { VerbError } from '@editmamei/verbs/types.ts';
 
@@ -183,6 +185,107 @@ describe('run_steps', () => {
       expect(await code(() => runSteps(d, { steps, on_error: 'rollback' }))).toBe('bad_input');
       expect(calls).toEqual([]);
     }
+  });
+});
+
+describe('run_steps with a document beside its steps', () => {
+  const SCOPES: Record<string, 'document' | 'none' | 'opens'> = {
+    select: 'document',
+    fill: 'document',
+    my_mindset: 'none',
+    develop: 'opens',
+  };
+  const scoped = (loaded?: string[]) => {
+    const { d, calls } = deps([], loaded);
+    return { calls, d: { ...d, scope: (t: string) => SCOPES[t] } };
+  };
+
+  it('gives it to each step that takes one and names none', async () => {
+    const { d, calls } = scoped();
+    await runSteps(d, {
+      document: 'ps:7',
+      steps: [
+        { tool: 'select', args: { mode: 'all' } },
+        { tool: 'fill' },
+        { tool: 'fill', args: { document: 'ps:8' } },
+        { tool: 'fill', args: { document_id: 9 } },
+        { tool: 'my_mindset', args: {} },
+      ],
+    });
+    expect(calls.map((c) => c.args)).toEqual([
+      { document: 'ps:7', mode: 'all' },
+      { document: 'ps:7' },
+      { document: 'ps:8' },
+      { document_id: 9 },
+      {},
+    ]);
+  });
+
+  it('takes it from a placeholder', async () => {
+    const { d, calls } = scoped();
+    await runSteps(d, { document: '{photo}', vars: { photo: 'ps:7' }, steps: [{ tool: 'fill' }] });
+    expect(calls[0]!.args).toEqual({ document: 'ps:7' });
+    await expect(runSteps(d, { document: '{photo}', steps: [{ tool: 'fill' }] })).rejects.toThrow(
+      /photo/
+    );
+  });
+
+  it.each(['open_photo', 'new_canvas', 'develop'])(
+    'leaves the steps after %s on the photo that it opened',
+    async (tool) => {
+      const { d, calls } = scoped();
+      await runSteps(d, {
+        document: 'ps:7',
+        steps: [{ tool: 'fill' }, { tool }, { tool: 'fill' }],
+      });
+      expect(calls.map((c) => c.args)).toEqual([{ document: 'ps:7' }, {}, {}]);
+    }
+  );
+
+  it('is refused with rollback, and with an old name that would edit the current photo', async () => {
+    const { d, calls } = scoped(['photoshop']);
+    const steps = [{ tool: 'fill' }];
+    await expect(runSteps(d, { document: 'ps:7', steps, on_error: 'rollback' })).rejects.toThrow(
+      /current document only; leave out document/
+    );
+    await expect(
+      runSteps(d, { document: 'ps:7', steps: [...steps, { tool: 'ps_add_adjustment_layer' }] })
+    ).rejects.toThrow(/^step 2: ps_add_adjustment_layer is an old name.*Use add_adjustment/);
+    expect(calls).toEqual([]);
+  });
+
+  it('reads what each step acts on from the verbs themselves', async () => {
+    const calls: { tool: string; args: Record<string, unknown> }[] = [];
+    const registered = new Map<string, ToolDefinition>();
+    createVerbsModule({ spec: () => undefined }).register({
+      abi: 3,
+      registerTools: (defs: ToolDefinition[]) => {
+        for (const d of defs) registered.set(d.tool.name, d);
+      },
+      invokeTool: async (tool: string, args: Record<string, unknown>) => {
+        calls.push({ tool, args });
+        return { content: [] };
+      },
+      executeScript: async () => undefined,
+      hasTool: () => true,
+    } as unknown as HostApi);
+    await registered.get('run_steps')!.handler({
+      document: 'ps:7',
+      steps: [
+        { tool: 'add_adjustment', args: { type: 'exposure' } },
+        { tool: 'inspect', args: { what: 'documents' } },
+        { tool: 'inspect', args: { what: 'layers' } },
+        { tool: 'develop', args: { op: 'open_raw' } },
+        { tool: 'add_adjustment', args: { type: 'exposure' } },
+      ],
+    });
+    expect(calls.map((c) => c.args.document)).toEqual([
+      'ps:7',
+      undefined,
+      'ps:7',
+      undefined,
+      undefined,
+    ]);
   });
 });
 

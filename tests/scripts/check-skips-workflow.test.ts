@@ -102,25 +102,28 @@ describe('every test job runs the skip check', () => {
 });
 
 describe('release.yml runs the skip check before anything publishes', () => {
+  const release = read('.github/workflows/release.yml');
   // Its own job only: a step that moved to another one would no longer stop the publish.
-  const release = jobByKey(read('.github/workflows/release.yml'), 'release');
+  const gate = jobByKey(release, 'gate');
 
-  it('writes the report, then checks it against the windows baseline before npm publish', () => {
-    const report = release.indexOf(REPORT_FLAG);
-    const check = release.indexOf('run: node scripts/check-skips.mjs vitest-report.json windows\n');
-    const publish = release.indexOf('npm publish --provenance');
-    expect(report).toBeGreaterThan(-1);
-    expect(check).toBeGreaterThan(report);
-    expect(publish).toBeGreaterThan(check);
-    expectGatingStep(stepIn(release, 'skip check'), 'windows', null);
-    expectNothingIgnoresFailure(release);
+  it('publishes in a job that needs the gate', () => {
+    expect(gate).not.toContain('npm publish');
+    const publishing = jobByKey(release, 'release');
+    expect(publishing).toMatch(/^ {2}release:\n {4}needs: \[ref, render-helper, gate\]\n/);
+    expect(publishing).toContain('npm publish --provenance');
   });
 
-  it('checks the Go skips before npm publish', () => {
-    expect(stepIn(release, 'go skip check')).toBe(goSkipCheckStep('windows', null));
-    expect(release.indexOf('- name: go skip check')).toBeLessThan(
-      release.indexOf('npm publish --provenance')
-    );
+  it('writes the report, then checks it against the windows baseline', () => {
+    const report = gate.indexOf(REPORT_FLAG);
+    const check = gate.indexOf('run: node scripts/check-skips.mjs vitest-report.json windows\n');
+    expect(report).toBeGreaterThan(-1);
+    expect(check).toBeGreaterThan(report);
+    expectGatingStep(stepIn(gate, 'skip check'), 'windows', null);
+    expectNothingIgnoresFailure(gate);
+  });
+
+  it('checks the Go skips', () => {
+    expect(stepIn(gate, 'go skip check')).toBe(goSkipCheckStep('windows', null));
   });
 });
 
@@ -151,8 +154,8 @@ describe('these checks catch an edit that stops a step from gating', () => {
   it('a skip check that moved to another job of the release', () => {
     const release = read('.github/workflows/release.yml');
     const step = `      - name: skip check\n        ${RUN}`;
-    const moved = edited(edited(release, step, ''), '  release:\n', `${step}\n  release:\n`);
+    const moved = edited(edited(release, step, ''), '\n  registry:\n', `\n${step}\n  registry:\n`);
     expect(moved).toContain(step);
-    expect(() => stepIn(jobByKey(moved, 'release'), 'skip check')).toThrow();
+    expect(() => stepIn(jobByKey(moved, 'gate'), 'skip check')).toThrow();
   });
 });

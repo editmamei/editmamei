@@ -102,18 +102,21 @@ describe('runLicenseStatus', () => {
   }
 
   it.each([
-    [404, 'License key is no longer active.', true],
-    [404, 'Not found', false],
-    [403, 'Forbidden', false],
-    [503, 'busy', false],
+    [404, 'License key is no longer active.', true, false],
+    [404, 'Not found', false, false],
+    [403, 'Forbidden', false, false],
+    [403, 'License key has expired.', false, false],
+    [422, 'Unprocessable', false, false],
+    [429, 'slow down', false, true],
+    [503, 'busy', false, true],
   ])(
-    'tells a key that is not accepted from a check that failed (HTTP %i: %s)',
-    async (status, detail, refused) => {
+    'tells a key that is not accepted, a refused check and a check that got no answer apart (HTTP %i: %s)',
+    async (status, detail, refused, offline) => {
       writeLicense(rec(), { dir });
       const stored = readFileSync(join(dir, 'license.json'), 'utf8');
       expect(await report(status, detail)).toMatchObject({
         refused,
-        offline: !refused,
+        offline,
         // The verdict stays the cached one either way.
         entitled: true,
         reason: 'granted',
@@ -121,6 +124,29 @@ describe('runLicenseStatus', () => {
       expect(readFileSync(join(dir, 'license.json'), 'utf8')).toBe(stored);
     }
   );
+
+  it('says that the key has expired when the stored record has no end date, and not that it is offline', async () => {
+    writeLicense(rec({ last_validated_at: new Date(0).toISOString() }), { dir });
+    const fetchImpl: FetchLike = async () => ({
+      ok: false,
+      status: 403,
+      text: async () => '{"detail":"License key has expired."}',
+    });
+    await runLicenseStatus({ stdout: o, dir, fetchImpl, config: cfg });
+    expect(out).toContain('This license key has expired.');
+    expect(out).toContain('last saved check');
+    expect(out).not.toContain('offline');
+  });
+
+  it('reads as offline when nothing answers', async () => {
+    writeLicense(rec(), { dir });
+    const fetchImpl: FetchLike = async () => {
+      throw new Error('getaddrinfo ENOTFOUND');
+    };
+    const client = { sleep: async () => {} };
+    await runLicenseStatus({ stdout: o, dir, fetchImpl, config: cfg, json: true, client });
+    expect(JSON.parse(out)).toMatchObject({ offline: true, refused: false });
+  });
 
   it('says that the key is not accepted, and not that the network is the reason', async () => {
     writeLicense(rec({ last_validated_at: new Date(0).toISOString() }), { dir });

@@ -65,6 +65,7 @@
     "ps_full",
     "ps_general_error",
     "ps_modal_blocking",
+    "ps_no_screen",
     "ps_no_such_element",
     "ps_not_detected",
     "ps_not_running",

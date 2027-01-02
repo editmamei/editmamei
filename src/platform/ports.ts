@@ -81,6 +81,12 @@ export interface AppLifecycle {
   howFull?(): Promise<number | undefined>;
 
   /**
+   * Whether the session Photoshop runs in has no screen: a Remote Desktop that was closed, or no monitor. Undefined where
+   * that is not known. A Photoshop started in one may never take a script.
+   */
+  noScreen?(): Promise<boolean | undefined>;
+
+  /**
    * Start Photoshop and resolve once it has been given time to come up.
    *
    * This resolves on a timer, not on readiness — there is no cheap signal for

@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { deflateSync } from 'node:zlib';
 import { afterEach, describe, expect, it } from 'vitest';
 import { setPhotoCraft } from '@editmamei/editors/photocraft/connection.ts';
-import { encodeGrayPng } from '@editmamei/editors/photocraft/image.ts';
+import { decodePng, encodeGrayPng } from '@editmamei/editors/photocraft/image.ts';
 import {
   MAX_MASK_SIDE_PX,
   maskGray,
@@ -117,9 +117,8 @@ describe('mask files: reading, gray and placing', () => {
   it('refuses the kinds of PNG it does not read, saying how to save one it does', () => {
     // Bit depth, color type and interlacing sit at bytes 24, 25 and 28 of the file.
     for (const [at, value] of [
-      [24, 1],
-      [24, 4],
-      [25, 3],
+      [24, 3],
+      [25, 1],
       [28, 1],
     ]) {
       const png = encodeGrayPng(new Uint8Array(1), 1, 1);
@@ -169,6 +168,102 @@ describe('mask files: reading, gray and placing', () => {
     expect(() => readMaskFile(png(chunk('IHDR', deep), chunk('IDAT', one)))).toThrow(
       /MB of pixel data/
     );
+  });
+
+  /** A PNG of this color type and bit depth; each row is its filter byte and its packed pixels. */
+  function smallPng(
+    type: number,
+    depth: number,
+    width: number,
+    rows: number[][],
+    extra: [string, number[]][] = []
+  ): Buffer {
+    const chunk = (kind: string, data: Buffer): Buffer => {
+      const len = Buffer.alloc(4);
+      len.writeUInt32BE(data.length);
+      // Neither the engine's reader nor its size check reads chunk checksums.
+      return Buffer.concat([len, Buffer.from(kind, 'latin1'), data, Buffer.alloc(4)]);
+    };
+    const ihdr = Buffer.alloc(13);
+    ihdr.writeUInt32BE(width, 0);
+    ihdr.writeUInt32BE(rows.length, 4);
+    ihdr[8] = depth;
+    ihdr[9] = type;
+    return Buffer.concat([
+      encodeGrayPng(new Uint8Array(1), 1, 1).subarray(0, 8),
+      chunk('IHDR', ihdr),
+      ...extra.map(([kind, data]) => chunk(kind, Buffer.from(data))),
+      chunk('IDAT', deflateSync(Buffer.from(rows.flat()))),
+      chunk('IEND', Buffer.alloc(0)),
+    ]);
+  }
+  const grays = (buf: Buffer) => {
+    const { data } = decodePng(buf);
+    return [...data].filter((_, i) => i % 4 === 0);
+  };
+
+  it('reads gray at 1, 2 and 4 bits, in rows that end part way through a byte', () => {
+    // 10 pixels take 2 bytes a row at 1 bit; the last 6 bits of the row are padding.
+    expect(
+      grays(
+        smallPng(0, 1, 10, [
+          [0, 0b10100000, 0b01111111],
+          [0, 0b00000001, 0b10000000],
+        ])
+      )
+    ).toEqual([255, 0, 255, 0, 0, 0, 0, 0, 0, 255, 0, 0, 0, 0, 0, 0, 0, 255, 255, 0]);
+    expect(grays(smallPng(0, 2, 5, [[0, 0b00011011, 0b10000000]]))).toEqual([0, 85, 170, 255, 170]);
+    expect(grays(smallPng(0, 4, 3, [[0, 0x0f, 0x80]]))).toEqual([0, 255, 136]);
+  });
+
+  it('undoes the row filters on the packed bytes, not on the pixels', () => {
+    // Sub (1) adds the byte before, up (2) the byte above: every row here is 0xa5 0x5a.
+    const rows = [
+      [0, 0xa5, 0x5a],
+      [1, 0xa5, (0x5a - 0xa5) & 255],
+      [2, 0, 0],
+      [4, 0, 0],
+    ];
+    const bits = [...'1010010101011010'].map((b) => Number(b) * 255);
+    expect(grays(smallPng(0, 1, 16, rows))).toEqual([...bits, ...bits, ...bits, ...bits]);
+  });
+
+  it('reads a color palette at 1, 2, 4 and 8 bits, with its transparency', () => {
+    const colors = [255, 0, 0, 0, 255, 0, 0, 0, 255];
+    const plte: [string, number[]] = ['PLTE', colors];
+    for (const [depth, row] of [
+      [2, [0b00011000]],
+      [4, [0x01, 0x20]],
+      [8, [0, 1, 2]],
+    ] as [number, number[]][]) {
+      const img = decodePng(smallPng(3, depth, 3, [[0, ...row]], [plte, ['tRNS', [255, 128]]]));
+      expect([...img.data], `${depth}-bit`).toEqual([
+        ...[255, 0, 0, 255],
+        ...[0, 255, 0, 128],
+        ...[0, 0, 255, 255],
+      ]);
+    }
+    const two = decodePng(smallPng(3, 1, 2, [[0, 0b01000000]], [['PLTE', colors.slice(0, 6)]]));
+    expect([...two.data]).toEqual([255, 0, 0, 255, 0, 255, 0, 255]);
+  });
+
+  it('refuses a palette color that is not there, no palette, and data cut short', () => {
+    const red: [string, number[]] = ['PLTE', [255, 0, 0]];
+    expect(() => decodePng(smallPng(3, 8, 2, [[0, 0, 1]], [red]))).toThrow(/outside its palette/);
+    expect(() => decodePng(smallPng(3, 8, 1, [[0, 0]]))).toThrow(/outside its palette/);
+    expect(() => decodePng(smallPng(0, 1, 10, [[0, 255]]))).toThrow(/cut short/);
+    expect(() => decodePng(smallPng(0, 1, 8, [[0, 255, 255]]))).toThrow(/its size/);
+    // Pairs of color type and depth that no PNG has.
+    for (const [type, depth] of [
+      [3, 16],
+      [2, 4],
+      [0, 3],
+      [5, 8],
+    ]) {
+      const png = smallPng(type!, depth!, 1, [[0, 0, 0, 0, 0, 0, 0]], [red]);
+      expect(() => decodePng(png), `type ${type}, ${depth}-bit`).toThrow(/Unsupported PNG/);
+      expect(() => maskPngSize(png)).toThrow(/not read here/);
+    }
   });
 
   it('takes the luminance, over black where the mask is transparent', () => {
@@ -230,6 +325,51 @@ describe('PhotoCraft saved_selection import', () => {
     expect((r.structuredContent as { fraction: number }).fraction).toBeCloseTo(0.5, 2);
     // The scaled copy written for PhotoCraft is gone.
     expect(readdirSync(join(fake.backend.writePath('.editmamei')))).toEqual([]);
+  });
+
+  it('takes a 1-bit black-and-white mask and a palette one', async () => {
+    const white = encodeGrayPng(Uint8Array.from([255]), 1, 1);
+    const idat = white.indexOf('IDAT', 0, 'latin1') - 4;
+    // One row of 8 pixels, the left half set: white in the first file, palette color 1 in the second.
+    const row = deflateSync(Buffer.from([0, 0b11110000]));
+    const size = Buffer.alloc(4);
+    size.writeUInt32BE(row.length);
+    const head = Buffer.from(white.subarray(0, idat));
+    head.writeUInt32BE(8, 16);
+    head[24] = 1;
+    const tail = [size, Buffer.from('IDAT'), row, Buffer.alloc(4), white.subarray(-12)];
+    const indexed = Buffer.from(head);
+    indexed[25] = 3;
+    const plte = Buffer.from([
+      0,
+      0,
+      0,
+      6,
+      ...Buffer.from('PLTE'),
+      0,
+      0,
+      0,
+      255,
+      255,
+      255,
+      0,
+      0,
+      0,
+      0,
+    ]);
+    for (const [name, png] of [
+      ['one-bit.png', Buffer.concat([head, ...tail])],
+      ['indexed.png', Buffer.concat([indexed, plte, ...tail])],
+    ] as const) {
+      const { fake, verb } = setup();
+      writeFileSync(join(dir, name), png);
+      const r = await verb('saved_selection', 'import', {
+        file_path: join(dir, name),
+        name: 'Half',
+      });
+      expect(fake.state.alpha, name).toEqual(['Half']);
+      expect((r.structuredContent as { fraction: number }).fraction).toBeCloseTo(0.5, 2);
+    }
   });
 
   it('with nothing selected before, leaves nothing selected after', async () => {
@@ -350,7 +490,9 @@ describe('PhotoCraft saved_selection import', () => {
         said.add(text.replace(/\(.*\)/, '()'));
       }
       expect([...said]).toEqual([
-        'file_path is outside the folders PhotoCraft may read (). Nothing was changed.',
+        expect.stringMatching(
+          /^file_path is outside the folders PhotoCraft may read \(\)\. Nothing was changed\. Move the file/
+        ),
       ]);
     });
   });

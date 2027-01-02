@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { existsSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { Worker } from 'node:worker_threads';
-import type { LibRawTools, Ran, Runner } from './libraw.js';
+import type { LibRawTools, Runner } from './libraw.js';
 
 const MAX_TEXT = 64 * 1024;
 
@@ -58,20 +58,10 @@ export const sandboxRunner: Runner = (program, args, { timeoutMs, cwd }) =>
       timeoutMs
     );
     worker.once('message', (ran: { code: number | null; stdout: string; stderr: string }) =>
-      settle(() => resolve({ ...ran, code: codeOf(ran), timedOut: false }))
+      settle(() => resolve({ ...ran, timedOut: false }))
     );
     worker.once('error', (error) => settle(() => reject(error)));
     worker.once('exit', (code) =>
       settle(() => reject(new Error(`the raw decoder ended early (${code})`)))
     );
   });
-
-/**
- * LibRaw goes on after data it cannot make sense of and reports success, which for a compression
- * it does not know (Nikon's high efficiency NEF) is a picture of noise. Here that is a failure.
- */
-function codeOf(ran: Pick<Ran, 'code' | 'stderr'>): number | null {
-  return ran.code === 0 && /: (data corrupted at \d+|unexpected end of file)/.test(ran.stderr)
-    ? 1
-    : ran.code;
-}

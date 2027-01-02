@@ -150,13 +150,73 @@ jobs:
           path: render-helper-out/
           if-no-files-found: error
 
+  # Everything CONTRIBUTING asks contributors to run, plus the release-only checks, beside the helper
+  # builds. The release job needs it, so a failure here means nothing ships.
+  gate:
+    needs: ref
+    name: gate
+    # Same runner as CI, for the same reason: parts of the CLI resolve
+    # platform paths that have no Linux equivalent.
+    runs-on: windows-latest
+    timeout-minutes: 45
+    # The tests run here, so this job holds no write scope and no OIDC token.
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go-core/go.mod
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+          cache: npm
+
+      # The npm the release job uses, so the audit reads the same tree the same way.
+      - name: Upgrade npm
+        run: npm install -g npm@11.21.0
+
+      - run: npm ci --ignore-scripts
+
+      - name: Build (what `prepare` does on a normal install)
+        run: npm run build
+
+      - name: format
+        run: npm run format:check
+      - name: lint
+        run: npm run lint
+      - name: typecheck
+        run: npm run typecheck
+      - name: test
+        run: npm test -- --reporter=default --reporter=json --outputFile.json=vitest-report.json
+      - name: go build + test
+        working-directory: go-core
+        run: |
+          go build ./...
+          go test ./...
+      # The same two skip checks as CI's Windows job: nothing ships with a test that stopped running
+      # unless tests/skip-baseline.json records it.
+      - name: go skip check
+        shell: bash
+        working-directory: go-core
+        run: |
+          go test -count=1 -json ./... > ../go-test-report.json
+          node ../scripts/check-skips.mjs ../go-test-report.json windows --go
+      - name: skip check
+        run: node scripts/check-skips.mjs vitest-report.json windows
+      - name: audit production dependencies
+        run: npm run audit:ci
+
   release:
-    needs: [ref, render-helper]
+    needs: [ref, render-helper, gate]
     permissions:
       contents: write # create the Release and upload its assets
       id-token: write # OIDC trusted publishing + provenance
-    # Same runner as CI, for the same reason: parts of the CLI resolve
-    # platform paths that have no Linux equivalent.
+    # Same runner as the gate.
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -185,35 +245,9 @@ jobs:
       - name: Build (what `prepare` does on a normal install)
         run: npm run build
 
-      # ---- gate: everything CONTRIBUTING asks contributors to run, plus the
-      # release-only checks. A failure here means nothing ships.
-      - name: format
-        run: npm run format:check
-      - name: lint
-        run: npm run lint
-      - name: typecheck
-        run: npm run typecheck
-      - name: test
-        run: npm test -- --reporter=default --reporter=json --outputFile.json=vitest-report.json
-      - name: go build + test
-        working-directory: go-core
-        run: |
-          go build ./...
-          go test ./...
-      # The same two skip checks as CI's Windows job: nothing ships with a test that stopped running
-      # unless tests/skip-baseline.json records it.
-      - name: go skip check
-        shell: bash
-        working-directory: go-core
-        run: |
-          go test -count=1 -json ./... > ../go-test-report.json
-          node ../scripts/check-skips.mjs ../go-test-report.json windows --go
-      - name: skip check
-        run: node scripts/check-skips.mjs vitest-report.json windows
-      - name: audit production dependencies
-        run: npm run audit:ci
       # The CE tarball bundles these same lockfile-pinned packages, so check each
       # one against its registry signature before anything is packed and published.
+      # Here and not in the gate, so it reads the packages this job installed.
       - name: verify registry signatures
         run: npm audit signatures
 
@@ -344,7 +378,7 @@ jobs:
           fi
 
       # Last, so a failed wrapper publish can't hold back the main package or the
-      # Release (a wrapper that fails to BUILD stops the gate above, like any other
+      # Release (a wrapper that fails to BUILD stops this job above, like any other
       # build failure). Republished on every release: npx re-checks only a
       # wrapper's own version, so a wrapper left behind keeps its users on the old
       # server. One wrapper failing doesn't stop the other; the step fails at the end.

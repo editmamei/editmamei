@@ -146,9 +146,9 @@ export function clearLicense(opts: LicenseStoreOptions = {}): void {
 }
 
 /**
- * Scheduling markers that sit BESIDE the license record, never inside it: when the
- * next online check may be ATTEMPTED, and when the Pro module freshness poll last
- * ran.
+ * Markers that sit BESIDE the license record, never inside it: when the next online
+ * check may be ATTEMPTED, whether the last one was refused, and when the Pro module
+ * freshness poll last ran.
  *
  * Deliberately its own file. Nothing here grants, shortens or removes
  * entitlement — `evaluateEntitlement` does not read it and must never learn to —
@@ -164,6 +164,11 @@ export interface LicenseCheckState {
    * after an attempt failed. Suppresses attempts only — never the verdict.
    */
   validate_retry_after?: number;
+  /**
+   * The license server's last answer was that it does not accept the key. Read only to choose the words the
+   * person gets (advisory.ts); it is no verdict, and the next check that gets through removes it.
+   */
+  validate_refused?: true;
   /**
    * Epoch ms before which the Pro-module freshness poll should not run again.
    * Written before each poll and extended once one settles cleanly, so a poll
@@ -212,6 +217,7 @@ export function readCheckState(opts: LicenseStoreOptions = {}): LicenseCheckStat
   if (typeof raw.validate_retry_after === 'number' && Number.isFinite(raw.validate_retry_after)) {
     out.validate_retry_after = raw.validate_retry_after;
   }
+  if (raw.validate_refused === true) out.validate_refused = true;
   if (typeof raw.module_retry_after === 'number' && Number.isFinite(raw.module_retry_after)) {
     out.module_retry_after = raw.module_retry_after;
   }

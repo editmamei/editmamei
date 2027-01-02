@@ -199,6 +199,7 @@ export const OP_TIERS: Readonly<Record<string, Tier>> = {
   modify_selection_grow_photocraft: 'community',
   modify_selection_similar_photocraft: 'community',
   modify_selection_refine_edge_photocraft: 'community',
+  modify_selection_refine_edge_gimp: 'dev',
   modify_selection_transform_photocraft: 'community',
   // saved_selection
   saved_selection_save_photocraft: 'community',

@@ -65,6 +65,7 @@ import {
   type EditorId,
   type VerbSpec,
   isDirect,
+  scopeOf,
 } from './types.js';
 
 export type SurfaceMode = 'tools' | 'both' | 'verbs';
@@ -114,6 +115,10 @@ export interface EditorDetail {
   adobe_credit_tools_off?: string;
   notes: string[];
   starting?: boolean;
+  /** Set when its ping says that the editor did not answer. */
+  connected?: false;
+  /** Photoshop has to be started again: what to tell the person. */
+  restart_photoshop?: string;
   /** Whether the editor's session is new (cold), running (warm) or started again (restarted), when its ping says. */
   session_state?: 'cold' | 'warm' | 'restarted';
   /** Set when the editor was not asked, because asking would start it: not on this computer, or closed. */
@@ -143,7 +148,12 @@ export function editorDetail(
     degraded: Array.isArray(s.degraded) ? s.degraded.map(String) : [],
     update_available: s.update_available ?? null,
     ...(notice ? { update_notice: notice } : {}),
-    ...(s.starting === true ? { starting: true } : {}),
+    ...(s.starting === true
+      ? { starting: true }
+      : s.connected === false
+        ? { connected: false as const }
+        : {}),
+    ...(typeof s.restart_photoshop === 'string' ? { restart_photoshop: s.restart_photoshop } : {}),
     ...(SESSION_STATES.has(s.session_state)
       ? { session_state: s.session_state as EditorDetail['session_state'] }
       : {}),
@@ -166,6 +176,8 @@ export interface VerbsModuleOptions {
   missing?(editor: EditorId): boolean;
   /** See VerbEngineDeps.lookedForEditors. */
   lookedForEditors?(): Promise<void>;
+  /** Why an editor that runs got no answer, and what to tell the person, where that is known. Never rejects. */
+  whySilent?(editor: EditorId): Promise<string | undefined>;
   /** See VerbEngineDeps.previewsAllowed. */
   previewsAllowed?(): boolean;
   /** See VerbEngineDeps.strictCritic. */
@@ -688,6 +700,15 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
     registered.add(verb.name);
   }
 
+  /** What a step of run_steps acts on (steps.ts); an op it doesn't name counts as the verb's own scope. */
+  const stepScope = (
+    name: string,
+    args: Record<string, unknown>
+  ): VerbSpec['scope'] | undefined => {
+    const verb = verbs.get(name);
+    return verb && scopeOf(verb, verb.opField ? String(args[verb.opField]) : 'default');
+  };
+
   // ── engine-level verbs ────────────────────────────────────────────────────
 
   /** tool_guide: one verb's guide in full, or the verbs and ops a query points at. */
@@ -805,11 +826,15 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
         )
       )
     );
+    const why = await Promise.all(
+      lists.map((r, i) => (r.status === 'rejected' ? opts.whySilent?.(editors[i]) : undefined))
+    );
     lists.forEach((r, i) => {
       const editor = editors[i];
       if (r.status === 'rejected') {
         const e = r.reason;
-        notes.push(`${editorSet.label(editor)}: ${e instanceof Error ? e.message : String(e)}`);
+        const said = why[i] ?? (e instanceof Error ? e.message : String(e));
+        notes.push(`${editorSet.label(editor)}: ${said}`);
         return;
       }
       for (const d of r.value) {
@@ -881,6 +906,10 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
           ping && !ping.isError ? ping : undefined,
           adapter.derive?.from
         );
+        if (!ping) {
+          const why = await opts.whySilent?.(editor);
+          if (why) Object.assign(detail, { connected: false, restart_photoshop: why });
+        }
         // Asked after its ping, which looks for the editor again: it may have been installed since.
         if (engine!.router.missing(editor)) {
           detail.not_running = 'absent';
@@ -921,13 +950,16 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
             : 'not found'
           : e.starting
             ? 'starting'
-            : `connected${e.version ? ` (${e.version})` : ''}`;
+            : e.connected === false
+              ? 'not answering'
+              : `connected${e.version ? ` (${e.version})` : ''}`;
       return `${editorSet.label(e.editor)} ${state}`;
     };
     const extra = editors.flatMap((e) => [
       ...(e.degraded?.length
         ? [`${editorSet.label(e.editor)}: some checks failed (${e.degraded.join(', ')}).`]
         : []),
+      ...(e.restart_photoshop ? [e.restart_photoshop] : []),
       ...(e.adobe_credit_tools_off ? [e.adobe_credit_tools_off] : []),
       ...(e.loaded && e.notes?.length
         ? [`${editorSet.label(e.editor)}: ${e.notes.join(' ')}`]
@@ -1183,6 +1215,7 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
               return await engine!.withOnePicture(() =>
                 runSteps(
                   {
+                    scope: stepScope,
                     invoke: (name, a) => h.invokeTool(name, a),
                     has,
                     loadedEditors: () => engine!.router.loaded(),

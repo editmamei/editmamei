@@ -139,6 +139,50 @@ earlier versions are preserved in the archived wiki repository's
 - **Installing an update right after a reply saves that reply first.** Editmamei Desktop said that the chat was saved a moment before it was.
 - **The icon of Editmamei Desktop is clearer in Linux launchers that show it at 48 or 64 pixels.** The packages now carry the simpler drawing
   for that size too.
+- **PhotoCraft says why it can't open a photo from another drive or folder.** A JPEG, PNG or PSD outside the folders PhotoCraft may read got
+  a raw error. Now `open_photo` and `place_image` name those folders and say what to do: move the file, or allow its folder.
+- **A raw photo that LibRaw can't read no longer opens as colored noise.** A Nikon high efficiency NEF did, and the answer said that it
+  worked. It is now refused, and so is any raw file that is cut off. A Nikon raw with a little damage is refused too.
+- **Good iPhone ProRAW photos open through Remote control.** Some were refused as unreadable, though nothing was wrong with them.
+- **A new canvas with a name or a colored background opens when your designs are set to GIMP.** GIMP can't start one, so the call was
+  refused. It now starts in another editor you have, and the answer says which.
+- **A search for Photoshop that hangs no longer holds up your other editors.** Each step of it now has a time limit, and the search goes on
+  with the usual folders.
+- **The check of an edit says when one change can't make a white thing white.** A white cup lit warm inside and cool outside is without a
+  color in one part and yellow in another. The assistant is now told both, and to correct only the yellow part.
+- **GIMP says plainly why it can't copy a layer that has live edits.** It names them and the two ways on: bake the layer first, or put the
+  new edit on the layer itself.
+- **Going back to a checkpoint without naming one takes the newest in PhotoCraft too.** It was refused there. `inspect what=history` now
+  lists the checkpoints made in this session, and closing any photo clears that list.
+- **PhotoCraft takes a file with `%20` or the like in its name.** Such a name was refused, as in Photoshop, which reads it as another
+  name. PhotoCraft reads it as written. This also holds for mask, LUT and raw files there.
+- **`develop op=open_raw` in PhotoCraft keeps to the folders PhotoCraft may read,** as `open_photo` does on a raw file. It read a raw file
+  anywhere on the computer. Outside those folders it now says which they are and what to do.
+- **You see a very large photo in PhotoCraft again.** Over 67 megapixels `preview` and `selection_preview` failed, because PhotoCraft's
+  own preview stops there. The picture now comes from an export, made small. It takes longer and more memory.
+- **Clarity goes below 0, which softens, in Photoshop and PhotoCraft.** `add_adjustment type=clarity` refused it in every editor. GIMP can
+  only add clarity, so there it says so and names `surface_blur`.
+- **`status` no longer says "connected" when the editor did not answer.** It says "not answering". When Photoshop has run out of room for
+  its own controls, it also says that Photoshop has to be started again.
+- **A Photoshop that was started without a screen is named as the reason for no answer, on Windows.** When a Remote Desktop session is
+  closed or no monitor is connected, Photoshop can start and never answer. You were told that it may be starting, be busy or have a dialog
+  open. Now you are told to connect a screen and open Photoshop again.
+- **A license key that is no longer accepted is named as the reason.** When Pro did not unlock because the license server had turned the
+  key down, `status` blamed an AI client that restarts too fast, and a restart never helped. It now says that the key is no longer
+  accepted and which key to use. `editmamei license` also no longer says "offline" when the server was reached and turned the check down.
+- **A selection change that leaves nothing is no longer saved as a selection in PhotoCraft.** `modify_selection` with `save_as` saved an
+  empty selection when the change left nothing, such as a contract larger than the selection, and said that it worked. It now says that
+  nothing was left and saves nothing. The current selection, and a saved one of that name, stay as they were.
+- **Black-and-white and palette masks can be imported in PhotoCraft.** `saved_selection` with `op=import` took only PNG masks of 8 bits or
+  more per channel. It now also takes gray ones of 1, 2 and 4 bits and ones with a color palette, which many programs write for a plain
+  mask.
+- **`run_steps` takes the photo once for all its steps.** A `document` given beside the steps was ignored without a word, so the steps
+  worked on whichever photo was current. It now goes to each step that names none, up to one that opens a photo. With `on_error=rollback`
+  it is refused, as a step with its own `document` is.
+- **Cropping a folder of photos keeps the subject in the frame (Pro).** `batch` always cropped around the center, which could cut off the
+  main thing in a photo. It now finds the subject of each photo and keeps it in, and the answer says where each crop went. Where no subject
+  is found, the crop is centered as before. In Photoshop a folder with a crop runs photo by photo, which takes longer.
+  A run given `atn_path` or `source_aspect` still has one centered crop for all.
 
 ## [Editmamei Desktop 0.12.8] — 2026-12-30
 
@@ -1221,8 +1265,7 @@ earlier versions are preserved in the archived wiki repository's
     client, and stays off until it says yes.
   - `editmamei config set telemetry.features false`, or **Share feature names** in Claude Desktop.
     Turning off usage stats stops it too. See [privacy](docs/privacy.md).
-- **Delete several GIMP filters in one call.** `gimp_filter` op=delete takes `filter_ids`, up to
-  100. If any id is unknown, nothing is deleted.
+- **Delete several GIMP filters in one call.** `gimp_filter` op=delete takes `filter_ids`, up to 100. If any id is unknown, nothing is deleted.
 
 ### Fixed
 

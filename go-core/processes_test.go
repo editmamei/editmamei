@@ -9,6 +9,9 @@ import (
 	"testing"
 )
 
+// seen is a session with a screen.
+func seen() session { return session{known: true, monitors: 1} }
+
 func TestRunProcesses(t *testing.T) {
 	list := func(all []process, err error) func() ([]process, error) {
 		return func() ([]process, error) { return all, err }
@@ -27,7 +30,7 @@ func TestRunProcesses(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			var out, errOut bytes.Buffer
-			code := runProcesses(&out, &errOut, list(c.all, c.err), func(uint32) []objectUse { return nil })
+			code := runProcesses(&out, &errOut, list(c.all, c.err), func(uint32) []objectUse { return nil }, seen)
 			if code != c.code || strings.TrimSpace(out.String()) != c.out {
 				t.Fatalf("got %d %q, want %d %q", code, out.String(), c.code, c.out)
 			}
@@ -57,11 +60,52 @@ func TestRunProcessesSaysHowFull(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			var out, errOut bytes.Buffer
-			code := runProcesses(&out, &errOut, two, func(id uint32) []objectUse { return c.uses[id] })
+			code := runProcesses(&out, &errOut, two, func(id uint32) []objectUse { return c.uses[id] }, seen)
 			if code != 0 || strings.TrimSpace(out.String()) != c.out {
 				t.Fatalf("got %d %q, want %q", code, out.String(), c.out)
 			}
 		})
+	}
+}
+
+func TestRunProcessesSaysThatThereIsNoScreen(t *testing.T) {
+	one := func() ([]process, error) { return []process{{31, "Photoshop.exe"}}, nil }
+	for _, c := range []struct {
+		name string
+		here session
+		no   bool
+	}{
+		{"in use", session{0, true, 1}, false},
+		{"Remote Desktop closed", session{wtsDisconnected, true, 1}, true},
+		{"no monitor", session{0, true, 0}, true},
+		{"not known", session{}, false},
+		{"not known, whatever else was read", session{wtsDisconnected, false, 0}, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			var out, errOut bytes.Buffer
+			want := `{"ids":[31]}`
+			if c.no {
+				want = `{"ids":[31],"no_screen":true}`
+			}
+			code := runProcesses(&out, &errOut, one, func(uint32) []objectUse { return nil }, func() session { return c.here })
+			if code != 0 || strings.TrimSpace(out.String()) != want {
+				t.Fatalf("got %d %q, want %q", code, out.String(), want)
+			}
+		})
+	}
+}
+
+func TestCurrentSessionReadsItsState(t *testing.T) {
+	here := currentSession()
+	if runtime.GOOS != "windows" {
+		if here != (session{}) {
+			t.Fatalf("got %v off Windows", here)
+		}
+		return
+	}
+	// The ten states Windows has, and no others: a wrong read would be some other number.
+	if !here.known || here.state > 9 {
+		t.Fatalf("got %+v", here)
 	}
 }
 

@@ -3,15 +3,13 @@
  * engine reads from such an error against a Portuguese message: the error class, the retry on a
  * hidden layer, and the advice the AI selections give.
  */
-import { readdirSync, readFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { decodeScriptResult } from '@editmamei/platform/script-result.ts';
 import { classifyError } from '@editmamei/utils/session-log.ts';
 import { toolErrorResult } from '@editmamei/utils/tool-helpers.ts';
 import { retryOnHiddenLayer } from '@editmamei/verbs/adapters/photoshop-lib.ts';
 import type { BindContext } from '@editmamei/verbs/types.ts';
+import { catchBlocks, dropsNumber, scriptSources } from '../fixtures/extendscript-sources.ts';
 import { goBuild, goCoreBinaryAvailable } from '../spec/_helpers.ts';
 
 const GENERIC_EN =
@@ -174,21 +172,97 @@ describe.skipIf(!goCoreBinaryAvailable)('a refused AI selection says what to do 
   });
 });
 
-it('no snippet tells Photoshop errors apart by English text alone', () => {
-  const dir = join(dirname(fileURLToPath(import.meta.url)), '../../go-core/cmd/buildtemplates');
+/** The English of Photoshop's errors a script may look for, and the numbers that go with each. */
+const ENGLISH: [RegExp, number[]][] = [
+  [/not currently available/i, [-25920]],
+  [/not currently valid/i, [-25923]],
+  [/may not be available|general photoshop error/i, [-25920, -25923, 8800]],
+  [/no such element/i, [1302]],
+];
+
+/** The checks of an error's text, by indexOf or a regex, that read no number for it. */
+function textAlone(script: string): string[] {
   const alone: string[] = [];
-  let checks = 0;
-  for (const file of readdirSync(dir).filter((f) => /^fragments.*\.go$/.test(f))) {
-    const text = readFileSync(join(dir, file), 'utf8');
-    for (const m of text.matchAll(/indexOf\('(?:not currently|may not be available)/g)) {
-      checks += 1;
-      // The number has to be read in the same catch block.
-      const block = text.slice(text.lastIndexOf('catch (', m.index), m.index);
-      if (![-25920, -25923, 8800].every((n) => block.includes(`.number === ${n}`))) {
-        alone.push(`${file}:${text.slice(0, m.index).split('\n').length}`);
-      }
-    }
+  for (const m of script.matchAll(/(?:indexOf\((['"])|\/)([^'"/\n]+)(?:\1\)|\/i?\.test\()/g)) {
+    const numbers = ENGLISH.find(([said]) => said.test(m[2]))?.[1];
+    if (!numbers) continue;
+    // The number has to be read in the same catch block or function.
+    const from = Math.max(...['catch', 'function'].map((w) => script.lastIndexOf(w, m.index)));
+    const before = script.slice(Math.max(from, 0), m.index);
+    if (!numbers.some((n) => new RegExp(`\\.number ?[!=]== ?${n}\\b`).test(before)))
+      alone.push(m[2]);
   }
-  expect(checks).toBeGreaterThan(0);
-  expect(alone).toEqual([]);
+  return alone;
+}
+
+describe('the scripts themselves', () => {
+  const sources = scriptSources();
+
+  it('are all found', () => {
+    expect(sources.filter((s) => s.at.startsWith('fragments')).length).toBeGreaterThan(200);
+    expect(sources.filter((s) => s.at.startsWith('src/verbs')).length).toBeGreaterThan(20);
+    expect(sources.some((s) => s.at.startsWith('src/tools/preview-tools.ts'))).toBe(true);
+  });
+
+  it('tell Photoshop errors apart by number, not by English text alone', () => {
+    const alone = sources.flatMap((s) => textAlone(s.text).map((said) => `${s.at}: ${said}`));
+    expect(alone).toEqual([]);
+    // What the check sees.
+    const byText = "catch(e){if(e.message.indexOf('not currently available')<0)throw e;}";
+    expect(textAlone(byText)).toHaveLength(1);
+    expect(textAlone('catch(e){if(!/no such element/i.test(e.message))throw e;}')).toHaveLength(1);
+    expect(
+      textAlone('catch(e){if(e.number!==1302&&!/no such element/i.test(e.message))throw e;}')
+    ).toEqual([]);
+  });
+
+  it('keep the number of an error whose words they pass on in their own', () => {
+    /** Each says what to do about it instead, so the number would put a wrong name to it. */
+    const ADVICE = new Set([
+      'fragments_sensei.go SelSubject',
+      'fragments_sensei.go SelSky',
+      'fragments_sensei.go SelFocus',
+      'fragments_sensei.go SkyRepl',
+      'fragments_relight.go Relight',
+      'fragments_documents.go OpenDoc',
+      // __orPutBack: the document may be partly changed, which is what matters then.
+      'fragments_context.go MoveInto',
+    ]);
+    const dropped = sources.filter((s) => catchBlocks(s.text).some(dropsNumber)).map((s) => s.at);
+    expect(dropped.filter((at) => !ADVICE.has(at))).toEqual([]);
+    expect([...ADVICE].filter((at) => !dropped.includes(at))).toEqual([]);
+    // What the check sees.
+    const drops = (script: string) => catchBlocks(script).some(dropsNumber);
+    expect(drops("try{x();}catch(e){throw new Error('Grow failed: '+e.message);}")).toBe(true);
+    expect(drops("catch (e) { var m = String(e.message); throw new Error('No: ' + m); }")).toBe(
+      true
+    );
+    expect(drops("catch(e){var n=new Error('No: '+e.message);n.number=e.number;throw n;}")).toBe(
+      false
+    );
+    expect(drops("catch (e) { ch.remove(); throw new Error('Nothing is selected.'); }")).toBe(
+      false
+    );
+  });
+});
+
+describe.skipIf(!goCoreBinaryAvailable)('a snippet that words an error itself', () => {
+  it('passes its number on, so a refused command has one class in every language', async () => {
+    const jsx = await goBuild('magicWand', { x: 5, y: 5, tolerance: 32 });
+    const refused = (message: string) => {
+      try {
+        runRefusing(jsx, 'setd', Object.assign(new Error(message), { number: -25920 }));
+      } catch (err) {
+        return err as Error & { number?: number };
+      }
+      throw new Error('the script did not fail');
+    };
+    for (const message of [CASES[0].en, CASES[0].pt]) {
+      const e = refused(message);
+      expect(e.message).toBe(`Magic Wand failed: ${message}`);
+      expect(e.number).toBe(-25920);
+      const block = toolErrorResult('Error selecting', thrown(e.message, e.number!)).content![0];
+      expect(classifyError((block as { text: string }).text)).toBe('ps_command_unavailable');
+    }
+  });
 });

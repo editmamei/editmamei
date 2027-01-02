@@ -20,7 +20,7 @@ import { curvePoints } from '@editmamei/verbs/adapters/util.ts';
 import { checkVerbArgs } from '@editmamei/verbs/check-args.ts';
 import { addAdjustment } from '@editmamei/verbs/families/core/spec.ts';
 import { convertCall } from '@editmamei/verbs/convert.ts';
-import { VerbError, type EditorAdapter } from '@editmamei/verbs/types.ts';
+import { VerbError, type BindContext, type EditorAdapter } from '@editmamei/verbs/types.ts';
 import { recorder } from './helpers.ts';
 import { setPhotoCraft } from '@editmamei/editors/photocraft/connection.ts';
 import { fakePhotoCraft } from '../fixtures/photocraft-fake.ts';
@@ -878,6 +878,28 @@ describe('add_adjustment restored settings', () => {
     expect(sent[1]).toMatchObject({ type: 'vibrance', vib_vibrance: 0, vib_saturation: 12 });
     expect(sent[2]).toMatchObject({ type: 'clarity_dehaze', cd_clarity: 0, cd_dehaze: 30 });
     expect(sent[3]).toMatchObject({ type: 'photo_filter', pf_preserve_luminosity: false });
+  });
+
+  it('clarity below 0 softens in Photoshop and PhotoCraft; GIMP refuses it, a re-tune too', async () => {
+    const r = recorder();
+    const run = (a: typeof photoshopAdapter, ctx: BindContext, args: Record<string, unknown>) =>
+      bind(a, 'add_adjustment', 'clarity').run(
+        checkVerbArgs(addAdjustment, 'clarity', { type: 'clarity', clarity: -15, ...args }),
+        ctx
+      );
+    await run(photoshopAdapter, r.ctx(ps), {});
+    expect(r.calls.find((c) => c.tool === 'ps_add_adjustment_layer')!.args).toMatchObject({
+      type: 'clarity_dehaze',
+      cd_clarity: -15,
+    });
+    for (const args of [{}, { edit: '3' }]) {
+      const e = await run(gimpAdapter, r.ctx(gimp), args).catch((x: unknown) => x);
+      expect(e).toMatchObject({ code: 'unsupported_field', extra: { fields: ['clarity'] } });
+      expect((e as Error).message).toMatch(/clarity 0 to 100.*surface_blur/);
+    }
+    expect(r.calls.some((c) => c.tool === 'gimp_add_adjustment')).toBe(false);
+    const past = { type: 'clarity', clarity: -101 };
+    expect(() => checkVerbArgs(addAdjustment, 'clarity', past)).toThrow(/minimum -100/);
   });
 
   it('GIMP maps offset to its black level and saturation to its multiplier, and refuses gamma and dehaze', async () => {

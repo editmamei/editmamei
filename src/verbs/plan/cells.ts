@@ -2,8 +2,8 @@
  * A photo as a small grid of colors, read off the picture an answer carries: enough to tell what an
  * edit did to a part of it, and small enough to keep for every open photo.
  */
-import { decode } from 'jpeg-js';
 import type { ToolResult } from '../../core/tool-registry.js';
+import { pictureIn, pictureOf, type Picture } from '../correct/picture.js';
 import type { Box } from '../correct/read.js';
 
 export interface Cells {
@@ -18,47 +18,37 @@ export type Lab = readonly [number, number, number];
 
 /** The grid's long side. */
 const LONG = 96;
-/** The pictures measured are small; a larger one is not worth the time. */
-const MAX_PIXELS = 3_000_000;
 
-export function cellsOf(jpeg: Buffer): Cells | undefined {
-  try {
-    const picture = decode(jpeg, {
-      useTArray: true,
-      formatAsRGBA: false,
-      maxResolutionInMP: MAX_PIXELS / 1e6,
-      maxMemoryUsageInMB: 64,
-    });
-    const { width: w, height: h, data } = picture;
-    if (!w || !h) return undefined;
-    const k = Math.min(1, LONG / Math.max(w, h));
-    const width = Math.max(1, Math.round(w * k));
-    const height = Math.max(1, Math.round(h * k));
-    const sums = new Float64Array(width * height * 3);
-    const counts = new Uint32Array(width * height);
-    for (let y = 0; y < h; y++) {
-      const row = Math.min(height - 1, Math.floor((y * height) / h)) * width;
-      for (let x = 0; x < w; x++) {
-        const at = row + Math.min(width - 1, Math.floor((x * width) / w));
-        const from = (y * w + x) * 3;
-        counts[at]!++;
-        for (let c = 0; c < 3; c++) sums[at * 3 + c]! += data[from + c]!;
-      }
+function gridOf({ width: w, height: h, data }: Picture): Cells {
+  const k = Math.min(1, LONG / Math.max(w, h));
+  const width = Math.max(1, Math.round(w * k));
+  const height = Math.max(1, Math.round(h * k));
+  const sums = new Float64Array(width * height * 3);
+  const counts = new Uint32Array(width * height);
+  for (let y = 0; y < h; y++) {
+    const row = Math.min(height - 1, Math.floor((y * height) / h)) * width;
+    for (let x = 0; x < w; x++) {
+      const at = row + Math.min(width - 1, Math.floor((x * width) / w));
+      const from = (y * w + x) * 3;
+      counts[at]!++;
+      for (let c = 0; c < 3; c++) sums[at * 3 + c]! += data[from + c]!;
     }
-    const rgb = new Uint8Array(sums.length);
-    for (let i = 0; i < rgb.length; i++) rgb[i] = Math.round(sums[i]! / counts[(i / 3) | 0]!);
-    return { width, height, rgb };
-  } catch {
-    return undefined;
   }
+  const rgb = new Uint8Array(sums.length);
+  for (let i = 0; i < rgb.length; i++) rgb[i] = Math.round(sums[i]! / counts[(i / 3) | 0]!);
+  return { width, height, rgb };
+}
+
+/** The cells of a JPEG, or undefined when it can't be read. */
+export function cellsOf(jpeg: Buffer): Cells | undefined {
+  const picture = pictureOf(jpeg);
+  return picture && gridOf(picture);
 }
 
 /** The cells of the first JPEG in a result. */
 export function cellsIn(result: ToolResult | undefined): Cells | undefined {
-  const image = (result?.content ?? []).find(
-    (c) => c.type === 'image' && c.mimeType === 'image/jpeg'
-  );
-  return image?.type === 'image' ? cellsOf(Buffer.from(image.data, 'base64')) : undefined;
+  const picture = pictureIn(result);
+  return picture && gridOf(picture);
 }
 
 const linear = (v: number): number => {

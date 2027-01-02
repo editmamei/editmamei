@@ -78,6 +78,18 @@ export class PolarLicenseError extends Error {
   }
 }
 
+const KEY_EXPIRED = 'This license key has expired. Renew it, then activate again.';
+
+/**
+ * Whether the server answered about the KEY: no longer active, expired, or unknown to it. Any other refusal
+ * (a bare 403, say) can come from a firewall or a proxy on the way, and says nothing about the key.
+ */
+export function refusesKey(err: unknown): boolean {
+  if (!(err instanceof PolarLicenseError)) return false;
+  if (err.code === 'license_inactive') return true;
+  return err.code === 'invalid_license' && (err.httpStatus === 404 || err.message === KEY_EXPIRED);
+}
+
 // A descriptive product UA. Polar's CF firewall 403s the bare python-urllib UA
 // (error 1010) but accepts named clients; mirror that lesson by always sending one.
 const USER_AGENT = 'editmamei-license-client/1';
@@ -379,7 +391,7 @@ export class PolarLicenseClient {
  */
 function refusalText(path: string, status: number, body: string): string {
   if (/key has expired/i.test(body)) {
-    return 'This license key has expired. Renew it, then activate again.';
+    return KEY_EXPIRED;
   }
   if (status === 404 && path.endsWith('/activate')) {
     return 'The license server does not know this key. Copy it again from your purchase email.';

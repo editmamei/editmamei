@@ -580,7 +580,7 @@ function getSelectionInfo() {
       edge_complexity: anySel > 0 ? partialSel / anySel : 0
     };
   } catch (eInfo) {
-    return { has_selection: true, error: 'selection_info_failed: ' + eInfo.message };
+    return { has_selection: true, error: 'selection_info_failed: ' + eInfo.message, error_number: eInfo.number };
   } finally {
     if (tempCh) {
       try { tempCh.remove(); } catch (eClean) {}

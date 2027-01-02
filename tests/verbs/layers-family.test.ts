@@ -406,6 +406,49 @@ describe('modify_selection and saved_selection', () => {
     });
   });
 
+  it('GIMP redraws the edge along hair from edge_radius_px, and refuses the settings it lacks', async () => {
+    const { calls, ctx } = harness('gimp', '7');
+    const edge = gimpSelectionFamily.modify_selection!.refine_edge!;
+    setGimpSelection('7', 'editmamei-selection-seed');
+    for (const [more, fields] of [
+      [{ edge_radius_px: 12, contrast: 20, decontaminate: true }, ['contrast', 'decontaminate']],
+      [{}, ['edge_radius_px']],
+      [{ edge_radius_px: 0 }, ['edge_radius_px']],
+    ] as const) {
+      await expect(
+        (async () => edge.run({ op: 'refine_edge', ...more }, ctx))()
+      ).rejects.toMatchObject({ extra: { fields } });
+    }
+    expect(calls).toEqual([]);
+
+    await edge.run({ op: 'refine_edge', edge_radius_px: 12, smoothness: 0 }, ctx);
+    expect(calls[0]).toEqual({
+      tool: 'gimp_modify_selection',
+      args: {
+        image: 7,
+        channel: 'editmamei-selection-seed',
+        op: 'refine_edge',
+        px: 12,
+        output: gimpSelection('7'),
+      },
+    });
+    const now = gimpSelection('7');
+    await edge.run({ op: 'refine_edge', edge_radius_px: 5, save_as: 'Hair' }, ctx);
+    expect(calls.at(-1)!.args).toMatchObject({ channel: now, output: 'Hair' });
+    expect(gimpSelection('7')).toBe(now);
+  });
+
+  it('GIMP keeps the selection when there is no edge to redraw', async () => {
+    const { ctx } = harness('gimp', '7');
+    const invoke = ctx.invoke;
+    ctx.invoke = async (tool, args) =>
+      args.op === 'refine_edge' ? { content: [], isError: true } : invoke(tool, args);
+    setGimpSelection('7', 'editmamei-selection-seed');
+    const edge = gimpSelectionFamily.modify_selection!.refine_edge!;
+    expect((await edge.run({ op: 'refine_edge', edge_radius_px: 12 }, ctx)).isError).toBe(true);
+    expect(gimpSelection('7')).toBe('editmamei-selection-seed');
+  });
+
   it('GIMP saves, loads with combine, and lists only the person’s saved selections', async () => {
     const { calls, ctx } = harness('gimp', '7', {
       tool: (t) =>

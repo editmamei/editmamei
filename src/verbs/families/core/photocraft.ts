@@ -5,14 +5,11 @@
  * (`pc:<index>`); layers by name. An adjustment is confined to the selection when this session
  * made one in that document.
  */
-import { resolve } from 'node:path';
 import { previewScale } from '../../../core/preview-scale.js';
-import { localPathProblem, requireLocalPath } from '../../../utils/local-path.js';
+import { localPathProblem } from '../../../utils/local-path.js';
 import { photoCraft } from '../../../editors/photocraft/connection.js';
 import { openPhoto } from '../../../editors/photocraft/open-photo.js';
-import { openDeveloped } from '../../../editors/photocraft/develop.js';
 import { rawExtension } from '../../../raw/libraw.js';
-import { developAndOpen } from '../../raw-develop.js';
 import { closePhoto } from '../../../editors/photocraft/close-photo.js';
 import { inspectDocument } from '../../../editors/photocraft/inspect.js';
 import { previewImage } from '../../../editors/photocraft/preview.js';
@@ -106,6 +103,9 @@ import {
   direct,
   docIndex,
   blendName,
+  developReadable,
+  localPath,
+  openReadable,
   refuseUnsupported,
   result,
   str,
@@ -615,7 +615,7 @@ function adjustment(a: Args, current?: Args): { kind: AdjustmentKind; settings: 
       if (PC_LUTS.includes(lut)) return { kind: 'colorLookup', settings: { lut } };
       // A file named with its folder takes the local-path rule; a bare name is refused below.
       if (/\.(cube|3dl)$/i.test(lut) && /[\\/]/.test(lut)) {
-        return { kind: 'colorLookup', settings: { file: requireLocalPath('lut', lut) } };
+        return { kind: 'colorLookup', settings: { file: localPath('lut', lut) } };
       }
       throw new VerbError(
         `PhotoCraft takes an absolute path to a .cube or .3dl file, or one of its own looks: ${PC_LUTS.join(', ')}. Photoshop's listed LUT names aren't in PhotoCraft.`,
@@ -817,6 +817,25 @@ const inspectDoc = direct(async (_a, ctx) => {
       history: d.history,
     }
   );
+});
+
+/** The document, with the checkpoints history can go back to. */
+const inspectHistory = direct(async (a, ctx) => {
+  const r = await inspectDoc.run(a, ctx);
+  const kept = photoCraft().checkpointsOf({
+    index: docIndex(ctx),
+    name: String(r.structuredContent?.name),
+  });
+  if (!kept.length) return r;
+  const ids = kept.map((c) => c.checkpoint_id);
+  return {
+    ...r,
+    content: [
+      ...r.content,
+      { type: 'text', text: `Checkpoints, oldest first: ${ids.join(', ')}.` },
+    ],
+    structuredContent: { ...r.structuredContent, checkpoints: [...kept] },
+  };
 });
 
 // ── inspect: one layer, metadata, smart object, fonts ──
@@ -1385,36 +1404,7 @@ const SELECT_MODES: SelectMode[] = [
 /** A raw file, which PhotoCraft can't read: developed first, then opened. */
 async function openRaw(a: Record<string, unknown>): Promise<ToolResult> {
   refuseFields(E, 'open_photo', a, ['file_path', 'bit_depth']);
-  if (a.bit_depth === 32) {
-    throw new VerbError(
-      'A raw file develops at 8 or 16 bits: use bit_depth 8 or 16.',
-      'unsupported_field',
-      { editor: E, fields: ['bit_depth'] }
-    );
-  }
-  const pc = photoCraft();
-  await pc.connect();
-  // One spelling for the check and the read: the system follows a link before a `..` after it.
-  const file_path = resolve(requireLocalPath('file_path', a.file_path));
-  // PhotoCraft holds this line only for the files that it opens itself.
-  if (!pc.insideReadRoots(file_path)) {
-    throw new VerbError(
-      `file_path is outside the folders PhotoCraft may read (${pc.readRoots.join(', ') || 'none'}). Nothing was opened.`,
-      'bad_input',
-      { fields: ['file_path'] }
-    );
-  }
-  return developAndOpen({ file_path, bit_depth: a.bit_depth }, E, {
-    openTiff: async (tiff) => {
-      const d = await openDeveloped(pc, tiff);
-      return result(`Opened ${d.name}.`, {
-        document: `pc:${d.index}`,
-        name: d.name,
-        width: d.width,
-        height: d.height,
-      });
-    },
-  });
+  return developReadable({ file_path: a.file_path, bit_depth: a.bit_depth });
 }
 
 export const photocraftCore: AdapterBindings = {
@@ -1423,10 +1413,11 @@ export const photocraftCore: AdapterBindings = {
       if (typeof a.file_path === 'string' && rawExtension(a.file_path) !== undefined)
         return openRaw(a);
       refuseFields(E, 'open_photo', a, ['file_path', 'bit_depth']);
-      const d = await openPhoto(
-        photoCraft(),
-        requireLocalPath('file_path', a.file_path),
-        a.bit_depth === undefined ? undefined : (Number(a.bit_depth) as 8 | 16 | 32)
+      const pc = photoCraft();
+      const path = localPath('file_path', a.file_path);
+      const depth = a.bit_depth === undefined ? undefined : (Number(a.bit_depth) as 8 | 16 | 32);
+      const d = await openReadable(pc, path, 'Nothing was opened.', () =>
+        openPhoto(pc, path, depth)
       );
       return result(
         `Opened ${d.name} (${d.width}x${d.height}).` +
@@ -1456,7 +1447,7 @@ export const photocraftCore: AdapterBindings = {
   inspect: {
     document: inspectDoc,
     layers: inspectDoc,
-    history: inspectDoc,
+    history: inspectHistory,
     selection: inspectDoc,
     layer: inspectLayer,
     metadata: inspectMetadata,
@@ -1517,7 +1508,7 @@ export const photocraftCore: AdapterBindings = {
       const raw = a.file_path;
       const bareName =
         typeof raw === 'string' && !raw.startsWith('~') && localPathProblem(raw) === 'relative';
-      const path = bareName ? raw : requireLocalPath('file_path', raw);
+      const path = bareName ? raw : localPath('file_path', raw);
       const only = (field: string, given: boolean, ext: RegExp, what: string) => {
         if (given && !ext.test(path)) {
           throw new VerbError(`${field} is for ${what} files: this file is not one.`, 'bad_input', {

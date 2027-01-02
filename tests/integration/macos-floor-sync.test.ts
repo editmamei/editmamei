@@ -27,10 +27,10 @@ import { trackedFiles } from '../helpers/tracked-files.ts';
 // cross-compile the unit suite does not produce; `npm run build:ce` is where
 // those artifacts exist.
 //
-// Granularity is the Go MINOR version. CI resolves the newest patch of that
-// minor (there is deliberately no `toolchain` directive pinning it), so this
-// assumes patch releases never move the floor — true so far, and the kind of
-// thing to re-measure if it ever changes.
+// Granularity is the Go MINOR version. The `toolchain` directive in go.mod pins
+// the patch that CI builds with, and a bump of the patch alone asks for no new
+// entry here. So this assumes patch releases never move the floor — true so far,
+// and the kind of thing to re-measure if it ever changes.
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 

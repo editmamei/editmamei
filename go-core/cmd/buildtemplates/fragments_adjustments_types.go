@@ -327,7 +327,9 @@ func init() {
         } catch (eW) {
           try { __lutFile.close(); } catch (eC) {}
           try { __lutFile.remove(); } catch (eR) {}
-          throw new Error('Color Lookup: could not write a temporary .cube for ' + __lutLeaf + ': ' + eW.message);
+          var eSaid = new Error('Color Lookup: could not write a temporary .cube for ' + __lutLeaf + ': ' + eW.message);
+          try { eSaid.number = eW.number; eSaid.line = eW.line; } catch (eNum) {}
+          throw eSaid;
         }
         __lutTemp = true;
       } else if (!/\.cube$/i.test(resolvedLutPath)) {

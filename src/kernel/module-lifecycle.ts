@@ -96,6 +96,13 @@ const PRO_STUB_DESCRIPTION =
   'Unavailable right now: this Editmamei Pro tool needs an active license on this machine. ' +
   'Call it to get the reason and how to restore it, then relay that to the user.';
 
+/**
+ * Whether a refresh that installed nothing failed. A module published for a newer
+ * host (`abi_too_new`) is not a failure: every older host sees it on each refresh.
+ */
+const updateFailed = (errors: ReadonlyArray<{ code?: string }>): boolean =>
+  errors.some((e) => e.code !== 'abi_too_new');
+
 /** Where a downloaded module's handlers are imported from + its go-core binary dir. */
 export interface ProModuleLocation {
   importer: () => Promise<unknown>;
@@ -708,7 +715,7 @@ export class ModuleLifecycle {
         }
         // Provisioning ran and installed nothing — a real outcome worth surfacing in
         // module_update, not only a thrown (network/verification) exception.
-        if (prov.errors.length > 0) outcome = 'failed';
+        if (updateFailed(prov.errors)) outcome = 'failed';
       }
     } catch (err) {
       this.deps.logger.warn(
@@ -811,6 +818,7 @@ export class ModuleLifecycle {
     // Deferred + guarded the same way as reprovisionIfModuleSkipped above — see that
     // method's comment on why the callback is invoked outside the try/catch.
     let outcome: 'updated' | 'failed' | null = null;
+    let settled = false;
     try {
       const prov = await provisionModules(license.key, {
         // No force: a genuine version mismatch installs; an up-to-date pointer is a
@@ -825,11 +833,12 @@ export class ModuleLifecycle {
       }
       if (prov.installed.length > 0) {
         outcome = 'updated';
-      } else if (prov.errors.length > 0) {
+      } else if (updateFailed(prov.errors)) {
         // Provisioning ran and installed nothing — a real outcome worth surfacing in
         // module_update, not only a thrown exception. Same treatment as the self-heal.
         outcome = 'failed';
       }
+      settled = prov.installed.length > 0 || prov.errors.length === 0;
       // A freshness poll is best-effort: on error/notConfigured we simply stay on the
       // currently-installed module. Log at WARN for support, but recommend no lever
       // (nothing is broken — the existing module still works).
@@ -860,9 +869,9 @@ export class ModuleLifecycle {
       outcome = 'failed';
     }
     // Settled cleanly — an install, or a poll that found nothing to do. Extend the
-    // marker stamped before the poll to the full interval. A 'failed' outcome
+    // marker stamped before the poll to the full interval. Anything else
     // deliberately leaves the shorter wait in place: see the stamp above.
-    if (outcome !== 'failed') {
+    if (settled) {
       stampModuleCheck(host, now + freshAfterMs, this.store);
     }
     if (outcome !== null) {

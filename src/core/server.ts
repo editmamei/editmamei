@@ -29,6 +29,7 @@ import {
   remoteRefusal,
 } from './remote-guard.js';
 import { photoshopId, remoteDocuments } from './remote-documents.js';
+import { NO_SCREEN_NOTE } from '../platform/no-screen.js';
 import { FULL_NOTE } from '../platform/restart-notice.js';
 import { apart, steadily, SWITCHED_BACK, wasSwitchedBack } from './steady-document.js';
 import { EDITION } from '../edition.js';
@@ -226,6 +227,7 @@ const PING_ROUND_TRIP_CLASSES: ReadonlySet<string> = new Set([
   'ps_busy',
   'ps_busy_after_timeout',
   'ps_full',
+  'ps_no_screen',
   'ps_modal_blocking',
   'ps_not_running',
   'ps_general_error',
@@ -235,11 +237,12 @@ const PING_ROUND_TRIP_CLASSES: ReadonlySet<string> = new Set([
 /** These say how Photoshop is doing, so they say every time that it has to be started again soon. */
 const ASKS_HOW_IT_IS: ReadonlySet<string> = new Set(['status', 'ps_ping']);
 
-/** In the text and in the data: some apps show a model only one of them. */
+/** In the text and in the data: some apps show a model only one of them. Status may have it in its text already. */
 function withRestartNotice(result: ToolResult, notice: string): ToolResult {
+  const said = result.content.some((c) => 'text' in c && c.text.includes(notice));
   return {
     ...result,
-    content: [...result.content, { type: 'text' as const, text: notice }],
+    content: said ? result.content : [...result.content, { type: 'text' as const, text: notice }],
     ...(result.structuredContent
       ? { structuredContent: { ...result.structuredContent, restart_photoshop: notice } }
       : {}),
@@ -936,6 +939,10 @@ export class EditmameiServer {
             properties: {
               connected: { type: 'boolean' },
               message: { type: 'string' },
+              restart_photoshop: {
+                type: 'string',
+                description: 'Set when Photoshop has to be started again: what to tell the person.',
+              },
               version: { type: 'string' },
               custom_action_sets: { type: 'number' },
               open_documents: { type: 'array', items: { type: 'string' } },
@@ -1149,6 +1156,8 @@ export class EditmameiServer {
         onScriptWork: (editor) => this.recordVerbScriptWork(editor),
         missing: (editor) => this.isEditorMissing(editor),
         lookedForEditors: () => this.lookedForEditors(),
+        whySilent: async (editor) =>
+          editor === 'photoshop' ? this.session.getConnection().whySilent() : undefined,
         previewsAllowed: () => this.previewsAllowed(),
         strictCritic: () => readTeam().photo_critic === 'strict',
         teamSettingsFollowed: () => this.kernel.teamSettingsFollowed(),
@@ -2079,6 +2088,12 @@ export class EditmameiServer {
         // message saying "invalid" would otherwise read as bad input to a tool that
         // takes none. Everything else stays ps_not_running.
         const errorClass = classifyError(message);
+        const restart =
+          errorClass === 'ps_full'
+            ? FULL_NOTE
+            : errorClass === 'ps_no_screen'
+              ? NO_SCREEN_NOTE
+              : undefined;
         this.markPingUnreachable(
           errorClass !== null && PING_ROUND_TRIP_CLASSES.has(errorClass)
             ? errorClass
@@ -2090,9 +2105,7 @@ export class EditmameiServer {
             {
               type: 'text' as const,
               text: withAdvisory(
-                'Photoshop did not respond' +
-                  (errorClass === 'ps_full' ? `. ${FULL_NOTE}` : '') +
-                  update.note
+                'Photoshop did not respond' + (restart ? `. ${restart}` : '') + update.note
               ),
             },
           ],
@@ -2100,6 +2113,7 @@ export class EditmameiServer {
             connected: false,
             update_available: this.updateInfo,
             notify_user: update.notify,
+            ...(restart ? { restart_photoshop: restart } : {}),
           },
         };
       }

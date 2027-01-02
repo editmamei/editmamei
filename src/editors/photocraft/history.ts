@@ -74,10 +74,12 @@ const CHECKPOINT = /^editmamei-(\d+)$/;
 
 /** A snapshot of the document now; its id restores it. */
 export async function checkpoint(pc: PhotoCraftBackend, index: number): Promise<{ id: string }> {
-  await pc.editing(index);
+  const doc = await pc.editing(index);
   const s = history.newSnapshot(`Editmamei checkpoint ${new Date().toISOString().slice(11, 19)}`);
   const r = await pc.command<{ snapshot: number }>(s.id, s.params);
-  return { id: `editmamei-${r.snapshot}` };
+  const id = `editmamei-${r.snapshot}`;
+  pc.keepCheckpoint(doc, id);
+  return { id };
 }
 
 function snapshotId(id: string): number {
@@ -102,7 +104,8 @@ export async function deleteCheckpoint(
   index: number,
   id: string
 ): Promise<void> {
-  await pc.editing(index);
+  const doc = await pc.editing(index);
   const s = history.deleteSnapshot(snapshotId(id));
   await pc.command(s.id, s.params);
+  pc.dropCheckpoint(doc, id);
 }

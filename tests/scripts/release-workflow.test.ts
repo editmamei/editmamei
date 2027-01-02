@@ -93,7 +93,7 @@ describe('release workflow render helpers', () => {
   });
 
   it('makes the publish job wait for the helper builds', () => {
-    expect(workflow).toMatch(/^ {2}release:\n {4}needs: \[ref, render-helper\]$/m);
+    expect(workflow).toMatch(/^ {2}release:\n {4}needs: \[ref, render-helper, gate\]$/m);
   });
 });
 
@@ -171,13 +171,42 @@ describe('release workflow guard and publishing steps', () => {
     );
     expect(job('ref')).not.toMatch(/\bif:|permissions:/);
     const keys = [...workflow.slice(workflow.indexOf('\njobs:')).matchAll(/^ {2}([\w-]+):$/gm)];
-    expect(keys.map((m) => m[1])).toEqual(['ref', 'render-helper', 'release', 'registry']);
+    expect(keys.map((m) => m[1])).toEqual(['ref', 'render-helper', 'gate', 'release', 'registry']);
     expect(job('render-helper')).toMatch(/^ {4}needs: ref$/m);
-    expect(job('release')).toMatch(/^ {4}needs: \[ref, render-helper\]$/m);
+    expect(job('gate')).toMatch(/^ {4}needs: ref$/m);
+    expect(job('release')).toMatch(/^ {4}needs: \[ref, render-helper, gate\]$/m);
     expect(job('registry')).toMatch(/^ {4}needs: release$/m);
     expect(workflow).not.toContain('continue-on-error');
     // A job with a status function in its `if` would run although the ref was refused.
     expect(workflow).not.toMatch(/always\(\)|cancelled\(\)|failure\(\)/);
+  });
+
+  it('runs every check in the gate, beside the helper builds and with no right to publish', () => {
+    const gate = job('gate');
+    const runs = [...gate.matchAll(/^ {6}(?:- | {2})run: (?!\|)(.+)$/gm)].map((m) => m[1]);
+    expect(runs).toEqual([
+      'npm install -g npm@11.21.0',
+      'npm ci --ignore-scripts',
+      'npm run build',
+      'npm run format:check',
+      'npm run lint',
+      'npm run typecheck',
+      'npm test -- --reporter=default --reporter=json --outputFile.json=vitest-report.json',
+      'node scripts/check-skips.mjs vitest-report.json windows',
+      'npm run audit:ci',
+    ]);
+    expect(gate).toMatch(/\n {10}go build \.\/\.\.\.\n {10}go test \.\/\.\.\.\n/);
+    expect(gate).toMatch(/^ {4}runs-on: windows-latest$/m);
+    expect(gate).toMatch(/\n {4}permissions:\n {6}contents: read\n {4}steps:\n/);
+    // A check that is skipped passes, and a token here would be in reach of every test.
+    expect(gate).not.toMatch(/\bif:|: write|secrets\.|github\.token/);
+  });
+
+  it('checks the signatures of the packages it installed before it packs them', () => {
+    const release = job('release');
+    const signatures = release.indexOf('\n        run: npm audit signatures\n');
+    expect(signatures).toBeGreaterThan(release.indexOf('- run: npm ci --ignore-scripts'));
+    expect(signatures).toBeLessThan(release.indexOf('npm run build:ce'));
   });
 
   it('publishes only from main with dry_run false', () => {

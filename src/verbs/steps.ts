@@ -14,7 +14,7 @@ import type { ToolResult } from '../core/tool-registry.js';
 import { stepErrorClass } from '../telemetry/activity.js';
 import { RENAMED_TOOLS } from './catalog.js';
 import { coveringVerb } from './legacy.js';
-import { VerbError } from './types.js';
+import { VerbError, type VerbSpec } from './types.js';
 import { SEQUENCE_OVERALL_TIMEOUT_MS } from '../utils/operation-timeouts.js';
 
 export const MAX_STEPS = 25;
@@ -70,6 +70,8 @@ export interface StepsDeps {
    * An old name is refused with its verb, and the tools registered underneath can't be reached.
    */
   served?(name: string): boolean;
+  /** What a step acts on: a document it can be given, none, or a new one. Undefined: not a verb. */
+  scope?(tool: string, args: Record<string, unknown>): VerbSpec['scope'] | undefined;
   /** Verbs this host never runs as a step, besides the engine's own list. */
   refused?: ReadonlySet<string>;
   /** False on a host whose surface never had old names: an old name is only "not available". */
@@ -155,6 +157,30 @@ function parseSteps(
   });
 }
 
+/**
+ * The steps with the document the call names beside them, in each that takes one and names none. A
+ * step after one that opens a photo is left alone: it works on what was opened.
+ */
+function onDocument(steps: Step[], document: unknown, scope: StepsDeps['scope']): Step[] {
+  let opened = false;
+  return steps.map((s, i) => {
+    if (opened) return s;
+    const takes = scope?.(s.tool, s.args);
+    if (takes === 'opens' || OPENING_STEPS.has(s.tool)) {
+      opened = true;
+      return s;
+    }
+    if (/^(ps|gimp|pc)_/.test(s.tool)) {
+      throw new VerbError(
+        `step ${i + 1}: ${s.tool} is an old name, which takes no document. Use ${coveringVerb(s.tool) ?? 'a verb'}, or leave out document to work on the current photo.`,
+        'bad_input'
+      );
+    }
+    const names = s.args.document !== undefined || s.args.document_id !== undefined;
+    return takes === 'document' && !names ? { ...s, args: { document, ...s.args } } : s;
+  });
+}
+
 function firstLine(r: ToolResult): string {
   const t = r.content?.find((c) => c.type === 'text');
   const text = t && 'text' in t ? String(t.text) : '';
@@ -226,7 +252,8 @@ export async function runSteps(
   );
   const missing = new Set<string>();
   raw = fill(raw, vars, missing);
-  const steps = parseSteps(raw, deps);
+  const document = fill(args.document, vars, missing) ?? undefined;
+  let steps = parseSteps(raw, deps);
   if (missing.size) {
     throw new VerbError(
       `Fill these in with vars before running: ${[...missing].join(', ')}.`,
@@ -237,6 +264,15 @@ export async function runSteps(
   const onError = (args.on_error as string | undefined) ?? 'stop';
   if (!['stop', 'continue', 'rollback'].includes(onError)) {
     throw new VerbError('on_error is stop, continue or rollback.', 'bad_input');
+  }
+  if (document !== undefined) {
+    if (onError === 'rollback') {
+      throw new VerbError(
+        'rollback steps act on the current document only; leave out document.',
+        'bad_input'
+      );
+    }
+    steps = onDocument(steps, document, deps.scope);
   }
   const hints = legacyHints(steps);
   const hintText = hints.length

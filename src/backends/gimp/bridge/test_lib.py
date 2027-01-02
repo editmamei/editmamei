@@ -4311,6 +4311,31 @@ class TestBakedRender(unittest.TestCase):
         self.assertEqual(lib.padded_box(0, 0, 1000, 800, 0, 1000, 800), (0, 0, 1000, 800))
 
 
+class TestRefineEdgeRefusal(unittest.TestCase):
+    def test_it_says_that_the_selection_is_as_it_was_and_what_stopped_it(self):
+        nothing = lib.refine_edge_refusal(12.0)
+        self.assertIn('no hair or fur to redraw within 12 px', nothing)
+        failed = lib.refine_edge_refusal(12, 'MemoryError')
+        self.assertIn('(MemoryError)', failed)
+        for said in (nothing, failed):
+            self.assertIn('The selection is as it was.', said)
+
+
+class TestCopyRefusal(unittest.TestCase):
+    def test_it_names_the_live_edits_and_both_ways_on_in_plain_words(self):
+        said = lib.copy_refusal('Photo', ['Glow', 'Curves', 'Glow'])
+        self.assertIn("it has live edits that GIMP can't copy: 'Curves', 'Glow'.", said)
+        self.assertIn('Bake the layer first (bake)', said)
+        self.assertIn('on the layer itself', said)
+        for inner in ('set_name', 'ledger', 'gimp_', 'filter'):
+            self.assertNotIn(inner, said)
+
+    def test_a_group_says_that_the_edits_are_on_layers_in_it(self):
+        said = lib.copy_refusal('Set', ['Curves'], is_group=True)
+        self.assertIn('layers in it have live edits', said)
+        self.assertIn('Bake those layers first', said)
+
+
 class TestMatting(unittest.TestCase):
     def test_the_curve_drops_a_haze_and_completes_what_is_almost_whole(self):
         curve = lib.HAIR_CURVE

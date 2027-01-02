@@ -289,6 +289,9 @@ export const ERROR_CLASS_TABLE: Array<{ errorClass: string; pattern: RegExp }> =
   // ── Photoshop used up its window objects (platform/restart-notice.ts). First: the fixed text
   //    follows whatever Photoshop said, which names a wrong cause. ──────────────
   { errorClass: 'ps_full', pattern: /Photoshop has no room left for its own controls/ },
+  // ── Photoshop started without a screen and never answered (platform/no-screen.ts). Here for the
+  //    same reason: its text follows the timeout or the refusal. ────────────────
+  { errorClass: 'ps_no_screen', pattern: /Photoshop runs but has not answered, and this computer/ },
   // ── Empty-envelope synthetics (must precede every cause-word class) ──────
   { errorClass: 'ps_empty_error', pattern: /returned an empty error|failed with no message/i },
   // ── Windows refused to start the core binary (snippet-client.ts coreBlockedReason).

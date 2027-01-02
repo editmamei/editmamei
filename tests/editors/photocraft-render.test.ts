@@ -115,6 +115,24 @@ describe('renderPicture', () => {
     await expect(renderPicture(pc, 0, { maxSide: 50 })).rejects.toThrow(/no document/);
   });
 
+  it('takes the pixels of a photo with more of them than the preview takes', async () => {
+    const small = await renderPicture(setup().pc, 0, { maxSide: 50 });
+    const { pc, calls } = setup({ previewPixels: 7999, hasSelection: true });
+    expect(await renderPicture(pc, 0, { maxSide: 50 })).toEqual(small);
+    expect(calls('doc_export')).toHaveLength(1);
+    for (const verb of ['preview', 'selection_preview']) {
+      const r = await photocraftAdapter.bindings[verb]!.default!.run({}, ctx);
+      expect(
+        r.content?.some((c) => c.type === 'image'),
+        verb
+      ).toBe(true);
+    }
+    // A part of it that is small enough still comes from the preview.
+    const before = calls('doc_export').length;
+    await renderPicture(pc, 0, { region: { x: 0, y: 0, width: 50, height: 50 } });
+    expect(calls('doc_export')).toHaveLength(before);
+  });
+
   it('exports in the window, where the preview is a screenshot', async () => {
     const { pc, calls } = setup({ mode: 'bridge' });
     const p = await renderPicture(pc, 0, { maxSide: 50 });

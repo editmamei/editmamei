@@ -114,23 +114,43 @@ function partsOf(all: readonly Lab[]): string {
 }
 
 /**
+ * The color of the tinted part of these light cells, where the rest has none: a white thing in two
+ * kinds of light looks like that, such as a cup that is lit by a lamp inside and by a window outside.
+ */
+function tintedPart(light: readonly Lab[]): string | undefined {
+  const plain = light.filter((l) => colorOf(l) <= NEUTRAL);
+  const tinted = light.filter((l) => colorOf(l) > TINTED && colorOf(l) <= OWN_COLOR);
+  const both = Math.min(plain.length, tinted.length) >= light.length * LEAST;
+  return both ? partsOf(tinted) : undefined;
+}
+
+/**
  * How a place reads as white or gray: its color in a word, or that it has none. With a colored part
  * in it the colors can't tell a white cup of tea from a red cup on a white table, or a white cup on
  * a yellow cloth from one that is yellow on a side, so that is one to look at. So is a place that
  * has a color only without its darker things: a small bright thing can then outweigh a white one.
+ * `tinted`: the color of a part that may be the same thing in another light.
  */
-export function whitenessOf(c: Cells, place: Box): { result: Verdict; found: string } {
+export function whitenessOf(
+  c: Cells,
+  place: Box
+): { result: Verdict; found: string; tinted?: string } {
   const all = colorsIn(c, place);
   const own = withoutOthers(all);
   const middle = middleOfLight(own);
   const color = colorOf(middle);
-  const unsure = { result: 'look' as const, found: `partly ${partsOf(all)}` };
+  const seen = own.filter((l) => l[0] >= middle[0] - SHADOW);
+  const tinted = tintedPart(seen);
+  const unsure = {
+    result: 'look' as const,
+    found: `partly ${partsOf(all)}`,
+    ...(tinted ? { tinted } : {}),
+  };
   if (color > NEUTRAL) {
     if (colorOf(middleOfLight(all)) <= NEUTRAL) return unsure;
     const slightly = color > TINTED ? '' : 'slightly ';
     return { result: 'not_met', found: `${slightly}${hueWord(middle[1], middle[2])}` };
   }
-  const seen = own.filter((l) => l[0] >= middle[0] - SHADOW);
   const has = (cells: readonly Lab[], over: number, share: number): boolean =>
     cells.filter((l) => colorOf(l) > over).length >= cells.length * share;
   // Of all of it too: a dark, dull thing is no shadow of the light one beside it.
@@ -273,7 +293,12 @@ export function judge(p: Point, list: Kept, facts: Facts): Judged {
   }
   if (!now || p.check === 'look' || (p.region && !place)) return said('look');
   if (p.check === 'neutral') {
-    const { result, found } = whitenessOf(now, place!);
+    const { result, found, tinted } = whitenessOf(now, place!);
+    if (tinted)
+      return said(
+        result,
+        `part of its place is without a color and part is ${tinted}: if both are the thing itself, no change of the whole photo can fix it, so select the ${tinted} part and correct only that; it may also be something by it`
+      );
     return result === 'look'
       ? said(result, `its place is ${found}: that may be the thing itself, or something by it`)
       : said(result, `it is ${found}`);

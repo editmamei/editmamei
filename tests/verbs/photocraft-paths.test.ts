@@ -5,6 +5,7 @@
  * existing file unless told to.
  */
 import { mkdirSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, describe, expect, it } from 'vitest';
 import { CORE_VERBS } from '@editmamei/verbs/catalog.ts';
@@ -72,6 +73,31 @@ describe('PhotoCraft file paths', () => {
       expect(pc.sent).toEqual([]);
     }
   );
+
+  it('takes a name with %20 in it as written, which PhotoCraft does not decode', async () => {
+    setPathPlatformForTests(undefined);
+    try {
+      const photo = join(tmpdir(), 'my%20photo.jpg');
+      const look = join(tmpdir(), 'my%20look.cube');
+      const calls: Array<[string, string, Record<string, unknown>]> = [
+        ['open_photo', 'default', { file_path: photo }],
+        ['place_image', 'file', { file_path: photo }],
+        ['export_photo', 'default', { file_path: 'my%20photo.psd' }],
+        ['add_adjustment', 'color_lookup', { type: 'color_lookup', lut: look }],
+        ['add_effect', 'displace', { type: 'displace', file_path: photo }],
+      ];
+      for (const [verb, op, args] of calls) {
+        const pc = fakePhotoCraft({ mode: 'headless', layers: [{ name: 'Photo', smart: true }] });
+        setPhotoCraft(pc.backend);
+        const file = String(args.file_path ?? args.lut);
+        const full = verb === 'export_photo' ? join(pc.backend.writeRoot, file) : file;
+        await run(verb, op, { ...args, ...(args.lut ? {} : { file_path: full }) });
+        expect(JSON.stringify([pc.log, pc.sent]), verb).toContain(JSON.stringify(full));
+      }
+    } finally {
+      setPathPlatformForTests('win32');
+    }
+  });
 
   it('export_photo takes a bare name inside the output folder', async () => {
     const pc = fakePhotoCraft({ mode: 'headless', layers: [{ name: 'Photo' }] });

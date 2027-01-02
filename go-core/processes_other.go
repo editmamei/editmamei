@@ -9,3 +9,5 @@ func processTable() ([]process, error) {
 }
 
 func windowObjects(uint32) []objectUse { return nil }
+
+func currentSession() session { return session{} }

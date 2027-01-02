@@ -41,9 +41,13 @@ function harden(): Step[] {
   ];
 }
 
+/** Put the live selection back from the channel `keep`, whose work is then done. */
+const backFrom = (keep: string): Step[] => [channels.loadSelection(keep), channels.remove(keep)];
+
 /**
  * Change the live selection with `change`, or with `saveAs`, keep the result as that saved
- * selection (replacing one of the name) and put the live selection back.
+ * selection (replacing one of the name) and put the live selection back. A change that leaves
+ * nothing selected is not saved.
  */
 export async function modifySelection(
   pc: PhotoCraftBackend,
@@ -71,15 +75,18 @@ export async function modifySelection(
   }
   const replace = (d.channels?.alpha ?? []).some((c) => c.name === saveAs);
   const keep = `editmamei-keep-${process.pid}-${++kept}`;
-  await pc.run(label, [
-    channels.storeSelection(keep),
-    channels.targetComposite(),
-    ...steps,
-    select.save(saveAs, replace),
-    channels.loadSelection(keep),
-    channels.remove(keep),
-  ]);
-  return { ...(await selectedNow(pc)), savedAs: saveAs };
+  return pc.verbCall(async () => {
+    await pc.run(label, [channels.storeSelection(keep), channels.targetComposite(), ...steps]);
+    if (!(await selectedNow(pc)).hasSelection) {
+      await pc.run(label, backFrom(keep));
+      throw new PhotoCraftError(
+        `${label} left nothing selected (the selection was too small for it). Nothing was saved, and the current selection is as it was.`,
+        'command_failed'
+      );
+    }
+    await pc.run(label, [select.save(saveAs, replace), ...backFrom(keep)]);
+    return { ...(await selectedNow(pc)), savedAs: saveAs };
+  });
 }
 
 /**
@@ -117,21 +124,22 @@ export async function refineClean(
     if (made?.layer === undefined) {
       throw new PhotoCraftError('PhotoCraft made no layer of the clean colors.', 'command_failed');
     }
+    await pc.run('Refine edge', [select.layerMask(made.layer)]);
+    if (!(await selectedNow(pc)).hasSelection) {
+      if (saveAs !== undefined) await pc.run('Refine edge', backFrom(keep));
+      throw new PhotoCraftError(
+        `Refine edge left nothing selected.${saveAs !== undefined ? ' Nothing was saved.' : ''}`,
+        'command_failed'
+      );
+    }
     await pc.run('Refine edge', [
-      select.layerMask(made.layer),
-      ...(saveAs !== undefined
-        ? [select.save(saveAs, replace), channels.loadSelection(keep), channels.remove(keep)]
-        : []),
+      ...(saveAs !== undefined ? [select.save(saveAs, replace), ...backFrom(keep)] : []),
       layers.set(from.id, { visible: from.visible }),
       layers.target(from.id),
     ]);
     const clean = (await layerState(pc)).all.find((l) => l.id === made.layer)?.name ?? '';
-    const after = await selectedNow(pc);
-    if (!after.hasSelection) {
-      throw new PhotoCraftError('Refine edge left nothing selected.', 'command_failed');
-    }
     return {
-      ...after,
+      ...(await selectedNow(pc)),
       ...(saveAs !== undefined ? { savedAs: saveAs } : {}),
       from: from.name,
       clean,

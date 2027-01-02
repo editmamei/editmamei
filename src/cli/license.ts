@@ -34,13 +34,16 @@ export async function runLicenseStatus(opts: LicenseStatusOptions = {}): Promise
   let offline = false;
   // The server answered, and does not accept the key: being online will not help.
   let refused = false;
+  // The server answered with something else than a verdict: what it came to, in words.
+  let failed: string | null = null;
   try {
     const updated = await refresh(opts);
     if (updated) rec = updated;
   } catch (e) {
     if (!(e instanceof PolarLicenseError)) throw e;
     refused = e.code === 'license_inactive';
-    offline = !refused;
+    offline = e.code === 'network' || e.code === 'transient';
+    if (!refused && !offline) failed = e.message;
   }
 
   const ent = evaluateEntitlement(rec, opts.now ? opts.now() : Date.now());
@@ -66,6 +69,7 @@ export async function runLicenseStatus(opts: LicenseStatusOptions = {}): Promise
   out(`  Last check: ${rec.last_validated_at}\n`);
   out(`  Pro:        ${ent.entitled ? 'unlocked' : `locked (${ent.reason})`}\n`);
   if (offline) out('  (offline — showing last cached check)\n');
+  if (failed) out(`  ${failed} Showing the last saved check.\n`);
   if (refused) {
     out(
       '  The license server no longer accepts this key. If your plan changed, activate the key ' +

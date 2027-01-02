@@ -225,9 +225,20 @@ const modifySelectionSchema: JsonSchemaObject = {
     channel: { type: 'string', minLength: 1, description: 'The saved selection to modify.' },
     op: {
       type: 'string',
-      enum: ['expand', 'contract', 'border', 'feather', 'smooth', 'invert', 'harden', 'delete'],
+      enum: [
+        'expand',
+        'contract',
+        'border',
+        'feather',
+        'smooth',
+        'invert',
+        'harden',
+        'refine_edge',
+        'delete',
+      ],
       description:
-        'expand/contract/border/feather require `px` (> 0). harden: threshold a soft mask at ' +
+        'expand/contract/border/feather/refine_edge require `px` (> 0). refine_edge: redraw the ' +
+        'edge along hair or fur, `px` to either side of it. harden: threshold a soft mask at ' +
         '50%. smooth: round off jagged edges (`px` optional, floors at 1px). delete: remove ' +
         'the saved selection (no `px` or `output`).',
     },
@@ -237,7 +248,7 @@ const modifySelectionSchema: JsonSchemaObject = {
       maximum: 1000,
       description:
         'Radius in document pixels, rounded to the nearest whole pixel. Required (> 0) for ' +
-        'expand/contract/border/feather; optional for smooth; unused otherwise. expand/contract/' +
+        'expand/contract/border/feather/refine_edge; optional for smooth; unused otherwise. expand/contract/' +
         'border cap at 150 on an ordinary document, LOWER on a very large one (morphological ' +
         "ops whose cost scales with both the radius and the document's own megapixels — the " +
         'error names the actual cap for that document when a value is refused); feather has no ' +

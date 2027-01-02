@@ -1029,6 +1029,16 @@ def _hair_curve(low=0.12, high=0.95):
 HAIR_CURVE = _hair_curve()
 
 
+def refine_edge_refusal(px, failed=None):
+    """Why refine_edge changed nothing. `failed`: the kind of error that stopped the matting, if
+    one did."""
+    why = (
+        'GIMP could not redraw this edge (%s).' % failed if failed
+        else 'GIMP found no hair or fur to redraw within %g px of this edge.' % px
+    )
+    return why + ' The selection is as it was. Another radius, or a rougher selection nearer to the edge, may work.'
+
+
 # load_mask's own DoS floor on a SOURCE mask image's dimensions. Checked right after
 # `Gimp.file_load` decodes the file (GIMP's Python environment has no cheap way to read a PNG/
 # JPEG header's own width/height without decoding -- GdkPixbuf is not bound in this environment),
@@ -3819,6 +3829,20 @@ def wrapped_line_count(ink_bottom_row, pitch, explicit_lines):
     if ink_bottom_row >= 0 and pitch > 0:
         lines = max(lines, int(ink_bottom_row // pitch) + 1)
     return max(1, lines)
+
+
+def copy_refusal(layer_name, edits, is_group=False):
+    """Why a layer with live edits (`edits`, their names) is not duplicated, and the two ways on."""
+    return (
+        "cannot duplicate %r: %s live edits that GIMP can't copy: %s. Bake %s first (bake), which "
+        'makes the edits part of the pixels, then duplicate. Or put the new edit on the layer '
+        'itself instead of a copy. Nothing was changed.' % (
+            layer_name,
+            'layers in it have' if is_group else 'it has',
+            ', '.join(repr(n) for n in sorted(set(edits))),
+            'those layers' if is_group else 'the layer',
+        )
+    )
 
 
 TEXT_REPORT_MAX_CHARS = 200

@@ -4181,13 +4181,9 @@ def _op_layer_duplicate(img, args):
     layer = _layer(img, args)
     ledgered = _ledgered_filter_names_on(img, _layer_subtree(layer))
     if ledgered:
-        raise ValueError(
-            'cannot duplicate %r: it carries Editmamei filter(s) %s. GIMP has no way to rename a '
-            "copied filter in this build (DrawableFilter.set_name does not exist), and the ledger "
-            "is keyed by filter name, so the copy's filter would silently rewrite the original's "
-            'own record the next time either is re-edited. Bake it first (gimp_bake) or delete it, '
-            'then duplicate.' % (layer.get_name(), ', '.join(repr(n) for n in sorted(set(ledgered))))
-        )
+        # A copied filter keeps its name (there is no DrawableFilter.set_name) and the ledger is
+        # keyed by name, so a later change to either one would rewrite the other's record.
+        raise ValueError(lib.copy_refusal(layer.get_name(), ledgered, layer.is_group()))
     copy = layer.copy()
     if copy is None:
         raise lib.OpError('gimp_op_failed', 'GIMP could not duplicate this layer')
@@ -6292,6 +6288,9 @@ def op_modify_mask(args):
     out = args.get('output') or name
     _refuse_mask_in_use(img, out)
     ch = _require_channel(img, name)
+    if how == 'refine_edge':
+        px = lib.validate_positive_px('px', lib.require(args, 'px'))
+        return _refine_edge(img, ch, out, px)
     try:
         img.select_item(Gimp.ChannelOps.REPLACE, ch)
         if how in ('expand', 'contract', 'border'):
@@ -6323,6 +6322,31 @@ def op_modify_mask(args):
         else:
             raise ValueError('unknown op %r' % how)
         return _selection_to_channel(img, out)
+    finally:
+        Gimp.Selection.none(img)
+
+
+def _refine_edge(img, ch, out, px):
+    """The selection in `ch` with its edge redrawn along hair or fur (see `_hair_edge`), saved as
+    `out`. Worked out in a scratch channel: when GIMP redraws nothing this raises, and `ch` and a
+    channel that `out` already names are as they were."""
+    w, h = img.get_width(), img.get_height()
+
+    def _redraw(scratch):
+        rect = Gegl.Rectangle.new(0, 0, w, h)
+        buf = scratch.get_buffer()
+        data = ch.get_buffer().get(rect, 1.0, "Y' u8", Gegl.AbyssPolicy.NONE)
+        buf.set(rect, "Y' u8", data)
+        buf.flush()
+        scratch.update(0, 0, w, h)
+        drawn, failed = _hair_edge(img, scratch, px)
+        if not drawn:
+            raise lib.OpError('gimp_op_failed', lib.refine_edge_refusal(px, failed))
+        img.select_item(Gimp.ChannelOps.REPLACE, scratch)
+        return _selection_to_channel(img, out)
+
+    try:
+        return _with_scratch_channel(img, w, h, _redraw)
     finally:
         Gimp.Selection.none(img)
 

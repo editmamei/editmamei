@@ -95,14 +95,11 @@ describe('createGimpLayerTools', () => {
       });
     });
 
-    it('op=duplicate refusal (an Editmamei filter on the layer) surfaces as an error result', async () => {
+    it('op=duplicate refusal (live edits on the layer) surfaces as an error result', async () => {
       const gimp = makeGimpBackend({
         throwFor: () =>
           new Error(
-            "invalid_argument: cannot duplicate 'Background': it carries Editmamei filter(s) 'Curves'. " +
-              'GIMP has no way to rename a copied filter in this build (DrawableFilter.set_name does not ' +
-              "exist), and the ledger is keyed by filter name, so the copy's filter would silently rewrite " +
-              "the original's own record the next time either is re-edited."
+            "invalid_argument: cannot duplicate 'Background': it has live edits that GIMP can't copy: 'Curves'."
           ),
       });
       const tools = createGimpLayerTools(gimp.asBackend());
@@ -112,7 +109,7 @@ describe('createGimpLayerTools', () => {
         layer: 'Background',
       });
       expect(result.isError).toBe(true);
-      expect((result.content?.[0] as { text: string }).text).toContain('DrawableFilter.set_name');
+      expect((result.content?.[0] as { text: string }).text).toContain('live edits');
     });
 
     it('op=select dispatches with layer_id', async () => {

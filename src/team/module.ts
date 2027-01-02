@@ -9,6 +9,8 @@ import { KERNEL_ABI } from '../kernel/host-api.js';
 import type { ToolResult } from '../core/tool-registry.js';
 import type { StepsTeam } from '../verbs/steps.js';
 import type { TeamSettings } from '../core/team-settings.js';
+import { asColor } from '../verbs/correct/form.js';
+import { notForGimpCanvas } from '../verbs/families/document/gimp.js';
 import { plansDesign } from '../verbs/pro-schemas.js';
 import {
   designWords,
@@ -76,11 +78,23 @@ function designEditor(
   return editors.find((e) => e !== undefined && deps.usable(e, call.tool, call.op));
 }
 
+/** Whether GIMP can start this canvas: it takes no name, and few fills and color modes. */
+function gimpMakes(args: Args): boolean {
+  const { fill } = args;
+  const color = typeof fill === 'string' ? asColor(fill) : undefined;
+  return !notForGimpCanvas(color ? { ...args, fill: color } : args);
+}
+
 /** The arguments with what the person set where the call says nothing. */
 export function filledIn(name: string, args: Args, t: TeamSettings, deps: TeamDeps): Args {
   const inEditor = (editor: string | undefined): Args => (editor ? { ...args, editor } : args);
-  if (name === 'new_canvas' && !given(args.editor))
-    return inEditor(designEditor(t, deps, { tool: name }));
+  if (name === 'new_canvas' && !given(args.editor)) {
+    const editor = designEditor(t, deps, { tool: name });
+    if (editor !== 'gimp' || gimpMakes(args)) return inEditor(editor);
+    // Named, since the router could pick GIMP again. With none, GIMP says itself what it can't do.
+    const others = [deps.photoEditor(), 'photoshop', 'photocraft'];
+    return inEditor(others.find((e) => e && e !== 'gimp' && deps.usable(e, name)));
+  }
   if (name === 'plan_edit') {
     const fresh = plansDesign(args) && !given(args.document) && !given(args.editor);
     return fresh && (args.op ?? 'plan') === 'plan'

@@ -8,8 +8,11 @@ import { windowsSystemTool } from './windows-system-tool.js';
 
 const execFileAsync = promisify(execFile);
 
-/** Cap on each registry query made while resolving the COM ProgID. */
+/** Cap on each registry query for one key. One that is stopped counts as a key that isn't there. */
 const REG_QUERY_TIMEOUT_MS = 5_000;
+
+/** Cap on a query of a key and everything below it, which takes longer on a busy computer. */
+const REG_TREE_TIMEOUT_MS = 15_000;
 
 interface RegistryEntry {
   version: string;
@@ -87,7 +90,7 @@ export class WindowsDetector {
           const { stdout } = await execFileAsync(
             windowsSystemTool('reg.exe'),
             ['query', key, '/s'],
-            { windowsHide: true }
+            { windowsHide: true, timeout: REG_TREE_TIMEOUT_MS }
           );
           const entries = this.readRegistryEntries(stdout);
           if (entries.length > 0) {
@@ -97,7 +100,7 @@ export class WindowsDetector {
             if (info) return info;
           }
         } catch {
-          // This key is absent on this machine; try the next.
+          // This key is absent on this machine, or did not answer in time; try the next.
           continue;
         }
       }
@@ -112,7 +115,7 @@ export class WindowsDetector {
           const { stdout } = await execFileAsync(
             windowsSystemTool('reg.exe'),
             ['query', key, '/ve'],
-            { windowsHide: true }
+            { windowsHide: true, timeout: REG_QUERY_TIMEOUT_MS }
           );
           const exePath = this.readComServerPath(stdout);
           if (exePath) {

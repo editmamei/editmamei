@@ -334,6 +334,12 @@ export function sameHistory(a: HistoryRead | undefined, b: HistoryRead | undefin
   );
 }
 
+/** A checkpoint made through Editmamei: PhotoCraft does not list its snapshots. */
+export interface KeptCheckpoint {
+  checkpoint_id: string;
+  created_at: string;
+}
+
 export interface PhotoCraftBackendDeps {
   /** Opens the MCP link (default: spawn `photocraft-cli mcp …` over stdio). */
   openLink?: (config: PhotoCraftConfig) => Promise<PhotoCraftLink>;
@@ -352,9 +358,9 @@ export class PhotoCraftBackend {
   private readonly openLink: (config: PhotoCraftConfig) => Promise<PhotoCraftLink>;
   private link: PhotoCraftLink | null = null;
   private connecting: Promise<PhotoCraftLink> | null = null;
-  /** The write folder PhotoCraft reported at connect time; undefined until then or when unknown. */
+  /** The write folder PhotoCraft last reported; undefined until connected or when unknown. */
   private grantedWriteRoot: string | undefined;
-  /** The read folders PhotoCraft reported at connect time; undefined until then or when unknown. */
+  /** The read folders PhotoCraft last reported; undefined until connected or when unknown. */
   private grantedReadRoots: string[] | undefined;
   /** Every command id PhotoCraft listed at connect time. */
   private known = new Set<string>();
@@ -366,6 +372,8 @@ export class PhotoCraftBackend {
   private activeIndex: number | null = null;
   /** The rows each verb call added, by document index (see `CallHistory`). */
   private readonly calls = new Map<number, CallHistory>();
+  /** The checkpoints of each document, oldest first, by document index. */
+  private readonly checkpoints = new Map<number, { name: string; kept: KeptCheckpoint[] }>();
   /** Inside a verb call: whether it has read the History yet. null: no verb call is open. */
   private callMarked: boolean | null = null;
   /** The History before the open call's first run, and the document it ran on. */
@@ -419,6 +427,8 @@ export class PhotoCraftBackend {
           throw e;
         }
         this.link = link;
+        // Another PhotoCraft may answer now, with other documents.
+        this.checkpoints.clear();
         return link;
       })().finally(() => {
         this.connecting = null;
@@ -450,6 +460,11 @@ export class PhotoCraftBackend {
     } catch {
       return;
     }
+    this.takeGrantedFolders(data);
+  }
+
+  /** Keep what an `agent_folders` report says; what it leaves out stays as it was. */
+  private takeGrantedFolders(data: unknown): void {
     if (typeof data !== 'object' || data === null) return;
     if ('read_folders' in data && Array.isArray(data.read_folders)) {
       this.grantedReadRoots = data.read_folders.filter(
@@ -460,10 +475,11 @@ export class PhotoCraftBackend {
     const named = typeof data.write_folder === 'string' ? data.write_folder.trim() : '';
     // Only an absolute local folder: anything else can't bound a write, so it counts as none.
     const granted = named && !localPathProblem(named) ? named : '';
-    if (granted !== this.config.writeRoot) {
+    const before = this.writeRoot;
+    if (granted !== before) {
       logger.info(
         granted
-          ? `PhotoCraft writes to ${granted} (its own setting), not ${this.config.writeRoot}`
+          ? `PhotoCraft writes to ${granted} (its own setting), not ${before}`
           : 'PhotoCraft grants this session no write folder'
       );
     }
@@ -655,6 +671,27 @@ export class PhotoCraftBackend {
   /** Drop every document's record: closing a document renumbers the ones after it. */
   forgetHistory(): void {
     this.calls.clear();
+    this.checkpoints.clear();
+  }
+
+  /** The checkpoints of a document, oldest first. */
+  checkpointsOf(doc: { index: number; name: string }): readonly KeptCheckpoint[] {
+    const had = this.checkpoints.get(doc.index);
+    // Another name: a document closed by hand renumbered the rest, so this list is another's.
+    return had?.name === doc.name ? had.kept : [];
+  }
+
+  keepCheckpoint(doc: { index: number; name: string }, id: string): void {
+    const kept = [
+      ...this.checkpointsOf(doc),
+      { checkpoint_id: id, created_at: new Date().toISOString() },
+    ];
+    this.checkpoints.set(doc.index, { name: doc.name, kept });
+  }
+
+  dropCheckpoint(doc: { index: number; name: string }, id: string): void {
+    const kept = this.checkpointsOf(doc).filter((c) => c.checkpoint_id !== id);
+    this.checkpoints.set(doc.index, { name: doc.name, kept });
   }
 
   private async markHistory(): Promise<void> {
@@ -895,12 +932,39 @@ export class PhotoCraftBackend {
 
   /**
    * True when the absolute path `p` is inside a folder this session may read, by name and with its
-   * links followed. For a file the engine reads itself: PhotoCraft holds this line only for the
-   * files it opens. Connect first: PhotoCraft's own folders are known only then.
+   * links followed. Goes by PhotoCraft's last report: `mayRead` asks for a new one first.
    */
   insideReadRoots(p: string): boolean {
     const full = resolve(p);
     return this.readRoots.some((root) => namedInside(root, full) && reallyInside(root, full));
+  }
+
+  /**
+   * `insideReadRoots` by the folders PhotoCraft allows now: the person can change them in its window
+   * at any time, also because a refusal told them to. The engine has to hold this line for a file it
+   * reads itself: PhotoCraft holds it only for the files it opens.
+   */
+  async mayRead(p: string): Promise<boolean> {
+    await this.connect();
+    if (this.grantedReadRoots) this.takeGrantedFolders((await this.call('agent_folders')).data);
+    return this.insideReadRoots(p);
+  }
+
+  /**
+   * Whether `readRoots` are the folders PhotoCraft itself goes by: headless it gets the engine's,
+   * and otherwise only its own report tells. Where it gave none, its answer to a file decides.
+   */
+  get knowsReadRoots(): boolean {
+    return this.config.mode === 'headless' || this.grantedReadRoots !== undefined;
+  }
+
+  /** What to say about a `file_path` outside `readRoots`; `after` says what was left alone. */
+  outsideReadRoots(after: string): string {
+    return (
+      `file_path is outside the folders PhotoCraft may read (${this.readRoots.join(', ') || 'none'}). ${after} ` +
+      'Move the file into one of them, or allow its folder: with the setting EDITMAMEI_PHOTOCRAFT_READ_ROOTS, ' +
+      "or in PhotoCraft's AI agent settings while its window is open."
+    );
   }
 }
 

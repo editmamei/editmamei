@@ -104,6 +104,11 @@ export class FakePhotoshopConnection {
     return full >= FULL ? FULL_NOTE : nearlyFullNote(full);
   }
 
+  /** Mirrors PhotoshopConnection.whySilent: nothing is known of a fake's screen. */
+  async whySilent(): Promise<string | undefined> {
+    return undefined;
+  }
+
   async getVersion(): Promise<string> {
     this.versionCalls++;
     return this.info?.version ?? 'Unknown';

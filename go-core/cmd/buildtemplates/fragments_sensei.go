@@ -420,7 +420,9 @@ func init() {
     } catch (eProbe) {
       __restoreAndDiscard(savedCh);
       restoreCompositeChannel(doc);
-      throw new Error('Focus Area completed but its result could not be read: ' + String(eProbe.message || eProbe));
+      var eSaid = new Error('Focus Area completed but its result could not be read: ' + String(eProbe.message || eProbe));
+      try { eSaid.number = eProbe.number; eSaid.line = eProbe.line; } catch (eNum) {}
+      throw eSaid;
     }
     if (!hasSelection) {
       __restoreAndDiscard(savedCh);
@@ -452,7 +454,9 @@ func init() {
     } catch (eRawInfo) {
       __restoreAndDiscard(savedCh);
       restoreCompositeChannel(doc);
-      throw new Error('Focus Area completed but its raw detection could not be measured: ' + String(eRawInfo.message || eRawInfo));
+      var eSaid = new Error('Focus Area completed but its raw detection could not be measured: ' + String(eRawInfo.message || eRawInfo));
+      try { eSaid.number = eRawInfo.number; eSaid.line = eRawInfo.line; } catch (eNum) {}
+      throw eSaid;
     }
     // A whole-canvas result is technically a selection but almost never a
     // useful one: it means either the radius was too high or the analysed layer

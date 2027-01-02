@@ -128,18 +128,17 @@ describe('a run', () => {
     expect((await run()).stdout.trim()).toBe('[]');
   });
 
-  it('fails when the program did, or made a picture of data it could not read', async () => {
-    const ends = async (body: string) =>
-      (
-        await program(
-          `${FS} export default async ({ printErr }) => ({ FS, callMain() { ${body} } });`
-        ).run()
-      ).code;
-    expect(await ends('return 2;')).toBe(2);
-    expect(await ends("throw new Error('unreachable');")).toBeNull();
-    expect(await ends("printErr('in.nef: data corrupted at 2021892'); return 0;")).toBe(1);
-    expect(await ends("printErr('in.nef: unexpected end of file'); return 0;")).toBe(1);
-    expect(await ends("printErr('something else'); return 0;")).toBe(0);
+  it('fails when the program did, and passes on what it said of the data', async () => {
+    const ends = (body: string) =>
+      program(
+        `${FS} export default async ({ printErr }) => ({ FS, callMain() { ${body} } });`
+      ).run();
+    expect((await ends('return 2;')).code).toBe(2);
+    expect((await ends("throw new Error('unreachable');")).code).toBeNull();
+    // decodeRaw reads this, and refuses the picture of a Nikon.
+    const ran = await ends("printErr('in.nef: data corrupted at 2021892'); return 0;");
+    expect(ran).toMatchObject({ code: 0, timedOut: false });
+    expect(ran.stderr).toContain('in.nef: data corrupted at 2021892');
   });
 
   it('keeps only so much of what the program says', async () => {

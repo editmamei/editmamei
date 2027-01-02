@@ -142,7 +142,7 @@ metadata (including any GPS location); exporting to another format removes it.
 - **Non-destructive adjustments** (`add_adjustment`): curves, levels, exposure,
   brightness/contrast, hue/saturation, color balance, color temperature, saturation, vibrance,
   black and white, photo filter, invert, channel mixer and clarity (midtone local
-  contrast). Each stays live and re-editable (`edit` takes its `filter_id`); exporting writes a copy and
+  contrast, 0 to 100; to soften, use the surface blur effect). Each stays live and re-editable (`edit` takes its `filter_id`); exporting writes a copy and
   leaves the live document as it was.
 - **Effects** (`add_effect`): gaussian, motion, lens and surface blur (an edge-preserving blur),
   sharpen, noise, noise reduction, vignette and shadows/highlights, live and re-editable the

@@ -389,7 +389,16 @@ describe('createGimpSelectionTools', () => {
       expect(gimp.calls).toHaveLength(0);
     });
 
-    it.each(['expand', 'contract', 'border', 'feather', 'smooth', 'invert', 'harden'])(
+    it.each([
+      'expand',
+      'contract',
+      'border',
+      'feather',
+      'smooth',
+      'invert',
+      'harden',
+      'refine_edge',
+    ])(
       'dispatches op=%s with no px key at all when omitted (the schema declares no default; the ' +
         'bridge validates px itself for expand/contract/border/feather)',
       async (op) => {

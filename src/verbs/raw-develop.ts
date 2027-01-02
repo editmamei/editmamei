@@ -82,7 +82,9 @@ export async function developAndOpen(
 ): Promise<ToolResult> {
   let path: string;
   try {
-    path = requireLocalPath('file_path', a.file_path);
+    path = requireLocalPath('file_path', a.file_path, {
+      percentAsWritten: editor === 'photocraft',
+    });
   } catch (e) {
     if (e instanceof PathArgumentError)
       throw new VerbError(e.message, 'bad_input', { fields: ['file_path'] });

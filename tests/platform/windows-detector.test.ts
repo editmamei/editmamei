@@ -243,6 +243,29 @@ describe('WindowsDetector — registry queries', () => {
       '/ve',
     ]);
   });
+
+  it('goes on to the usual folders when no query ever answers', async () => {
+    // The stand-in ends a call at its time limit, as Node does, and hangs without one.
+    execFileMock.mockImplementation((_file, _args, opts, cb) => {
+      if ((opts as { timeout?: number }).timeout)
+        cb(Object.assign(new Error('stopped'), { killed: true }), { stdout: '', stderr: '' });
+    });
+    accessMock.mockImplementation(async (p) => {
+      if (p !== PS2026) throw new Error('ENOENT');
+    });
+    vi.stubEnv('PHOTOSHOP_PATH', undefined);
+    try {
+      expect(await new WindowsDetector().detect()).toMatchObject({ path: PS2026 });
+      expect(execFileMock.mock.calls.some(([, args]) => args.includes('/s'))).toBe(true);
+    } finally {
+      vi.unstubAllEnvs();
+      resetRegistry();
+      accessMock.mockReset();
+      accessMock.mockImplementation(async () => {
+        throw new Error('ENOENT');
+      });
+    }
+  });
 });
 
 describe('WindowsDetector — pure parsing logic', () => {

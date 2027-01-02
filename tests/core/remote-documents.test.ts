@@ -382,7 +382,10 @@ describe('asking what is open', () => {
 });
 
 describe('status', () => {
-  const status = async () => {
+  const status = async (
+    ping: Record<string, unknown> | Error = { version: '28.1.0' },
+    whySilent?: (editor: string) => Promise<string | undefined>
+  ) => {
     const registered = new Map<string, ToolDefinition>();
     const asked: string[] = [];
     const h = {
@@ -392,16 +395,53 @@ describe('status', () => {
       },
       invokeTool: async (name: string) => {
         asked.push(name);
-        return { content: [], structuredContent: { documents: [], version: '28.1.0' } };
+        if (ping instanceof Error) throw ping;
+        return { content: [], structuredContent: { documents: [], ...ping } };
       },
       executeScript: async () => undefined,
       hasTool: () => true,
     } as unknown as HostApi;
-    createVerbsModule({ spec: () => undefined, adapters: [photoshopAdapter] }).register(h);
+    createVerbsModule({
+      spec: () => undefined,
+      adapters: [photoshopAdapter],
+      ...(whySilent ? { whySilent } : {}),
+    }).register(h);
     const r = await registered.get('status')!.handler({});
     const { editors } = r.structuredContent as { editors: Record<string, unknown>[] };
     return { asked, editor: editors[0], text: (r.content[0] as { text: string }).text };
   };
+
+  it('does not call a Photoshop connected whose ping got no answer, and passes on what to do', async () => {
+    const ok = await status();
+    expect(ok.text).toContain('Photoshop connected (28.1.0)');
+    expect(ok.editor).not.toHaveProperty('connected');
+
+    const silent = await status({ connected: false });
+    expect(silent.text).toContain('Photoshop not answering');
+    expect(silent.text).not.toContain('connected');
+    expect(silent.editor).toMatchObject({ loaded: true, connected: false });
+
+    const note = 'Photoshop has to be started again.';
+    const full = await status({ connected: false, restart_photoshop: note });
+    expect(full.text).toContain(`not answering.\n${note}\n`);
+    expect(full.editor).toMatchObject({ connected: false, restart_photoshop: note });
+
+    const starting = await status({ connected: false, starting: true });
+    expect(starting.text).toContain('Photoshop starting');
+    expect(starting.editor).not.toHaveProperty('connected');
+  });
+
+  it('says why a Photoshop is silent in place of a guess, where the reason is known', async () => {
+    const late = new Error('did not answer in time');
+    const why = 'This computer has no screen.';
+    const known = await status(late, async (e) => (e === 'photoshop' ? why : undefined));
+    expect(known.text).toContain(`Photoshop not answering.\n${why}\n`);
+    expect(known.text).toContain(`Not reachable: Photoshop: ${why}`);
+    expect(known.text).not.toContain('in time');
+    expect(known.editor).toMatchObject({ connected: false, restart_photoshop: why });
+    for (const r of [await status(late, async () => undefined), await status(late)])
+      expect(r.text).toContain('Not reachable: Photoshop: did not answer in time');
+  });
 
   it('does not start a closed Photoshop, and says when there is none', async () => {
     const docs = new RemoteDocuments(true);

@@ -474,7 +474,9 @@ func init() {
           })() + ')');
       }
       try { bins = matched.histogram; } catch (e) {
-        throw new Error('Channel histogram unavailable for ' + chName + ': ' + e.message);
+        var eSaid = new Error('Channel histogram unavailable for ' + chName + ': ' + e.message);
+        try { eSaid.number = e.number; eSaid.line = e.line; } catch (eNum) {}
+        throw eSaid;
       }
     }
     } finally {

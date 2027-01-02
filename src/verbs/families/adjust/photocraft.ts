@@ -5,8 +5,7 @@
  * (src/editors/photocraft/fill.ts and effects.ts; the filter table is photocraft-effects.ts).
  */
 import { photoCraft } from '../../../editors/photocraft/connection.js';
-import { developFilter, developLayer, openDeveloped } from '../../../editors/photocraft/develop.js';
-import { developAndOpen } from '../../raw-develop.js';
+import { developFilter, developLayer } from '../../../editors/photocraft/develop.js';
 import { developParams, developRead } from './photocraft-develop.js';
 import { matchLayer } from '../../../editors/photocraft/match.js';
 import { matchRequest, matchResult } from './match.js';
@@ -34,6 +33,7 @@ import {
 import { layer, type GradientStyle, type Step } from '../../../editors/photocraft/steps.js';
 import {
   blendName,
+  developReadable,
   direct,
   docIndex,
   result,
@@ -363,26 +363,7 @@ const developOps: Record<string, Binding> = {
       settings: developRead(f.filter.params),
     });
   }),
-  open_raw: direct(async (a) => {
-    if (a.bit_depth === 32) {
-      throw new VerbError(
-        'A raw file develops at 8 or 16 bits: use bit_depth 8 or 16.',
-        'unsupported_field',
-        { editor: 'photocraft', fields: ['bit_depth'] }
-      );
-    }
-    return developAndOpen(a, 'photocraft', {
-      openTiff: async (tiff) => {
-        const d = await openDeveloped(photoCraft(), tiff);
-        return result(`Opened ${d.name}.`, {
-          document: `pc:${d.index}`,
-          name: d.name,
-          width: d.width,
-          height: d.height,
-        });
-      },
-    });
-  }),
+  open_raw: direct((a) => developReadable(a)),
 };
 
 export const photocraftAdjust: AdapterBindings = {

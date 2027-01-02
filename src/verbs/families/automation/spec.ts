@@ -266,7 +266,7 @@ export const batch = defineVerb({
       source_aspect: {
         type: 'object',
         description:
-          'crop_to_aspect: the aspect the photos share, {width, height}. Default: the commonest among them; a photo of another aspect is skipped and named.',
+          'Photoshop only: the aspect the photos share, {width, height}, for one centered crop of them all. Leave it and atn_path out of a run to crop each photo around its own subject. A crop with either, or in export_action, skips and names photos of another aspect; the default there is the commonest aspect.',
         properties: { width: { type: 'number' }, height: { type: 'number' } },
         required: ['width', 'height'],
       },
@@ -294,9 +294,9 @@ export const batch = defineVerb({
   replaces: ['ps_batch', 'gimp_batch'],
   guide: {
     notes: [
-      'Recipe steps: {op:"crop_to_aspect", aspect_width, aspect_height} a centered crop to that ratio (4, 5 for 4:5); {op:"resize", long_edge} the longer side scaled down to at most that many px, {op:"resize", width} or {op:"resize", height} one side, each photo keeping its own shape, or {op:"resize", width, height, unit:"px"|"percent"} both sides; {op:"convert_mode", mode:"rgb"|"grayscale"|"lab"}; {op:"flip", axis:"horizontal"|"vertical"}; {op:"rotate", degrees}. {op:"save_as_jpeg", quality} is the older way to say format jpg: 0 to 12 on the Photoshop scale, above that out of 100.',
+      'Recipe steps: {op:"crop_to_aspect", aspect_width, aspect_height} a crop to that ratio (4, 5 for 4:5) that keeps the main subject of each photo in the frame, centered where none is found, and the result says where each crop went; {op:"resize", long_edge} the longer side scaled down to at most that many px, {op:"resize", width} or {op:"resize", height} one side, each photo keeping its own shape, or {op:"resize", width, height, unit:"px"|"percent"} both sides; {op:"convert_mode", mode:"rgb"|"grayscale"|"lab"}; {op:"flip", axis:"horizontal"|"vertical"}; {op:"rotate", degrees}. {op:"save_as_jpeg", quality} is the older way to say format jpg: 0 to 12 on the Photoshop scale, above that out of 100.',
       '⟦desktop|raw: white_balance "camera" or "auto"; exposure in stops, -2 to +3; highlights "clip", "blend" or "rebuild"; developer "libraw", "rawtherapee" or "darktable"; use_sidecar; lens_correction.⟧',
-      '⟦desktop|Photoshop writes jpg and png. A jpg recipe runs as an action in its own batch loop, whose action names and time budget go in editor_options (action_set_name, action_name, timeout_ms); png, a resize by long_edge or one side, or raw settings run photo by photo instead.⟧',
+      '⟦desktop|Photoshop writes jpg and png. A jpg recipe runs as an action in its own batch loop, whose action names and time budget go in editor_options (action_set_name, action_name, timeout_ms); png, a crop, a resize by long_edge or one side, or raw settings run photo by photo instead. An action holds one crop for every photo, a centered one: so does the file of export_action, and so does a run with source_aspect or atn_path, which stays in the batch loop, writes jpg only, and with a crop skips and names photos of another aspect. Leave both out to keep each photo’s subject.⟧',
     ],
   },
 });

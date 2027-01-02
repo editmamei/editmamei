@@ -270,8 +270,8 @@ describe.skipIf(!install)('gimp_layer / gimp_bake against real headless GIMP', (
       const dup = await callTool(tools, 'gimp_layer', { image, op: 'duplicate' });
       expect(dup.isError).toBe(true);
       const text = (dup.content?.[0] as { text: string }).text;
-      expect(text).toContain('DrawableFilter.set_name');
-      expect(text).toContain('Editmamei filter');
+      expect(text).toContain("it has live edits that GIMP can't copy");
+      expect(text).not.toContain('set_name');
       expect(await snapshot(image)).toEqual(before);
     } finally {
       await callTool(tools, 'gimp_close_document', { image });
@@ -312,7 +312,7 @@ describe.skipIf(!install)('gimp_layer / gimp_bake against real headless GIMP', (
         layer_id: groupId,
       });
       expect(dup.isError).toBe(true);
-      expect((dup.content?.[0] as { text: string }).text).toContain('Editmamei filter');
+      expect((dup.content?.[0] as { text: string }).text).toContain('live edits');
       expect(await snapshot(image)).toEqual(before);
     } finally {
       await callTool(tools, 'gimp_close_document', { image });
@@ -1528,7 +1528,7 @@ describe.skipIf(!install)('gimp_layer / gimp_bake against real headless GIMP', (
 
       const dup = await callTool(tools, 'gimp_layer', { image, op: 'duplicate' });
       expect(dup.isError).toBe(true);
-      expect((dup.content?.[0] as { text: string }).text).toContain('Editmamei filter');
+      expect((dup.content?.[0] as { text: string }).text).toContain('live edits');
       expect(await snapshot(image)).toEqual(before);
     } finally {
       await callTool(tools, 'gimp_close_document', { image });

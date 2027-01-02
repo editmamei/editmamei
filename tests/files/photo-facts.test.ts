@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { factsOf, photoFacts } from '../../src/files/photo-facts.js';
+import { GROWS_WITH_THE_SQUARE, growth } from '../helpers/growth.ts';
 
 const picture = (name: string) =>
   fileURLToPath(new URL(`../fixtures/pictures/${name}`, import.meta.url));
@@ -139,10 +140,9 @@ describe('what a photo says of itself', () => {
   });
 
   it('is quick with a keyword list made to be slow', () => {
-    const b = xmp(`<dc:subject>${'<rdf:li '.repeat(30_000)}</dc:subject>`);
-    const from = performance.now();
-    expect(factsOf(b, 'jpg')).toEqual({});
-    expect(performance.now() - from).toBeLessThan(500);
+    const list = (n: number) => xmp(`<dc:subject>${'<rdf:li '.repeat(n)}</dc:subject>`);
+    const run = (n: number) => expect(factsOf(list(n), 'jpg')).toEqual({});
+    expect(growth(run, 3_000)).toBeLessThan(GROWS_WITH_THE_SQUARE);
   });
 
   it('never reads out the GPS position or the place fields', () => {

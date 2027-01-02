@@ -152,7 +152,12 @@ async function run(c: (typeof cases)[number], value: string, name = value): Prom
   const key = `${verb.name} ${op}`;
   const example = verb.ops.find((o) => o.name === op)!.example as Record<string, unknown>;
   const old = [example[field.replace('[]', '')]].flat()[0];
-  const pc = fakePhotoCraft({ mode: 'headless', ...documentFor(key, field, name, old) });
+  const pc = fakePhotoCraft({
+    mode: 'headless',
+    // Where the examples keep their photos.
+    readRoots: ['C:/'],
+    ...documentFor(key, field, name, old),
+  });
   setPhotoCraft(pc.backend);
   for (const [first, firstOp, args] of renamed(BEFORE[key] ?? [], old, name)) {
     const before = CORE_VERBS.find((v) => v.name === first)!;

@@ -19,6 +19,12 @@ import type { PhotoshopInfo } from './ports.js';
  */
 const execFileAsync = promisify(execFile);
 
+/** Cap on the Spotlight search. One that is stopped counts as one that found nothing. */
+const SPOTLIGHT_TIMEOUT_MS = 15_000;
+
+/** Cap on reading one value from a bundle's Info.plist. */
+const PLIST_TIMEOUT_MS = 5_000;
+
 /**
  * Derive the application's display name — how AppleScript addresses it — from
  * a bundle path.
@@ -80,9 +86,11 @@ export class MacOSDetector {
    */
   private async findViaSpotlight(): Promise<PhotoshopInfo | null> {
     try {
-      const { stdout } = await execFileAsync('mdfind', [
-        'kMDItemCFBundleIdentifier == com.adobe.Photoshop',
-      ]);
+      const { stdout } = await execFileAsync(
+        'mdfind',
+        ['kMDItemCFBundleIdentifier == com.adobe.Photoshop'],
+        { timeout: SPOTLIGHT_TIMEOUT_MS }
+      );
 
       const bundles = stdout
         .split('\n')
@@ -164,11 +172,11 @@ export class MacOSDetector {
 
       try {
         await access(plistPath, constants.F_OK);
-        const { stdout } = await execFileAsync('/usr/libexec/PlistBuddy', [
-          '-c',
-          'Print :CFBundleShortVersionString',
-          plistPath,
-        ]);
+        const { stdout } = await execFileAsync(
+          '/usr/libexec/PlistBuddy',
+          ['-c', 'Print :CFBundleShortVersionString', plistPath],
+          { timeout: PLIST_TIMEOUT_MS }
+        );
         if (stdout.trim()) return stdout.trim();
       } catch {
         const content = await readFile(plistPath, 'utf8');

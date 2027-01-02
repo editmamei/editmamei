@@ -292,7 +292,9 @@ func init() {
       // Photoshop refuses when there is no visible layer below (the bottom
       // layer, the background, a hidden layer underneath). Surface its own
       // message so the caller can pick another layer.
-      throw new Error('Merge Down failed on "' + sourceName + '": ' + eRun.message);
+      var eSaid = new Error('Merge Down failed on "' + sourceName + '": ' + eRun.message);
+      try { eSaid.number = eRun.number; eSaid.line = eRun.line; } catch (eNum) {}
+      throw eSaid;
     }
 
     return {
@@ -326,7 +328,9 @@ func init() {
       // active layer is a group with masking that breaks the merge
       // pipeline, or some smart-object descendant blocks. Surface PS's
       // own message so the LLM can recover.
-      throw new Error('Stamp Visible failed: ' + eRun.message);
+      var eSaid = new Error('Stamp Visible failed: ' + eRun.message);
+      try { eSaid.number = eRun.number; eSaid.line = eRun.line; } catch (eNum) {}
+      throw eSaid;
     }
 
     return {
@@ -375,7 +379,9 @@ func init() {
       // CpTL fails when there is nothing copyable (e.g. an empty selection
       // over a layer with no pixels, or a non-pixel active layer). Surface
       // PS's own message so the LLM can recover.
-      throw new Error('Layer via Copy failed: ' + eRun.message);
+      var eSaid = new Error('Layer via Copy failed: ' + eRun.message);
+      try { eSaid.number = eRun.number; eSaid.line = eRun.line; } catch (eNum) {}
+      throw eSaid;
     }
 
     var __newLayer = doc.activeLayer;
@@ -470,7 +476,9 @@ func init() {
       }
       baked.name = sourceName + ' (baked)';
     } catch (eRun) {
-      throw new Error('Bake layer failed: ' + eRun.message);
+      var eSaid = new Error('Bake layer failed: ' + eRun.message);
+      try { eSaid.number = eRun.number; eSaid.line = eRun.line; } catch (eNum) {}
+      throw eSaid;
     } finally {
       for (var i = 0; i < __all.length; i++) {
         try { __all[i].visible = savedVis[i]; } catch (eV) {}
@@ -576,7 +584,9 @@ func init() {
         layer.name = __bgName;
         backgroundPromoted = true;
       } catch (eBg) {
-        throw new Error('Could not promote background layer: ' + (eBg.message || String(eBg)));
+        var eSaid = new Error('Could not promote background layer: ' + (eBg.message || String(eBg)));
+        try { eSaid.number = eBg.number; eSaid.line = eBg.line; } catch (eNum) {}
+        throw eSaid;
       }
     }
 

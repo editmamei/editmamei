@@ -80,7 +80,7 @@ Outside any such call the engine uses the one PhotoCraft it was started with, so
 
 ## Files
 
-PhotoCraft opens only photos and mask images inside its read folders and writes only inside its write folder. Headless, those are the folders above: your home folder to read, `Pictures/Editmamei` to write. In the PhotoCraft window, PhotoCraft's own AI agent folder settings apply, and Editmamei writes where they allow. A write outside the write folder is refused, and the error names the folder.
+PhotoCraft opens only photos and mask images inside its read folders and writes only inside its write folder. Headless, those are the folders above: your home folder to read, `Pictures/Editmamei` to write. In the PhotoCraft window, PhotoCraft's own AI agent folder settings apply, and Editmamei writes where they allow. A photo outside the read folders is refused with the folders named: move it into one of them, or allow its folder. `EDITMAMEI_PHOTOCRAFT_READ_ROOTS` takes the place of the home folder, so name your home folder in it too if you keep photos in both. A write outside the write folder is refused, and the error names the folder.
 
 `export_photo` picks the format from the extension: `.psd` keeps layers (and the open document becomes that file); `.jpg`, `.png`, `.webp` and `.tif` are flattened copies. Transparent areas go onto white unless you ask to keep them (`.png` and `.webp`). `lossless` writes a `.webp` without loss; the PhotoCraft window can use its own export settings instead, and `export_photo` then says so. `bit_depth` writes 8 or 16 bits from a copy, so the open document keeps its own; a `.psd` written that way leaves the open document as it is.
 

@@ -114,7 +114,7 @@ Plan and review an edit the way a chosen kind of editor would.
 | --- | --- | --- | --- |
 | `run_steps` | Runs up to 25 tool calls in order, in one round trip. | Community | All three |
 | `actions` | Lists your recorded Actions and plays one by name. Follows the allow-code setting, because an Action can hold a script step. | Community | Photoshop and PhotoCraft |
-| `batch` | Runs one recipe (crop to an aspect, resize, color mode, flip, rotate) over a list of photos or a folder, then exports each. Photoshop runs it in its own batch loop. `preview` reports what would happen first. | Pro | All three |
+| `batch` | Runs one recipe (crop to an aspect, resize, color mode, flip, rotate) over a list of photos or a folder, then exports each. A crop keeps each photo's main subject in the frame where one is found. `preview` reports what would happen first. | Pro | All three |
 | `execute_script` | The escape hatch: runs ExtendScript in Photoshop, or PhotoCraft's own commands, when no tool fits. | Pro | Photoshop and PhotoCraft |
 
 ## PhotoCraft

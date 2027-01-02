@@ -136,26 +136,82 @@ describe('what a shipped edition says of an op it does not offer', () => {
     }
   });
 
-  it('never names one as op=, mode= or type=', async () => {
-    const h = fakeHost();
-    (await moduleIn('community')).createVerbsModule({ spec: anySpec }).register(h.h);
+  /**
+   * Where the served text names an op it does not offer: as `op=name` (`mode=`, `type=`), and in the
+   * verb's own text also as `name:` where a clause starts. Op names are ordinary words, so only
+   * those two forms count.
+   */
+  async function unoffered(registered: Map<string, ToolDefinition>): Promise<string[]> {
     const { CORE_VERBS } = await import('@editmamei/verbs/catalog.ts');
+    const textsOf = (t: ToolDefinition): string[] => {
+      const found = [t.tool.description ?? ''];
+      const walk = (x: unknown): void => {
+        if (x === null || typeof x !== 'object') return;
+        for (const [k, v] of Object.entries(x)) {
+          if (k === 'description' && typeof v === 'string') found.push(v);
+          else walk(v);
+        }
+      };
+      walk(t.tool.inputSchema);
+      return found;
+    };
     const named: string[] = [];
     for (const v of CORE_VERBS) {
-      const tool = h.registered.get(v.name)?.tool;
+      const tool = registered.get(v.name)?.tool;
       if (!v.opField || !tool) continue;
       const field = tool.inputSchema.properties![v.opField] as { enum?: string[] } | undefined;
       const offered = field?.enum ?? [v.defaultOp];
       for (const o of v.ops.filter((x) => x.tier !== 'pro' && !offered.includes(x.name))) {
         const says = new RegExp(`\\b${v.name} ${v.opField}=${o.name}\\b`);
-        for (const [name, t] of h.registered) {
-          const text = JSON.stringify([t.tool.description, t.tool.inputSchema]);
-          const own = name === v.name && new RegExp(`\\b${v.opField}=${o.name}\\b`).test(text);
-          if (own || says.test(text)) named.push(`${name} names ${v.name} ${o.name}`);
+        const own = [
+          new RegExp(`\\b${v.opField}=${o.name}\\b`),
+          new RegExp(`(?:^|[.;(] ?|\\n(?:- )?)(?:[a-z_]+, )*${o.name}(?:, [a-z_]+)*: `),
+        ];
+        for (const [name, t] of registered) {
+          const forms = name === v.name ? [says, ...own] : [says];
+          if (textsOf(t).some((text) => forms.some((f) => f.test(text))))
+            named.push(`${name} names ${v.name} ${o.name}`);
         }
       }
     }
-    expect(named).toEqual([]);
+    return named;
+  }
+
+  it.each(['all three', 'photoshop', 'gimp', 'photocraft'])(
+    'never names one, with the editors: %s',
+    async (only) => {
+      const h = fakeHost();
+      const module = await moduleIn('community');
+      const adapters = [
+        ...(await withoutPhotoCraft()),
+        (await import('@editmamei/verbs/adapters/photocraft.ts')).photocraftAdapter,
+      ].filter((a) => only === 'all three' || a.editor === only);
+      module.createVerbsModule({ spec: anySpec, adapters }).register(h.h);
+      expect(h.registered.size).toBeGreaterThan(10);
+      expect(await unoffered(h.registered)).toEqual([]);
+    }
+  );
+
+  it('sees one that the words of a shared field name', async () => {
+    const h = fakeHost();
+    const module = await moduleIn('community');
+    const { CORE_VERBS } = await import('@editmamei/verbs/catalog.ts');
+    // An op no editor runs yet, whose field an offered op takes too. afterEach drops this graph.
+    const verb = CORE_VERBS.find((v) => v.name === 'saved_selection')!;
+    const duplicate = verb.ops.find((o) => o.name === 'duplicate')!;
+    (verb.ops as unknown[]).push({ ...duplicate, name: 'rename', example: undefined });
+    const field = verb.input.properties!.new_name as { description: string };
+    const served = async (description: string) => {
+      field.description = description;
+      h.registered.clear();
+      module.createVerbsModule({ spec: anySpec }).register(h.h);
+      return unoffered(h.registered);
+    };
+    const named = ['saved_selection names saved_selection rename'];
+    expect(await served('rename: the name it gets.')).toEqual(named);
+    expect(await served('The copy’s name. duplicate, rename: what it is called.')).toEqual(named);
+    expect(await served('The name that op=rename gives it.')).toEqual(named);
+    expect(await served('The new name. To rename a layer: layer op=set.')).toEqual([]);
   });
 });
 

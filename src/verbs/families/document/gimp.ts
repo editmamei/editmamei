@@ -48,15 +48,29 @@ const NEW_FILL: Record<string, string> = {
   transparent: 'transparent',
 };
 
+/** The first field of a new_canvas call that GIMP can't make, if there is one. */
+export function notForGimpCanvas(
+  a: Record<string, unknown>
+): 'name' | 'color_mode' | 'fill' | undefined {
+  if (a.name !== undefined) return 'name';
+  if (a.color_mode !== undefined && !['rgb', 'grayscale'].includes(String(a.color_mode)))
+    return 'color_mode';
+  return fillOf(a) ? undefined : 'fill';
+}
+
+const fillOf = (a: Record<string, unknown>): string | undefined =>
+  NEW_FILL[String(a.fill ?? '#ffffff').toLowerCase()];
+
 const newCanvas = bind('gimp_create_document', async (a, ctx) => {
-  if (a.name !== undefined) {
+  const refused = notForGimpCanvas(a);
+  if (refused === 'name') {
     throw new VerbError(
       `${editorLabelFor(ctx, 'GIMP')} names a new image only when it is saved: leave out name, and give the file name to export_photo.`,
       'unsupported_field',
       { editor: E, fields: ['name'] }
     );
   }
-  if (a.color_mode !== undefined && !['rgb', 'grayscale'].includes(String(a.color_mode))) {
+  if (refused === 'color_mode') {
     throw new VerbError(
       `${editorLabelFor(ctx, 'GIMP')} makes rgb or grayscale images only.`,
       'unsupported_field',
@@ -66,8 +80,7 @@ const newCanvas = bind('gimp_create_document', async (a, ctx) => {
       }
     );
   }
-  const fill = NEW_FILL[String(a.fill ?? '#ffffff').toLowerCase()];
-  if (!fill) {
+  if (refused) {
     throw new VerbError(
       `${editorLabelFor(ctx, 'GIMP')} starts a new image white ("#ffffff"), black ("#000000") or transparent only.`,
       'unsupported_field',
@@ -78,7 +91,7 @@ const newCanvas = bind('gimp_create_document', async (a, ctx) => {
     width: a.width,
     height: a.height,
     ...(a.color_mode !== undefined ? { mode: a.color_mode } : {}),
-    fill,
+    fill: fillOf(a),
     ...(a.bit_depth === 16 || a.bit_depth === 32 ? { precision: String(a.bit_depth) } : {}),
     ...(a.ppi !== undefined ? { ppi: a.ppi } : {}),
   });

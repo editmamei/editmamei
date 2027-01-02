@@ -100,7 +100,11 @@ func init() {
         throw new Error('Camera Raw needs a layer with pixels, and "' + layer.name + '" is an adjustment layer. Name the photo layer in layer.');
       }
       if (layer.isBackgroundLayer) {
-        try { var __bgName = layer.name; layer.isBackgroundLayer = false; layer.name = __bgName; } catch (eBg) { throw new Error('Could not promote background layer: ' + (eBg.message || String(eBg))); }
+        try { var __bgName = layer.name; layer.isBackgroundLayer = false; layer.name = __bgName; } catch (eBg) {
+          var eSaid = new Error('Could not promote background layer: ' + (eBg.message || String(eBg)));
+          try { eSaid.number = eBg.number; eSaid.line = eBg.line; } catch (eNum) {}
+          throw eSaid;
+        }
       }
       executeAction(stringIDToTypeID('newPlacedLayer'), undefined, DialogModes.NO);
       layer = doc.activeLayer;

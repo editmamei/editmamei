@@ -112,13 +112,15 @@ export interface FakeOptions {
   reopenShowsOpen?: boolean;
   /** What PhotoCraft's own subject/sky selection reports. */
   classical?: { selected: boolean; coverage: number };
-  /** The command that leaves nothing selected. */
-  empties?: string;
+  /** The command that leaves nothing selected, or a test of each command for it. */
+  empties?: string | ((id: string, params: Record<string, unknown>) => boolean);
   /** The box around whatever is selected. */
   selected?: number[];
   /** The folders the engine is told PhotoCraft may read. Default: the temp folder. */
   readRoots?: string[];
-  mode?: 'bridge' | 'headless';
+  mode?: 'auto' | 'bridge' | 'headless';
+  /** What agent_folders reports, read at each call (auto mode asks). Default: nothing. */
+  agentFolders?: () => unknown;
   /** Layers above the Background, top first. */
   layers?: FakeLayerSeed[];
   /** false: the bottom layer is a normal layer, not a Background. */
@@ -135,6 +137,8 @@ export interface FakeOptions {
   placedBox?: [number, number, number, number];
   /** The documents' resolution. Default 72. */
   ppi?: number;
+  /** The most pixels a document may have for render_preview. Default: no limit. */
+  previewPixels?: number;
 }
 
 export interface FakeAction {
@@ -436,7 +440,8 @@ export function fakePhotoCraft(opts: FakeOptions = {}) {
       const r = opts.classical ?? { selected: true, coverage: 0.25 };
       state.hasSelection = r.selected;
       return r;
-    } else if (id === opts.empties) state.hasSelection = false;
+    } else if (typeof opts.empties === 'function' ? opts.empties(id, params) : id === opts.empties)
+      state.hasSelection = false;
     else if (id.startsWith('select.') && id !== 'select.inverse') state.hasSelection = true;
     switch (id) {
       case 'history.newSnapshot':
@@ -1060,6 +1065,8 @@ export function fakePhotoCraft(opts: FakeOptions = {}) {
           return { data: ids.map((id) => ({ id, label: id, enabled: true })), images: [] };
         case 'control_call':
           return { data: { session: session(), dialogs: opts.dialogs ?? [] }, images: [] };
+        case 'agent_folders':
+          return { data: opts.agentFolders?.() ?? {}, images: [] };
         case 'session_list':
           return { data: session(), images: [] };
         case 'doc_select':
@@ -1110,6 +1117,13 @@ export function fakePhotoCraft(opts: FakeOptions = {}) {
           writeComposite(String(args.path), state.layers.at(-1)?.visible === false, state.view);
           return { data: { path: args.path, warnings: [] }, images: [] };
         case 'render_preview': {
+          const limit = opts.previewPixels ?? Infinity;
+          if (state.view[2]! * state.view[3]! > limit) {
+            throw new PhotoCraftError(
+              `PhotoCraft refused render_preview: automation preview source exceeds ${limit} pixels`,
+              'command_failed'
+            );
+          }
           // Headless only. A picture it need not shrink keeps its transparency.
           const file = join(mkdtempSync(join(tmpdir(), 'pc-fake-')), 'picture.png');
           writeComposite(file, state.layers.at(-1)?.visible === false, state.view);

@@ -42,6 +42,11 @@ be told apart from a report about how the script ended; `decodeScriptResult` unw
 | 8800   | The generic "General Photoshop error"                                                                         |
 | 1302   | No such element                                                                                               |
 
+A snippet that puts Photoshop's message in an error of its own copies the number and the line onto it
+(`try { eSaid.number = e.number; eSaid.line = e.line; } catch (eNum) {}`). The exceptions give advice in place of the
+message, as the AI selections do, or say that the document may be partly changed.
+[`photoshop-language.test.ts`](../../tests/platform/photoshop-language.test.ts) names them and fails on any other.
+
 Inside a snippet, test `error.number` first and keep the English text only as a fallback. Outside it, code may read the
 English text: `decodeScriptResult` adds the English meaning of these four to a message that lacks it. A snippet that
 catches an error and throws its own must copy `.number` onto it, or that meaning is lost.

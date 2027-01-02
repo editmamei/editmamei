@@ -76,7 +76,9 @@ func init() {
         doc.activeLayer.name = __bw_bgName;
         __bw_backgroundPromoted = true;
       } catch (eBg) {
-        throw new Error('brush-stroke: could not promote background layer: ' + eBg.message);
+        var eSaid = new Error('brush-stroke: could not promote background layer: ' + eBg.message);
+        try { eSaid.number = eBg.number; eSaid.line = eBg.line; } catch (eNum) {}
+        throw eSaid;
       }
     }
 
@@ -200,7 +202,9 @@ func init() {
         executeAction(app.charIDToTypeID('Strk'), __bw_strkDesc, DialogModes.NO);
       } catch (eSk) {
         try { __bw_path.remove(); } catch (eR) {}
-        throw new Error('brush-stroke: stroke-path (Strk) failed: ' + eSk.message);
+        var eSaid = new Error('brush-stroke: stroke-path (Strk) failed: ' + eSk.message);
+        try { eSaid.number = eSk.number; eSaid.line = eSk.line; } catch (eNum) {}
+        throw eSaid;
       }
 
       var __bw_pathRemoved = false;
@@ -286,7 +290,9 @@ func init() {
         __bw_cd.putObject(app.charIDToTypeID('T   '), app.charIDToTypeID('ImgP'), __bw_ct);
         executeAction(app.charIDToTypeID('setd'), __bw_cd, DialogModes.NO);
       } catch (eCs) {
-        throw new Error('brush-stroke: failed to set clone source: ' + eCs.message);
+        var eSaid = new Error('brush-stroke: failed to set clone source: ' + eCs.message);
+        try { eSaid.number = eCs.number; eSaid.line = eCs.line; } catch (eNum) {}
+        throw eSaid;
       }
   `,
 
