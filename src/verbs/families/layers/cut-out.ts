@@ -11,6 +11,7 @@ import type { ToolResult } from '../../../core/tool-registry.js';
 import { TempDir } from '../../../utils/temp.js';
 import { encodePng } from '../../reference/image.js';
 import { ok, sc } from '../../adapters/util.js';
+import { prefixOf } from '../../editors.js';
 import { VerbError, type BesideCalls, type BindContext, type DocRef } from '../../types.js';
 
 type Args = Record<string, unknown>;
@@ -188,6 +189,19 @@ export function shadowPicture(side = 256): Buffer {
   return encodePng({ width: side, height: side, data });
 }
 
+/** Take a shadow back off `doc`. One that stays is named in `left`, as a sentence. */
+async function takeBack(
+  beside: BesideCalls,
+  doc: DocRef,
+  layer: string,
+  left: string[]
+): Promise<void> {
+  const r = await beside.run('layer', 'delete', { layer }, doc).catch(() => undefined);
+  if (!r || r.isError) {
+    left.push(`The shadow layer "${layer}" could not be removed: delete it in the photo.`);
+  }
+}
+
 /**
  * The shadow as a layer of its own on top of `doc`, for the thing to go above. Its name is one no
  * other layer has, so that what is set, or taken back, is never another cut-out's shadow.
@@ -198,7 +212,8 @@ async function placeShadow(
   doc: DocRef,
   box: Box,
   name: string,
-  group: unknown
+  group: unknown,
+  left: string[]
 ): Promise<string> {
   const said = async (verb: string, op: string, a: Args) => {
     const r = await beside.run(verb, op, a, doc);
@@ -214,6 +229,7 @@ async function placeShadow(
   const file = own ?? dir!.path('shadow.png');
   const unique = `${name} ${randomUUID().slice(0, 8)}`;
   let layer = unique;
+  let made = false;
   try {
     await mkdir(dirname(file), { recursive: true });
     await writeFile(file, shadowPicture());
@@ -225,11 +241,13 @@ async function placeShadow(
       name: unique,
       ...(group === undefined ? {} : { group }),
     });
+    made = true;
     if (typeof placed.layer === 'string') layer = placed.layer;
     await said('layer', 'set', { layer, opacity: SHADE });
     return layer;
   } catch (e) {
-    await beside.run('layer', 'delete', { layer }, doc).catch(() => undefined);
+    // Placing it failed: there is often nothing to take back, which is no news.
+    await takeBack(beside, doc, layer, made ? left : []);
     throw e;
   } finally {
     await (dir ? dir.cleanup() : rm(file, { force: true }));
@@ -252,7 +270,7 @@ async function pickThing(
   if (kit.findsThings?.() === false) {
     throw new VerbError(
       `${label} can’t be cut out by itself here: this install has no model that finds a thing’s outline. Select it in its own photo (select mode=polygon or color_range), then call this again with that photo as from_document: what is selected there is what gets cut out.`,
-      'bad_input',
+      'not_on_this_host',
       { fields: ['from_document'] }
     );
   }
@@ -432,6 +450,19 @@ export async function placeCutOut(a: Args, ctx: BindContext, kit: CutOutKit): Pr
   let note: string | undefined;
   let is: string | undefined;
   let asSelected: boolean;
+  // What could not be cleaned up, a sentence each.
+  const left: string[] = [];
+  const cleanUp = async () => {
+    try {
+      await kit.close(await beside.at(source));
+    } catch {
+      const id = `${ctx.editor?.prefix ?? prefixOf(source.editor)}:${source.id}`;
+      left.push(
+        `The temporary document (${id}) could not be closed and may still be open: close it without saving.`
+      );
+    }
+    await beside.at(doc).catch(() => undefined);
+  };
   try {
     const there = await beside.at(source);
     // A rectangle drawn around the thing says where it is, not what it is.
@@ -459,7 +490,8 @@ export async function placeCutOut(a: Args, ctx: BindContext, kit: CutOutKit): Pr
         ? await groundUnder(await beside.at(source), kit, box, plan)
         : undefined;
     const put = async () => {
-      if (ground) shadow = await placeShadow(beside, kit, doc, ground, `${name} shadow`, a.group);
+      if (ground)
+        shadow = await placeShadow(beside, kit, doc, ground, `${name} shadow`, a.group, left);
       try {
         const placed = await kit.put(await beside.at(doc), source, {
           keep: plan.keep,
@@ -472,23 +504,23 @@ export async function placeCutOut(a: Args, ctx: BindContext, kit: CutOutKit): Pr
           const r = await beside
             .run('layer', 'set', { layer: shadow, name: to }, doc)
             .catch(() => undefined);
-          if (r && !r.isError) shadow = to;
+          // A name that is taken can come back with a number.
+          const { layer: named, name: called } = r ? sc(r) : {};
+          if (r && !r.isError) shadow = String(named ?? called ?? to);
         }
         return placed;
       } catch (e) {
-        if (shadow)
-          await beside.run('layer', 'delete', { layer: shadow }, doc).catch(() => undefined);
+        if (shadow) await takeBack(beside, doc, shadow, left);
         throw e;
       }
     };
     made = await (kit.together ? kit.together(put) : put());
-  } finally {
-    await beside
-      .at(source)
-      .then((there) => kit.close(there))
-      .catch(() => undefined);
-    await beside.at(doc).catch(() => undefined);
+  } catch (e) {
+    await cleanUp();
+    if (left.length && e instanceof Error) e.message = [e.message, ...left].join(' ');
+    throw e;
   }
+  await cleanUp();
   const open = openCuts(plan, canvas);
   const warning = [
     ...(note ? [note] : []),
@@ -500,6 +532,7 @@ export async function placeCutOut(a: Args, ctx: BindContext, kit: CutOutKit): Pr
           `Its own photo cuts it off at the ${open.join(' and ')}, which shows as a straight edge here. Move that side to the edge of the canvas, or behind something.`,
         ]
       : []),
+    ...left,
   ].join(' ');
   const { at, scale } = plan;
   return ok(

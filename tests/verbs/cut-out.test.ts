@@ -294,6 +294,56 @@ describe('cutting something out', () => {
   });
 });
 
+describe('a clean-up that fails', () => {
+  const from_document = 'ps:2';
+  const notClosed = async () => {
+    throw new Error('busy');
+  };
+
+  it('is said, naming the document left open, and the thing is still placed', async () => {
+    const { ctx, kit } = stage();
+    kit.close = notClosed;
+    const r = await placeCutOut({ label: 'dog', from_document }, ctx, kit);
+    expect(r.isError).toBeUndefined();
+    expect(said(r)).toMatchObject({
+      layer: 'Dog',
+      warning: expect.stringMatching(/temporary document \(ps:8\) could not be closed/),
+    });
+    expect(r.content[0]).toMatchObject({ text: expect.stringContaining('ps:8') });
+  });
+
+  it('is added to what went wrong, which keeps its code', async () => {
+    const { ctx, kit } = stage({ fails: ['named_object', 'subject'] });
+    kit.close = notClosed;
+    await expect(placeCutOut({ label: 'dog', from_document }, ctx, kit)).rejects.toMatchObject({
+      code: 'bad_input',
+      message: expect.stringMatching(/No dog was found.*\(ps:8\) could not be closed/),
+      extra: { fields: ['region'] },
+    });
+  });
+
+  it('names a shadow left behind, refused or thrown, but not one that was never made', async () => {
+    const boom = () => {
+      throw new Error('boom');
+    };
+    const call = { label: 'dog', from_document, shadow: true };
+    const refused = stage({ put: boom, fails: ['delete'] });
+    await expect(placeCutOut(call, refused.ctx, refused.kit)).rejects.toThrow(
+      /^boom .*"Dog shadow [0-9a-f]{8}" could not be removed/
+    );
+    const thrown = stage({ fails: ['set'] });
+    const run = thrown.ctx.beside!.run;
+    thrown.ctx.beside!.run = async (verb, op, a, doc) =>
+      op === 'delete' ? boom() : run(verb, op, a, doc);
+    await expect(placeCutOut(call, thrown.ctx, thrown.kit)).rejects.toThrow(
+      /"Dog shadow [0-9a-f]{8}" could not be removed/
+    );
+    const never = stage({ fails: ['file', 'delete'] });
+    const failed = await placeCutOut(call, never.ctx, never.kit).catch((e: Error) => e.message);
+    expect(failed).not.toMatch(/could not be removed/);
+  });
+});
+
 describe('where select finds no outlines', () => {
   const from_document = 'ps:2';
 
@@ -302,7 +352,7 @@ describe('where select finds no outlines', () => {
     for (const args of [{ label: 'dog' }, { label: 'subject' }, { label: 'mug', region }]) {
       const { ctx, kit, log } = stage({ noOutlines: true });
       await expect(placeCutOut({ from_document, ...args }, ctx, kit)).rejects.toMatchObject({
-        code: 'bad_input',
+        code: 'not_on_this_host',
         message: expect.stringMatching(/select mode=polygon.*from_document/),
       });
       expect(log.join()).not.toMatch(/put|select/);
@@ -354,6 +404,19 @@ describe('the shadow under a cut-out', () => {
     const r = await placeCutOut(args, ctx, kit);
     expect(said(r).shadow_layer).toMatch(/^Dog shadow [0-9a-f]{8}$/);
     expect(ran.some((c) => c.op === 'delete')).toBe(false);
+  });
+
+  it.each(['name', 'layer'])('is called what the editor called it, in %s', async (field) => {
+    const { ctx, kit } = stage();
+    const run = ctx.beside!.run;
+    // GIMP gives a name that is taken a number.
+    ctx.beside!.run = async (verb, op, a, doc) => {
+      const r = await run(verb, op, a, doc);
+      return a.name === 'Dog shadow' ? { ...r, structuredContent: { [field]: 'Dog shadow 2' } } : r;
+    };
+    const r = await placeCutOut(args, ctx, kit);
+    expect(said(r).shadow_layer).toBe('Dog shadow 2');
+    expect(r.content[0]).toMatchObject({ text: expect.stringContaining('"Dog shadow 2"') });
   });
 
   it('is only made when asked for, and not for a thing cut off at the bottom', async () => {

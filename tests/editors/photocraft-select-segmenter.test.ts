@@ -53,6 +53,8 @@ vi.mock('@editmamei/detection/object-detector.ts', () => ({
 const { findObjectsIn } = await import('@editmamei/editors/photocraft/objects.ts');
 const { selectObject, selectSubject } = await import('@editmamei/editors/photocraft/select.ts');
 const { fakePhotoCraft } = await import('../fixtures/photocraft-fake.ts');
+const { setPhotoCraft } = await import('@editmamei/editors/photocraft/connection.ts');
+const { photocraftAdapter } = await import('@editmamei/verbs/adapters/photocraft.ts');
 
 beforeEach(() => {
   state.model = true;
@@ -61,6 +63,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  setPhotoCraft(undefined);
   made.length = 0;
   asked.length = 0;
   points.length = 0;
@@ -128,6 +131,23 @@ describe('hair and fur', () => {
     expect(r.hairPx).toBe(2);
     const ids = pc.sent.map((s) => s.id);
     expect(ids.indexOf('select.refineEdge')).toBeLessThan(ids.indexOf('select.modify.feather'));
+  });
+
+  it('are in what the select verb answers, for a thing that has any', async () => {
+    setPhotoCraft(fakePhotoCraft().backend);
+    const ctx = {
+      doc: { editor: 'photocraft' as const, id: '0' },
+      invoke: async (): Promise<never> => {
+        throw new Error('no tools');
+      },
+      has: () => false,
+    };
+    const select = async (label: string) =>
+      (await photocraftAdapter.bindings.select!.named_object!.run({ label }, ctx))
+        .structuredContent;
+    expect(await select('dog')).toMatchObject({ hair_edge_px: 2 });
+    state.objects = [{ ...DOG, label: 'car' }];
+    expect(await select('car')).not.toHaveProperty('hair_edge_px');
   });
 
   it('are left alone on a hard thing, unasked, and where a selection is added to', async () => {

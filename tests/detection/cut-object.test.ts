@@ -8,6 +8,7 @@ import {
   pickMain,
   reachEdges,
 } from '@editmamei/detection/cut-object.ts';
+import { Logger } from '@editmamei/utils/logger.ts';
 import { hostDetectionRuntime, ModelMissingError } from '@editmamei/detection/runtime.ts';
 import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -241,7 +242,10 @@ describe('hair and fur', () => {
     seen.breaks = true;
     const { fake, boxes } = sam();
     const box: [number, number, number, number] = [30, 0, 250, 200];
+    const warn = vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => {});
     const cut = await cutObject(fake, img, PHOTO, { box }, { hair: true });
+    expect(warn).toHaveBeenCalledWith(expect.stringMatching(/hair/), expect.any(Error));
+    warn.mockRestore();
     expect(cut.hair).toBeUndefined();
     expect(cut.coverage).toBeGreaterThan(0);
     expect(boxes).toHaveLength(1);

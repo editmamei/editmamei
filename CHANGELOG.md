@@ -61,6 +61,9 @@ earlier versions are preserved in the archived wiki repository's
   for a photo: without Pro you got the plan of a photo edit, and with Pro it asked which photo.
 - **Changing the edge of a vignette that lightens no longer turns it dark in PhotoCraft.** One made by hand there became a dark one when
   only its feather or midpoint was changed. Giving an amount still makes it darken.
+- **A cut-out says when something was left behind.** If the temporary document or a shadow layer could not be removed after
+  `place_image op=cut_out`, the answer now names it, so that you can close or delete it. In GIMP the answer also gives the shadow layer the
+  name it really got when its name was taken.
 
 ## [Editmamei Desktop 0.12.8] — 2026-12-30
 

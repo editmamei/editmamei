@@ -8,6 +8,9 @@ import { detectObjects } from './object-detector.js';
 import { knownObject, unknownObject } from './object-labels.js';
 import type { OnnxSamSegmenter } from './sam-segmenter.js';
 import { looksLikeSky, refineSky, skyPoints } from './sky.js';
+import { Logger } from '../utils/logger.js';
+
+const logger = new Logger('cut-object');
 
 /**
  * What to cut out, in document pixels: a box, a point (with an optional one to leave out), a label,
@@ -291,7 +294,11 @@ export async function cutObject(
     found = { prompt: 'box', box: prompt.box };
     if (opts.hair) {
       // Only for a finer edge: the box alone is enough to select by.
-      const [in_] = (await seen().catch(() => []))
+      const near = await seen().catch((e: unknown) => {
+        logger.warn('The object finder failed, so hair and fur are not followed:', e);
+        return [];
+      });
+      const [in_] = near
         .filter((o) => shared(o.bbox, prompt.box) >= 0.5)
         .sort((a, b) => shared(b.bbox, prompt.box) - shared(a.bbox, prompt.box));
       if (in_) hair = hairReach(in_.label, in_.bbox);
