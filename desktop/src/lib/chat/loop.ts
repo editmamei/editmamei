@@ -51,8 +51,9 @@ export interface TurnDeps {
   /**
    * Tools load by family: the model is offered the core and the families loaded so far in this conversation, loads
    * more with load_tools (answered here, never by runTool), and a call to a tool whose family is not loaded loads it.
+   * A function is asked at each step, where the tools depend on what the turn has opened.
    */
-  catalog?: ToolCatalog;
+  catalog?: ToolCatalog | (() => ToolCatalog);
   runTool: (call: ToolCall, signal: AbortSignal) => Promise<ToolRun>;
   /**
    * Tools the chat denies (tools.ts, CHAT_DENIED) that this host runs all the same, because what stands behind it holds
@@ -226,8 +227,6 @@ export async function runServerTurn(history: ChatMsg[], deps: ServerTurnDeps, si
 
 async function run(history: ChatMsg[], deps: ServerTurnDeps, signal: AbortSignal): Promise<RunEnd> {
   const maxSteps = deps.maxSteps ?? DEFAULT_MAX_STEPS;
-  const catalog = deps.catalog;
-  const toolSet = catalog ? { all: catalog.specs, deferred: new Set(catalog.specs.map((s) => s.name).filter((n) => !catalog.core.has(n))) } : undefined;
   const state = deps.state ?? newTurnState();
   const failures = state.failures;
   const denied = (name: string) => isChatDenied(name) && !(HOST_MAY_ALLOW.has(name) && deps.allowed?.has(name));
@@ -244,6 +243,8 @@ async function run(history: ChatMsg[], deps: ServerTurnDeps, signal: AbortSignal
 
   for (; state.steps < maxSteps; state.steps++) {
     if (deps.shouldPause?.()) return 'pause';
+    const catalog = typeof deps.catalog === 'function' ? deps.catalog() : deps.catalog;
+    const toolSet = catalog ? { all: catalog.specs, deferred: new Set(catalog.specs.map((s) => s.name).filter((n) => !catalog.core.has(n))) } : undefined;
     history.push({ role: 'assistant', text: '', toolCalls: [] });
     const msg = history[history.length - 1] as Assistant; // the reactive proxy, so streamed text shows up
     // What is loaded comes from the conversation itself, so it holds across turns and in a reopened chat.

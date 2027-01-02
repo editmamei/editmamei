@@ -32,6 +32,8 @@ earlier versions are preserved in the archived wiki repository's
   above its reply. Before, it was only a tiny picture among the steps, even when you asked to see it.
 - **The Mindsets preview in Editmamei Desktop says the Portraitist.** On the free plan it still showed the mindset's old name, the
   Retoucher.
+- **Saving a photo from PhotoCraft in the chat asks nothing when the file goes to PhotoCraft's own output folder.** Editmamei Desktop said
+  each time that the file was outside your working folder, also with "Allow all". Replacing a file still asks.
 
 ## [Editmamei Desktop 0.12.8] — 2026-12-30
 

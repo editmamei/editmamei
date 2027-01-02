@@ -324,6 +324,9 @@ prompt lists every family and tool name; a call to a tool whose family is not lo
 is kept on its tool message, so a reopened chat has the same tools). On Anthropic models that take tool changes in the conversation,
 every tool is declared up front and the unloaded ones are deferred, so the cached start of the request never changes. `ollama.ts`
 and `anthropic.ts` convert the conversation for each API. A tool the chat does not have is refused without reaching the engine.
+An open model of Editmamei AI gets small tools, each one action of a verb (`small-tools.ts`). Two of them depend on the editor: GIMP has
+no step-by-step undo, so there the model takes an adjustment off instead. At each step the editor is the one of the document the chat
+worked on last (`editor-of.ts`), else the default.
 Tools that run code or other tools (`ps_execute_script`, `ps_play_action`, `ps_batch`, `ps_sequence`, `gimp_batch`) are never offered in any
 mode and are refused if the model asks for them (`CHAT_DENIED` in `tools.ts`). A server that runs the shared loop may allow two of them,
 `batch` and `run_steps`, when each photo or step in them is held to rules of its own (`HOST_MAY_ALLOW`); the app allows neither. Two verbs of the same group, `apply_look` and `product_shot`,
@@ -334,7 +337,8 @@ is offered for non-destructive tools only (`destructiveHint: true` always asks).
 asked about by op (`OP_NEEDS`), and an op missing there goes by the annotations. By default (`approvals: 'all'`) tools run without a card,
 except the calls that `alwaysAsks` names: a file opened or saved outside the allowed places, a file replaced, the settings file (.xmp)
 that a raw photo has already (once per photo and chat), Adobe credits, and a file that goes to the person's account. These read the arguments as the engine does, text values and
-`editor_options` included. A panel's `updateModelContext` is kept as context for the
+`editor_options` included. An export to a plain file name counts as saved in an allowed place when the call goes to PhotoCraft
+(`editorOfCall` in `editor-of.ts`), which puts it in its own output folder; the other editors refuse such a name. A panel's `updateModelContext` is kept as context for the
 next message the user sends (shown as a "From the panel" chip); only a panel's `ui/message` starts a turn.
 The conversation is kept in memory only. A tool result whose tool has `_meta.ui.resourceUri` shows that panel inline (the same
 `PanelHost`); the panel's `updateModelContext` or `ui/message` is added to the conversation as a "From the
