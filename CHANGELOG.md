@@ -86,6 +86,12 @@ earlier versions are preserved in the archived wiki repository's
   the other program lets go of it.
 - **The copy of a raw photo no longer stays on your disk for good when Photoshop takes too long to open it.** With Remote control, each
   such try left a copy of the photo in the temporary folder. Copies older than a day now go when the next raw photo is opened.
+- **An AI app hears why a design in Photoshop was cut short.** Over Remote control it was told only that the design may be half finished. Now the
+  reason comes first.
+- **Remote control tells you of an open photo that was closed without being kept, also when others stayed open.** When one of several
+  disappeared from PhotoCraft with edits in it, nothing was said.
+- **Steps run over Remote control can answer in full.** An AI app that asked for everything each step said got the words and pictures, but
+  not the numbers and names beside them.
 
 ## [Editmamei Desktop 0.12.8] — 2026-12-30
 
