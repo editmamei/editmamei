@@ -36,8 +36,9 @@
   });
 
   let onButton = $state<HTMLButtonElement>();
-  async function turnOn() {
-    await remote.chooseAndTurnOn();
+  /** Waits for what a button does, and keeps the keyboard here. */
+  async function andStay(done: Promise<void>) {
+    await done;
     await tick();
     // The button was disabled meanwhile or is gone, which drops the keyboard focus.
     if (document.activeElement === document.body) (off ? onButton : away)?.focus();
@@ -128,6 +129,10 @@
   </div>
 {/snippet}
 
+{#snippet fixed()}
+  {#if !off}<p class="mt-3 text-sm text-brand-light">Turn off Remote control to change the folders.</p>{/if}
+{/snippet}
+
 {#snippet home(s: RemoteStatus)}
   {#if s.whole_home}<p class="mt-3 max-w-2xl text-sm text-terracotta-ink" role="status" data-testid="remote-whole-home">{homeText(s.whole_home)}</p>{/if}
 {/snippet}
@@ -155,7 +160,7 @@
           data-testid="remote-on"
           bind:this={onButton}
           disabled={!!remote.busy || !!remote.takesOver}
-          onclick={() => void turnOn()}
+          onclick={() => void andStay(remote.chooseAndTurnOn())}
           class="rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-accent hover:bg-brand-light disabled:opacity-50"
         >
           {need.length ? `Choose ${need.length > 1 ? 'folders' : 'a folder'} and turn on` : 'Turn on'}
@@ -193,8 +198,8 @@
       <div class="mt-4 rounded-lg border border-ochre bg-cream p-3 text-sm" role="alert" data-testid="remote-take-over">
         <p>{takeOverText(remote.takesOver.from, s.computer)}</p>
         <div class="mt-3 flex flex-wrap gap-2">
-          <button type="button" data-testid="remote-take-over-yes" disabled={!!remote.busy} onclick={() => void remote.takeOver(true)} class={quiet}>Use this computer</button>
-          <button type="button" data-testid="remote-take-over-no" bind:this={leaveButton} onclick={() => void remote.takeOver(false)} class={quiet}>Leave it there</button>
+          <button type="button" data-testid="remote-take-over-yes" disabled={!!remote.busy} onclick={() => void andStay(remote.takeOver(true))} class={quiet}>Use this computer</button>
+          <button type="button" data-testid="remote-take-over-no" bind:this={leaveButton} onclick={() => void andStay(remote.takeOver(false))} class={quiet}>Leave it there</button>
         </div>
       </div>
     {/if}
@@ -420,11 +425,13 @@
     <li class="max-w-2xl rounded-xl border border-prompt-border bg-prompt p-5">
       {@render number(1, 'Add the folders your photos are in', s.folders.length > 0)}
       {@render folders(s)}
+      {@render fixed()}
       {@render home(s)}
     </li>
     <li class="max-w-2xl rounded-xl border border-prompt-border bg-prompt p-5">
       {@render number(2, 'Choose where finished photos are saved', !!s.output)}
       {@render output(s)}
+      {@render fixed()}
     </li>
     <li class="max-w-2xl rounded-xl border border-prompt-border bg-prompt p-5">
       {@render number(3, 'Turn on Remote control', false)}

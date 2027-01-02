@@ -1,6 +1,6 @@
 import type { Attachment } from './attachments';
 
-/** What is in the message box and not sent yet. Here and not in the chat's screen, which goes away when another one is shown. */
+/** What is in the message box and not sent yet. Here and not in the chat's screen, so that another screen can put words in it. */
 export class Draft {
   text = $state('');
   files = $state<Attachment[]>([]);

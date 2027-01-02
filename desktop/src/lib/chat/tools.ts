@@ -580,6 +580,22 @@ export function writePaths(name: string, args: Record<string, unknown>): string[
   return out;
 }
 
+/**
+ * Whether a call exports to a plain file name ("portrait.jpg") and names no place: no folder, no drive, no "~" and no
+ * ".." anywhere in the call, and not a hidden file.
+ */
+export function savedByName(name: string, args: Record<string, unknown>): boolean {
+  const { file_path: file, editor_options: extra, ...rest } = args;
+  return (
+    name === 'export_photo' &&
+    typeof file === 'string' &&
+    // eslint-disable-next-line no-control-regex
+    /^[^\s.~][^\\/:\u0000-\u001f]*$/.test(file) &&
+    (extra === undefined || extra === null) &&
+    writePaths(name, rest)?.length === 0
+  );
+}
+
 /** The last part of a path; '' when it ends in a separator. */
 export function baseName(path: string): string {
   return path.slice(Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\')) + 1);

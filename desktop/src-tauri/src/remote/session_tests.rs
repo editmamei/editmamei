@@ -16,6 +16,10 @@ enum Step {
     Never,
     /// It does not even end when it is told to.
     Stuck,
+    /// The engine answers that the call itself failed.
+    Fails(&'static str),
+    /// The engine ends, and no answer comes.
+    Breaks,
 }
 
 /// Holds photos as the engine does, by their place in a list, and ends its steps by the engine's own rules.
@@ -24,6 +28,8 @@ struct Desk {
     /// None: it does not say what is open.
     open: Mutex<Option<Vec<String>>>,
     step: Mutex<Step>,
+    /// How many letters more its answers have in their fields.
+    more: Mutex<usize>,
     seen: Mutex<Vec<(String, Value)>>,
     kept: Mutex<Vec<(String, PathBuf)>>,
     /// How long keeping a photo takes.
@@ -83,6 +89,7 @@ impl Desk {
             alive: AtomicBool::new(true),
             open: Mutex::new(Some(vec![])),
             step: Mutex::new(Step::After(Duration::ZERO)),
+            more: Mutex::default(),
             seen: Mutex::default(),
             kept: Mutex::default(),
             keep_takes: Mutex::default(),
@@ -142,6 +149,14 @@ impl Editor for Desk {
                 Step::After(d) => tokio::time::sleep(d).await,
                 Step::Refused => {}
                 Step::Never | Step::Stuck => std::future::pending().await,
+                Step::Fails(why) => {
+                    let _ = tx.send(json!({ "error": { "message": why } }));
+                    return std::future::pending().await;
+                }
+                Step::Breaks => {
+                    drop(tx);
+                    return std::future::pending().await;
+                }
             }
             if let (None, Some(open)) = (&self.shop, self.open.lock().unwrap().as_mut()) {
                 match verb {
@@ -179,6 +194,10 @@ impl Editor for Desk {
             let mut r = json!({ "isError": matches!(step, Step::Refused), "structuredContent": { "document": document } });
             if verb == "make_graphic" && args["op"] != "build" {
                 r["structuredContent"] = json!({ "op": "preview" });
+            }
+            let more = *self.more.lock().unwrap();
+            if more > 0 {
+                r["structuredContent"]["more"] = "x".repeat(more).into();
             }
             if let Some(shop) = &self.shop {
                 r["structuredContent"]["run"] = shop.run().into();
@@ -819,6 +838,32 @@ async fn a_photo_that_vanished_with_work_on_it_is_told() {
     *r.desk.open.lock().unwrap() = Some(vec![]);
     r.edit(&a).await;
     assert!(r.told().starts_with("One open photo was closed"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_photos_that_vanished_with_work_are_counted_beside_those_that_stay() {
+    for (open, edited, left, lost) in [
+        (3, 1, 2, vec![1]),
+        (2, 1, 1, vec![1]),
+        (3, 3, 2, vec![1]),
+        (3, 2, 1, vec![2]),
+        // No more than had work on them.
+        (4, 1, 1, vec![1]),
+        (3, 2, 3, vec![]),
+    ] {
+        let mut r = rig("vanishedone", Allow::default());
+        let mut ids = Vec::new();
+        for _ in 0..open {
+            ids.push(r.open("a.jpg").await);
+        }
+        let (last, before) = ids[..edited].split_last().unwrap();
+        for id in before {
+            r.edit(id).await;
+        }
+        *r.desk.open.lock().unwrap() = Some(vec!["a.jpg".to_string(); left]);
+        r.edit(last).await;
+        assert_eq!(r.lost(), lost, "{open} {edited} {left}");
+    }
 }
 
 #[tokio::test(start_paused = true)]
@@ -1685,6 +1730,33 @@ async fn a_design_that_is_not_finished_is_never_ours_and_is_said() {
     assert!(r.told().contains("cut short"), "{}", r.told());
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_design_that_was_cut_short_says_why_first() {
+    let long: &'static str = "No room is left. ".repeat(30).leak();
+    for (step, why) in [
+        (
+            Step::Fails("The page is not valid HTML."),
+            "The page is not valid HTML. The design",
+        ),
+        (
+            Step::Fails("The page is not valid HTML"),
+            "The page is not valid HTML. The design",
+        ),
+        (Step::Fails(long), "No room is left. No room"),
+        (Step::Breaks, "The editing engine stopped. The design"),
+    ] {
+        let (mut r, _shop) = in_photoshop("ps-layout-why", false);
+        r.desk.next(step);
+        let page = json!({ "op": "build", "html": "<p>Hi</p>", "width": 100, "height": 100 });
+        let answer = r.ask("make_graphic", page).await;
+        let text = answer["message"].as_str().unwrap();
+        assert!(text.starts_with(why), "{text}");
+        assert!(text.ends_with(HALF_BUILT), "{text}");
+        // Connect passes on the first 600 characters.
+        assert!(text.chars().count() <= 600, "{text}");
+    }
+}
+
 fn step(tool: &str, args: Value) -> Value {
     json!({ "tool": tool, "args": args })
 }
@@ -1771,6 +1843,60 @@ async fn steps_go_on_after_a_failed_one_only_when_asked_and_never_past_a_failed_
     let said = r.ask("run_steps", list(json!([gone, crop]))).await;
     assert_eq!(said["result"]["isError"], true, "{said}");
     assert_eq!(r.desk.verbs(), ["open_photo", "crop"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_list_that_did_nothing_is_no_success_also_when_it_went_on() {
+    let mut r = rig("stepsnone", Allow::default());
+    let a = r.open("a.jpg").await;
+    let bad = step(
+        "export_photo",
+        json!({ "file_path": "no/such.jpg", "document": a }),
+    );
+    let crop = step("crop", json!({ "aspect": "4:5", "document": a }));
+    for (steps, failed) in [
+        (json!([bad]), true),
+        (json!([bad, bad]), true),
+        (json!([bad, crop]), false),
+        (json!([crop, bad]), false),
+    ] {
+        let list = json!({ "steps": steps, "on_error": "continue" });
+        let said = r.ask("run_steps", list).await;
+        assert_eq!(said["result"]["isError"], failed, "{said}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn steps_in_full_come_with_the_fields_of_each_answer() {
+    let mut r = rig("stepsfull", Allow::default());
+    let a = r.open("a.jpg").await;
+    let crop = step("crop", json!({ "aspect": "4:5", "document": a }));
+    let list = |how: &str| json!({ "steps": [crop, crop, crop], "return": how });
+    let fields = |said: &Value| {
+        let steps = said["result"]["structuredContent"]["steps"].as_array();
+        let each = steps
+            .unwrap()
+            .iter()
+            .map(|s| s["structuredContent"].clone());
+        each.collect::<Vec<_>>()
+    };
+    *r.desk.more.lock().unwrap() = 10;
+    let said = r.ask("run_steps", list("summary")).await;
+    assert_eq!(fields(&said), vec![Value::Null; 3]);
+    let said = r.ask("run_steps", list("full")).await;
+    // With the number that the app knows the photo by, as in the answer to a call by itself.
+    let one = json!({ "document": a, "more": "x".repeat(10) });
+    assert_eq!(fields(&said), vec![one; 3]);
+    assert!(!said.to_string().contains("too large"), "{said}");
+
+    // Connect drops all the fields of an answer when there are more than 200,000 characters of them.
+    *r.desk.more.lock().unwrap() = 80_000;
+    let said = r.ask("run_steps", list("full")).await;
+    let told = &said["result"]["structuredContent"];
+    assert!(told.to_string().len() < 200_000);
+    assert_eq!(told["completed"], 3);
+    assert_eq!(fields(&said), vec![Value::Null; 3]);
+    assert!(said.to_string().contains("too large to send"), "{said}");
 }
 
 #[tokio::test(start_paused = true)]

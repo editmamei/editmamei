@@ -2,11 +2,22 @@ import type { ScreenId, SettingsSection } from './nav';
 import type { ExpertId } from './team/team';
 
 /** Which screen is showing, which section of Settings, and whose page is open on Home. A module-level rune so the argv handoff and every link can switch them. */
-export const nav = $state<{ current: ScreenId; section: SettingsSection; expert: ExpertId | null }>({
-  current: 'home',
-  section: 'apps',
-  expert: null
-});
+class Nav {
+  #current = $state<ScreenId>('home');
+  section = $state<SettingsSection>('apps');
+  expert = $state<ExpertId | null>(null);
+  /** The chat has been shown since the app started. From then on it stays, out of sight on the other screens (App.svelte). */
+  chatOpened = $state(false);
+
+  get current(): ScreenId {
+    return this.#current;
+  }
+  set current(id: ScreenId) {
+    this.#current = id;
+    if (id === 'chat') this.chatOpened = true;
+  }
+}
+export const nav = new Nav();
 
 let guard: ((go: () => void) => void) | null = null;
 

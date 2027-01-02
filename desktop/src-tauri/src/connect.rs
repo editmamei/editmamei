@@ -748,6 +748,11 @@ impl SignIn<'_> {
         *self.account.era.borrow() != self.era
     }
 
+    /// Whether nobody is signed in with it any more. A keychain that could not be read says nothing about that.
+    pub(crate) fn is_gone(&self) -> bool {
+        self.is_over() || self.account.linked() == Some(false)
+    }
+
     /// Ends once this sign-in is over.
     pub(crate) async fn over(&self) {
         if !self.is_over() {
@@ -869,6 +874,12 @@ impl ConnectState {
 
     pub fn status(&self) -> Status {
         status_of(&*self.store, self.notice.lock().unwrap().clone())
+    }
+
+    /// Whether somebody is signed in. None when the keychain could not be read.
+    pub(crate) fn linked(&self) -> Option<bool> {
+        let kept = self.store.load().ok()?;
+        Some(kept.is_some_and(|s| s.has_tokens() && s.is_ours()))
     }
 
     /// Ends the sign-in that is waiting for the browser, if there is one.

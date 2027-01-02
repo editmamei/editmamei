@@ -14,7 +14,9 @@
 #
 # A run by hand can choose `only: render-helper` to run just the render helper's jobs (no app checks, no installers), or
 # `only: nix` with `nix_run_id` to run just the Nix jobs on an earlier run's Linux packages, or `only: apple-silicon` to
-# run just the checks that need an Apple Silicon Mac.
+# run just the checks that need an Apple Silicon Mac. `only: no-apple-silicon-checks` is everything else: with a run of
+# `only: apple-silicon` on the same commit it checks what a full run does, and when no Mac is free for these only that small run has to be
+# started again. Neither of the two is enough by itself for a release: the summary of the first says which checks are owed.
 # Rust builds are cached per job and platform; a cold cache only makes a run slower, never different.
 
 name: Desktop
@@ -47,7 +49,7 @@ on:
       only:
         description: 'Which jobs to run'
         type: choice
-        options: [all, render-helper, nix, apple-silicon]
+        options: [all, no-apple-silicon-checks, render-helper, nix, apple-silicon]
         default: all
       nix_run_id:
         description: 'With only: nix, the earlier run whose Linux packages the Nix jobs test'
@@ -124,6 +126,14 @@ jobs:
           esac
           pages='^src/core/tool-groups\.ts$|^src/verbs/verb-names\.ts$'
           if [ "$full" = false ] && ! grep -qE "^desktop/|$pages|$workflow" paths.txt; then mac=''; fi
+          if [ "$ONLY" = no-apple-silicon-checks ]; then
+            mac=''
+            {
+              echo "### The Apple Silicon checks are owed"
+              echo "This run left out remote control (macos), panel isolation (macos-arm64) and render helper (macos-arm64)."
+              echo "Run this workflow with \`only: apple-silicon\` on the same commit, $AFTER: it has to pass too."
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
           if [ "$ONLY" = apple-silicon ]; then
             echo "panel=[${mac%,}]" >> "$GITHUB_OUTPUT"
             exit 0
@@ -382,10 +392,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Windows, Apple Silicon, Intel Mac, Linux x64 and arm64; a pull request, a push to `dev` and the weekly run
-        # leave out Apple Silicon (see the top of this file). The Intel Mac skips the poster and large-page captures, which Apple Silicon runs on the same macOS
+        # Windows, Apple Silicon, Intel Mac, Linux x64 and arm64; a pull request, a push to `dev`, the weekly run
+        # and `only: no-apple-silicon-checks` leave out Apple Silicon (see the top of this file). The Intel Mac skips the poster and large-page captures, which Apple Silicon runs on the same macOS
         # code, so on a pull request they run on Windows and Linux only.
-        include: ${{ fromJSON(inputs.only == 'apple-silicon' && '[{"name":"macos-arm64","os":"macos-15"}]' || (github.event_name == 'pull_request' || github.event_name == 'schedule' || (github.event_name == 'push' && github.ref == 'refs/heads/dev')) && '[{"name":"windows","os":"windows-latest"},{"name":"macos-x64","os":"macos-15-intel","skip":"--skip captures_poster_sizes_whole --skip captures_large_pages_whole"},{"name":"linux-x64","os":"ubuntu-22.04"},{"name":"linux-arm64","os":"ubuntu-22.04-arm"}]' || '[{"name":"windows","os":"windows-latest"},{"name":"macos-arm64","os":"macos-15"},{"name":"macos-x64","os":"macos-15-intel","skip":"--skip captures_poster_sizes_whole --skip captures_large_pages_whole"},{"name":"linux-x64","os":"ubuntu-22.04"},{"name":"linux-arm64","os":"ubuntu-22.04-arm"}]') }}
+        include: ${{ fromJSON(inputs.only == 'apple-silicon' && '[{"name":"macos-arm64","os":"macos-15"}]' || (inputs.only == 'no-apple-silicon-checks' || github.event_name == 'pull_request' || github.event_name == 'schedule' || (github.event_name == 'push' && github.ref == 'refs/heads/dev')) && '[{"name":"windows","os":"windows-latest"},{"name":"macos-x64","os":"macos-15-intel","skip":"--skip captures_poster_sizes_whole --skip captures_large_pages_whole"},{"name":"linux-x64","os":"ubuntu-22.04"},{"name":"linux-arm64","os":"ubuntu-22.04-arm"}]' || '[{"name":"windows","os":"windows-latest"},{"name":"macos-arm64","os":"macos-15"},{"name":"macos-x64","os":"macos-15-intel","skip":"--skip captures_poster_sizes_whole --skip captures_large_pages_whole"},{"name":"linux-x64","os":"ubuntu-22.04"},{"name":"linux-arm64","os":"ubuntu-22.04-arm"}]') }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 

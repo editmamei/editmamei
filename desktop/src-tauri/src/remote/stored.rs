@@ -5,9 +5,9 @@
 use bytes::Bytes;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::io::{Read, Write};
+use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use super::hash::Parts;
 use super::photos;
@@ -106,7 +106,15 @@ pub(super) struct Part {
 
 impl Part {
     pub(super) fn beside(to: &Path) -> Result<Self, String> {
-        let at = to.with_file_name(format!(".editmamei-{}.part", photos::new_id()?));
+        Self::named(to.with_file_name(part_name()?))
+    }
+
+    /// For a file in this folder that gets its name at the end.
+    pub(super) fn within(dir: &Path) -> Result<Self, String> {
+        Self::named(dir.join(part_name()?))
+    }
+
+    fn named(at: PathBuf) -> Result<Self, String> {
         let mut options = std::fs::OpenOptions::new();
         let file = options.write(true).create_new(true).open(&at);
         let file = Some(file.map_err(|_| DISK)?);
@@ -119,11 +127,84 @@ impl Part {
     }
 
     pub(super) fn done(mut self, to: &Path) -> Result<(), String> {
-        let file = self.file.take().expect("open until it is done");
-        file.sync_all().map_err(|_| DISK)?;
-        // Closed first: Windows moves no open file.
-        drop(file);
+        self.close()?;
         std::fs::rename(&self.at, to).map_err(|_| DISK.into())
+    }
+
+    /// The same under a name that nothing has, and never over what got that name meanwhile. `free`: such a name, looked for
+    /// again each time.
+    pub(super) fn done_new<E: From<String>>(
+        mut self,
+        free: impl Fn() -> Result<PathBuf, E>,
+    ) -> Result<PathBuf, E> {
+        self.close()?;
+        for _ in 0..NAMES {
+            let to = free()?;
+            match move_new(&self.at, &to) {
+                Ok(()) => return Ok(to),
+                Err(e) if e.kind() == ErrorKind::AlreadyExists => {}
+                Err(_) => break,
+            }
+        }
+        Err(DISK.to_string().into())
+    }
+
+    fn close(&mut self) -> Result<(), String> {
+        let file = self.file.take().expect("open until it is done");
+        // Closed after it: Windows moves no open file.
+        file.sync_all().map_err(|_| DISK.into())
+    }
+}
+
+/// How often a name may be taken at the last moment.
+const NAMES: usize = 5;
+
+/// Gives a file this name in its folder, or says that something has it already.
+fn move_new(from: &Path, to: &Path) -> std::io::Result<()> {
+    match std::fs::hard_link(from, to) {
+        Ok(()) => {
+            let _ = std::fs::remove_file(from);
+            Ok(())
+        }
+        Err(e) if e.kind() == ErrorKind::AlreadyExists => Err(e),
+        Err(_) => move_to_held(from, to),
+    }
+}
+
+/// For a disk without links, as many USB sticks and network drives are: an empty file holds the name for a moment.
+fn move_to_held(from: &Path, to: &Path) -> std::io::Result<()> {
+    let mut options = std::fs::OpenOptions::new();
+    drop(options.write(true).create_new(true).open(to)?);
+    std::fs::rename(from, to).inspect_err(|_| {
+        let _ = std::fs::remove_file(to);
+    })
+}
+
+fn part_name() -> Result<String, String> {
+    Ok(format!("{PART}{}{PART_END}", photos::new_id()?))
+}
+
+const PART: &str = ".editmamei-";
+const PART_END: &str = ".part";
+/// A file that nothing was written to for so long is not arriving any more.
+const LEFT: Duration = Duration::from_secs(10 * 60);
+
+/// Removes what an app that ended in the middle left of photos in this folder.
+pub(super) fn sweep(dir: &Path, now: SystemTime) {
+    for f in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let name = f.file_name();
+        let id = name.to_str().and_then(|n| n.strip_prefix(PART));
+        if !id.and_then(|n| n.strip_suffix(PART_END)).is_some_and(is_id) {
+            continue;
+        }
+        // Asked of the file itself: the folder's list can be behind.
+        let is_left = std::fs::symlink_metadata(f.path()).is_ok_and(|m| {
+            let quiet = m.modified().ok().and_then(|t| now.duration_since(t).ok());
+            m.is_file() && quiet.is_some_and(|t| t > LEFT)
+        });
+        if is_left {
+            let _ = std::fs::remove_file(f.path());
+        }
     }
 }
 
@@ -198,7 +279,8 @@ pub fn ready(raw: &str) -> Result<Ready, NotReady> {
 /// when it could not be asked.
 pub async fn included(connect: &ConnectState) -> Option<Included> {
     let account = connect.sign_in();
-    if !connect.status().linked {
+    // A keychain that could not be read is no answer.
+    if !connect.linked()? {
         return Some(Included::default());
     }
     let mut token = account.access_token().await.ok()?;
@@ -225,7 +307,7 @@ pub async fn included(connect: &ConnectState) -> Option<Included> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::connect::tests::{changing_hands, fake, linked, unlinked};
+    use crate::connect::tests::{changing_hands, fake, linked, unlinked, unreadable};
     use serde_json::json;
 
     const JPEG: &[u8] = b"\xff\xd8\xff\xe0 the bytes of a photo";
@@ -249,6 +331,29 @@ mod tests {
         assert_eq!(policy::photo_file_name("con.jpg").unwrap(), "_con.jpg");
         assert_eq!(policy::photo_file_name("con.a.jpg").unwrap(), "_con.a.jpg");
         assert_eq!(policy::photo_file_name("run.exe"), None);
+    }
+
+    #[test]
+    fn a_disk_without_links_never_loses_a_file_to_a_photo_either() {
+        let dir = std::env::temp_dir().join(format!("editmamei-held-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for moves in [move_new, move_to_held] {
+            let (from, to) = (dir.join("new.part"), dir.join("a.jpg"));
+            std::fs::write(&from, JPEG).unwrap();
+            std::fs::write(&to, b"theirs").unwrap();
+            let no = moves(&from, &to).unwrap_err();
+            assert_eq!(no.kind(), ErrorKind::AlreadyExists);
+            assert_eq!(std::fs::read(&to).unwrap(), b"theirs");
+            std::fs::remove_file(&to).unwrap();
+            moves(&from, &to).unwrap();
+            assert_eq!(std::fs::read(&to).unwrap(), JPEG);
+            assert!(!from.exists());
+            // Nothing to move leaves nothing in its name.
+            std::fs::remove_file(&to).unwrap();
+            assert!(moves(&from, &to).is_err());
+            assert!(!to.exists());
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     fn file(dir: &Path, name: &str, bytes: &[u8]) -> String {
@@ -319,6 +424,8 @@ mod tests {
         let nothing = Some(Included::default());
         let f = fake().await;
         assert_eq!(included(&unlinked(&f).0).await, nothing);
+        // No answer is not a plan without them.
+        assert_eq!(included(&unreadable(&f)).await, None);
         let (app, _) = linked(&f).await;
         // A server that has nothing of this.
         assert_eq!(included(&app).await, nothing);

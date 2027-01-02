@@ -214,10 +214,10 @@ impl AccountAi {
 
 /// A failure with the code `signed_out` when there is no sign-in, or this one is over, so the window can offer one.
 fn failure(account: &SignIn<'_>, message: String) -> AppError {
-    if !account.is_over() && account.account().status().linked {
-        AppError::from(message)
-    } else {
+    if account.is_gone() {
         AppError::new("signed_out", message)
+    } else {
+        AppError::from(message)
     }
 }
 
@@ -294,7 +294,7 @@ pub async fn account_chat(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::connect::tests::{changing_hands, fake, linked, unlinked};
+    use crate::connect::tests::{changing_hands, fake, linked, unlinked, unreadable};
     use serde_json::json;
 
     fn go() -> AtomicBool {
@@ -504,6 +504,23 @@ mod tests {
             .unwrap_err();
         assert_eq!(failure(&connect.sign_in(), e).code, "signed_out");
         assert!(f.state.lock().unwrap().ai_auth.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_keychain_that_cannot_be_read_is_not_the_end_of_the_sign_in() {
+        let f = fake().await;
+        let connect = unreadable(&f);
+        let ai = AccountAi::new(f.base.parse().unwrap());
+        let account = connect.sign_in();
+        let e = ai.ask(&account, &credits(), &go()).await.unwrap_err();
+        assert!(e.contains("keychain"), "{e}");
+        assert_eq!(failure(&account, e.clone()), AppError::from(e.clone()));
+        // Work whose sign-in is over hears that, whatever the keychain says.
+        connect.end_work();
+        assert_eq!(failure(&account, e).code, "signed_out");
+        // The window still offers to sign in, and says why.
+        let now = connect.status();
+        assert!(!now.linked && now.message.unwrap().contains("keychain"));
     }
 
     #[tokio::test]

@@ -156,7 +156,8 @@ async fn a_sign_in_that_is_not_taken_is_renewed_once_and_then_it_is_over() {
         ask(&signed_in_until_now(&f).sign_in(), &q).await,
         Err(SIGNED_OUT)
     );
-    assert!(ask(&unreadable(&f).sign_in(), &q).await.is_err());
+    // Whoever is signed in still is.
+    assert_eq!(ask(&unreadable(&f).sign_in(), &q).await, Err(TRY_AGAIN));
 }
 
 #[tokio::test]
@@ -303,6 +304,27 @@ async fn saved_photos_go_beside_what_is_in_the_folder() {
         .unwrap_err();
     assert_eq!(no.code, "unsupported_file");
     assert_eq!(in_dir(&a.out), names);
+}
+
+#[tokio::test]
+async fn a_file_that_was_made_while_a_photo_came_keeps_its_name() {
+    let (a, _) = person("lib-meanwhile", vec![answer(200, "", 0, b"")]).await;
+    let first = answer(200, "Beach.jpg", JPEG.len() + 4, JPEG);
+    let slow = trickle(first, vec![(STALL * 3 / 10, b"1234")]).await;
+    let slow = signed_in(&slow, &["mine"]);
+    let (slow, ids) = (slow.sign_in(), [ID.to_string()]);
+    let theirs = async {
+        while in_dir(&a.out).is_empty() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        std::fs::write(a.out.join("Beach.jpg"), b"theirs").unwrap();
+    };
+    let (saved, ()) = tokio::join!(save_all(&slow, &ids, &a.out), theirs);
+    saved.unwrap();
+    assert_eq!(in_dir(&a.out), ["Beach (2).jpg", "Beach.jpg"]);
+    let read = |n: &str| std::fs::read(a.out.join(n)).unwrap();
+    assert_eq!(read("Beach.jpg"), b"theirs");
+    assert_eq!(read("Beach (2).jpg"), [JPEG, b"1234"].concat());
 }
 
 #[tokio::test]

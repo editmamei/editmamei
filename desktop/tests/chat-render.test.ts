@@ -97,12 +97,42 @@ describe('model text renders inert', () => {
     const answers = { decide: () => {}, allowAll: () => {}, folderToGrant: () => null };
     expect(render(ToolCard, { props: { call, answers } }).body).toContain('data-testid="approval-card"');
   });
+
+  it('shows the call that a yes runs, with the file it writes, when a small tool asks', () => {
+    const asked: unknown[] = [];
+    const answers = { decide: () => {}, allowAll: () => {}, folderToGrant: (...a: unknown[]) => (asked.push(a), null) };
+    const args = { mode: 'save', output_path: 'D:/Example/pear.psd' };
+    const { body } = render(ToolCard, {
+      props: {
+        call: {
+          role: 'tool',
+          callId: '1',
+          name: 'keep_photo',
+          args: { as: 'pear' },
+          text: '',
+          images: [],
+          isError: false,
+          pending: true,
+          approval: { state: 'asking', destructive: false },
+          runs: { name: 'export_photo', args }
+        },
+        answers
+      }
+    });
+    const card = body.slice(0, body.indexOf('data-testid="tool-card"'));
+    expect(card).toContain('<div class="mt-1 font-mono">export_photo</div>');
+    expect(card).toContain('output_path: D:/Example/pear.psd');
+    expect(card).toContain('"mode":"save"');
+    expect(asked).toEqual([['export_photo', args]]);
+    // The step itself keeps the call as the assistant made it.
+    expect(body.slice(card.length)).toContain('{"as":"pear"}');
+  });
 });
 
 describe('the chat screen', () => {
   it('takes the height that is left under a notice, and keeps up with a picture that loads', () => {
     const read = (f: string) => readFileSync(resolve(__dirname, '../src', f), 'utf8');
-    const root = /<div class="([^"]*)" data-testid="chat">/.exec(read('screens/Chat.svelte'))?.[1].split(' ') ?? [];
+    const root = /<div\s+bind:this=\{root\}\s+class="([^"]*)"[^>]*?data-testid="chat"\s*>/.exec(read('screens/Chat.svelte'))?.[1].split(' ') ?? [];
     expect(root).toEqual(expect.arrayContaining(['flex-1', 'first:-mt-8']));
     expect(root).not.toContain('-m-8');
     expect(root.filter((c) => /^h-/.test(c))).toEqual([]);

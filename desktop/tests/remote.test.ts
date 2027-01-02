@@ -4,6 +4,13 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { render } from 'svelte/server';
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(async () => null) }));
+const events = vi.hoisted(() => new Map<string, (e: { payload: unknown }) => void>());
+vi.mock('../src/lib/window-events', () => ({
+  listenHere: async (event: string, heard: (e: { payload: unknown }) => void) => {
+    events.set(event, heard);
+    return () => events.delete(event);
+  }
+}));
 
 import { invoke } from '@tauri-apps/api/core';
 import Sidebar from '../src/lib/Sidebar.svelte';
@@ -72,6 +79,14 @@ describe('the Remote control page', () => {
       expect(body).not.toContain('(done)');
       expect(body).not.toContain('data-testid="remote-shared"');
       expect(page(ready).match(/\(done\)/g)).toHaveLength(2);
+    });
+
+    it('says why the folders cannot be changed while it starts', () => {
+      const said = (body: string) => body.match(/Turn off Remote control to change the folders\./g) ?? [];
+      for (const phase of ['sign_in', 'starting'] as const) expect(said(page({ ...ready, phase })), phase).toHaveLength(2);
+      expect(said(page(ready))).toEqual([]);
+      // Once it is on, the line above the settings says it.
+      expect(said(page({ ...ready, remote: true, phase: 'on' }))).toEqual([]);
     });
 
     it('keeps the steps until it is on, though this computer has remote control before that', () => {
@@ -413,6 +428,53 @@ describe('the Remote control page', () => {
       expect(question()).toContain('another one has it');
       await remote.takeOver(true);
       expect(on()).toEqual([false, true]);
+    });
+
+    describe('a status that was asked for earlier', () => {
+      const before = status({ remote: true, folders: [] });
+      const after = status({ remote: true, folders: ['C:\\Photos'] });
+      /** Asks for the status, and gives the function that answers it. */
+      const ask = () => {
+        let answer!: (s: RemoteStatus) => void;
+        vi.mocked(invoke).mockImplementationOnce(() => new Promise((r) => (answer = r as typeof answer)));
+        const done = remote.refresh();
+        return async (s: RemoteStatus) => {
+          answer(s);
+          await done;
+        };
+      };
+
+      it('does not take away the folder that was added since', async () => {
+        remote.status = before;
+        const late = ask();
+        vi.mocked(invoke).mockResolvedValueOnce(after);
+        await remote.call('remote_add_folder');
+        await late(before);
+        expect(remote.status?.folders).toEqual(['C:\\Photos']);
+      });
+
+      it('does not replace what the app told since, or a later look', async () => {
+        vi.mocked(invoke).mockResolvedValue(null);
+        const stop = remote.start();
+        remote.status = before;
+        let late = ask();
+        events.get('remote://status')!({ payload: after });
+        await late(before);
+        expect(remote.status?.folders).toEqual(['C:\\Photos']);
+        stop();
+
+        remote.status = before;
+        late = ask();
+        await ask()(after);
+        await late(before);
+        expect(remote.status?.folders).toEqual(['C:\\Photos']);
+      });
+
+      it('counts when nothing newer came', async () => {
+        remote.status = before;
+        await ask()(after);
+        expect(remote.status?.folders).toEqual(['C:\\Photos']);
+      });
     });
 
     describe('with folders still to choose', () => {
@@ -829,6 +891,7 @@ describe('the Remote control page', () => {
     expect(body).toContain(LEFT.kind);
     expect(body).toContain('And 2 more');
     expect(folderCard({ left: [{ file: 'a.jpg', why: 'no_bin' }], left_count: 1 })).toContain('cannot move it to the Recycle Bin');
+    expect(folderCard({ left: [{ file: 'a.jpg', why: 'in_use' }], left_count: 1 })).toContain('It is in use here, so it stays for now');
   });
 
   it('never calls a folder that waits on', () => {

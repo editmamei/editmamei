@@ -45,6 +45,7 @@ interface Case {
 function runStep(c: Case): {
   status: number | null;
   outputs: Record<string, string>;
+  summary: string;
   stderr: string;
 } {
   const dir = mkdtempSync(join(tmpdir(), 'desktop-changes-'));
@@ -72,12 +73,15 @@ function runStep(c: Case): {
     writeFileSync(join(dir, 'step.sh'), gh + changesScript());
     const out = join(dir, 'output.txt');
     writeFileSync(out, '');
+    const summary = join(dir, 'summary.md');
+    writeFileSync(summary, '');
     const r = spawnSync('bash', ['-eo', 'pipefail', 'step.sh'], {
       cwd: dir,
       encoding: 'utf8',
       env: {
         ...process.env,
         GITHUB_OUTPUT: out,
+        GITHUB_STEP_SUMMARY: summary,
         EVENT: c.event,
         REPO: 'o/r',
         PR: '1',
@@ -94,7 +98,12 @@ function runStep(c: Case): {
         .filter(Boolean)
         .map((l) => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1)])
     );
-    return { status: r.status, outputs, stderr: r.stderr };
+    return {
+      status: r.status,
+      outputs,
+      summary: readFileSync(summary, 'utf8'),
+      stderr: r.stderr,
+    };
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -105,6 +114,83 @@ function run(c: Case): Record<string, string> {
   expect(status, stderr).toBe(0);
   return outputs;
 }
+
+/** The jobs that a run by hand with this choice has, one for each leg of the matrices that can change. */
+function jobsOf(only: string): string[] {
+  const outputs = run({ event: 'workflow_dispatch', ref: 'refs/heads/feat/desktop-x', only });
+  const build = { result: 'success' };
+  const value = (expression: string): unknown =>
+    new Function(
+      'inputs',
+      'github',
+      'needs',
+      'cancelled',
+      'contains',
+      'fromJSON',
+      `return (${expression});`
+    )(
+      { only },
+      { event_name: 'workflow_dispatch', ref: 'refs/heads/feat/desktop-x' },
+      { changes: { outputs }, build },
+      () => false,
+      (list: string, one: string) => list.includes(one),
+      JSON.parse
+    );
+  const jobs = workflow
+    .slice(workflow.indexOf('\njobs:\n'))
+    .split(/\n(?= {2}[a-z][\w-]*:\n)/)
+    .slice(1);
+  return jobs
+    .flatMap((job) => {
+      const id = /^ {2}([\w-]+):/.exec(job)![1]!;
+      const when = /\n {4}if: (?:\$\{\{ (.*) \}\}|(.*))\n/.exec(job);
+      const runs = !when || !!value(when[1] ?? when[2]!);
+      if (id === 'build' && !runs) build.result = 'skipped';
+      if (!runs) return [];
+      const legs = /\n {8}include: \$\{\{ (.*) \}\}\n/.exec(job)?.[1];
+      return legs ? (value(legs) as { name: string }[]).map((l) => `${id} ${l.name}`) : [id];
+    })
+    .filter((name) => name !== 'changes')
+    .sort();
+}
+
+describe('desktop workflow: a build and its Apple Silicon checks as two runs', () => {
+  it('have every job of the full run between them, and none twice', () => {
+    const build = jobsOf('no-apple-silicon-checks');
+    const checks = jobsOf('apple-silicon');
+    expect(checks).toEqual([
+      'panel-isolation macos-arm64',
+      'remote-macos',
+      'render-helper macos-arm64',
+    ]);
+    expect(build).toEqual(expect.arrayContaining(['build', 'nix', 'checks']));
+    expect([...build, ...checks].sort()).toEqual(jobsOf('all'));
+  });
+
+  it('the build says which checks are owed, and no other run does', () => {
+    const summary = (only: string) =>
+      runStep({ event: 'workflow_dispatch', ref: 'refs/heads/feat/desktop-x', only }).summary;
+    const said = summary('no-apple-silicon-checks');
+    for (const name of [
+      'remote control (macos)',
+      'panel isolation (macos-arm64)',
+      'render helper (macos-arm64)',
+    ]) {
+      expect(said).toContain(name);
+    }
+    expect(said).toContain('only: apple-silicon');
+    expect(said).toContain('2222222222222222222222222222222222222222');
+    expect(summary('all')).toBe('');
+    expect(summary('apple-silicon')).toBe('');
+  });
+
+  it('can be chosen, and run at the same time', () => {
+    expect(workflow).toMatch(
+      /\n {8}options: \[all, no-apple-silicon-checks, render-helper, nix, apple-silicon\]\n/
+    );
+    expect(workflow).toContain("-${{ inputs.only || 'all' }}-");
+  });
+});
 
 describe('desktop workflow: which platform-bound jobs a change runs', () => {
   it('an engine-only pull request runs neither the render helper nor a Mac', () => {
@@ -251,7 +337,7 @@ describe('desktop workflow: the jobs follow the changes job, and run in full wit
 
   it('the render helper leaves out only Apple Silicon on a pull request, on dev and weekly', () => {
     const m = workflow.match(
-      /include: \$\{\{ fromJSON\(inputs\.only == 'apple-silicon' && '(\[.*?\])' \|\| \(github\.event_name == 'pull_request' \|\| github\.event_name == 'schedule' \|\| \(github\.event_name == 'push' && github\.ref == 'refs\/heads\/dev'\)\) && '(\[.*?\])' \|\| '(\[.*?\])'\) \}\}\n/
+      /include: \$\{\{ fromJSON\(inputs\.only == 'apple-silicon' && '(\[.*?\])' \|\| \(inputs\.only == 'no-apple-silicon-checks' \|\| github\.event_name == 'pull_request' \|\| github\.event_name == 'schedule' \|\| \(github\.event_name == 'push' && github\.ref == 'refs\/heads\/dev'\)\) && '(\[.*?\])' \|\| '(\[.*?\])'\) \}\}\n/
     );
     expect(m, 'the render helper matrix picks its list by event').not.toBeNull();
     type Leg = { name: string; os: string; skip?: string };

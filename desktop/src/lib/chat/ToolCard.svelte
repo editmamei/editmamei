@@ -45,8 +45,10 @@
   /** A failed call's sentence shows whole (two lines at most), not cut to one. */
   const failed = $derived(call.isError && !call.pending && call.approval?.state !== 'denied');
   const argText = $derived(JSON.stringify(call.args));
-  const pathLines = $derived(pathArgLines(call.args, call.name));
-  const grantFolder = $derived(asking && answers ? answers.folderToGrant(call.name, call.args) : null);
+  /** What a yes runs: for a small tool the verb's call, which is the one that was checked. */
+  const runs = $derived(call.runs ?? call);
+  const pathLines = $derived(pathArgLines(runs.args, runs.name));
+  const grantFolder = $derived(asking && answers ? answers.folderToGrant(runs.name, runs.args) : null);
   const outside = $derived(call.approval?.outside === true);
   const writeOutside = $derived(call.approval?.writeOutside === true);
   const overwrite = $derived(call.approval?.overwrite === true);
@@ -108,8 +110,8 @@
     {/if}
     <details class="mt-1 text-xs" data-testid="approval-details">
       <summary class="cursor-pointer text-brand-light">Details</summary>
-      <div class="mt-1 font-mono">{call.name}</div>
-      <pre class="mt-1 max-h-32 overflow-auto break-all whitespace-pre-wrap">{argText}</pre>
+      <div class="mt-1 font-mono">{runs.name}</div>
+      <pre class="mt-1 max-h-32 overflow-auto break-all whitespace-pre-wrap">{JSON.stringify(runs.args)}</pre>
     </details>
     <div class="mt-2 flex flex-wrap gap-2">
       <button

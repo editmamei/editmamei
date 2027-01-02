@@ -317,10 +317,10 @@ fn read_answer(status: u16, body: &[u8]) -> Answer {
 async fn ask(account: &SignIn<'_>, stop: &mut watch::Receiver<u64>, path: &str) -> Answer {
     let connect = account.account();
     let ended = || {
-        Answer::Ended(if !account.is_over() && connect.status().linked {
-            Found::Unchecked
-        } else {
+        Answer::Ended(if account.is_gone() {
             Found::SignedOut
+        } else {
+            Found::Unchecked
         })
     };
     // Renewing the sign-in is never broken off: the renewed one would be lost.
@@ -397,7 +397,7 @@ impl ProState {
         if stopped(&stop) {
             return Found::Stopped;
         }
-        if account.is_over() || !connect.status().linked {
+        if account.is_gone() {
             return Found::SignedOut;
         }
         // Settles a note that a closed app left open.

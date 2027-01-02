@@ -68,6 +68,75 @@ earlier versions are preserved in the archived wiki repository's
   orange ones yellow. Slight tints keep the names they had.
 - **PhotoCraft says in a proper sentence that a layer can't be painted, filled or retouched.** One refusal read "PhotoCraft apply the image
   tos pixels". It now says which kind of layer it is, that only a pixel layer can take the edit, and what to do.
+- **With "Allow all", saving a photo from PhotoCraft in the chat asks nothing when the file goes to PhotoCraft's own output folder.**
+  Editmamei Desktop still said each time that the file was outside your working folder. Replacing a file still asks.
+- **Editmamei AI can take back an edit in GIMP when Photoshop is your default editor, and the other way round.** The chat in Editmamei
+  Desktop gave it the tools of the default editor. It now goes by the editor that the photo is open in.
+- **Remote control says when a list of steps did nothing at all.** An AI app that had asked to go on after a failed step was told that
+  the call worked, also when every step had failed.
+- **An edit keeps its mindset when Editmamei AI marks the subject.** The chat in Editmamei Desktop could pick another mindset halfway
+  through the same photo, when the assistant worded your request a little differently the second time.
+- **Details on a question in the chat shows what your yes runs.** With Editmamei AI, the card in Editmamei Desktop showed the short step
+  that the assistant asked for, not the full one with all of its settings.
+- **What you marked on a photo in the chat is still there when you come back.** In Editmamei Desktop, marks that were not sent yet were
+  lost when you opened another screen, such as Settings. The chat also stays where you were reading.
+- **The chat says what it found in your cloud photos more exactly.** In Editmamei Desktop, the newest exports are in the list when you
+  ask for your newest photos. The assistant hears when an album was too long to look through, and no longer that photos were left out
+  when none were.
+- **The chat runs no step that was cut off in the middle.** When a reply from Claude reached its length limit inside a step, Editmamei
+  Desktop ran it with the settings that had come so far. The assistant is now asked to send the whole step again.
+- **Editmamei Desktop says when Pro did not load.** With an active license whose Pro tools were missing, it showed "Free" and offered an
+  upgrade, or said that a restart would load them when they were not downloaded. Plan and license now says what is wrong, and **Try again**
+  downloads them.
+- **The setup steps in Editmamei Desktop ask for one AI, not two.** You need an AI app or the chat, not both, so they are one step now. It
+  is done when either is ready, and says which.
+- **Home in Editmamei Desktop no longer stays on "Checking whether Photoshop is open..."** That happened when the editing engine had stopped
+  and the chat started it again.
+- **A system keychain that can't be read is no longer taken for a sign-out.** The chat in Editmamei Desktop said that your sign-in had ended,
+  and the plan could read as one without cloud photos. The chat now says that the keychain could not be read, and you can try again.
+  Remote control looks at the keychain again after a few minutes. Before, it showed this computer as not added until you restarted the app.
+- **Check for updates ends when the update server does not answer.** After 30 seconds Editmamei Desktop says so, and you can press it again.
+  Before, its buttons could stay grey until you restarted the app.
+- **The question before you sign out goes away when someone else signs in to Editmamei Desktop.** So does the reason why an earlier try
+  did not work. When only the computer's key could not be deleted, the app no longer says that the computer is still in your account.
+- **A problem report can be sent while the editing engine hangs.** **Send report** in Editmamei Desktop waited for the engine without an end. The
+  report now goes without the engine's part after 10 seconds, and keeps the app's log when the engine's answer can't be read.
+- **A photo from your account is never left cut off.** When Editmamei Desktop or the computer was shut down while a photo was on its way,
+  the part that had come stayed under the photo's name. The photo now gets its name once all of it is there. This is for **Open in**, the
+  chat and remote control.
+- **Downloading several cloud photos never replaces a file.** A file that got a photo's name while it was downloading was written over. The
+  photo is now saved beside it, with a number.
+- **Photos with names like `con.a.jpg` can be opened from your account.** Windows keeps such names for itself, so they now start with `_`.
+- **Every earlier photo folder stays with the person it belonged to.** Editmamei Desktop remembered only the last one. On a computer that two
+  people share, the photos in an older folder could be offered for the account of the other one.
+- **Editmamei Desktop says why an account takes no more new computers.** After too many in a few days it only said "Editmamei Connect did not
+  add this computer. Try again." It now shows the reason, and when to try again.
+- **Cancel keeps the photo folder off, also just after you signed in in the browser.** Editmamei Desktop switched it on all the same while it was
+  still adding the computer.
+- **Another computer keeps Remote control when this one can't start it.** Editmamei Desktop took it over before the editing engine here had
+  started, so a failed start left neither computer with it. The sign-in in your browser now comes after that start too.
+- **Closing the window no longer ends Editmamei Desktop while Remote control is still coming back after an update.** Between two tries to turn
+  on it counted as off. The app now stays beside the clock.
+- **A photo that is open in another program no longer keeps the photo folder busy.** When it was deleted in your account, Editmamei
+  Desktop tried every 2 seconds to move it to the Recycle Bin and told you nothing. Cloud photos now names the file, and it goes once
+  the other program lets go of it.
+- **The copy of a raw photo no longer stays on your disk for good when Photoshop takes too long to open it.** With Remote control, each
+  such try left a copy of the photo in the temporary folder. Copies older than a day now go when the next raw photo is opened.
+- **An AI app hears why a design in Photoshop was cut short.** Over Remote control it was told only that the design may be half finished. Now the
+  reason comes first.
+- **Remote control tells you of an open photo that was closed without being kept, also when others stayed open.** When one of several
+  disappeared from PhotoCraft with edits in it, nothing was said.
+- **Steps run over Remote control can answer in full.** An AI app that asked for everything each step said got the words and pictures, but
+  not the numbers and names beside them.
+- **The steps for Remote control say why the folder buttons are off while it starts.** A folder you just added also no longer goes away for a
+  moment, and the keyboard stays at the button after **Leave it there**.
+- **Turning on Pro after a plan in the chat needs no restart by hand.** Editmamei Desktop asked for one although the free plan for an edit had
+  changed nothing.
+- **An update that Editmamei Desktop found by itself is offered also when Check for updates fails meanwhile.** It was dropped until the next
+  check.
+- **Installing an update right after a reply saves that reply first.** Editmamei Desktop said that the chat was saved a moment before it was.
+- **The icon of Editmamei Desktop is clearer in Linux launchers that show it at 48 or 64 pixels.** The packages now carry the simpler drawing
+  for that size too.
 
 ## [Editmamei Desktop 0.12.8] — 2026-12-30
 

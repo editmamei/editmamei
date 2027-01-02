@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { inflateSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
@@ -13,8 +13,8 @@ const { mergeIcns, mergeIco, readIcns, readIco, SMALL_UP_TO } = script as {
   SMALL_UP_TO: number;
 };
 
-const icon = (name: string) =>
-  readFileSync(fileURLToPath(new URL(`../src-tauri/icons/${name}`, import.meta.url)));
+const folder = fileURLToPath(new URL('../src-tauri/icons/', import.meta.url));
+const icon = (name: string) => readFileSync(folder + name);
 
 /** One pixel, as [red, green, blue, alpha], of a PNG with 8 bits a channel and no interlacing. */
 function pixel(png: Buffer, x: number, y: number): number[] {
@@ -105,15 +105,42 @@ describe('the app icon set', () => {
   });
 
   it('was built by the script: the small pictures show the small drawing', () => {
-    const pictures = new Map(readIco(icon('icon.ico')).map((p) => [p.size, p.data]));
-    expect([...pictures.keys()].sort((a, b) => a - b)).toEqual([16, 24, 32, 48, 64, 256]);
-    expect(SMALL_UP_TO).toBeGreaterThanOrEqual(64);
-    // The ring of the small drawing sits further out: here it is dark green, and the other one is still white.
-    for (const png of [icon('64x64.png'), pictures.get(64)!])
-      expect(pixel(png, 11, 32)[0], 'run `npm run icons`, not `tauri icon`').toBeLessThan(128);
-    expect(pixel(icon('128x128.png'), 22, 64)[0]).toBeGreaterThan(200);
+    const inIco = readIco(icon('icon.ico'));
+    // The order that `tauri icon` writes.
+    expect(inIco.map((p) => p.size)).toEqual([16, 24, 32, 48, 64, 256]);
+    const pictures = [
+      ...inIco.map((p): [string, Buffer] => [`icon.ico ${p.size}`, p.data]),
+      ...readdirSync(folder)
+        .filter((f) => f.endsWith('.png'))
+        .map((f): [string, Buffer] => [f, icon(f)]),
+    ];
+    const shown = pictures.map(([name, png]) => {
+      const size = png.readUInt32BE(16);
+      // The ring of the small drawing sits further out: here it is dark green, and the other one is still light.
+      const red = pixel(png, Math.floor((35.5 / 128) * size), Math.floor((33.5 / 128) * size))[0];
+      return { name, size, drawing: red < 156 ? 'small' : 'large' };
+    });
+    for (const s of shown)
+      expect(s.drawing, `${s.name}: run \`npm run icons\`, not \`tauri icon\``).toBe(
+        s.size <= SMALL_UP_TO ? 'small' : 'large',
+      );
+    // Both sides of the limit are in the set.
+    const sizes = shown.map((s) => s.size);
+    expect(sizes).toEqual(expect.arrayContaining([30, 44, 50, 71, 89, 107]));
+    expect(SMALL_UP_TO).toBe(71);
     const mac = new Map(readIcns(icon('icon.icns')).map((e) => [e.type, e.bytes.subarray(8)]));
     expect(mac.get('ic12')?.equals(icon('64x64.png'))).toBe(true);
     expect(mac.get('ic11')?.equals(icon('32x32.png'))).toBe(true);
+  });
+
+  it('goes into the installers with every size that Linux asks for', () => {
+    const config = readFileSync(
+      fileURLToPath(new URL('../src-tauri/tauri.conf.json', import.meta.url)),
+      'utf8',
+    );
+    const listed = (JSON.parse(config) as { bundle: { icon: string[] } }).bundle.icon;
+    const pngs = listed.filter((f) => f.endsWith('.png')).map((f) => icon(f.replace('icons/', '')));
+    expect(pngs.map((png) => png.readUInt32BE(16))).toEqual([32, 64, 128, 256]);
+    expect(listed.filter((f) => !f.endsWith('.png'))).toEqual(['icons/icon.icns', 'icons/icon.ico']);
   });
 });

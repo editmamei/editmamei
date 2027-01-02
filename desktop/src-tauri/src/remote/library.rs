@@ -151,10 +151,12 @@ impl Asked {
     }
 }
 
-/// Why there is no token: the sign-in is over, or it could not be renewed just now.
+/// Why there is no token: the sign-in is over, the keychain could not be read, or it could not be renewed just now.
 fn unsigned(account: &SignIn<'_>) -> &'static str {
-    if account.is_over() || !account.account().status().linked {
+    if account.is_gone() {
         SIGNED_OUT
+    } else if account.account().linked().is_none() {
+        TRY_AGAIN
     } else {
         NETWORK
     }
@@ -327,10 +329,24 @@ async fn add(account: &SignIn<'_>, photo: &Ready, album: Option<&str>) -> Result
 const DISK: &str =
     "The photo could not be saved there. Choose another place, or make room on the disk.";
 
-/// Writes a photo that is coming as this file, once all of it is there.
+/// Writes a photo that is coming as this file, once all of it is there. It takes the place of what has that name.
 async fn write(coming: Coming, to: &Path) -> Result<(), AppError> {
+    let part = Part::beside(to)?;
+    Ok(all_of(coming, part).await?.done(to)?)
+}
+
+/// The same in a folder, beside all that is there when it has come.
+async fn write_new(coming: Coming, dir: &Path) -> Result<(), AppError> {
+    let name = coming.name.clone();
+    // What cannot be saved there is not brought.
+    free(dir, &name)?;
+    let part = Part::within(dir)?;
+    all_of(coming, part).await?.done_new(|| free(dir, &name))?;
+    Ok(())
+}
+
+async fn all_of(coming: Coming, mut part: Part) -> Result<Part, AppError> {
     let Coming { mut res, len, .. } = coming;
-    let mut part = Part::beside(to)?;
     let mut size = 0;
     while let Some(b) = photos::piece(&mut res).await.map_err(|_| no(NETWORK))? {
         size += b.len() as u64;
@@ -339,7 +355,7 @@ async fn write(coming: Coming, to: &Path) -> Result<(), AppError> {
     if size != len {
         return Err(no(NETWORK));
     }
-    Ok(part.done(to)?)
+    Ok(part)
 }
 
 /// A name in this folder that is not taken, for a photo that the account calls `name`.
@@ -367,8 +383,7 @@ async fn save_all(account: &SignIn<'_>, ids: &[String], dir: &Path) -> Result<()
     for id in ids {
         let one = async {
             let coming = begin(account, id, "file", MAX_STORED).await.map_err(no)?;
-            let to = free(dir, &coming.name)?;
-            write(coming, &to).await
+            write_new(coming, dir).await
         };
         match one.await {
             Ok(()) => saved += 1,

@@ -73,6 +73,7 @@ import {
   type WorkMode
 } from './tools';
 import { buildCatalog, catalogText, verbFamilies, type ToolCatalog } from './families';
+import { editorInChat, editorOfCall } from './editor-of';
 import { SMALL_TOOLS_NOTE, smallToolsFor } from './small-tools';
 import { HistoryKeeper, restoreChat } from './history';
 import { chatLoad, chatSave, historyPrefs } from './history.svelte';
@@ -166,7 +167,8 @@ class ChatStore {
       home: await userHome(),
       saves: await chatExportDir(aiSettings.exportDir)
     }),
-    (path) => invoke<boolean>('path_entry', { path }).catch(() => true)
+    (path) => invoke<boolean>('path_entry', { path }).catch(() => true),
+    (call) => editorOfCall(call.args, this.messages, engine.loadedEditors.filter((e) => !engine.absentEditors.includes(e)))
   );
 
   /** The person's home folder once known (for the approval card; the policy asks for it itself). */
@@ -753,6 +755,7 @@ class ChatStore {
   /** `era`: the sign-in the turn is for, asked before the waits below, in which someone else may sign in. */
   private async runLoop(era: Promise<number> = signInEra()): Promise<void> {
     this.busy = true;
+    this.lastPlan.newMessage();
     const abort = new AbortController();
     this.abort = abort;
     this.onAccount = this.usingAccount;
@@ -763,13 +766,17 @@ class ChatStore {
     const key = this.modelKey;
     this.runPanels = 0;
     let end: TurnEnd = 'error';
+    let sent = true;
     try {
       await engine.ready();
       // Which editor's tools to offer depends on whether Photoshop is installed (asked once per engine start).
       await engine.checkEditors();
       // A message sent before the app knew: nothing goes to the model without an editor.
       await engine.lookForEditor();
-      if (this.editorBlocker) throw new Error('There is no photo editor to work in yet, so the AI has not seen this message. It goes along with your next one.');
+      if (this.editorBlocker) {
+        sent = false;
+        throw new Error('There is no photo editor to work in yet, so the AI has not seen this message. It goes along with your next one.');
+      }
       const provider = this.provider(io);
       this.turnOpen = this.usingOpenModel;
       const hosted = provider.id !== 'ollama';
@@ -777,7 +784,7 @@ class ChatStore {
       // by family: the model starts with the core and loads the rest as a request needs them (families.ts).
       const offered = toolsOnPlan(chatTools(engine.tools, { photoshopFound: engine.photoshopFound }), edition.value);
       noteModeChange(this.messages, mode);
-      let catalog: ToolCatalog | undefined;
+      let toolsOf: (() => ToolCatalog) | undefined;
       let appPlans = false;
       let inGeneral = false;
       let small = false;
@@ -807,32 +814,35 @@ class ChatStore {
         specs = [...specs, ...CLOUD_SPECS];
         // Editmamei AI's open models fill in only the settings a tool requires: they get small tools, each one action with
         // every setting required, in place of the verbs those replace (small-tools.ts).
-        const withSmall = smallToolsFor(specs, {
-          editmameiAi: this.usingOpenModel,
-          verbSurface: !!engine.verbSurface,
-          liveFilters: engine.editor === 'GIMP'
-        });
-        specs = withSmall.specs;
-        small = withSmall.small;
-        catalog = buildCatalog(specs, {
-          gimp: prefersGimp(
-            engine.tools.map((t) => t.name),
-            engine.photoshopFound
-          ),
-          extraCore: [...(appPlans ? [MINDSET_TOOL] : []), ...(inGeneral ? [GENERAL_PLAN_TOOL] : []), ...(checklist ? [LIST_TOOL, CHECK_TOOL] : []), ...CLOUD_SPECS.map((s) => s.name), ...withSmall.alwaysLoaded],
-          verbFamilies: engine.verbSurface ? verbFamilies(engine.tools) : undefined
-        });
+        toolsOf = () => {
+          const withSmall = smallToolsFor(specs, {
+            editmameiAi: this.usingOpenModel,
+            verbSurface: !!engine.verbSurface,
+            // Of the photo this chat works on, which a step of this turn may have opened in another editor.
+            liveFilters: (editorInChat(this.messages) ?? engine.editor) === 'GIMP'
+          });
+          small = withSmall.small;
+          return buildCatalog(withSmall.specs, {
+            gimp: prefersGimp(
+              engine.tools.map((t) => t.name),
+              engine.photoshopFound
+            ),
+            extraCore: [...(appPlans ? [MINDSET_TOOL] : []), ...(inGeneral ? [GENERAL_PLAN_TOOL] : []), ...(checklist ? [LIST_TOOL, CHECK_TOOL] : []), ...CLOUD_SPECS.map((s) => s.name), ...withSmall.alwaysLoaded],
+            verbFamilies: engine.verbSurface ? verbFamilies(engine.tools) : undefined
+          });
+        };
       }
       // Every provider: name a private folder for temporary files, so a model never picks a public one, and the folder
       // where files the user asks for are saved.
       const workDir = await chatWorkDir();
       const saveDir = await chatExportDir(aiSettings.exportDir);
+      const catalog = toolsOf?.();
       end = await runTurn(
         this.messages,
         {
           provider,
           tools: [],
-          ...(catalog ? { catalog } : {}),
+          ...(catalog ? { catalog: small ? toolsOf : catalog } : {}),
           system: systemPrompt({
             canSeeImages: provider.sendsImages,
             editor: engine.verbSurface ? null : engine.hasTool('ps_ping') ? 'Photoshop' : 'GIMP'
@@ -883,11 +893,11 @@ ${PHOTOCRAFT_SAVES_LINE}` : ''),
       const { steps, toolCalls } = countRun(this.messages, from);
       reportRun({
         mode,
-        end,
+        end: sent ? end : null,
         steps,
         toolCalls,
         panels: this.runPanels,
-        target,
+        target: sent ? target : null,
         ...(end === 'error' ? { errorMessage: lastReplyError(this.messages, from) } : {})
       });
       // A finished Plan-mode turn whose reply lays out a plan is the one "Go ahead" carries out.
@@ -1044,7 +1054,13 @@ ${PHOTOCRAFT_SAVES_LINE}` : ''),
 
   /** The saved chat this conversation is, or null. */
   get savedId(): string | null {
+    void this.savedTick; // The id comes with the first save: who shows it follows that.
     return this.history.id;
+  }
+
+  /** Writes a turn that still waits to be saved. */
+  saveNow(): Promise<void> {
+    return this.history.settle();
   }
 
   /** Replaces the conversation with a saved chat and continues from there (the provider and model stay as they are). */

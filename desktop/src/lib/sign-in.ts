@@ -50,11 +50,12 @@ export async function signOut(warned = false, computerToo = false): Promise<stri
     const wasOn = remote.status?.phase !== 'off';
     link.error = '';
     link.unlinking = true;
-    const why = await remote.leave();
-    if (why) {
+    const failed = await remote.leave();
+    if (failed) {
       link.unlinking = false;
       await pro.stayed();
-      return `This computer could not be taken out of the account, so you were not signed out. Remote control and the photo folder may be off already. ${why}`;
+      if (failed.out) return `You were not signed out. ${failed.why}`;
+      return `This computer could not be taken out of the account, so you were not signed out. Remote control and the photo folder may be off already. ${failed.why}`;
     }
     // The page that says these is a preview after this.
     note = [wasOn && remote.status?.kept, remote.status?.message].filter(Boolean).join(' ');

@@ -394,7 +394,7 @@ export const SMALL_TOOLS: Readonly<Record<string, SmallTool>> = {
   },
   change_font: {
     description:
-      'Change one version of a font, and see it below how it was. All letters have weight (25 hairline, 88 regular, 150 heavy), width (0.7 narrow, 1 normal, 1.35 wide), slant (degrees, plus leans forward) and room (space between letters, 1 normal). ' +
+      'Change one version of a font, and see it below how it was. All letters have weight (25 hairline, 88 regular, 150 heavy), width (1 normal, 1.35 wide; narrow is 0.55 for clean letters, 0.7 for marker and script, 0.8 for geometric), slant (degrees, plus leans forward) and room (space between letters, 1 normal). ' +
       'Even letters also have contrast (0 to 0.7, thick and thin), square (0.56 round to 0.86), soft (round corners, 0 to 56) and open (0 to 1). ' +
       'Handwritten and joined ones have thin (light strokes, 0.15 to 1), wobble (0 steady to 2), bounce (0 to 1.5), rough (0 to 0.25) and taper (0 to 0.9), joined ones swing (long loops, 0 to 1). ' +
       'Capitals have contrast, soft, waist (0.34 to 0.66) and point (0 to 1).',

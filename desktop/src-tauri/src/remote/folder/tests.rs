@@ -37,6 +37,8 @@ struct World {
     lost: BTreeSet<Id>,
     /// Files that cannot be marked.
     stuck: BTreeSet<Place>,
+    /// Files that another program has open: they cannot go.
+    held: BTreeSet<Place>,
     /// What was moved to the Recycle Bin, and whether this computer has none.
     bin: Vec<String>,
     no_bin: bool,
@@ -270,6 +272,9 @@ impl Here for Pc {
         let f = w.files.get(at).ok_or("gone")?;
         if (f.text.len() as u64, f.written) != was || (f.here && !f.clean) {
             return Err("changed".into());
+        }
+        if w.held.contains(at) {
+            return Err("in use".into());
         }
         // One that stays counts now, and not again when it goes.
         let (id, stays, now) = (f.id.clone(), f.here && w.no_bin, w.now);
@@ -1505,6 +1510,42 @@ fn a_file_that_cannot_be_marked_keeps_no_other_from_going() {
 }
 
 #[test]
+fn a_photo_that_cannot_go_is_shown_and_not_tried_all_the_time() {
+    for here in [true, false] {
+        let mut r = Rig::new();
+        let ids = ["one", "two"].map(|t| r.w().add(&format!("{t}.jpg"), t, &[]));
+        r.settle();
+        let at = Place::new(None, "one.jpg");
+        r.w().files.values_mut().for_each(|f| f.here = here);
+        r.settle();
+        r.w().held.insert(at.clone());
+        ids.iter().for_each(|id| drop(r.w().photos.remove(id)));
+        // It can be over in a moment.
+        for _ in 0..2 {
+            let d = r.round().unwrap();
+            assert_eq!((d.soon, d.left), (true, vec![]));
+        }
+        for _ in 0..3 {
+            let d = r.round().unwrap();
+            assert_eq!((d.soon, d.left), (false, vec![(at.clone(), Why::InUse)]));
+            assert_eq!((r.show(), r.calls()), (vec!["one.jpg".into()], vec![]));
+        }
+        // It goes at the next look after that is over.
+        r.w().held.clear();
+        let d = r.round().unwrap();
+        assert_eq!((d.soon, d.left, r.show().len()), (true, vec![], 0));
+        assert_eq!(r.w().bin.len(), if here { 2 } else { 0 });
+        assert!(!r.settle().soon);
+        // The next one of that name begins anew.
+        let id = r.w().add("one.jpg", "one", &[]);
+        r.settle();
+        r.w().held.insert(at);
+        r.w().photos.remove(&id);
+        assert!(r.round().unwrap().soon);
+    }
+}
+
+#[test]
 fn what_is_written_while_a_file_is_sent_is_not_lost() {
     let mut r = Rig::new();
     r.w().write(None, "a.jpg", "one");
@@ -2701,6 +2742,132 @@ fn the_folder_stays_one_persons_and_a_no_to_starting_with_windows_is_kept() {
     assert!(of("two", "C:/Photos").is_err());
     // Another folder: nothing is known of it.
     assert!(of("two", "C:/Else").is_ok_and(|k| k.exe.is_none() && k.user == "two"));
+}
+
+#[test]
+fn an_earlier_photo_folder_stays_the_one_of_the_person_it_was() {
+    use super::{Earlier, Kept, Settings, was_others};
+    let root = std::env::temp_dir().join(format!("editmamei-earlier-{}", std::process::id()));
+    let (x, y) = (root.join("x"), root.join("y"));
+    for dir in [&x, &y] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    let kept = |folder: &std::path::Path, user: &str| Kept {
+        user: user.into(),
+        folder: folder.into(),
+        ..Default::default()
+    };
+    // One person has the first folder, and then another one.
+    let mut s = Settings::default().turned_on(&x, "one", &Kept::default());
+    s.off(false);
+    s.choose(y.clone());
+    let mut s = s.turned_on(&y, "one", &kept(&x, "one"));
+    s.off(false);
+    let s: Settings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+    let last = kept(&y, "one");
+    assert!(was_others(&last, &s, &x, "two"));
+    assert!(!was_others(&last, &s, &x, "one"));
+    assert!(!was_others(&last, &s, &root, "two"));
+    // An earlier version kept no list: what it says of its last folders is taken over.
+    let old = format!(
+        r#"{{"on":false,"folder":{:?},"user":"one","login":null}}"#,
+        x
+    );
+    let mut old: Settings = serde_json::from_str(&old).unwrap();
+    old.choose(y.clone());
+    assert!(was_others(&Kept::default(), &old, &x, "two"));
+    let old = Settings::default().turned_on(&y, "one", &kept(&x, "one"));
+    assert!(was_others(&last, &old, &x, "two"));
+    // Emptied and then switched on by someone else, it is theirs.
+    let mut s = s.turned_on(&x, "two", &last);
+    assert!(was_others(&Kept::default(), &s, &x, "one"));
+    assert!(!was_others(&Kept::default(), &s, &x, "two"));
+    // A folder that is gone is forgotten, and so is the oldest of many.
+    std::fs::remove_dir_all(&y).unwrap();
+    s.remember(&x, "two");
+    assert_eq!(
+        s.earlier,
+        [Earlier {
+            folder: x.clone(),
+            user: "two".into()
+        }]
+    );
+    for n in 0..30 {
+        let dir = root.join(n.to_string());
+        std::fs::create_dir(&dir).unwrap();
+        s.remember(&dir, "one");
+    }
+    assert_eq!(s.earlier.len(), 20);
+    assert!(was_others(&Kept::default(), &s, &root.join("29"), "two"));
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn a_folder_around_or_in_an_earlier_one_of_someone_else_is_not_added() {
+    use super::{Earlier, Kept, Settings, to_ask, was_others};
+    use std::path::Path;
+    let root = std::env::temp_dir().join(format!("editmamei-around-{}", std::process::id()));
+    let inner = root.join("Editmamei Photos");
+    let album = inner.join("Trip");
+    let beside = root.join("Editmamei Photos 2");
+    for dir in [&album, &beside] {
+        std::fs::create_dir_all(dir).unwrap();
+        std::fs::write(dir.join("a.jpg"), "one").unwrap();
+    }
+    std::fs::write(inner.join("b.jpg"), "two").unwrap();
+    // The app made the photo folder of the first person in the one they chose.
+    let by_list = Settings {
+        earlier: vec![Earlier {
+            folder: inner.clone(),
+            user: "one".into(),
+        }],
+        ..Default::default()
+    };
+    let by_settings = Settings {
+        folder: Some(inner.clone()),
+        user: Some("one".into()),
+        ..Default::default()
+    };
+    let by_kept = Kept {
+        user: "one".into(),
+        folder: inner.clone(),
+        ..Default::default()
+    };
+    let (no_kept, no_set) = (Kept::default(), Settings::default());
+    for (kept, s) in [
+        (&no_kept, &by_list),
+        (&no_kept, &by_settings),
+        (&by_kept, &no_set),
+    ] {
+        let ask = |dir: &Path, user: &str| to_ask(dir, false, was_others(kept, s, dir, user), None);
+        for dir in [&root, &inner, &album] {
+            assert!(ask(dir, "two").is_err());
+            assert!(ask(dir, "one").is_ok_and(|f| f.is_some()));
+        }
+        // One beside it, with a name that begins the same, has nothing of theirs.
+        assert!(ask(&beside, "two").is_ok_and(|f| f.is_some()));
+    }
+    // An empty folder in it has nothing of anyone.
+    let empty = inner.join("New");
+    std::fs::create_dir(&empty).unwrap();
+    let others = was_others(&no_kept, &by_list, &empty, "two");
+    assert_eq!(to_ask(&empty, false, others, None), Ok(None));
+    // Of two that were photo folders, the last one says whose the photos are.
+    let both = |first: (&Path, &str), then: (&Path, &str)| {
+        let mut s = Settings::default();
+        s.remember(first.0, first.1);
+        s.remember(then.0, then.1);
+        s
+    };
+    let s = both((&inner, "one"), (&root, "two"));
+    assert!(!was_others(&no_kept, &s, &root, "two"));
+    let s = both((&root, "two"), (&inner, "one"));
+    assert!(was_others(&no_kept, &s, &root, "two"));
+    // With nothing left in it, the folder around it is free.
+    std::fs::remove_dir_all(&inner).unwrap();
+    std::fs::create_dir(&inner).unwrap();
+    assert!(!was_others(&no_kept, &by_list, &root, "two"));
+    std::fs::remove_dir_all(&root).unwrap();
 }
 
 #[test]

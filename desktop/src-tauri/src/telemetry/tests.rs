@@ -633,6 +633,64 @@ fn days_a_computer_slept_through_send_nothing() {
 }
 
 #[test]
+fn time_with_the_window_closed_is_not_open_time() {
+    let (t, h) = on("hidden");
+    t.window_shown(T0 + 60, true); // it was all along
+    t.window_shown(T0 + 600, false);
+    t.window_shown(T0 + 900, false);
+    // What it did meanwhile counts, and the writer goes on.
+    t.bump(T0 + 1_000, "engine_exits", None, None, 1);
+    t.tick(T0 + 5_000, true);
+    t.window_shown(T0 + 5_600, true);
+    let text = std::fs::read_to_string(h.join(".editmamei").join(STATE_FILE)).unwrap();
+    let back = Saved::from_text(&text).session.unwrap();
+    assert_eq!(back.hidden_since, Some(T0 + 600));
+    t.close(T0 + 5_900);
+    let p = pending(&t);
+    assert_eq!(p[0]["open_s"], 900);
+    assert_eq!(p[0]["engine_exits"], 1);
+    assert!(p[0].get("hidden_s").is_none());
+}
+
+#[test]
+fn a_window_that_stays_closed_over_midnight_is_closed_the_next_day_too() {
+    let (t, _h) = on("hiddendays");
+    t.window_shown(T0 + 100, false);
+    let mut now = T0 + 100;
+    let day3 = day_start("2023-11-16").unwrap();
+    while now < day3 {
+        now += 60;
+        t.tick(now, true);
+    }
+    t.window_shown(day3 + 3_600, true);
+    t.close(day3 + 3_650);
+    let open: Vec<u64> = pending(&t)
+        .iter()
+        .map(|e| e["open_s"].as_u64().unwrap())
+        .collect();
+    assert_eq!(open, [100, 0, 50]);
+}
+
+#[test]
+fn a_computer_that_slept_with_the_window_closed_wakes_with_it_closed() {
+    let (t, _h) = on("hiddensleep");
+    t.window_shown(T0 + 100, false);
+    let day3 = day_start("2023-11-17").unwrap();
+    t.tick(day3 + 3_600, true);
+    t.close(day3 + 3_700);
+    let p = pending(&t);
+    assert_eq!(p.len(), 2);
+    assert_eq!((&p[0]["open_s"], &p[1]["open_s"]), (&json!(100), &json!(0)));
+}
+
+#[test]
+fn the_state_of_an_earlier_version_says_nothing_of_a_closed_window() {
+    let s = r#"{"session":{"day":"2023-11-14","started":5,"last_seen":9,"counters":{}}}"#;
+    let s = Saved::from_text(s).session.unwrap();
+    assert_eq!((s.hidden_s, s.hidden_since), (0, None));
+}
+
+#[test]
 fn the_queue_is_bounded_and_drops_the_oldest() {
     let mut st = Saved::default();
     for i in 0..(MAX_PENDING + 10) {

@@ -132,6 +132,27 @@ export class TempDir {
 }
 
 /**
+ * Remove the temp dirs of this prefix that were last changed more than `age` milliseconds ago: those
+ * that had to stay when their call was over, because another program could still be reading them.
+ * Only real directories of this user. A link is not followed, and what can't be removed stays.
+ */
+export async function removeOldTempDirs(
+  prefix: string,
+  age: number,
+  root: string = tmpdir()
+): Promise<void> {
+  const before = Date.now() - age;
+  const names = await fs.readdir(root).catch(() => []);
+  for (const name of names.filter((n) => n.startsWith(prefix))) {
+    const path = join(root, name);
+    const s = await fs.lstat(path).catch(() => undefined);
+    if (!s?.isDirectory() || s.mtimeMs >= before) continue;
+    if (process.getuid && s.uid !== process.getuid()) continue;
+    await fs.rm(path, { recursive: true, force: true }).catch(() => undefined);
+  }
+}
+
+/**
  * Pick a temp root that is guaranteed user-owned and writable, regardless of
  * what `tmpdir()` returns. Used as a fallback when the system temp dir is
  * unreachable (most often because TMPDIR was inherited from a sudo session

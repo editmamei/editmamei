@@ -96,6 +96,8 @@ export type ChatMsg =
       pending?: boolean;
       /** Set when the call needed the user's yes; the loop does not run the tool until it is 'allowed'. */
       approval?: { state: 'asking' | 'allowed' | 'denied'; destructive: boolean; everyTime?: boolean; outside?: boolean; writeOutside?: boolean; overwrite?: boolean; sidecar?: boolean; credits?: boolean; toAccount?: boolean };
+      /** While a small tool's call asks: the verb's call it runs as, which is the one that was checked. Never saved. */
+      runs?: { name: string; args: Record<string, unknown> };
       panel?: PanelRef;
       /** Set on a reopened saved chat: the panel is kept as data but never shown or run again. */
       panelClosed?: boolean;

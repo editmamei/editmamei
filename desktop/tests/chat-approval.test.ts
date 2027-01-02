@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { ApprovalPolicy } from '../src/lib/chat/approvals';
 import { gatePanelCall, type ToolCard } from '../src/lib/chat/panel-call';
 import { approvalNeed, pathArgLines, pathArgNames } from '../src/lib/chat/tools';
 
@@ -109,5 +110,45 @@ describe('canvas transform', () => {
     for (const name of ['ps_transform_canvas', 'gimp_transform_canvas']) {
       expect(approvalNeed({ name, annotations: {}, inputSchema: schema("op", "degrees") })).toEqual({ destructive: false, everyTime: true });
     }
+  });
+});
+
+describe('a save by file name alone', () => {
+  const EDITORS = { ps: 'Photoshop', gimp: 'GIMP', pc: 'PhotoCraft' } as const;
+  const policy = (mode: 'all' | 'risky' = 'all') =>
+    new ApprovalPolicy(
+      (name) => ({ name, annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false } }),
+      () => mode,
+      async (p) => p,
+      async () => ({ work: '/Users/me/Work', temp: null, home: '/Users/me' }),
+      async () => false,
+      (call) => EDITORS[String(call.args.document).split(':')[0] as keyof typeof EDITORS] ?? null
+    );
+  let n = 0;
+  const save = (args: Record<string, unknown>) => ({ id: `s${++n}`, name: 'export_photo', args });
+  const outside = { writeOutside: true, everyTime: true };
+
+  it('goes to the output folder of PhotoCraft, so it asks nothing there', async () => {
+    for (const file_path of ['portrait.jpg', 'The boat (2).png', 'editmamei-1.psd'])
+      expect(await policy().check(save({ file_path, document: 'pc:0', quality: 90 })), file_path).toBeNull();
+    // Where every file asks, it asks as a save in an allowed place does.
+    expect(await policy('risky').check(save({ file_path: 'portrait.jpg', document: 'pc:0' }))).toEqual({ destructive: false, everyTime: true });
+  });
+
+  it('still asks in another editor, or when the editor is not known', async () => {
+    for (const document of ['ps:1', 'gimp:3', 'zz:1', undefined])
+      expect(await policy().check(save({ file_path: 'portrait.jpg', document })), String(document)).toMatchObject(outside);
+  });
+
+  it('still asks for any place in PhotoCraft, and for a file it replaces', async () => {
+    const places = ['../portrait.jpg', '..\\portrait.jpg', 'sub/portrait.jpg', '.', '..', ' ', '~/a.jpg', '~a.jpg', '.hidden.jpg', 'C:portrait.jpg', 'a.jpg:b', '\\\\host\\a.jpg', '/etc/a.jpg', 'a\n.jpg'];
+    for (const file_path of places)
+      expect(await policy().check(save({ file_path, document: 'pc:0' })), JSON.stringify(file_path)).toMatchObject(outside);
+    const more = [{ editor_options: { output_path: '/Users/me/x.jpg' } }, { output_path: '/Users/me/x.jpg' }, { out: ['x'] }];
+    for (const args of more)
+      expect(await policy().check(save({ file_path: 'portrait.jpg', document: 'pc:0', ...args })), JSON.stringify(args)).toMatchObject(outside);
+    expect(await policy().check(save({ file_path: 'portrait.jpg', document: 'pc:0', overwrite: true }))).toMatchObject({ overwrite: true });
+    // Only the export goes there.
+    expect(await policy().check({ id: 'v', name: 'make_video', args: { output_path: 'a.mp4', document: 'pc:0' } })).toMatchObject(outside);
   });
 });

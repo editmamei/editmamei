@@ -56,6 +56,7 @@ const PAGES = 5;
 const ALBUMS = 5;
 /** Photos one answer names. */
 const SHOWN = 20;
+const DAY_MS = 24 * 3600 * 1000;
 
 const SIGNED_OUT =
   'The user is signed out of their Editmamei account, so their cloud photos cannot be reached. They can sign in on the Cloud photos page of this app. If they did not mean cloud photos, ask which folder the photo is in.';
@@ -73,6 +74,8 @@ interface Found {
   /** What tells it from another one of that name. */
   about: string;
   album: string;
+  /** When it came there, to put the newest first. */
+  at: number;
   /** Its file on this computer, for the sign-in `era`. `here`: the one in the photo folder, and not a copy. */
   file: (era: number) => Promise<{ path: string; here: boolean }>;
 }
@@ -151,7 +154,7 @@ interface Kept {
 const about = (p: Kept, album: string): string =>
   [`added ${day(p.addedAt)}`, sizeLabel(p.bytes), ...(album ? [`album ${quoted(album)}`] : []), ...(p.original ? ['an edited version'] : [])].join(', ');
 
-const keptPhoto = (p: Kept, album: string): Found => ({ id: p.id, name: p.name, about: about(p, album), album, file: (era) => libraryFile(p.id, era) });
+const keptPhoto = (p: Kept, album: string): Found => ({ id: p.id, name: p.name, about: about(p, album), album, at: p.addedAt, file: (era) => libraryFile(p.id, era) });
 
 /** Why the account did not do it, for the model. */
 const refused = (said: Reply): string =>
@@ -162,7 +165,13 @@ async function albumsLike(name: string, era: number): Promise<{ id: string; name
   const parts = words(name).split(' ').filter(Boolean);
   const said = parts.length ? await askLibrary('summary', {}, era) : null;
   const albums = said?.ok && Array.isArray(said.albums) ? (said.albums as { id: string; name: string }[]) : [];
-  return albums.filter((a) => parts.some((w) => words(a.name).includes(w))).slice(0, ALBUMS);
+  return albums.filter((a) => parts.some((w) => words(a.name).includes(w)));
+}
+
+/** Whether there are photos after the first `count`: the account says only what is there, never that there is more. */
+async function goesOn(count: number, where: { album?: string }, era: number): Promise<boolean> {
+  const next = await askLibrary('list', { ...where, offset: count, limit: 1, order: 'newest' }, era);
+  return next.ok && (next.photos as Kept[]).length > 0;
 }
 
 export class CloudPhotos {
@@ -190,7 +199,7 @@ export class CloudPhotos {
   }
 
   /** The photos kept in the account, newest first, and what the answer has to say about them. No name: only the newest. */
-  private async kept(name: string, era: number, signal: AbortSignal): Promise<{ photos: Found[]; note: string }> {
+  private async kept(name: string, era: number, signal: AbortSignal): Promise<{ photos: Found[]; note: string; more?: boolean }> {
     const all = new Map<string, Found>();
     const upTo = () => `Only the newest ${all.size} photos were looked at. The Cloud photos page shows the older ones.`;
     try {
@@ -202,13 +211,18 @@ export class CloudPhotos {
         for (const p of photos) all.set(p.id, keptPhoto(p, ''));
         more = photos.length === PAGE;
       }
-      const note = more ? upTo() : '';
-      for (const album of await albumsLike(name, era)) {
+      if (!name) return { photos: [...all.values()], note: '', more };
+      const notes = more && !signal.aborted && (await goesOn(PAGES * PAGE, {}, era)) ? [upTo()] : [];
+      const albums = await albumsLike(name, era);
+      for (const album of albums.slice(0, ALBUMS)) {
         if (signal.aborted) break;
         const page = await askLibrary('list', { album: album.id, limit: PAGE, order: 'newest' }, era);
-        for (const p of page.ok ? (page.photos as Kept[]) : []) all.set(p.id, keptPhoto(p, album.name));
+        const photos = page.ok ? (page.photos as Kept[]) : [];
+        for (const p of photos) all.set(p.id, keptPhoto(p, album.name));
+        if (photos.length === PAGE && (await goesOn(PAGE, { album: album.id }, era))) notes.push(`Only the newest ${PAGE} photos of the album ${quoted(album.name)} were looked at.`);
       }
-      return { photos: [...all.values()], note };
+      if (albums.length > ALBUMS) notes.push(`Only ${ALBUMS} of the ${albums.length} albums with such a name were looked into.`);
+      return { photos: [...all.values()], note: notes.join(' ') };
     } catch (e) {
       // What was read until then still counts.
       return { photos: [...all.values()], note: all.size ? `${errorText(e)} ${upTo()}` : errorText(e) };
@@ -222,7 +236,11 @@ export class CloudPhotos {
     const photos = lists.downloads.map((d) => {
       const id = this.exports.get(d.url) ?? `export-${++this.count}`;
       this.exports.set(d.url, id);
-      return { id, name: d.name, about: `exported in the last 24 hours${d.expiresAt ? `, there until ${day(d.expiresAt)} ${clock(d.expiresAt)}` : ''}`, album: '', file: async (era: number) => ({ path: await connectDownload(d.url, era), here: false }) };
+      const until = Date.parse(d.expiresAt);
+      const ends = Number.isNaN(until) ? '' : `, there until ${day(until)} ${clock(d.expiresAt)}`;
+      // It stays for a day. One whose end cannot be read counts as the oldest of them.
+      const at = (Number.isNaN(until) ? Date.now() : until) - DAY_MS;
+      return { id, name: d.name, about: `exported in the last 24 hours${ends}`, album: '', at, file: async (era: number) => ({ path: await connectDownload(d.url, era), here: false }) };
     });
     return { photos, note: '' };
   }
@@ -235,7 +253,7 @@ export class CloudPhotos {
     if (round !== this.round || signal.aborted) return failed(CHANGED);
     const all = [...kept.photos, ...exported.photos];
     const { exact, others } = matching(all, name);
-    const hits = [...exact, ...others];
+    const hits = name ? [...exact, ...others] : others.sort((a, b) => b.at - a.at);
     // For no name, only the newest are looked at anyway.
     const notes = [name || !kept.photos.length ? kept.note : '', exported.note].filter(Boolean).join(' ');
     const note = notes ? `\n${notes}` : '';
@@ -246,7 +264,8 @@ export class CloudPhotos {
     const shown = hits.slice(0, SHOWN);
     for (const p of shown) this.known.set(p.id, p);
     const head = name ? `${hits.length} of the user's cloud photos ${hits.length === 1 ? 'fits' : 'fit'} ${quoted(name)}` : "The user's newest cloud photos";
-    const more = hits.length > shown.length ? (name ? `; these are ${shown.length} of them` : ', and there are more') : '';
+    const rest = hits.length - shown.length;
+    const more = !rest ? '' : name ? `; these are ${shown.length} of them` : `, and there ${rest === 1 && !kept.more ? 'is' : 'are'} ${kept.more ? 'more' : `${rest} more`}`;
     const next =
       exact.length === 1 || hits.length === 1
         ? `${hits.length > 1 ? 'Only the first has that name. ' : ''}Get it with ${GET_PHOTO_TOOL}.`

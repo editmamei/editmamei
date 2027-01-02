@@ -14,6 +14,7 @@ import { MENU } from './account-list';
 import { connectLinkState as link } from '../src/lib/connect-state.svelte';
 import { edition } from '../src/lib/edition.svelte';
 import { engine } from '../src/lib/engine.svelte';
+import { noteError } from '../src/lib/report/app-errors';
 import { gatherDiagnostics } from '../src/lib/report/gather';
 
 const json = (v: unknown) => ({ code: 0, stdout: JSON.stringify(v), stderr: '' });
@@ -104,9 +105,33 @@ describe('a report from the running app', () => {
     expect((await app()).chat).toMatchObject({ ready: true });
   });
 
-  it('is left out, not an error, when the engine answers in a shape the app does not know', async () => {
+  it('leaves out only what the engine says of itself when that has a shape the app does not know', async () => {
     invoke.mockImplementation(async (cmd) => (cmd === 'status_json' ? json({ license: LICENSE }) : ANSWERS[cmd]));
-    expect(await gatherDiagnostics()).toBeNull();
+    engine.logs = ['the last line of the log'];
+    noteError('the window had an error');
+    const a = await app();
+    expect(a).toMatchObject({ editors: null, ai_apps: null, plan: { shown: 'free', pro_module: null, license: null }, settings: { editor: 'auto' } });
+    expect(a.log).toEqual(['the last line of the log']);
+    expect(JSON.stringify(a.errors)).toContain('the window had an error');
+  });
+
+  it.each(['status_json', 'report_json', 'config_list', 'settings_unreadable'])('does not wait for an engine that never answers (%s)', async (hung) => {
+    vi.useFakeTimers();
+    try {
+      invoke.mockImplementation(async (cmd) => (cmd === hung ? new Promise(() => {}) : cmd in ANSWERS ? ANSWERS[cmd] : json({ fine: true })));
+      engine.logs = ['the last line of the log'];
+      let made: Record<string, unknown> | null | undefined;
+      void gatherDiagnostics().then((d) => (made = d));
+      await vi.advanceTimersByTimeAsync(10_000);
+      const a = made?.app as Record<string, unknown>;
+      expect(a.log).toEqual(['the last line of the log']);
+      expect(a.editors === null).toBe(hung === 'status_json');
+      expect(made?.engine === null).toBe(hung === 'report_json');
+      expect(a.settings === null).toBe(hung === 'config_list' || hung === 'settings_unreadable');
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('is still made when the engine answers nothing', async () => {

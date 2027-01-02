@@ -107,16 +107,16 @@
     }
   }
 
-  // The plan comes from the engine's tools and the license, so it is read once the engine is up.
+  // The plan comes from the engine's tools and the license, so it is read once the engine is up, or could not start.
   $effect(() => {
-    if (engine.status === 'ready') void edition.refresh();
+    if (!edition.checking) void edition.refresh();
   });
 </script>
 
 <div class="flex h-full">
   <Sidebar current={nav.current} onselect={openScreen} />
   <!-- The chat and the photos take the height that the notices above them leave, so what is at their foot stays in the window. -->
-  <main bind:this={main} class="flex-1 overflow-y-auto bg-paper p-8 {nav.current === 'chat' || nav.current === 'connect' ? 'flex flex-col' : ''}">
+  <main bind:this={main} class="relative flex-1 overflow-y-auto bg-paper p-8 {nav.current === 'chat' || nav.current === 'connect' ? 'flex flex-col' : ''}">
     <UpdateBanner showUpdate={!(nav.current === 'settings' && nav.section === 'about')} />
     <ProNotice />
     {#if engine.moduleReady && moduleLater !== engine.moduleReady}
@@ -146,11 +146,9 @@
         </div>
       </div>
     {/if}
-    {#if nav.current === 'chat'}
-      <Chat />
-    {:else if nav.current === 'connect'}
+    {#if nav.current === 'connect'}
       <FromConnect />
-    {:else}
+    {:else if nav.current !== 'chat'}
       <!-- One page width for the other screens, centred in a large window. -->
       <div class="mx-auto w-full max-w-5xl" data-testid="page">
         {#if nav.current === 'home'}
@@ -167,6 +165,10 @@
           <Account />
         {/if}
       </div>
+    {/if}
+    <!-- Never taken down once it was open: what the person marked in a panel lives in the panel's own page. -->
+    {#if nav.chatOpened}
+      <Chat visible={nav.current === 'chat'} />
     {/if}
   </main>
 </div>

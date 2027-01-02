@@ -71,7 +71,20 @@ struct Settings {
     user: Option<String>,
     /// Whether it starts with Windows, once the person has said so. Until then it does.
     login: Option<bool>,
+    /// The folders that were photo folders, the last one first.
+    #[serde(default)]
+    earlier: Vec<Earlier>,
 }
+
+/// A folder that is or was the photo folder of this person: what is in it can be theirs for as long as it is there.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+struct Earlier {
+    folder: PathBuf,
+    user: String,
+}
+
+/// As many folders as are remembered.
+const MAX_EARLIER: usize = 20;
 
 impl Settings {
     /// `no`: they switched the entry off in Windows. Its mark goes with the entry when the folder is switched off, so it is
@@ -83,9 +96,37 @@ impl Settings {
         }
     }
 
+    /// The same, switched on with this folder for this person. `kept`: what was last known of one.
+    fn turned_on(mut self, folder: &Path, user: &str, kept: &Kept) -> Self {
+        self.remember(&kept.folder, &kept.user);
+        self.remember(folder, user);
+        Self {
+            on: true,
+            folder: Some(folder.into()),
+            user: Some(user.into()),
+            ..self
+        }
+    }
+
+    /// Whose photos are in this folder now.
+    fn remember(&mut self, folder: &Path, user: &str) {
+        // On a drive that is not there now it can still be.
+        let drive = |p: &Path| p.ancestors().last().is_some_and(Path::exists);
+        self.earlier
+            .retain(|e| e.folder != folder && (e.folder.exists() || !drive(&e.folder)));
+        if !user.is_empty() {
+            let (folder, user) = (folder.into(), user.into());
+            self.earlier.insert(0, Earlier { folder, user });
+            self.earlier.truncate(MAX_EARLIER);
+        }
+    }
+
     /// Whose folder it was says nothing about another one.
     fn choose(&mut self, folder: PathBuf) {
         if self.folder.as_ref() != Some(&folder) {
+            if let (Some(was), Some(user)) = (self.folder.take(), self.user.take()) {
+                self.remember(&was, &user);
+            }
             self.user = None;
         }
         self.folder = Some(folder);
@@ -842,10 +883,27 @@ fn was_ours(app: &AppHandle, root: &Path, user: &str) -> bool {
     kept.user == user && kept.folder == root
 }
 
-/// Whether what is in it came from the account of someone else: it is not this person's to add to theirs.
+/// Whether what is in it came from the account of someone else: it is not this person's to add to theirs. So is a folder in
+/// one of theirs, and one that has theirs in it with anything left there.
 fn was_others(kept: &Kept, s: &Settings, root: &Path, user: &str) -> bool {
-    (kept.folder == root && !kept.user.is_empty() && kept.user != user)
-        || (s.folder.as_deref() == Some(root) && s.is_theirs(user).is_err())
+    let others = |folder: &Path, of: &str| {
+        !of.is_empty()
+            && of != user
+            && (is_in(root, folder) || (is_in(folder, root) && !is_empty(folder)))
+    };
+    if others(&kept.folder, &kept.user) {
+        return true;
+    }
+    if let (Some(folder), Some(of)) = (&s.folder, &s.user)
+        && others(folder, of)
+    {
+        return true;
+    }
+    // The last one first: what was someone else's before this very folder was this person's says nothing any more.
+    s.earlier
+        .iter()
+        .take_while(|e| e.folder != root || e.user != user)
+        .any(|e| others(&e.folder, &e.user))
 }
 
 /// The photos that would go to the account. None: there are none.
@@ -987,21 +1045,18 @@ fn turn_on_at(app: &AppHandle, agreed: Option<u32>, inside: bool) -> Result<(), 
         return Ok(());
     }
     let on = || {
-        if let Some(f) = own_file(app, KNOWN_FILE) {
+        let known = own_file(app, KNOWN_FILE);
+        let mut kept: Kept = read(known.clone());
+        let s = was.clone().turned_on(&root, &id.user, &kept);
+        if let Some(f) = known {
             // What is not in it now was not deleted by anyone. Of an empty folder nothing is known, whoever had it before.
-            let mut kept = Kept::default();
             if ours {
-                kept = read(Some(f.clone()));
                 kept.is = None;
+            } else {
+                kept = Kept::default();
             }
             write_own(&f, &kept).map_err(|_| "That choice could not be saved.")?;
         }
-        let s = Settings {
-            on: true,
-            folder: Some(root.clone()),
-            user: Some(id.user.clone()),
-            login: was.login,
-        };
         save(app, &s)
     };
     on().inspect_err(|_| {

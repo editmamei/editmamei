@@ -25,6 +25,8 @@ const app: UpdateCalls = {
 const DAY = 24 * 60 * 60_000;
 /** How often the app looks whether a day has passed. A timer of a whole day would stand still while the computer sleeps. */
 const LOOK_AT_THE_CLOCK = 30 * 60_000;
+/** How long an install waits for the chat to be saved. */
+const SAVING_CHAT = 3000;
 
 export class Updates {
   settings = $state<UpdateSettings | null>(null);
@@ -43,8 +45,8 @@ export class Updates {
   #started = false;
   /** When the last check that nobody asked for began. */
   #looked = 0;
-  /** Counts the button's checks: a launch check that ends after one is out of date. */
-  #asked = 0;
+  /** Counts the answers to the button: a launch check that began before one is out of date. A check that failed is no answer. */
+  #answered = 0;
 
   constructor(calls: UpdateCalls = app) {
     this.#calls = calls;
@@ -90,11 +92,11 @@ export class Updates {
   }
 
   async #checkQuietly(): Promise<void> {
-    const asked = this.#asked;
+    const answered = this.#answered;
     this.#looked = Date.now();
     try {
       const found = await this.#calls.checkAtLaunch();
-      if (found && asked === this.#asked) this.update = found;
+      if (found && answered === this.#answered) this.update = found;
     } catch {
       // silent
     }
@@ -132,10 +134,10 @@ export class Updates {
   async check(): Promise<void> {
     if (this.checking || this.installing) return;
     this.checking = true;
-    this.#asked++;
     this.note = '';
     try {
       this.update = await this.#calls.check();
+      this.#answered++;
       if (!this.update) this.note = 'You are on the latest version.';
     } catch (e) {
       this.note = errorText(e);
@@ -143,10 +145,12 @@ export class Updates {
     this.checking = false;
   }
 
-  async install(): Promise<void> {
+  /** `save`: what has to be on disk before the app closes. One that fails or hangs does not stop the install. */
+  async install(save: () => Promise<void> = async () => {}): Promise<void> {
     if (this.installing || this.checking || !this.update) return;
     this.installing = true;
     this.note = 'Downloading and installing. The app restarts by itself when it is done, so wait before you start an edit.';
+    await Promise.race([save().catch(() => {}), new Promise((r) => setTimeout(r, SAVING_CHAT))]);
     try {
       await this.#calls.install();
     } catch (e) {

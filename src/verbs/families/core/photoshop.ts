@@ -81,7 +81,7 @@ import { SIDECAR_DEVELOPABLE_EXTENSIONS } from '../../../utils/xmp-crs.js';
 import { requireLocalPath } from '../../../utils/local-path.js';
 import { readRawIso } from '../../../utils/exif-reader.js';
 import { withArticle } from '../../../utils/article.js';
-import { TempDir } from '../../../utils/temp.js';
+import { removeOldTempDirs, TempDir } from '../../../utils/temp.js';
 import { isScriptTimeoutMessage } from '../../../utils/operation-timeouts.js';
 import { isRemote } from '../../../core/remote-guard.js';
 import { remoteDocuments } from '../../../core/remote-documents.js';
@@ -1663,6 +1663,9 @@ function openRawDocument(path: string, docs: readonly ListedDoc[]): ToolResult |
   });
 }
 
+/** The folder of a raw's copy. One that Photoshop was still reading stays, and goes when a raw is opened a day later. */
+const RAW_COPY = 'editmamei-raw-';
+
 /**
  * The raw default: keep the sidecar's settings, or write a starting pass into a new one when the
  * file has none (a new .xmp beside it, never over another file's), then open the raw as a 16-bit
@@ -1684,7 +1687,8 @@ export async function openRaw(
   if (!isRemote()) return developRaw(a, ctx, path, path, settings);
   // Nothing is written beside a photo from another device: the settings go beside a copy. The smart object holds the raw
   // itself, so the copy is not needed once it is open.
-  const dir = await TempDir.create('editmamei-raw-');
+  await removeOldTempDirs(RAW_COPY, 24 * 60 * 60 * 1000);
+  const dir = await TempDir.create(RAW_COPY);
   let reading = false;
   try {
     const copy = dir.path(basename(path));

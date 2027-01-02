@@ -1,6 +1,10 @@
 import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { render } from 'svelte/server';
+
+vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(async () => null) }));
+
+import { invoke } from '@tauri-apps/api/core';
 import UpdateBanner from '../src/lib/UpdateBanner.svelte';
 import InstallUpdate from '../src/lib/InstallUpdate.svelte';
 import { chat } from '../src/lib/chat/chat.svelte';
@@ -77,6 +81,44 @@ describe('when the app opens', () => {
       await started;
       expect(u.update).toEqual(button);
     }
+  });
+
+  it('offers what it found also when the button was pressed meanwhile and that check fails', async () => {
+    // The one ends before the other, either way round.
+    for (const first of ['launch', 'button'] as const) {
+      let found!: (v: UpdateInfo) => void;
+      let fail!: (e: Error) => void;
+      const { calls, u } = make('check', {
+        checkAtLaunch: vi.fn(() => new Promise<UpdateInfo>((r) => (found = r))),
+        check: () => new Promise((_, r) => (fail = r))
+      });
+      const started = u.start();
+      await vi.waitFor(() => expect(calls.checkAtLaunch).toHaveBeenCalled());
+      const checking = u.check();
+      if (first === 'launch') {
+        found(V2);
+        await started;
+        fail(new Error('down'));
+        await checking;
+      } else {
+        fail(new Error('down'));
+        await checking;
+        found(V2);
+        await started;
+      }
+      expect(u.offered, first).toEqual(V2);
+      expect(u.note).toBe('down');
+    }
+  });
+
+  it('gives way to the button that finds no update while both run', async () => {
+    let answer!: (v: null) => void;
+    const { u } = make('check', { check: () => new Promise((r) => (answer = r)) });
+    const checking = u.check();
+    await u.start();
+    answer(null);
+    await checking;
+    expect(u.update).toBeNull();
   });
 });
 
@@ -287,6 +329,53 @@ describe('installing', () => {
     await checking;
     await u.install();
     expect(calls.install).toHaveBeenCalledTimes(1);
+  });
+
+  it('saves the chat first when its newest turn still waits for that, and only then', async () => {
+    vi.useFakeTimers();
+    const did: string[] = [];
+    vi.mocked(invoke).mockImplementation(async (cmd: string) => {
+      if (cmd !== 'chat_save') return null;
+      await new Promise((r) => setTimeout(r, 50));
+      did.push('saved');
+      return 'chat-1';
+    });
+    const { u } = make('check', { install: async () => void did.push('installed') });
+    await u.start();
+    chat.messages = [{ role: 'user', text: 'Warm this up' }];
+    const history = (chat as unknown as { history: { turnEnded(): void } }).history;
+    try {
+      history.turnEnded();
+      let done = u.install(() => chat.saveNow());
+      await vi.advanceTimersByTimeAsync(100);
+      await done;
+      expect(did).toEqual(['saved', 'installed']);
+      expect(chat.savedId).toBe('chat-1');
+      // Nothing waits any more, so nothing is written again.
+      u.installing = false;
+      done = u.install(() => chat.saveNow());
+      await vi.advanceTimersByTimeAsync(2000);
+      await done;
+      expect(did).toEqual(['saved', 'installed', 'installed']);
+    } finally {
+      chat.clear();
+      vi.mocked(invoke).mockReset().mockResolvedValue(null);
+      vi.useRealTimers();
+    }
+  });
+
+  it('is not held up by a chat that cannot be saved', async () => {
+    vi.useFakeTimers();
+    for (const save of [() => new Promise<void>(() => {}), () => Promise.reject(new Error('disk'))]) {
+      const { calls, u } = make('check');
+      await u.start();
+      const done = u.install(save);
+      expect(u.installing).toBe(true);
+      await vi.advanceTimersByTimeAsync(3000);
+      await done;
+      expect(calls.install).toHaveBeenCalledTimes(1);
+    }
+    vi.useRealTimers();
   });
 
   it('tells the person what happens to their chat', () => {

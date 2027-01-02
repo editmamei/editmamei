@@ -154,6 +154,12 @@ describe('small tools', () => {
     });
   });
 
+  it('say how narrow each kind of letters goes', () => {
+    const { description } = SMALL_TOOLS.change_font;
+    expect(description).toContain('width (1 normal, 1.35 wide; narrow is 0.55 for clean letters, 0.7 for marker and script, 0.8 for geometric)');
+    expect(description).not.toContain('0.7 narrow');
+  });
+
   it('change nothing of a font when an entry is no change, and say what one looks like', () => {
     const change = (changes: unknown, letters: unknown = []) => toVerbCall({ id: 'c', name: 'change_font', args: { font: 'f1:A', changes, letters } });
     const weight = { setting: 'weight', value: 120 };

@@ -15,13 +15,14 @@ import {
   parentFolder,
   readPaths,
   samePath,
+  savedByName,
   saysYes,
   sidecarPaths,
   sidecarUse,
   writePaths,
   type ApprovalNeed
 } from './tools';
-import type { ToolInfo } from './types';
+import type { EditorName, ToolInfo } from './types';
 import type { ToolCall } from './types';
 
 export type Answer = 'allow' | 'allow-chat' | 'allow-folder' | 'deny';
@@ -84,7 +85,9 @@ export class ApprovalPolicy {
     private mode: () => ApprovalMode = () => 'risky',
     private realPath: RealPath = async () => null,
     private places: () => Promise<Places> = async () => ({ work: null, temp: null, home: null }),
-    private entryAt: EntryAt = async () => false
+    private entryAt: EntryAt = async () => false,
+    /** The editor a call goes to, or null when it is not known. */
+    private editorOf: (call: ToolCall) => EditorName | null = () => null
   ) {}
 
   /**
@@ -117,7 +120,9 @@ export class ApprovalPolicy {
     // These come first, in every mode, once per call: a file read or saved outside the allowed places, a file replaced
     // or changed, and credits spent.
     const reads = readPaths(call.name, call.args);
-    const writes = writePaths(call.name, call.args);
+    // PhotoCraft puts a file without a folder in its own output folder, the only one it writes to. No other editor takes one.
+    const inItsOwn = savedByName(call.name, call.args) && this.editorOf(call) === 'PhotoCraft';
+    const writes = inItsOwn ? [] : writePaths(call.name, call.args);
     const always: ApprovalNeed = {
       destructive: this.lookup(call.name)?.annotations?.destructiveHint === true,
       everyTime: true,

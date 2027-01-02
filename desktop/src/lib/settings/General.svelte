@@ -87,8 +87,7 @@
     try {
       settings = await getSettings();
       // The rest of the app follows the file, also after a reset or a change made elsewhere.
-      engine.pinnedEditor = settings.editor;
-      engine.defaultEditor = settings.default_editor ?? 'auto';
+      engine.followSettings(settings);
       error = '';
       errorDetail = '';
     } catch (e) {

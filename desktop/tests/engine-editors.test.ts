@@ -90,6 +90,87 @@ describe('Check again', () => {
   });
 });
 
+describe('questions about the editor that overlap', () => {
+  const status = (documents: number) =>
+    ({ content: [], structuredContent: { editors: [{ editor: 'photocraft', loaded: true }], documents: Array(documents).fill({ document: 'pc:0' }), unreachable: [] } }) as never;
+  const answers: ((v: never) => void)[] = [];
+  beforeEach(() => {
+    Object.assign(found, { photoshop: false, gimp: false, photocraft: true });
+    started();
+    engine.ping = null;
+    answers.length = 0;
+    callTool.mockReset().mockImplementation(() => new Promise((r) => answers.push(r)));
+  });
+  afterEach(() => void callTool.mockReset());
+
+  it('keep the newer answer, also when the older one comes last', async () => {
+    const both = [engine.runPing(), engine.runPing()];
+    await vi.waitFor(() => expect(answers).toHaveLength(2));
+    answers[1](status(2));
+    await both[1];
+    answers[0](status(1));
+    await both[0];
+    expect(engine.ping?.data).toMatchObject({ connected: true, open_documents: 2 });
+  });
+
+  it('keep the older answer until the newer one is there', async () => {
+    const both = [engine.runPing(), engine.runPing()];
+    await vi.waitFor(() => expect(answers).toHaveLength(2));
+    answers[0](status(1));
+    await both[0];
+    expect(engine.ping?.data).toMatchObject({ open_documents: 1 });
+    answers[1](status(2));
+    await both[1];
+    expect(engine.ping?.data).toMatchObject({ open_documents: 2 });
+  });
+
+  it('say nothing about the engine that started since', async () => {
+    const old = engine.runPing();
+    await vi.waitFor(() => expect(answers).toHaveLength(1));
+    started();
+    engine.ping = null;
+    answers[0](status(1));
+    await old;
+    expect([engine.ping, engine.loadedEditors]).toEqual([null, []]);
+  });
+});
+
+describe('an engine that the chat starts again', () => {
+  /** A start, without a process. */
+  const starting = () =>
+    vi.spyOn(engine, 'connect').mockImplementation(async () => {
+      started();
+      engine.ping = null;
+    });
+  const wanted = (yes: boolean) => ((engine as unknown as { wanted: boolean }).wanted = yes);
+  beforeEach(() => {
+    callTool.mockReset().mockResolvedValue({
+      content: [],
+      structuredContent: { editors: [{ editor: 'photocraft', loaded: true }], documents: [], unreachable: [] }
+    } as never);
+    starting();
+    engine.status = 'error';
+    engine.ping = null;
+  });
+  afterEach(() => void vi.restoreAllMocks());
+
+  it('is asked about the editor again, for the screen that asked before', async () => {
+    wanted(true);
+    await engine.ready();
+    await vi.waitFor(() => expect(engine.ping?.data).toMatchObject({ connected: true }));
+    callTool.mockClear();
+    await engine.ready();
+    expect(callTool).not.toHaveBeenCalled();
+  });
+
+  it('is asked nothing when no screen did', async () => {
+    wanted(false);
+    await engine.ready();
+    await new Promise((r) => setTimeout(r, 5));
+    expect(callTool).not.toHaveBeenCalled();
+  });
+});
+
 describe('an editor that has not answered yet', () => {
   const WAIT = 15_000;
   const status = (unreachable: string[]) =>

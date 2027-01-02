@@ -83,6 +83,8 @@ pub enum Why {
     Refused,
     /// It is gone in the account, and Windows has no Recycle Bin for it.
     NoBin,
+    /// It is gone in the account, and could not be moved from here so far. It is tried again.
+    InUse,
 }
 
 #[derive(Clone, Debug)]

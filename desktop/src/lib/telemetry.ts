@@ -94,7 +94,8 @@ export function lastReplyError(messages: ChatMsg[], from: number): string | unde
 
 export interface RunFacts {
   mode: 'plan' | 'edit';
-  end: TurnEnd;
+  /** Null when nothing was sent: the message counts, and no run began that could end. */
+  end: TurnEnd | null;
   steps: number;
   toolCalls: number;
   panels: number;
@@ -108,7 +109,7 @@ export function runBumps(r: RunFacts): Bump[] {
   const out: Bump[] = [
     { name: 'chat_runs' },
     { name: r.mode === 'plan' ? 'runs_plan' : 'runs_edit' },
-    { name: END_COUNTER[r.end] }
+    ...(r.end ? [{ name: END_COUNTER[r.end] }] : [])
   ];
   if (r.steps > 0) out.push({ name: 'chat_steps', n: r.steps });
   if (r.toolCalls > 0) out.push({ name: 'chat_tool_calls', n: r.toolCalls });

@@ -201,23 +201,50 @@ interface Pick {
   own?: string;
 }
 
+/** Words that may choose a mindset, whichever there are ("by the Headliner", "Brand Keeper style"). */
+const CHOOSES_MINDSET = /\b(?:by|like|use|using) the\b|\b(?:style|mindset)\b/i;
+
+interface Planned {
+  request: string;
+  document?: string;
+  image?: number;
+  pick: Pick;
+  photo: unknown;
+  goAhead?: boolean;
+  /** The checklist handed in last. */
+  list?: unknown;
+}
+
 /** The conversation's last plan, so that marking a subject keeps its mindset and doesn't repeat the whole plan. */
 export class LastPlan {
-  private last: { request: string; document?: string; image?: number; pick: Pick; photo: unknown; goAhead?: boolean } | undefined;
+  private last: Planned | undefined;
+  /** The person sent a message after that plan. */
+  private earlier = false;
 
   clear(): void {
     this.last = undefined;
   }
 
-  set(plan: { request: string; document?: string; image?: number; pick: Pick; photo: unknown; goAhead?: boolean }): void {
-    this.last = plan;
+  /** The person sends a message: other words may now be another request. Each chat that plans with this has to say so. */
+  newMessage(): void {
+    this.earlier = true;
   }
 
-  /** The plan this call is about: the same request, and no other photo named. A changed request is planned afresh. */
+  set(plan: Planned): void {
+    this.last = plan;
+    this.earlier = false;
+  }
+
+  /**
+   * The plan a call that marks something is about: of the same photo, as far as the call says. A model often words one
+   * request in a new way, so within one message only words that choose a mindset are planned afresh. After the next
+   * message, all other words are.
+   */
   matching(request: string, document: string | undefined, image: number | undefined) {
     const l = this.last;
-    if (!l || l.request !== request || l.image !== image) return undefined;
-    return document && l.document && document !== l.document ? undefined : l;
+    if (!l || l.image !== image) return undefined;
+    if (l.request === request) return document && l.document && document !== l.document ? undefined : l;
+    return this.earlier || CHOOSES_MINDSET.test(request) || (document && document !== (l.document ?? l.photo)) ? undefined : l;
   }
 }
 
@@ -276,10 +303,10 @@ export function callPlanner(planner: string, given: Record<string, unknown>, cal
 
 /**
  * Runs the app-side tool: find the mindset for the user's words, then plan the open photo with it. With `subject` or
- * `story` on a photo `lastPlan` already planned for the same request, it only marks them. op=review reviews the edit.
+ * `story` on a photo `lastPlan` already planned, it only marks them. op=review reviews the edit.
  * A design is planned without a photo unless one is named: then that document is the design, already open.
  * Where a photo's words ask for no mindset, `first` is the one that plans, if the person set one.
- * `list`: what the person asked for; it goes with the plan, and not again when only the subject is marked.
+ * `list`: what the person asked for; it goes with the plan, and with a mark only when it is not the one handed in before.
  * With `goAhead` (Edit mode: the person asked for the edit) the plan carries on where it would first wait for a yes.
  */
 export async function planWithMindset(
@@ -291,9 +318,10 @@ export async function planWithMindset(
   first?: string,
   list?: unknown
 ): Promise<Outcome> {
-  const args = Object.fromEntries(Object.entries(given).filter(([, v]) => !isEmpty(v)));
   const verb = planner === PLAN_VERB;
   const fields = Object.keys((verb ? MINDSET_TOOL_SPEC_VERBS : MINDSET_TOOL_SPEC).inputSchema.properties as object);
+  // A switch that this tool does not have and that is off asks for nothing.
+  const args = Object.fromEntries(Object.entries(given).filter(([k, v]) => !isEmpty(v) && (v !== false || fields.includes(k))));
   const nothing = args.op === 'review' ? 'nothing was reviewed' : 'nothing was planned';
   const unknown = Object.keys(args).filter((k) => !fields.includes(k));
   if (unknown.length) {
@@ -335,6 +363,9 @@ export async function planWithMindset(
 
   const request = str(args.request)?.slice(0, 300);
   if (!request) return refuse('"request" is needed: the user\'s own words about the edit.');
+  if (args.sees !== undefined && !Array.isArray(args.sees)) {
+    return refuse('"sees" must be a list of what you see in the photo, a few words each, like ["waterfall", "hills"], so nothing was planned.');
+  }
 
   const planned = marking ? lastPlan.matching(request, document, image) : undefined;
   // Planned as a photo and now said to be a design: that plan is not the one to mark.
@@ -367,9 +398,10 @@ export async function planWithMindset(
     }
   }
 
+  const listed = !isEmpty(list) && !(before && JSON.stringify(before.list) === JSON.stringify(list));
   const planWith = ({ mindset, style, job, own }: Pick): Promise<Raw> => {
     const planArgs: Record<string, unknown> = { op: 'plan', ...(own ? { my_mindset: own } : { mindset }), ...photoArgs, ...marks };
-    if (!before && !isEmpty(list)) planArgs.checklist = list;
+    if (listed) planArgs.checklist = list;
     if (style) planArgs.style = style;
     if (job) planArgs.job = job;
     return goAhead ? planGoingAhead(planner, planArgs, call) : call(planner, planArgs);
@@ -385,7 +417,12 @@ export async function planWithMindset(
   const plan = outcomeFromResult(raw);
   if (plan.isError) return plan;
   const photo = photoOf(raw.structuredContent);
-  lastPlan.set({ request, document, image, pick, photo, goAhead });
+  if (before && before.request !== request && photo !== before.photo) {
+    // Another photo is open now, and the words are not those of that plan either: its mindset was not meant for this one.
+    lastPlan.clear();
+    return planWithMindset(given, planner, call, lastPlan, goAhead, first, list);
+  }
+  lastPlan.set({ request, document, image, pick, photo, goAhead, list: listed ? list : before?.list });
   // A plan that still waits for a yes does not hold once the person lets the chat edit.
   if (before && !!before.goAhead === goAhead && photo !== undefined && photo === before.photo) {
     const what = [marks.subject !== undefined ? 'subject' : '', marks.story !== undefined ? 'story elements' : ''].filter(Boolean).join(' and ');
@@ -393,7 +430,8 @@ export async function planWithMindset(
       ...plan,
       text:
         `Marked the ${what}. The plan you already have (${pick.name}) still holds: carry on with it. ` +
-        'To read the whole plan again, call this without subject and story.'
+        'To read the whole plan again, call this without subject and story.' +
+        (listed ? `\n\n${lastText(raw)}` : '')
     };
   }
   // The whole plan, not the usual cut at MAX_RESULT_TEXT: its later stages (color, sharpening with the settings each
@@ -407,6 +445,9 @@ export async function planWithMindset(
 
 /** Most plan text passed on; real plans run about 10 to 15 thousand characters. */
 export const MAX_PLAN_TEXT = 40_000;
+
+/** A result's last text part: where a checklist came with a plan, what the engine says of the list. */
+const lastText = (raw: Raw): string => fullText({ content: Array.isArray(raw.content) ? raw.content.filter((c) => c?.type === 'text').slice(-1) : [] });
 
 /** A result's text parts joined, cut only at MAX_PLAN_TEXT. */
 export function fullText(raw: Raw): string {

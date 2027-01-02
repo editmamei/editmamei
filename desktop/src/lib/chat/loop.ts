@@ -51,8 +51,9 @@ export interface TurnDeps {
   /**
    * Tools load by family: the model is offered the core and the families loaded so far in this conversation, loads
    * more with load_tools (answered here, never by runTool), and a call to a tool whose family is not loaded loads it.
+   * A function is asked at each step, where the tools depend on what the turn has opened.
    */
-  catalog?: ToolCatalog;
+  catalog?: ToolCatalog | (() => ToolCatalog);
   runTool: (call: ToolCall, signal: AbortSignal) => Promise<ToolRun>;
   /**
    * Tools the chat denies (tools.ts, CHAT_DENIED) that this host runs all the same, because what stands behind it holds
@@ -98,8 +99,8 @@ export type TurnEnd = 'done' | 'step_limit' | 'stuck' | 'stopped' | 'error';
 export type RunEnd = TurnEnd | 'pause' | 'halted';
 
 /**
- * Thrown by the provider's `complete` or by `runTool` (not by `needsApproval` or `approve`) to end the turn on purpose
- * (a limit was reached, the account signed out). The turn stops with `notice` shown to the person, and the calls not yet
+ * Thrown by the provider's `complete` or by `runTool` (not by `approve`, where any throw is a no) to end the turn on
+ * purpose (a limit was reached, the account signed out). The turn stops with `notice` shown to the person, and the calls not yet
  * run are answered as not run.
  */
 export class TurnHalt extends Error {
@@ -119,11 +120,13 @@ export interface TurnState {
   steps: number;
   lastCalls: string;
   repeats: number;
-  /** Failures in a row, by tool name. */
+  /** Failures in a row, by the name of the tool that ran: for a small tool its verb. */
   failures: Record<string, number>;
   /** With `moveOn`: the tools switched off for this turn, and how many steps asked for a repeat or for one of them. */
   off?: string[];
   held?: number;
+  /** The small tools seen to run as one that is switched off: no longer offered either, and not counted as switched off. */
+  hidden?: string[];
 }
 
 /** A fresh set of counters: one for each message the person sends, kept across that turn's pauses. */
@@ -173,6 +176,7 @@ export function settleInterrupted(history: ChatMsg[]): boolean {
       // A call still waiting for the person's answer never ran.
       const asking = m.approval?.state === 'asking';
       if (asking) m.approval = { ...m.approval!, state: 'denied' };
+      delete m.runs;
       finish(m, { text: asking ? NOT_STARTED_TEXT : INTERRUPTED_TEXT, images: [], isError: true });
       changed = true;
     }
@@ -180,11 +184,15 @@ export function settleInterrupted(history: ChatMsg[]): boolean {
   let at = history.length - 1;
   while (at >= 0 && history[at].role !== 'assistant') at--;
   if (at < 0) return changed;
+  // Each answer goes where it belongs in the order of the calls: a provider refuses one that comes after a later message.
   const reply = history[at] as Assistant;
-  const answered = new Set(history.slice(at + 1).flatMap((m) => (m.role === 'tool' ? [m.callId] : [])));
   for (const c of reply.toolCalls) {
-    if (answered.has(c.id)) continue;
-    history.push({ role: 'tool', callId: c.id, name: c.name, args: c.args, text: NOT_STARTED_TEXT, images: [], isError: true });
+    const answer = history.findIndex((m, i) => i > at && m.role === 'tool' && m.callId === c.id);
+    if (answer >= 0) {
+      at = answer;
+      continue;
+    }
+    history.splice(++at, 0, { role: 'tool', callId: c.id, name: c.name, args: c.args, text: NOT_STARTED_TEXT, images: [], isError: true });
     changed = true;
   }
   return changed;
@@ -226,8 +234,6 @@ export async function runServerTurn(history: ChatMsg[], deps: ServerTurnDeps, si
 
 async function run(history: ChatMsg[], deps: ServerTurnDeps, signal: AbortSignal): Promise<RunEnd> {
   const maxSteps = deps.maxSteps ?? DEFAULT_MAX_STEPS;
-  const catalog = deps.catalog;
-  const toolSet = catalog ? { all: catalog.specs, deferred: new Set(catalog.specs.map((s) => s.name).filter((n) => !catalog.core.has(n))) } : undefined;
   const state = deps.state ?? newTurnState();
   const failures = state.failures;
   const denied = (name: string) => isChatDenied(name) && !(HOST_MAY_ALLOW.has(name) && deps.allowed?.has(name));
@@ -239,17 +245,23 @@ async function run(history: ChatMsg[], deps: ServerTurnDeps, signal: AbortSignal
       Object.defineProperty(failures, name, { value: n, enumerable: true, writable: true, configurable: true });
     } else delete failures[name];
   };
+  const hide = (name: string) => {
+    if (!state.hidden?.includes(name)) state.hidden = [...(state.hidden ?? []), name];
+  };
   // Awaited only when there is one, so the app's turn keeps its timing.
   const onChange = deps.onChange;
 
-  for (; state.steps < maxSteps; state.steps++) {
+  while (state.steps < maxSteps) {
     if (deps.shouldPause?.()) return 'pause';
+    const catalog = typeof deps.catalog === 'function' ? deps.catalog() : deps.catalog;
+    const toolSet = catalog ? { all: catalog.specs, deferred: new Set(catalog.specs.map((s) => s.name).filter((n) => !catalog.core.has(n))) } : undefined;
     history.push({ role: 'assistant', text: '', toolCalls: [] });
     const msg = history[history.length - 1] as Assistant; // the reactive proxy, so streamed text shows up
     // What is loaded comes from the conversation itself, so it holds across turns and in a reopened chat.
     const loaded = catalog ? loadedTools(history, catalog) : new Set<string>();
     const off = new Set(state.off);
-    const tools = (catalog ? toolsNow(catalog, loaded) : deps.tools).filter((t) => !off.has(t.name));
+    const gone = new Set([...off, ...(state.hidden ?? [])]);
+    const tools = (catalog ? toolsNow(catalog, loaded) : deps.tools).filter((t) => !gone.has(t.name));
     const offered = new Set(tools.map((t) => t.name));
     let reply;
     try {
@@ -329,8 +341,10 @@ async function run(history: ChatMsg[], deps: ServerTurnDeps, signal: AbortSignal
 
     const tooMany = reply.toolCalls.length > MAX_CALLS_PER_REPLY;
     if (tooMany) msg.toolCalls = reply.toolCalls.slice(0, MAX_CALLS_PER_REPLY);
-    let halt: TurnHalt | null = null;
+    let halt = null as TurnHalt | null;
     let askedOff: string | undefined;
+    /** The newest card of this step by the name its failures count under. */
+    const cards = new Map<string, Tool>();
     for (const call of msg.toolCalls) {
       history.push({
         role: 'tool',
@@ -355,31 +369,48 @@ async function run(history: ChatMsg[], deps: ServerTurnDeps, signal: AbortSignal
         finish(card, { text: HELD_TEXT, images: [], isError: true });
         continue;
       }
-      if (off.has(call.name)) {
+      const count = (name: string, failed: boolean) => {
+        tally(name, failed);
+        cards.set(name, card);
+      };
+      // A host's function that throws answers its call, like a tool that does: no card is left waiting.
+      const threw = (e: unknown, name: string) => {
+        const stop = asHalt(e);
+        if (stop) {
+          halt = stop;
+          finish(card, { text: stop.notice, images: [], isError: true });
+          return;
+        }
+        const aborted = isAbort(e, signal);
+        finish(card, { text: aborted ? 'Stopped by the user.' : errorText(e), images: [], isError: true });
+        if (!aborted) count(name, true);
+      };
+      if (gone.has(call.name)) {
         askedOff = call.name;
         finish(card, { text: OFF_TEXT(call.name), images: [], isError: true });
         continue;
       }
       if (denied(call.name)) {
         finish(card, { text: `"${call.name}" is not available in the chat.`, images: [], isError: true });
-        tally(call.name, true);
+        count(call.name, true);
         continue;
       }
       if (catalog && call.name === LOAD_TOOLS) {
         // The app's own tool: it only changes which tools the model sees, so it is never asked about, in either mode.
-        const run = runLoadTools(call.args, catalog, loaded);
+        const run = runLoadTools(call.args, catalog, loaded, gone);
         finish(card, run);
         if (run.loaded?.length) {
           card.loaded = run.loaded;
           for (const n of run.loaded) loaded.add(n);
         }
-        tally(call.name, run.isError);
+        // With moveOn it is never switched off: without it no other family could be reached.
+        if (!deps.moveOn) count(call.name, run.isError);
         continue;
       }
       if (!offered.has(call.name)) {
         // A tool the chat has, whose family is not loaded: load it and have the model call again (it never saw the
         // tool's settings). Not a failure: the next call goes through.
-        const load = catalog ? autoLoad(call.name, catalog, loaded) : null;
+        const load = catalog ? autoLoad(call.name, catalog, loaded, gone) : null;
         if (load) {
           finish(card, load);
           // Set even when empty (loaded earlier in this reply): the screen leaves a held call out (steps.ts).
@@ -392,23 +423,42 @@ async function run(history: ChatMsg[], deps: ServerTurnDeps, signal: AbortSignal
           images: [],
           isError: true
         });
-        tally(call.name, true);
+        count(call.name, true);
         continue;
       }
-      // A small tool's call runs as its verb's call, so every check from here on sees the verb. The card and the model
-      // keep the call as it was made.
-      const verbCall = typeof deps.smallTools === 'function' ? deps.smallTools(call) : deps.smallTools ? toVerbCall(call) : call;
+      // A small tool's call runs as its verb's call, so every check from here on sees the verb, and the verb is what is
+      // counted and switched off. The card and the model keep the call as it was made.
+      let verbCall: ToolCall;
+      try {
+        verbCall = typeof deps.smallTools === 'function' ? deps.smallTools(call) : deps.smallTools ? toVerbCall(call) : call;
+      } catch (e) {
+        threw(e, call.name);
+        continue;
+      }
+      if (off.has(verbCall.name)) {
+        askedOff = call.name;
+        hide(call.name);
+        finish(card, { text: OFF_TEXT(call.name), images: [], isError: true });
+        continue;
+      }
       if (verbCall.invalid) {
         finish(card, { text: verbCall.invalid, images: [], isError: true });
-        tally(call.name, true);
+        count(verbCall.name, true);
         continue;
       }
       if (denied(verbCall.name)) {
         finish(card, { text: `"${verbCall.name}" is not available in the chat.`, images: [], isError: true });
-        tally(call.name, true);
+        count(verbCall.name, true);
         continue;
       }
-      const need = (await deps.needsApproval?.(verbCall)) ?? null;
+      let need: ApprovalNeed | null;
+      try {
+        need = (await deps.needsApproval?.(verbCall)) ?? null;
+      } catch (e) {
+        // Nobody could say whether it has to ask, so it does not run.
+        threw(e, verbCall.name);
+        continue;
+      }
       if (signal.aborted) {
         finish(card, { text: 'Not run: the user stopped the turn.', images: [], isError: true });
         continue;
@@ -419,6 +469,7 @@ async function run(history: ChatMsg[], deps: ServerTurnDeps, signal: AbortSignal
           continue;
         }
         card.approval = { ...need, state: 'asking' };
+        if (verbCall !== call) card.runs = { name: verbCall.name, args: verbCall.args };
         // Saved while it asks: cut short here, the call never ran.
         if (onChange) await onChange();
         let ok = false;
@@ -427,6 +478,7 @@ async function run(history: ChatMsg[], deps: ServerTurnDeps, signal: AbortSignal
         } catch {
           ok = false;
         }
+        delete card.runs;
         if (!ok || signal.aborted) {
           card.approval = { ...need, state: 'denied' };
           finish(
@@ -444,19 +496,14 @@ async function run(history: ChatMsg[], deps: ServerTurnDeps, signal: AbortSignal
       try {
         const run = await deps.runTool(verbCall, signal);
         finish(card, run);
-        if (!run.notRun) tally(call.name, run.isError);
+        if (!run.notRun) count(verbCall.name, run.isError);
       } catch (e) {
-        const stop = asHalt(e);
-        if (stop) {
-          halt = stop;
-          finish(card, { text: stop.notice, images: [], isError: true });
-          continue;
-        }
-        const aborted = isAbort(e, signal);
-        finish(card, { text: aborted ? 'Stopped by the user.' : errorText(e), images: [], isError: true });
-        if (!aborted) tally(call.name, true);
+        threw(e, verbCall.name);
       }
     }
+    // Counted before the save, so a run that is cut short right after it does not lose the count.
+    state.steps++;
+    if (askedOff !== undefined) state.held = (state.held ?? 0) + 1;
     if (onChange && msg.toolCalls.length) await onChange();
     if (halt) {
       history.push({ role: 'notice', text: halt.notice });
@@ -474,30 +521,30 @@ async function run(history: ChatMsg[], deps: ServerTurnDeps, signal: AbortSignal
       return 'stuck';
     }
     // Not a failure and, with other settings each time, not a repeat: without a count of its own nothing would end it.
-    if (askedOff !== undefined) {
-      state.held = (state.held ?? 0) + 1;
-      if (state.held > MOVE_ON_LIMIT) {
-        history.push({
-          role: 'notice',
-          text: `The assistant kept asking for "${askedOff}", which keeps failing, so it paused. Say "continue" to let it try again, or tell it what to do differently.`
-        });
-        return 'stuck';
-      }
-    }
-    let failing = deps.maxFailures ? Object.entries(failures).find(([, n]) => n >= deps.maxFailures!) : undefined;
-    if (failing && deps.moveOn && off.size < MOVE_ON_LIMIT) {
-      const [name] = failing;
-      state.off = [...off, name];
-      tally(name, false);
-      const card = [...history].reverse().find((m): m is Tool => m.role === 'tool' && m.name === name);
-      if (card) card.text += `\n\n${OFF_TEXT(name)}`;
-      if (onChange) await onChange();
-      failing = undefined;
-    }
-    if (failing) {
+    if (askedOff !== undefined && (state.held ?? 0) > MOVE_ON_LIMIT) {
       history.push({
         role: 'notice',
-        text: `"${failing[0]}" failed ${failing[1]} times in a row, so the assistant paused. Say "continue" to let it try again, or tell it what to do differently.`
+        text: `The assistant kept asking for "${askedOff}", which keeps failing, so it paused. Say "continue" to let it try again, or tell it what to do differently.`
+      });
+      return 'stuck';
+    }
+    const failing = deps.maxFailures ? Object.entries(failures).filter(([, n]) => n >= deps.maxFailures!) : [];
+    const switchedOff = deps.moveOn ? failing.splice(0, MOVE_ON_LIMIT - off.size) : [];
+    for (const [name] of switchedOff) {
+      state.off = [...(state.off ?? []), name];
+      tally(name, false);
+      const card = cards.get(name);
+      if (!card) continue;
+      // The model knows it by the name it called, which goes too.
+      if (card.name !== name) hide(card.name);
+      card.text += `\n\n${OFF_TEXT(card.name)}`;
+    }
+    if (switchedOff.length && onChange) await onChange();
+    if (failing.length) {
+      const [name, times] = failing[0]!;
+      history.push({
+        role: 'notice',
+        text: `"${cards.get(name)?.name ?? name}" failed ${times} times in a row, so the assistant paused. Say "continue" to let it try again, or tell it what to do differently.`
       });
       return 'stuck';
     }

@@ -367,7 +367,7 @@ describe('marking the subject and reviewing', () => {
     expect(out.text).not.toContain('THE WHOLE PLAN');
   });
 
-  it('plans afresh for other words, another photo, after clear, and when asked again without marks', async () => {
+  it('plans afresh for a mindset in the words, another photo, after clear, and when asked again without marks', async () => {
     const run = async (second: Record<string, unknown>, photo = 5, clear = false) => {
       const last = new LastPlan();
       const e = engine({ find: FOUND, plan: planned(5) });
@@ -378,12 +378,45 @@ describe('marking the subject and reviewing', () => {
       expect(out.text).toContain('THE WHOLE PLAN');
       return e2.calls.map((c) => c.args.op);
     };
-    expect(await run({ request: 'now in black and white', document: 'ps:5', subject })).toEqual(['find', 'plan']);
+    for (const words of ['the same by the Headliner', 'in the style of the Romantic', 'with the darkroom printer mindset'])
+      expect(await run({ request: words, document: 'ps:5', subject }), words).toEqual(['find', 'plan']);
+    expect(await run({ request: 'great for a print', document: 'ps:6', subject }, 6)).toEqual(['find', 'plan']);
     expect(await run({ request, document: 'ps:6', subject }, 6)).toEqual(['find', 'plan']);
     expect(await run({ request, document: 'ps:5', subject }, 5, true)).toEqual(['find', 'plan']);
     expect(await run({ request, document: 'ps:5' })).toEqual(['find', 'plan']);
     // No photo named and the active one changed: the engine's answer is for another photo, so the model gets its plan.
     expect(await run({ request, subject }, 6)).toEqual(['plan']);
+    // With other words as well, nothing says that the mindset was meant for it.
+    expect(await run({ request: 'great for a print', subject }, 6)).toEqual(['plan', 'find', 'plan']);
+  });
+
+  it('plans afresh for other words after the next message, and still marks for the same words', async () => {
+    const last = new LastPlan();
+    await planWithMindset({ request, document: 'ps:5' }, 'plan_edit', engine({ find: FOUND, plan: planned(5) }).call, last);
+    last.newMessage();
+    const same = engine({ plan: planned(5) });
+    expect((await planWithMindset({ request, document: 'ps:5', subject }, 'plan_edit', same.call, last)).text).toContain('still holds');
+    expect(same.calls.map((c) => c.args.op)).toEqual(['plan']);
+    last.newMessage();
+    const other = engine({ find: FOUND, plan: planned(5) });
+    const out = await planWithMindset({ request: 'now in black and white', document: 'ps:5', subject }, 'plan_edit', other.call, last);
+    expect(other.calls.map((c) => c.args.op)).toEqual(['find', 'plan']);
+    expect(out.text).toContain('THE WHOLE PLAN');
+    // That plan is of this message, so a mark in other words is about it.
+    const again = engine({ plan: planned(5) });
+    expect((await planWithMindset({ request: 'black and white', subject }, 'plan_edit', again.call, last)).text).toContain('still holds');
+  });
+
+  it.each([{ document: 'ps:5' }, {}])('keeps the mindset when the same photo is marked in other words (%o)', async (photo) => {
+    const last = new LastPlan();
+    const e = engine({ find: FOUND, plan: planned(5) });
+    await planWithMindset({ request, ...photo }, 'plan_edit', e.call, last);
+    for (const words of ['Make this great so I can print it', 'crop it for a print']) {
+      const again = engine({ find: { ...FOUND, structuredContent: { suggestions: [{ mindset: 'romantic', name: 'The Romantic' }] } }, plan: planned(5) });
+      const out = await planWithMindset({ request: words, document: 'ps:5', subject, story }, 'plan_edit', again.call, last);
+      expect(again.calls.map((c) => [c.args.op, c.args.mindset])).toEqual([['plan', 'landscape_purist']]);
+      expect(out.text).toContain('Marked the subject and story elements. The plan you already have (The Landscape Purist) still holds');
+    }
   });
 
   it('a mark the engine refuses is an error, not "marked"', async () => {
@@ -421,6 +454,23 @@ describe('marking the subject and reviewing', () => {
     const empty = { request, style: '', editor_options: {}, story: [], subject: null };
     expect((await planWithMindset(empty, 'plan_edit', e.call, new LastPlan())).isError).toBe(false);
     expect(e.calls[1]!.args).not.toHaveProperty('story');
+  });
+
+  it('takes a switch it does not know that is off as not given', async () => {
+    const e = engine({ find: FOUND, plan: planned(5) });
+    expect((await planWithMindset({ request, go_ahead: false, design: false }, 'plan_edit', e.call, new LastPlan())).isError).toBe(false);
+    expect(e.calls.map((c) => c.args.op)).toEqual(['find', 'plan']);
+    expect(JSON.stringify(e.calls)).not.toContain('go_ahead');
+    expect((await planWithMindset({ request, go_ahead: true }, 'plan_edit', e.call, new LastPlan())).text).toContain('has no "go_ahead"');
+  });
+
+  it('says what "sees" has to be, and plans nothing without it', async () => {
+    const e = engine({ find: FOUND, plan: planned(5) });
+    for (const sees of ['a waterfall', { a: 'waterfall' }, 3, true]) {
+      const out = await planWithMindset({ request, sees }, 'plan_edit', e.call, new LastPlan());
+      expect(out).toMatchObject({ isError: true, text: expect.stringMatching(/^"sees" must be a list .* so nothing was planned\.$/) });
+    }
+    expect(e.calls).toHaveLength(0);
   });
 
   it('a document id given as a number still names that photo; any other kind is refused, never dropped', async () => {

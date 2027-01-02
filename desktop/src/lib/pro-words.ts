@@ -24,6 +24,15 @@ export const heardFound = (v: unknown): ProFound => (typeof v === 'string' && Ob
 /** What to tell the person, or '' when there is nothing to add. */
 export const foundSentence = (found: ProFound | null): string => (found ? FOUND[found] : '');
 
+/** Why Pro is on and the engine does not have its tools: it has to start again, they are not here, or it does not run. */
+export type ProMissing = 'restart' | 'download' | 'engine';
+const MISSING: Record<ProMissing, string> = {
+  restart: 'Editmamei Pro is on. The engine loads its tools when it restarts.',
+  download: 'Editmamei Pro did not load. Its tools may still be downloading. If this stays, check your internet connection, then try again.',
+  engine: 'Editmamei Pro did not load, because the engine is not running.'
+};
+export const missingSentence = (missing: ProMissing): string => MISSING[missing];
+
 const LEFT: Record<ProLeft, string> = {
   off: 'You are signed out. Pro is off on this computer, and another computer can use its place.',
   off_here_only:

@@ -21,6 +21,7 @@ import {
 } from '../src/lib/chat/anthropic';
 import { IMAGES, OLDER_IMAGE_NOTE, OLDER_PHOTO_NOTE } from '../src/lib/chat/images';
 import { parseSettings, DEFAULT_SETTINGS } from '../src/lib/chat/settings.svelte';
+import { runTurn } from '../src/lib/chat/loop';
 import type { ChatMsg } from '../src/lib/chat/types';
 
 const IMG = { data: 'aGVsbG8=', mimeType: 'image/png' };
@@ -416,6 +417,30 @@ describe('Anthropic requests to current models', () => {
     const refused = parseAnthropicReply({ content: [{ type: 'text', text: 'partial' }], stop_reason: 'refusal' });
     expect(refused).toEqual({ text: '', toolCalls: [], stopReason: 'refusal' });
     expect(parseAnthropicReply({ content: [{ type: 'text', text: 'long' }], stop_reason: 'max_tokens' }).stopReason).toBe('length');
+  });
+
+  it('does not run a call that the length limit cut off, and runs the whole ones before it', async () => {
+    const use = (id: string, input: object) => ({ type: 'tool_use', id, name: 'layer', input });
+    const cut = { content: [use('a', { op: 'duplicate', layer: 'Sky' }), use('b', { op: 'delete' })], stop_reason: 'max_tokens' };
+    const replies = [cut, { content: [{ type: 'text', text: 'Done.' }], stop_reason: 'end_turn' }];
+    const ran: unknown[] = [];
+    const history: ChatMsg[] = [{ role: 'user', text: 'x' }];
+    await runTurn(
+      history,
+      {
+        provider: { id: 'anthropic', sendsImages: false, complete: async () => parseAnthropicReply(replies.shift()) },
+        system: 's',
+        tools: [{ name: 'layer', description: 'd', inputSchema: { type: 'object' } }],
+        runTool: async (c) => (ran.push(c.args), { text: 'ok', images: [], isError: false })
+      },
+      new AbortController().signal
+    );
+    expect(ran).toEqual([{ op: 'duplicate', layer: 'Sky' }]);
+    expect(history[3]).toMatchObject({ role: 'tool', callId: 'b', isError: true, text: expect.stringContaining('cut off and was not run') });
+    // A call that ends before the limit is whole, whatever comes after it.
+    const after = parseAnthropicReply({ content: [use('a', {}), { type: 'text', text: 'And n' }], stop_reason: 'max_tokens' });
+    expect(after.toolCalls[0]).not.toHaveProperty('invalid');
+    expect(parseAnthropicReply({ content: [use('a', {})], stop_reason: 'tool_use' }).toolCalls[0]).not.toHaveProperty('invalid');
   });
 
   it('names the model that answered when the fallback took over', () => {

@@ -11,6 +11,7 @@ import {
   type TurnDeps
 } from '../src/lib/chat/loop';
 import { approvalNeed, chatTools, pathArgLines, compactDescription, compactSchema, isChatDenied, lightSchema, prefersGimp, toToolSpecs } from '../src/lib/chat/tools';
+import { buildCatalog } from '../src/lib/chat/families';
 import { outcomeFromResult, summarize } from '../src/lib/chat/results';
 import { CancelledError, type ChatMsg, type Provider, type ProviderReply, type ToolCall } from '../src/lib/chat/types';
 
@@ -408,6 +409,134 @@ describe('runTurn', () => {
       expect(end).toBe('stuck');
       expect((history.at(-1) as { text: string }).text).toContain(`"t${MOVE_ON_LIMIT}" failed`);
     });
+
+    /** Runs the script with moveOn on tools by these names; every call of a name in `broken` (as it runs) fails. */
+    async function moveOn(names: string[], steps: ProviderReply[], broken: string[], extra: Partial<Parameters<typeof runServerTurn>[1]> = {}) {
+      const offered: string[][] = [];
+      const ran: string[] = [];
+      const history: ChatMsg[] = [{ role: 'user', text: 'x' }];
+      const state = extra.state ?? newTurnState();
+      const end = await runServerTurn(
+        history,
+        {
+          ...deps(provider(steps, offered)),
+          tools: names.map((name) => ({ name, description: 'd', inputSchema: { type: 'object' } })),
+          maxFailures: 3,
+          moveOn: true,
+          runTool: async (c) => {
+            ran.push(c.name);
+            return { text: 'ran', images: [], isError: broken.includes(c.name) };
+          },
+          ...extra,
+          state
+        },
+        new AbortController().signal
+      );
+      return { end, offered, ran, history, state, cards: history.filter((m) => m.role === 'tool') };
+    }
+    const asHistory = (c: ToolCall): ToolCall => (c.name === 'look' ? c : { ...c, name: 'history', args: { op: c.name, ...c.args } });
+
+    it('counts and switches off the verb, whichever small tool or name asked for it', async () => {
+      const steps = [bad(1, 'undo'), bad(2, 'redo'), bad(3, 'undo'), bad(4, 'redo'), bad(5, 'history'), bad(6, 'undo')];
+      const { end, offered, ran, state, cards } = await moveOn(['undo', 'redo', 'look', 'history'], steps, ['history'], { smallTools: asHistory });
+      expect(end).toBe('done');
+      // Three failures of the one verb, and not another run by any of its names.
+      expect(ran).toEqual(['history', 'history', 'history']);
+      expect(state.off).toEqual(['history']);
+      expect(cards[2]!.text).toMatch(/\n\nundo keeps failing, so it is switched off/);
+      expect(cards.slice(3).map((c) => c.text.split(' keeps failing')[0])).toEqual(['redo', 'history', 'undo']);
+      // What is switched off is not offered, and a small tool of it goes once it is known to be one.
+      expect(offered[3]).toEqual(['redo', 'look']);
+      expect(offered[4]).toEqual(['look']);
+    });
+
+    it('keeps what is switched off through a pause and a save', async () => {
+      const first = await moveOn(['undo', 'look'], [bad(1, 'undo'), bad(2, 'undo'), bad(3, 'undo')], ['history'], { smallTools: asHistory });
+      const state = JSON.parse(JSON.stringify(first.state)) as typeof first.state;
+      const second = await moveOn(['undo', 'look'], [bad(4, 'undo'), bad(5, 'look')], [], { smallTools: asHistory, state });
+      expect(second.offered[0]).toEqual(['look']);
+      expect(second.ran).toEqual(['look']);
+      expect(second.state.held).toBe(1);
+    });
+
+    it('switches off every tool that reaches the limit in one step', async () => {
+      const both = (n: number): ProviderReply => ({ text: '', toolCalls: [...bad(n, 'a').toolCalls, ...bad(n, 'b').toolCalls] });
+      const { end, offered, state, cards } = await moveOn(['a', 'b', 'c'], [both(1), both(2), both(3)], ['a', 'b']);
+      expect(end).toBe('done');
+      expect(state.off).toEqual(['a', 'b']);
+      expect(offered[3]).toEqual(['c']);
+      expect(cards.slice(-2).map((c) => c.text)).toEqual([expect.stringContaining('a keeps failing'), expect.stringContaining('b keeps failing')]);
+    });
+
+    it('never switches off load_tools, and does not name a tool as ready that is switched off', async () => {
+      const spec = (name: string) => ({ name, description: 'd', inputSchema: { type: 'object' } });
+      const catalog = buildCatalog(['preview', 'retouch', 'recolor', 'develop'].map(spec), {
+        verbFamilies: new Map([['preview', 'photos'], ...['retouch', 'recolor', 'develop'].map((n): [string, string] => [n, 'editing'])])
+      });
+      const load = (n: number, families: unknown): ProviderReply => ({ text: '', toolCalls: [{ id: `l${n}`, name: 'load_tools', args: { families } }] });
+      const steps = [
+        load(1, ['nope']),
+        load(2, ['none']),
+        load(3, []),
+        load(4, ['retouch']),
+        bad(1, 'retouch'),
+        bad(2, 'retouch'),
+        bad(3, 'retouch'),
+        bad(1, 'develop'),
+        bad(2, 'develop'),
+        bad(3, 'develop'),
+        bad(4, 'develop'),
+        load(5, ['retouch', 'raw']),
+        load(6, ['raw'])
+      ];
+      const { end, offered, state, cards } = await moveOn([], steps, ['retouch', 'develop'], { catalog });
+      expect(end).toBe('done');
+      expect(state.off).toEqual(['retouch', 'develop']);
+      expect(offered.at(-1)).toEqual(['preview', 'load_tools', 'recolor']);
+      expect(cards.at(-2)!.text).toMatch(/^Loaded Raw development \(every tool is switched off for now\); Retouch and objects \(recolor\)\. You can call these tools now\./);
+      expect(cards.at(-1)!.text).toMatch(/^Loaded Raw development \(every tool is switched off for now\)\. Loaded families: /);
+    });
+
+    it('counts a step and a refusal before it saves them', async () => {
+      const saved: string[] = [];
+      const state = { ...newTurnState(), off: ['a'] };
+      await moveOn(['a', 'b'], [bad(1, 'a')], [], { state, onChange: () => void saved.push(JSON.stringify(state)) });
+      expect(saved.map((s) => JSON.parse(s))).toEqual([expect.objectContaining({ steps: 1, held: 1 })]);
+    });
+  });
+
+  it('keeps what a small tool runs as on its card while it asks, and no longer', async () => {
+    for (const yes of [true, false]) {
+      const history: ChatMsg[] = [{ role: 'user', text: 'x' }];
+      const asking: unknown[] = [];
+      const script = scripted([{ text: '', toolCalls: [call('ps_ping', 'a')] }, { text: 'done', toolCalls: [] }]);
+      const extra: Partial<TurnDeps> = {
+        smallTools: (c) => ({ ...c, name: 'verb', args: { op: 'x' } }),
+        needsApproval: () => ({ destructive: false, everyTime: true }),
+        approve: async () => {
+          asking.push(structuredClone((history[2] as { runs?: unknown }).runs));
+          return yes;
+        }
+      };
+      await runTurn(history, deps(script, extra), new AbortController().signal);
+      expect(asking).toEqual([{ name: 'verb', args: { op: 'x' } }]);
+      expect(history[2]).not.toHaveProperty('runs');
+    }
+  });
+
+  it("answers the call when a host's function throws, and goes on", async () => {
+    for (const extra of [
+      { smallTools: () => { throw new Error('no such tool here'); } },
+      { needsApproval: async () => { throw new Error('no such tool here'); } }
+    ] satisfies Partial<TurnDeps>[]) {
+      const history: ChatMsg[] = [{ role: 'user', text: 'x' }];
+      let ran = 0;
+      const runTool = async () => (ran++, { text: 'ok', images: [], isError: false });
+      const script = scripted([{ text: '', toolCalls: [call('ps_ping', 'a')] }, { text: 'done', toolCalls: [] }]);
+      expect(await runTurn(history, deps(script, { ...extra, runTool }), new AbortController().signal)).toBe('done');
+      expect(ran).toBe(0);
+      expect(history[2]).toMatchObject({ role: 'tool', isError: true, pending: false, text: 'no such tool here' });
+    }
   });
 
   it("runs a host's own small tools through its function", async () => {

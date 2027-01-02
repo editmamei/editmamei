@@ -127,6 +127,8 @@ pub struct Done {
 
 /// How long a photo that went counts, in seconds.
 pub const DAY: u64 = 24 * 60 * 60;
+/// So many looks in a row a file that cannot go is tried soon again. After that it is at the usual pace, and the person is told.
+const TRIES: u32 = 3;
 
 #[derive(Default)]
 pub struct Sync {
@@ -143,6 +145,8 @@ pub struct Sync {
     now: u64,
     /// Photos on the list that the account did not give when it was asked for their bytes.
     unread: BTreeSet<Id>,
+    /// Files that were to go and could not, and at how many looks in a row.
+    held: BTreeMap<Place, u32>,
 }
 
 impl Sync {
@@ -251,15 +255,30 @@ impl Sync {
         let mut done = Done {
             ask: ask.clone(),
             left,
-            soon: soon || acts.iter().any(|a| !matches!(a, Act::Weigh { .. })),
+            soon,
             photos: 0,
         };
         self.asked = ask;
+        let mut held = std::mem::take(&mut self.held);
         for act in acts {
             if there.stopped() {
                 return Err(Fail::Stop);
             }
+            let calm = matches!(act, Act::Weigh { .. });
+            let goes = match &act {
+                Act::Remove { at, .. } => Some(at.clone()),
+                _ => None,
+            };
             let r = self.act(act, &cloud, here, there, keep);
+            if let (Some(at), Err(Fail::Changed)) = (goes, &r) {
+                let tries = held.remove(&at).unwrap_or(0).saturating_add(1);
+                self.held.insert(at.clone(), tries);
+                if tries >= TRIES {
+                    done.left.push((at, Why::InUse));
+                    continue;
+                }
+            }
+            done.soon |= !calm;
             match r {
                 // The file or the photo is not what it was: the next look sees what it is.
                 Ok(()) | Err(Fail::Changed) => {}

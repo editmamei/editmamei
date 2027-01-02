@@ -1,7 +1,9 @@
 //! Pro from the account against the fake account of connect/tests.rs and a license that lives in a folder of the test.
 
 use super::*;
-use crate::connect::tests::{Fake, changing_hands, fake, linked, undeletable, unlinked};
+use crate::connect::tests::{
+    Fake, changing_hands, fake, linked, undeletable, unlinked, unreadable,
+};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
 
@@ -449,6 +451,17 @@ async fn a_sign_in_that_ran_out_is_renewed_and_one_that_ended_leaves_pro_on() {
     assert!(!connect.status().linked);
     assert_eq!(here.deactivations(), 0);
     assert!(from_account(&here));
+}
+
+#[tokio::test]
+async fn a_keychain_that_cannot_be_read_is_no_sign_out() {
+    let f = fake().await;
+    has_pro(&f);
+    let here = Fixture::new();
+    *here.works.lock().unwrap() = Some(false);
+    let found = ProState::default().turn_on(&unreadable(&f), &here).await;
+    assert_eq!(found, Found::Unchecked);
+    assert!(here.keys().is_empty() && f.state.lock().unwrap().pro_asked.is_empty());
 }
 
 #[tokio::test]

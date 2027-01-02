@@ -523,6 +523,8 @@ fn plain_stem(name: &str) -> String {
     let stem: String = stem.chars().map(plain).take(80).collect();
     match stem.trim_matches([' ', '.']) {
         "" => "photo".into(),
+        // Windows goes by what stands before the first dot, so a number behind it is not enough.
+        s if is_device(s) => format!("_{s}"),
         s => s.into(),
     }
 }
@@ -530,7 +532,6 @@ fn plain_stem(name: &str) -> String {
 /// A name in `dir` that is not taken, as close to `name` as can be, for a photo that can be opened here.
 pub fn free_file(name: &str, ext: &str, dir: &Path) -> Option<PathBuf> {
     let stem = plain_stem(name);
-    // A name that Windows keeps for a device gets a number too, which makes it an ordinary one.
     (1..=999).find_map(|n| {
         let n = if n == 1 {
             String::new()
@@ -545,12 +546,7 @@ pub fn free_file(name: &str, ext: &str, dir: &Path) -> Option<PathBuf> {
 /// name that has no such extension.
 pub fn photo_file_name(name: &str) -> Option<String> {
     let ext = ext_of(Path::new(name));
-    is_photo(&ext).then(|| {
-        let stem = plain_stem(name);
-        // Windows goes by what stands before the first dot.
-        let kept = if is_device(&stem) { "_" } else { "" };
-        format!("{kept}{stem}.{ext}")
-    })
+    is_photo(&ext).then(|| format!("{}.{ext}", plain_stem(name)))
 }
 
 /// Every extension that a photo of the account may have: the ones that open here, and two more that are only kept.
@@ -565,7 +561,12 @@ pub fn addable() -> Vec<&'static str> {
 
 /// Whether this is the extension of a raw camera file that can be opened here.
 pub fn is_raw(ext: &str) -> bool {
-    RAW_EXTS.contains(&ext)
+    raw(ext).is_some()
+}
+
+/// The same extension, if it is one of those.
+pub fn raw(ext: &str) -> Option<&'static str> {
+    RAW_EXTS.iter().copied().find(|r| *r == ext)
 }
 
 /// Whether a photo with this extension can be opened here.
@@ -1161,7 +1162,8 @@ mod tests {
         assert_eq!(kept("a.jpg"), "a (unfinished 2).psd");
         assert_eq!(kept("a (unfinished).psd"), "a (unfinished 2).psd");
         assert_eq!(kept("..\\..\\up:x.jpg"), "_.._up_x (unfinished).psd");
-        assert_eq!(kept("con"), "con (unfinished).psd");
+        assert_eq!(kept("con"), "_con (unfinished).psd");
+        assert_eq!(kept("con.a.jpg"), "_con.a (unfinished).psd");
         assert_eq!(kept(" . "), "photo (unfinished).psd");
         assert!(kept(&"n".repeat(300)).len() < 110);
         let named = |n: &str| new_file(n, &p.shared.output).is_ok();

@@ -33,6 +33,11 @@ const OFF_WITH_WORK: Duration = Duration::from_secs(15);
 const OFF: Duration = Duration::from_secs(5);
 /// What the line puts around a result, in bytes, and more.
 const ROOM: usize = 512;
+/// How much a list of steps may have in its fields, in bytes. Connect drops all of them above 200,000 characters.
+const MAX_FIELDS: usize = 180_000;
+/// How much of the engine's own reason is told of a design that was cut short, in characters: what to do about it comes
+/// after it, and Connect passes on the first 600.
+const MAX_WHY: usize = 350;
 /// How long the calls have to end once remote control does: a stopped step, then turned off, then a look at what is open.
 pub const ENDING: Duration =
     Duration::from_secs(LAST_CHANCE.as_secs() + OFF_WITH_WORK.as_secs() + ASK.as_secs() + 3);
@@ -614,9 +619,14 @@ impl<H: Host> Session<H> {
                         made = Some(d);
                     }
                 }
-                let content = r.get_mut("content").and_then(Value::as_array_mut);
-                if let Some(c) = content.filter(|_| steps.full) {
-                    all.append(c);
+                if steps.full {
+                    if let Some(c) = r.get_mut("content").and_then(Value::as_array_mut) {
+                        all.append(c);
+                    }
+                    let fields = r.get_mut("structuredContent").map(Value::take);
+                    if let Some(f) = fields.filter(Value::is_object) {
+                        step["structuredContent"] = f;
+                    }
                 }
             }
             if ok && verb == "close_photo" && on == made {
@@ -655,7 +665,15 @@ impl<H: Host> Session<H> {
             return (Answer::error("canceled", &text), Outcome::Stopped);
         }
         let text = format!("{head}\n{}", lines.join("\n"));
-        let error = unsure || (bad > 0 && (!steps.go_on || ran < count));
+        if told.iter().map(|s| s.to_string().len()).sum::<usize>() > MAX_FIELDS {
+            for step in told.iter_mut().filter_map(Value::as_object_mut) {
+                step.remove("structuredContent");
+            }
+            let why = "The fields of each step's answer are too large to send together. Ask for fewer steps in one call.";
+            all.push(json!({ "type": "text", "text": why }));
+        }
+        // Also one that was told to go on and did nothing at all.
+        let error = unsure || (bad > 0 && (!steps.go_on || ran < count || bad == ran));
         let mut r = json!({
             "isError": error,
             "content": [{ "type": "text", "text": text }],
@@ -967,11 +985,17 @@ impl<H: Host> Session<H> {
                 (result(r), outcome)
             }
             CallEnd::Failed(_) | CallEnd::Gone | CallEnd::TooLong => {
-                let mut why = if half_built {
-                    Value::from(HALF_BUILT)
-                } else {
-                    Value::from(ended_text(&end, self.shared.editor))
-                };
+                let mut why = Value::from(match &end {
+                    CallEnd::Failed(why) if half_built => {
+                        let why: String = why.chars().take(MAX_WHY).collect();
+                        format!("{}. {HALF_BUILT}", why.trim_end_matches(['.', ' ']))
+                    }
+                    CallEnd::Gone if half_built => {
+                        format!("The editing engine stopped. {HALF_BUILT}")
+                    }
+                    _ if half_built => HALF_BUILT.into(),
+                    _ => ended_text(&end, self.shared.editor),
+                });
                 documents::rename(&mut why, &names, self.shared.editor);
                 let why = why.as_str().unwrap_or("");
                 let closed = if gone {
@@ -1041,6 +1065,7 @@ impl<H: Host> Session<H> {
         let count = open.photos.len();
         let closed = place.filter(|_| verb == "close_photo" && count < before.len());
         let mut photos = self.photos.lock().unwrap();
+        let gone = (before.len() - usize::from(closed.is_some())).saturating_sub(count);
         photos.open.settle(count, closed);
         let now = photos.open.ids();
         if let Some((_, id)) = closed.and_then(|p| before.get(p)) {
@@ -1053,10 +1078,10 @@ impl<H: Host> Session<H> {
             photos.unsaved = now.iter().copied().collect();
             photos.unexported = photos.unsaved.clone();
         }
-        let gone = had.saturating_sub(photos.unsaved.len());
         let names = photos.open.names();
         drop(photos);
-        self.tell_lost(gone);
+        // Nobody knows which ones are gone: as many as had work on them count as lost.
+        self.tell_lost(gone.min(had));
         if closed.is_some() { before } else { names }
     }
 

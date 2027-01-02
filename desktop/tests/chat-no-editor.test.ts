@@ -92,6 +92,12 @@ describe('without a photo editor', () => {
     expect(asked()).toBe(0);
   });
 
+  it('counts as something sent, and not as a model that failed', async () => {
+    await chat.send('Warm this up');
+    const counted = invoke.mock.calls.filter(([cmd]) => cmd === 'telemetry_bump').map(([, b]) => (b as { name: string }).name);
+    expect(counted).toEqual(['chat_runs', 'runs_edit']);
+  });
+
   it('sends nothing for a message that was sent before the app knew', async () => {
     expect([engine.missingEditor, chat.blocker]).toEqual([null, '']);
     await chat.send('Warm this up');
@@ -130,7 +136,7 @@ describe('without a photo editor', () => {
 
   it('leaves the setup step of the AI to the AI', async () => {
     await engine.lookForEditor();
-    expect(setup.steps.find((s) => s.id === 'chat')?.detail).not.toContain('photo editor');
+    expect(setup.steps.find((s) => s.id === 'ai')?.ways?.chat.detail).not.toContain('photo editor');
   });
 
   it('says first that an update is installing', async () => {

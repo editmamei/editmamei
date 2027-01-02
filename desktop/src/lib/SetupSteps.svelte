@@ -35,7 +35,8 @@
           type="button"
           data-testid="step-{s.id}-secondary"
           onclick={() => setup.act(extra.id)}
-          class="ml-auto shrink-0 rounded-lg border px-4 py-2 text-sm font-semibold transition-colors {extra.id === 'models'
+          class="ml-auto shrink-0 rounded-lg border px-4 py-2 text-sm font-semibold transition-colors {extra.id === 'models' ||
+          (s.id === 'ai' && s.state !== 'todo')
             ? 'border-prompt-border bg-cream hover:bg-sage'
             : 'border-brand bg-brand text-accent hover:bg-brand-light'}"
         >

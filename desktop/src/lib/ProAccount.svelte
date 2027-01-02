@@ -4,7 +4,7 @@
   import { edition } from './edition.svelte';
   import { engine } from './engine.svelte';
   import { pro } from './pro.svelte';
-  import { foundSentence } from './pro-words';
+  import { foundSentence, missingSentence } from './pro-words';
   import { remote } from './remote-state.svelte';
 
   const said = $derived(foundSentence(pro.found));
@@ -20,8 +20,30 @@
     {:else if edition.license?.activated}
       <p class="mt-1 text-xs text-brand-light">A license key turned it on, so signing out leaves it on.</p>
     {/if}
-  {:else if pro.waiting}
-    <p class="text-sm font-medium">Editmamei Pro is on. The engine loads its tools when it restarts.</p>
+  {:else if pro.missing === 'download'}
+    <p class="text-sm font-medium">{missingSentence('download')}</p>
+    <button
+      type="button"
+      data-testid="pro-fetch"
+      disabled={pro.fetching || pro.restarting}
+      onclick={() => void pro.fetchTools()}
+      class="mt-3 rounded-lg border border-prompt-border bg-cream px-4 py-2 text-sm font-semibold hover:bg-sage disabled:opacity-50"
+    >
+      {pro.fetching ? 'Downloading...' : pro.restarting ? 'Restarting...' : 'Try again'}
+    </button>
+    {#if pro.notFetched !== null}
+      <div class="mt-2 text-sm text-terracotta-ink" role="alert" data-testid="pro-not-fetched">
+        <p>The Pro tools could not be downloaded.</p>
+        {#if pro.notFetched}
+          <details class="mt-1">
+            <summary class="cursor-pointer text-xs">Details</summary>
+            <pre class="mt-1 max-h-40 overflow-auto text-xs whitespace-pre-wrap">{pro.notFetched}</pre>
+          </details>
+        {/if}
+      </div>
+    {/if}
+  {:else if pro.missing}
+    <p class="text-sm font-medium">{missingSentence(pro.missing)}</p>
     {#if engine.used}
       <p class="mt-1 text-xs text-brand-light">Save first: photos open in GIMP, or in PhotoCraft without its window, close.</p>
     {/if}

@@ -79,5 +79,8 @@ describe('gating helpers', () => {
     expect(planBadge('free', true, 'Sample Plan')).toEqual({ text: 'Checking plan', upgrade: false });
     // Its Pro is not on here yet.
     expect(planBadge('free', false, 'Sample Plan')).toEqual({ text: 'Free', upgrade: true });
+    // It is on, and the engine does not have its tools.
+    expect(planBadge('free', false, null, true)).toEqual({ text: 'Pro did not load', upgrade: false });
+    expect(planBadge('free', true, null, true)).toEqual({ text: 'Checking plan', upgrade: false });
   });
 });

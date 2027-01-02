@@ -20,14 +20,18 @@
 
   function ask() {
     asked = Date.now();
+    // The warning says whether the chat is saved, and changes when this save is done.
+    void chat.saveNow();
     if (needsConfirm(chat.messages, workingHere(remote.status, asked))) confirming = true;
-    else void updates.install();
+    else install();
   }
 
   function confirm() {
     confirming = false;
-    if (!chat.busy) void updates.install();
+    if (!chat.busy) install();
   }
+
+  const install = () => void updates.install(() => chat.saveNow());
 
   const button = 'rounded-lg px-3 py-1.5 text-xs font-semibold disabled:opacity-50';
 </script>

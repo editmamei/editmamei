@@ -10,6 +10,8 @@ import Account from '../src/screens/Account.svelte';
 import FromConnect from '../src/screens/FromConnect.svelte';
 import RemotePage from '../src/screens/Remote.svelte';
 import Sidebar from '../src/lib/Sidebar.svelte';
+import { account } from '../src/lib/account.svelte';
+import { cloudPhotos } from '../src/lib/chat/cloud-photos';
 import { connectLinkState as link } from '../src/lib/connect-state.svelte';
 import { pro } from '../src/lib/pro.svelte';
 import { NEEDS_PRO, PLAN_PREVIEWS, type Included, type PhotoFolder, type RemoteStatus } from '../src/lib/remote';
@@ -330,6 +332,26 @@ describe('signing out of an account that has this computer', () => {
     expect(page(Account)).toContain('Remote control is still stopping.');
   });
 
+  it('does not say that the computer is still in the account when only its key stayed here', async () => {
+    const message = 'This computer is not in your account any more, but its key could not be removed from the system keychain.';
+    answers({ remote_forget: () => Promise.reject({ code: 'key_left', message }) });
+    expect(await signOut(false, true)).toBe(`You were not signed out. ${message}`);
+    expect(commands()).not.toContain('connect_unlink');
+    expect(link.linked).toBe(true);
+  });
+
+  it('forgets what the chat found in the cloud photos before it begins, and again once it is done', async () => {
+    const forget = vi.spyOn(cloudPhotos, 'forget');
+    const times: number[] = [];
+    answers({
+      remote_forget: () => (times.push(forget.mock.calls.length), status()),
+      connect_unlink: () => (times.push(forget.mock.calls.length), { linked: false, message: null, pro: null })
+    });
+    await signOut(false, true);
+    expect([...times, forget.mock.calls.length]).toEqual([1, 1, 2]);
+    forget.mockRestore();
+  });
+
   it('says what became of open photos, and when the account could not be told', async () => {
     answers({ remote_forget: () => status({ kept: 'One photo was kept as a new file.', message: 'Your account may still list it.' }) });
     await signOut(false, true);
@@ -487,6 +509,27 @@ describe('the question before signing out', () => {
     expect(signingOut.asking).toBe(false);
     await signingOut.confirm();
     expect(ran()).toEqual([]);
+  });
+
+  it('is not for whoever signs in next, and neither is why it did not work', async () => {
+    await signingOut.start();
+    expect(signingOut.asking).toBe(true);
+    // Another person signs in, and someone is signed in all the while.
+    account.clear();
+    expect(signingOut.asking).toBe(false);
+    expect(page(Account)).not.toContain('data-testid="account-unlink-confirm"');
+    await signingOut.confirm();
+    expect(ran()).toEqual([]);
+
+    invoke.mockImplementation(async (cmd: string) => {
+      if (cmd === 'remote_forget') throw { code: 'error', message: 'Remote control is still stopping.' };
+      return null;
+    });
+    await signingOut.start();
+    await signingOut.confirm();
+    expect(page(Account)).toContain('Remote control is still stopping.');
+    account.clear();
+    expect(page(Account)).not.toContain('Remote control is still stopping.');
   });
 
   it('warns of the restart only for Pro that goes with the sign-in', async () => {

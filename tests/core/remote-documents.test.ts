@@ -1,10 +1,12 @@
 import {
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   readdirSync,
   realpathSync,
   rmSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -230,6 +232,14 @@ const open = (file_path: string, ctx: BindContext) =>
   photoshopAdapter.bindings.open_photo!.default!.run({ file_path }, ctx);
 
 describe('opening a photo in the person’s own Photoshop', () => {
+  // Old copies are removed from the temporary folder: never from the one of this computer here.
+  let temp: string;
+  beforeEach(() => {
+    temp = realpathSync.native(mkdtempSync(join(tmpdir(), 'editmamei-temp-')));
+    for (const name of ['TMPDIR', 'TMP', 'TEMP']) vi.stubEnv(name, temp);
+  });
+  afterEach(() => rmSync(temp, { recursive: true, force: true }));
+
   const raw = () => {
     const file = join(dir, 'boat.nef');
     writeFileSync(file, 'raw');
@@ -266,6 +276,17 @@ describe('opening a photo in the person’s own Photoshop', () => {
       expect(existsSync(used), why).toBe(stays);
       rmSync(dirname(used), { recursive: true, force: true });
     }
+  });
+
+  it('removes the copy of a day ago that was left for Photoshop', async () => {
+    vi.stubEnv('EDITMAMEI_REMOTE_CONTROL', 'edit');
+    setRemoteDocuments(new RemoteDocuments(true));
+    const [old, fresh] = ['editmamei-raw-AAAAAA', 'editmamei-raw-BBBBBB'];
+    for (const name of [old, fresh]) mkdirSync(join(temp, name));
+    const then = Date.now() / 1000 - 25 * 60 * 60;
+    utimesSync(join(temp, old), then, then);
+    await open(raw(), context([]).ctx);
+    expect(readdirSync(temp)).toEqual([fresh]);
   });
 
   it('keeps the settings the person gave a raw, and their file as it is', async () => {

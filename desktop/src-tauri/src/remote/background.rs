@@ -64,7 +64,7 @@ fn draw(app: &AppHandle) {
     let state = app.state::<RemoteState>();
     let (phase, working, newer) = {
         let now = state.now.lock().unwrap();
-        (now.phase, now.current.is_some(), now.newer)
+        (now.phase_ahead(), now.current.is_some(), now.newer)
     };
     let open = app
         .get_webview_window("main")

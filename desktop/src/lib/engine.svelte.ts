@@ -40,6 +40,15 @@ const ASK_TIMES = 16;
 /** Tools that leave every photo alone, so a restart after them loses nothing. */
 const TOUCHES_NO_PHOTO: ReadonlySet<string> = new Set(['status', 'tool_guide', 'guides', 'my_mindset', 'ps_my_mindset', 'gimp_my_mindset']);
 
+/** What a plan that only answers is asked with. A checklist or a mindset is kept in the engine, which a restart would lose. */
+const PLAN_ONLY: ReadonlySet<string> = new Set(['op', 'document', 'job']);
+
+/** Whether a restart after this call may lose something: a photo that is open in the engine, or what it keeps of an edit. */
+function leavesWork(name: string, args: Record<string, unknown> = {}): boolean {
+  if (name === 'plan_edit' && args.op === 'plan') return Object.keys(args).some((k) => !PLAN_ONLY.has(k));
+  return !TOUCHES_NO_PHOTO.has(name);
+}
+
 /** Shared engine session state (Svelte 5 runes). One engine child per app. */
 class EngineSession {
   status = $state<EngineStatus>('idle');
@@ -230,6 +239,12 @@ class EngineSession {
     this.defaultEditor = value;
   }
 
+  /** Takes over what the settings file says about the editors. Null: it could not be read. */
+  followSettings(s: Pick<SettingsFile, 'editor' | 'default_editor'> | null): void {
+    this.pinnedEditor = s?.editor ?? 'auto';
+    this.defaultEditor = s?.default_editor ?? 'auto';
+  }
+
   /** Saves which editors the engine may load (`config set editor`). */
   async setEditorPin(value: SettingsFile['editor']): Promise<void> {
     await setConfig('editor', value);
@@ -257,8 +272,7 @@ class EngineSession {
         this.photocraftFound = s.editors.photocraft?.found ?? null;
         this.engineEdition = s.edition ?? null;
         const settings = await getSettings().catch(() => null);
-        this.defaultEditor = settings?.default_editor ?? 'auto';
-        this.pinnedEditor = settings?.editor ?? 'auto';
+        this.followSettings(settings);
         this.team = settings?.team ?? null;
       },
       () => {
@@ -342,7 +356,7 @@ class EngineSession {
   /** Calls a tool and flattens the result (structured data when there is some). */
   async callTool(name: string, args: Record<string, unknown> = {}): Promise<ToolOutcome> {
     if (!this.client) throw new Error('The engine is not running.');
-    this.used ||= !TOUCHES_NO_PHOTO.has(name);
+    this.used ||= leavesWork(name, args);
     const res = await this.client.callTool({ name, arguments: args });
     const content = Array.isArray(res.content) ? res.content : [];
     const text = content
@@ -356,20 +370,29 @@ class EngineSession {
   /** A raw tools/call (a panel's proxied request, or the chat's), with a long timeout and optional cancel. */
   async proxyCall(params: { name: string; arguments?: Record<string, unknown> }, signal?: AbortSignal) {
     if (!this.client) throw new Error('The engine is not running.');
-    this.used ||= !TOUCHES_NO_PHOTO.has(params.name);
+    this.used ||= leavesWork(params.name, params.arguments);
     return this.client.callTool(params, { timeout: 180_000, ...(signal ? { signal } : {}) });
   }
 
   /** Waits for a connect that is already under way (the Home screen starts it) and starts one if there is none. */
   async ready(timeoutMs = 30_000): Promise<void> {
-    if (this.status === 'idle' || this.status === 'error') await this.connect();
+    const starts = this.status === 'idle' || this.status === 'error';
+    if (starts) await this.connect();
     const t0 = Date.now();
     while (this.status === 'starting' && Date.now() - t0 < timeoutMs) await new Promise((r) => setTimeout(r, 150));
     if (this.status !== 'ready') throw new Error(this.error || 'The engine is not running.');
+    // The start took away what a screen was told about the editor, and that screen does not ask again by itself.
+    if (starts && this.wanted) void this.runPing();
   }
 
   private again: ReturnType<typeof setTimeout> | undefined;
   private asked = 0;
+  /** A screen has asked about the editor since the app opened. */
+  private wanted = false;
+  /** Counts the questions to the editor. */
+  private questions = 0;
+  /** The newest question that was answered: the answer to an older one says nothing new. */
+  private heard = 0;
 
   /** An editor that may still be starting is asked again until it answers: nobody has to press Check again for it. */
   private askAgain(): void {
@@ -394,14 +417,21 @@ class EngineSession {
   }
 
   private async askEditor(): Promise<void> {
-    if (!this.client) return;
+    this.wanted = true;
+    const client = this.client;
+    if (!client) return;
+    const question = ++this.questions;
+    /** An engine that is gone, or a newer answer, leaves nothing to say. */
+    const late = () => client !== this.client || question < this.heard;
     // Which editor to ask depends on whether Photoshop is installed.
     await this.checkEditors();
-    if (!this.client) return;
+    if (client !== this.client) return;
     const t0 = performance.now();
     try {
       const tool = pingTool((n) => this.hasTool(n), this.editor);
-      const res = await this.client.callTool({ name: tool, arguments: {} });
+      const res = await client.callTool({ name: tool, arguments: {} });
+      if (late()) return;
+      this.heard = question;
       const content = Array.isArray(res.content) ? res.content : [];
       const text = content
         .map((c) => (c.type === 'text' ? c.text : ''))
@@ -435,6 +465,8 @@ class EngineSession {
         this.ping = { isError: !!res.isError, text, data };
       }
     } catch (e) {
+      if (late()) return;
+      this.heard = question;
       this.ping = { isError: true, text: errorText(e), data: null };
     }
     this.pingMs = Math.round(performance.now() - t0);

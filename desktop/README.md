@@ -45,6 +45,8 @@ desktop/
     resources/             Staged output, gitignored
   scripts/stage-engine.mjs Stages node.exe + production node_modules + dist + launcher + render helper (prunes unused wasm)
   scripts/release-local.mjs Builds a signed installer and writes latest.json
+  scripts/icons.mjs        Builds src-tauri/icons from two drawings (npm run icons): app-icon.png, and app-icon-small.png for 71 px and
+                           less. Don't run tauri icon by itself, which makes every size from one drawing
   scripts/fetch-fonts.mjs  Fetches the compose fonts in fonts.lock into resources/fonts, each checked against its sum
   tests/                   vitest (transport framing)
 ```
@@ -122,9 +124,11 @@ only from `install`; `tests/desktop/design-rule.test.ts` fails if the server pat
 
 ## Updates
 
-Settings > About calls `update_check` / `update_install`. When the window opens, the app calls `update_settings`, and
+Settings > About calls `update_check` / `update_install`; a check that gets no answer in 30 seconds ends as one that did not reach the
+server. When the window opens, the app calls `update_settings`, and
 `update_check_at_launch` when that says `check`; the command reads the setting again itself, gives up after 10 seconds and
-reports a failure as no update. The answer is in `update-check.json` in the app's config folder, not in the engine's
+reports a failure as no update. What it found gives way to an answer that the button got meanwhile, and not to a check of the button
+that failed. The answer is in `update-check.json` in the app's config folder, not in the engine's
 `settings.json`, because an older engine drops keys it does not know when it saves that file. The first
 launch writes the file: yes for a new install, and no answer yet (`null`) for one that ran before or could not check then,
 which is asked at each launch (`update_prefs.rs` says how it tells them apart). A Nix copy writes no file.
@@ -132,7 +136,8 @@ A start without a window looks too, under the same setting (`check_unseen`, a fe
 the clock offers what it found. With a window, the app looks again once a day while it runs (`Updates.daily`), by the clock and not by a
 timer of a day, which would stand still while the computer sleeps.
 
-An install asks first when it would close a chat, or stop an AI app that works here through remote control. What was on before it is on
+An install asks first when it would close a chat, or stop an AI app that works here through remote control. A reply that still waits
+to be saved is written first, for 3 seconds at most. What was on before it is on
 after it, remote control and the photo folder both, also when the install fails (`remote::before_update` and `remote::resume`).
 
 `EDITMAMEI_DESKTOP_UPDATE_URL` replaces the configured
@@ -221,11 +226,15 @@ Direct launcher test: piping `initialize` + `tools/list` into the installed `edi
 - A page with unsaved work registers `guardLeaving` (`lib/nav.svelte.ts`), so every way off it asks first.
 - **Without Pro the chat has `general_plan`** (`lib/chat/preplan.ts`), a tool of the app that returns the general plan the engine's `plan_edit` gives then.
   `plan_edit` itself stays hidden, since its settings are about mindsets.
+- **A photo keeps its mindset when its subject is marked** (`LastPlan` in `lib/chat/preplan.ts`), also when the model words the request in a
+  new way within one message. Words that may name a mindset, another photo, or other words after the person's next message make a new
+  plan. A chat that uses `LastPlan` tells it of each message (`newMessage`). A checklist that changed goes to the engine with the mark.
 - **Every edit in the chat has a checklist and a check** (`lib/chat/checklist.ts`): `edit_checklist` hands in what the person asked for and
   `check_edit` checks the result, both through the engine's `plan_edit`. They are there on every plan, for an engine whose `plan_edit` takes
   a `checklist`. They change no photo, so they never ask first and run in Plan mode too. The planning tools take the list with the plan.
 - **The chat reaches cloud photos** (`lib/chat/cloud-photos.ts`) with three tools of the app, for every model and plan. `find_cloud_photos` looks
-  through the photos kept in the account (the newest 1,000) and the exports of the last 24 hours, by name or album. `get_cloud_photo` brings one that was
+  through the photos kept in the account (the newest 1,000) and the exports of the last 24 hours, by name or album; without a name it lists the newest
+  of both together. It says so when there was more than it looked at. `get_cloud_photo` brings one that was
   found in this chat to the computer, and the chat may then read that file and nothing beside it. `add_to_cloud_photos` adds a file and always
   asks first; Stop does not take back an upload that has begun, and the chat says so. The model gets names, albums, dates and sizes, never a link or a picture. Signed out, without photo storage, or in a build without the
   `remote` feature, the answer says why and what the person can do. All that a turn asks goes with the sign-in it began under, whichever
@@ -252,6 +261,9 @@ Someone who is signed in does not have to paste their license key (`src-tauri/sr
 - **One step at a time.** Asking, pasting, deactivating and signing out take turns, and the person's own step ends an open question.
 - The engine lists the Pro tools at its start, so it restarts once Pro is on: by itself when it has done nothing yet, otherwise when
   the person says so. Signing out restarts it only when it has the Pro tools, and never without asking when a photo may be open.
+- **Pro is on, and the engine has no Pro tools** (`edition.notLoaded`): the tools stay as on Free, and the sidebar says that Pro did not
+  load. The plan's pages say why (`missing` in `lib/pro.svelte.ts`): a restart loads them, the engine does not run, or the tools are not
+  here. Then "Try again" runs the engine's `repair`, because the engine asks for them again by itself only after a while.
 - **A failed activation is not tried again by itself:** each one can take one of the license's places. That holds
   across starts, and for an app that was closed during the activation.
 
@@ -268,6 +280,9 @@ A model with room for the pictures of a whole chat (today Claude and GPT-6 Luna)
 number (`imagesLeftOut` in `lib/chat/images.ts`): a request has limits that the memory meter, which counts tokens, does not show. Past them
 the oldest previews go, many at once, and a note takes their place, so the start of the request stays the same in between and the
 provider's cache keeps working. Photos the person attached go only when the request would not fit.
+
+Once it was open, the chat stays where it is when another screen is shown, out of sight and out of reach of the keyboard (`App.svelte`), so
+what the person marked in a panel and has not sent is still there. It keeps its size then: a panel would draw itself anew in an empty one.
 
 A picture a tool returns stays small, in its step. Two kinds show in full under their step (`picturesToShow` in `lib/chat/steps.ts`):
 the letters of a font, and the before and after of `compare`.
@@ -314,9 +329,12 @@ tool loading, the providers' request and reply shapes) and its three components 
 import nothing from Tauri or the rest of the app, and `tests/chat-core.test.ts` keeps that set closed. The app reaches the
 providers through `anthropic-tauri.ts` and `openai-tauri.ts` (the Rust commands above). `fetch-io.ts` holds fetch transports with
 the same request rules, for a server; no app file imports it (a test checks), so the rules above hold for the app.
-`runServerTurn` runs a turn in pieces (pause, save, go on) and `settleInterrupted` repairs one that was cut short.
+`runServerTurn` runs a turn in pieces (pause, save, go on) and `settleInterrupted` repairs one that was cut short. Where nobody
+watches, `moveOn` keeps a turn going: a tool that keeps failing is switched off for the rest of it, by the verb it runs as, and a step
+repeated without end is not run. `smallTools` may be a function, for a host with small tools of its own: it turns a small tool's call
+into the verb's call. The app uses neither.
 
-`lib/chat/`: `loop.ts` runs a turn (model call, tool calls through the window's engine client, repeat, 12-step cap, Stop), `tools.ts`
+`lib/chat/`: `loop.ts` runs a turn (model call, tool calls through the window's engine client, repeat, a step cap, Stop), `tools.ts`
 picks the tools the chat may offer, and `families.ts` sorts them into a small core and families the model loads with `load_tools`. On
 the engine's verb surface these are the engine's own families, except Editing, which the chat loads in smaller parts (`EDITING_PARTS`):
 whole, it is most of every tool schema. The core is the Help family and open, close, inspect, preview, history and folder listing (the system
@@ -324,6 +342,9 @@ prompt lists every family and tool name; a call to a tool whose family is not lo
 is kept on its tool message, so a reopened chat has the same tools). On Anthropic models that take tool changes in the conversation,
 every tool is declared up front and the unloaded ones are deferred, so the cached start of the request never changes. `ollama.ts`
 and `anthropic.ts` convert the conversation for each API. A tool the chat does not have is refused without reaching the engine.
+An open model of Editmamei AI gets small tools, each one action of a verb (`small-tools.ts`). Two of them depend on the editor: GIMP has
+no step-by-step undo, so there the model takes an adjustment off instead. At each step the editor is the one of the document the chat
+worked on last (`editor-of.ts`), else the default.
 Tools that run code or other tools (`ps_execute_script`, `ps_play_action`, `ps_batch`, `ps_sequence`, `gimp_batch`) are never offered in any
 mode and are refused if the model asks for them (`CHAT_DENIED` in `tools.ts`). A server that runs the shared loop may allow two of them,
 `batch` and `run_steps`, when each photo or step in them is held to rules of its own (`HOST_MAY_ALLOW`); the app allows neither. Two verbs of the same group, `apply_look` and `product_shot`,
@@ -331,10 +352,12 @@ only run a built-in recipe and may be offered where a server lists them; the app
 A tool whose MCP annotations do not say `readOnlyHint: true`
 shows an Allow / Deny card in the conversation before it runs; Deny gives the model "The user declined this action."; "Allow for this chat"
 is offered for non-destructive tools only (`destructiveHint: true` always asks). A tool whose ops differ too much for one annotation is
-asked about by op (`OP_NEEDS`), and an op missing there goes by the annotations. By default (`approvals: 'all'`) tools run without a card,
+asked about by op (`OP_NEEDS`), and an op missing there goes by the annotations. The card says in plain words what the
+assistant wants; its Details, files and folder are those of the call that was checked, so for a small tool the verb's. By default (`approvals: 'all'`) tools run without a card,
 except the calls that `alwaysAsks` names: a file opened or saved outside the allowed places, a file replaced, the settings file (.xmp)
 that a raw photo has already (once per photo and chat), Adobe credits, and a file that goes to the person's account. These read the arguments as the engine does, text values and
-`editor_options` included. A panel's `updateModelContext` is kept as context for the
+`editor_options` included. An export to a plain file name counts as saved in an allowed place when the call goes to PhotoCraft
+(`editorOfCall` in `editor-of.ts`), which puts it in its own output folder; the other editors refuse such a name. A panel's `updateModelContext` is kept as context for the
 next message the user sends (shown as a "From the panel" chip); only a panel's `ui/message` starts a turn.
 The conversation is kept in memory only. A tool result whose tool has `_meta.ui.resourceUri` shows that panel inline (the same
 `PanelHost`); the panel's `updateModelContext` or `ui/message` is added to the conversation as a "From the
@@ -364,11 +387,12 @@ can always be turned off. The code is in `src-tauri/src/remote/`.
 
 Usage events do not depend on the feature. The app sends them, under the person's own setting, when it is a release build with the
 identifier `com.editmamei.desktop`. A trial needs an identifier of its own (as in `tauri.remote.conf.json`) and sends none.
+The time that the app goes on with its window closed is not in the open time (`open_s`); what the app does then is still counted.
 
 - **The line** (`link.rs`): one outgoing WebSocket over TLS 1.3. Nothing listens on a port. It is off until
   the person turns it on.
 - **With the window closed** (`background.rs`, `at_login.rs`, `awake.rs`): while it is on, closing the window hides it and the app goes on, with an
-  icon beside the clock that opens the app, stops the edit, turns remote control off or quits. The icon is there whenever the app
+  icon beside the clock (also between two of its own tries to turn on after an update) that opens the app, stops the edit, turns remote control off or quits. The icon is there whenever the app
   runs without a window (in the menu bar of a Mac it is `menu-bar-icon.png`, the shape of `app-icon-small.png` that macOS colors, made by hand); where it may not be drawn (Linux, or the system refused it), the window is minimized instead. "Start with Windows" is a switch that is off until the person sets it: an entry in their own list of
   startup programs, gone after an uninstall. On a Mac the entry is `<identifier>.background.plist` in their LaunchAgents folder, which
   macOS shows under Login Items; it stays when the app is dragged to the Trash, and then starts nothing. A start by the system opens no
@@ -382,11 +406,13 @@ identifier `com.editmamei.desktop`. A trial needs an identifier of its own (as i
 - **Several computers** (`place.rs`): an account can have its photos on several computers, and one of them has remote control. The keychain
   entry says which this one is (`remote`, `photos`, or `out` when it is not in the account any more).
   - Turning on the photo folder adds this computer for the photos alone (`for: photos`), and takes remote control from none.
-  - Turning on remote control takes it over from another computer. The page asks first, and names that computer (`remote_on` in
+  - Turning on remote control takes it over from another computer, once the engine here runs: one that does not start leaves it
+    where it was. The page asks first, and names that computer (`remote_on` in
     `GET /desktop/included`) or says that the account did not name one. It asks nothing only when the account says at that moment that
     no computer has it. `remote_turn_on` takes the yes as `takeOver`, and refuses with the code `take_over` without it.
   - A new key is saved in the keychain before Connect hears of it. When the answer is lost, the next try is with the same key, so
-    the account does not list this computer twice.
+    the account does not list this computer twice. When the account takes no more new computers for now (429), the page shows its own
+    sentence, as plain text of one line.
   - A computer that the relay does not let in asks the account why, with its own key (`GET /desktop/devices/self`), and so does the app each
     time it asks what the plan has. The page then says that another computer has remote control, or that this one was taken out.
     Otherwise it tries again a few times, and then asks the person to check the clock.
@@ -402,7 +428,7 @@ identifier `com.editmamei.desktop`. A trial needs an identifier of its own (as i
 - **A layout** (`make_graphic`, where the engine has it): a page laid out as layers in a new document. It may show photos that are open here,
   by their ids, and each is checked like the document of any other call. It takes no files, and the engine draws the page without network or
   scripts. It has 105 seconds, less than the call itself, so that the engine is not ended in the middle of a build; one
-  that is cut short all the same may be left open there, and the page says so. A build may install the
+  that is cut short all the same may be left open there, and the page says so. The AI app hears the engine's own reason too. A build may install the
   fonts that the page uses, for this user of the computer.
 - **Photo files** (`photos.rs`): two more switches, both off until the person sets them. With the first, a photo that the person added
   in their account is copied to `From my account` in the chosen folder when an app opens it as `upload:<id>` (kept for a day) or
@@ -410,7 +436,8 @@ identifier `com.editmamei.desktop`. A trial needs an identifier of its own (as i
   photo that came from the account goes back there after it is saved, named as made from that one, and any other only when the
   app was asked to send it. Files with layers stay here. The files go over HTTPS to and from the Connect service, never over
   the line, and each request is signed with this computer's key. A name from outside is only ever a file name, its first bytes say what kind it
-  is, and nothing is written over.
+  is, and nothing is written over. The bytes go to a file called `.editmamei-<id>.part` in the same folder, which gets the photo's name once it
+  is whole. What an app that ended in the middle left of one goes at a later start.
 - **Raw camera files with PhotoCraft** (`libraw/`, the engine's `src/raw/sandbox.ts`): opened with `open_photo` and developed at 16 bits by LibRaw built to
   WebAssembly, because the file may be made by anyone and LibRaw is C++. It runs in a thread of its own with a time limit, sees one
   file in memory, and has no way to the disk, a program or the network. No other raw developer on the computer is used, and no
@@ -436,21 +463,22 @@ identifier `com.editmamei.desktop`. A trial needs an identifier of its own (as i
 - **The photo folder** (`folder/`, Windows only): the photo storage of the person's account as a folder in File Explorer, made with
   Windows' own Cloud Files. It is on the Cloud photos page, off until the person turns it on, and does not need remote control to be
   on. Turning it on adds this computer to their account when it is in none: without a browser within 15 minutes of signing in to the
-  app (Connect decides, once for each sign-in), and otherwise with a sign-in in the browser. It also starts the app with Windows from then on, without
+  app (Connect decides, once for each sign-in), and otherwise with a sign-in in the browser. Cancel leaves the folder off at any step
+  of that; a computer that was added by then stays in the account. It also starts the app with Windows from then on, without
   a window (the first start of each version has one): photos that are not downloaded can be opened only while it runs. The page has a switch for that, and what the person says
   there stays when the folder is turned off and on again. Each photo is there once, with its real size and date: in the folder of an album, or beside those
   folders. Its bytes come when a program opens it, and "Always keep on this device" and "Free up space" work as in other cloud
   folders. While it is on, the app goes on with its window closed, as it does for remote control.
   - A folder with photos in it can be the photo folder: the page says how many there are, and they go to the account only with a yes to
     those photos. The person can also have a new folder inside it. It asks nothing about a folder that was this person's photo folder
-    last. Documents, Desktop and Downloads hold more than photos, so there, and in a folder that holds one of them, it is a new folder
+    last. The settings remember whose the last 20 photo folders were (`Earlier`). Documents, Desktop and Downloads hold more than photos, so there, and in a folder that holds one of them, it is a new folder
     inside, unless it was theirs before. Hidden folders, and those whose name starts with a dot, are not counted and do not become albums.
     One that is an album already stays one. A photo whose file is moved into a hidden folder comes back in its place. The file that was
     moved is left alone from then on, unless there is nothing in it, as with one that was never downloaded: that one goes when the photo
     is gone in the account. A photo moved into a hidden album that is gone in the account goes back to its place, and an edit of it
     goes to the account from there. It stays where it is while its place has another file of the photo, or while that place is not
-    there and it was not edited. Refused with the reason: one that another program keeps in a cloud, one that was last the photo
-    folder of another account, and one that cannot be read whole.
+    there and it was not edited. Refused with the reason: one that another program keeps in a cloud, one that was the photo
+    folder of another account, last or before, or is in or around such a folder, and one that cannot be read whole.
   - `plan.rs` compares the folder, the account and what was last the same in both, and does nothing itself; `sync.rs` carries it out
     one step at a time; `shell.rs` is Windows; `line.rs` is the account, each request signed with this computer's key.
   - A photo that is saved again is stored as a new version and the original stays beside it. A later save replaces only the version that
@@ -465,7 +493,8 @@ identifier `com.editmamei.desktop`. A trial needs an identifier of its own (as i
     would delete older things in the bin to make room. One that stayed in a hidden folder is the person's own once the account has the
     photo again, and the photo comes back in its place. The bytes of a photo that the account does not have are never freed: not for
     "Free up space", nor when Windows wants room. Such a file gets the mark of "Always keep on this device", which Windows also heeds
-    while the app does not run.
+    while the app does not run. One that cannot go because another program has it open is tried again at each look, and after three
+    the page names it.
   - Some programs write to a file and put its date back. So a file that Windows does not say is unchanged is read, and only one with the
     same bytes as its photo counts as that photo.
   - A file that cannot be kept (another kind, over 100 MB, in a folder inside a folder, no room) stays where it is, and the page says why.
@@ -494,6 +523,7 @@ identifier `com.editmamei.desktop`. A trial needs an identifier of its own (as i
     in `~/.editmamei/connect`, and the page says that an edit of it is not in the account.
   - "Download" saves photos where the person says: one under a name, several in a folder. The app shows the system's dialog itself, so the
     window never names a place to write to. The bytes go to a file beside it first, which takes the name only once it is whole.
+    Of several photos, none takes a name that something got meanwhile.
   - "Add photos", or a drop on the page, adds files one at a time to the album that is open, up to 100 MB each. The app shows the file picker
     and keeps the paths of a drop to itself. Only a file that is a photo by its name and its first bytes goes. The app draws a small
     picture of a JPEG, PNG or WebP and the account keeps it.
