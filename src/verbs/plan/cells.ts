@@ -255,18 +255,23 @@ export function castBetween(before: Cells, now: Cells): { a: number; b: number }
   return { a: median(a), b: median(b) };
 }
 
+/** Where each color word ends, in degrees around the two color axes: for a slight tint, and for a strong color. */
+const HUES: readonly (readonly [slight: number, strong: number, word: string])[] = [
+  [20, 47, 'red'],
+  [60, 75, 'orange'],
+  [114, 114, 'yellow'],
+  [195, 195, 'green'],
+  [235, 235, 'cyan'],
+  [288, 308, 'blue'],
+  [335, 335, 'purple'],
+  [360, 360, 'pink'],
+];
+/** From here on a color is a strong one, such as a red cup and not a white one in warm light. */
+const STRONG = 41;
+
 /** The everyday word for a color, from its place on the two color axes. */
 export function hueWord(a: number, b: number): string {
   const degrees = ((Math.atan2(b, a) * 180) / Math.PI + 360) % 360;
-  const words: [number, string][] = [
-    [20, 'red'],
-    [60, 'orange'],
-    [114, 'yellow'],
-    [195, 'green'],
-    [235, 'cyan'],
-    [288, 'blue'],
-    [335, 'purple'],
-    [360, 'pink'],
-  ];
-  return words.find(([to]) => degrees < to)![1];
+  const strong = Math.hypot(a, b) >= STRONG;
+  return HUES.find(([slight, full]) => degrees < (strong ? full : slight))![2];
 }

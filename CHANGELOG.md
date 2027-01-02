@@ -64,6 +64,8 @@ earlier versions are preserved in the archived wiki repository's
 - **A cut-out says when something was left behind.** If the temporary document or a shadow layer could not be removed after
   `place_image op=cut_out`, the answer now names it, so that you can close or delete it. In GIMP the answer also gives the shadow layer the
   name it really got when its name was taken.
+- **The check of an edit names strong colors rightly.** A red cup that should be white was called orange, a dark blue one purple and some
+  orange ones yellow. Slight tints keep the names they had.
 
 ## [Editmamei Desktop 0.12.8] — 2026-12-30
 

@@ -54,6 +54,33 @@ describe('a photo as cells', () => {
     expect(hueWord(20, 1)).toBe('red');
   });
 
+  it.each<[string, Rgb]>([
+    ['red', [255, 0, 0]],
+    ['red', [150, 20, 20]],
+    ['red', [220, 60, 30]],
+    ['orange', [255, 100, 0]],
+    ['orange', [255, 140, 0]],
+    ['yellow', [255, 200, 0]],
+    ['yellow', [255, 230, 0]],
+    ['green', [0, 160, 60]],
+    ['cyan', [0, 190, 210]],
+    ['blue', [0, 0, 255]],
+    ['blue', [30, 60, 200]],
+    ['blue', [20, 30, 90]],
+    ['purple', [120, 40, 200]],
+    ['purple', [128, 0, 128]],
+    ['pink', [255, 105, 180]],
+    // Slight ones, where the eye puts the same place on the axes under another name.
+    ['orange', [225, 170, 140]],
+    ['yellow', [250, 235, 215]],
+    ['blue', [220, 225, 245]],
+    ['purple', [180, 150, 220]],
+    ['purple', [230, 220, 245]],
+  ])('says %s of %j', (word, rgb) => {
+    const [, a, b] = labOf(...rgb);
+    expect(hueWord(a, b)).toBe(word);
+  });
+
   it('measures how far the grays moved, and only from enough of them', () => {
     const by = castBetween(cells(GRAY), cells([160, 140, 180]))!;
     expect(by.a).toBeGreaterThan(8);
@@ -374,7 +401,7 @@ describe('a point held against the photo', () => {
       });
       const [result, said] = found(place([[120, 25, 30], 30], ...shaded, [[255, 240, 50], 24]));
       expect(result).toBe('look');
-      expect(said).toContain('partly orange and yellow');
+      expect(said).toContain('partly red and yellow');
     });
 
     it('asks for a look from a third of a dull, dark color on, and from a tenth of a strong one', () => {
