@@ -210,17 +210,13 @@ describe('TempDir', () => {
     const src = join(import.meta.dirname, '../../src');
     const files = (await readdir(src, { recursive: true })).filter((f) => f.endsWith('.ts'));
     expect(files.length).toBeGreaterThan(100);
-    const callers = async (call: string) => {
-      const found: string[] = [];
-      for (const f of files) {
-        if ((await readFile(join(src, f), 'utf8')).includes(call)) found.push(f);
-      }
-      return found.sort();
-    };
-    expect(await callers('TempDir.createWithRoot(')).toEqual([join('utils', 'temp.ts')]);
+    // Each file is read once, all together: one at a time runs out of time on a busy machine.
+    const texts = await Promise.all(files.map((f) => readFile(join(src, f), 'utf8')));
+    const callers = (call: string) => files.filter((_, i) => texts[i].includes(call)).sort();
+    expect(callers('TempDir.createWithRoot(')).toEqual([join('utils', 'temp.ts')]);
     // A file that Photoshop writes needs createForPhotoshop. Here it writes none: the engine writes
     // them (scripts, a copy of a raw file, a picture to place), or another program does.
-    expect(await callers('TempDir.create(')).toEqual(
+    expect(callers('TempDir.create(')).toEqual(
       [
         join('platform', 'macos-runner.ts'),
         join('platform', 'windows-runner.ts'),
