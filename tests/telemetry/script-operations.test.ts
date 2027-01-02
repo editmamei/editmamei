@@ -8,6 +8,7 @@ import {
   callFeatures,
   scriptFeatures,
 } from '@editmamei/telemetry/script-operations.ts';
+import { GROWS_WITH_THE_SQUARE, growth } from '../helpers/growth.ts';
 
 const op = (name: string) => ({ kind: 'script_operation', tool: SCRIPT_TOOL, name });
 const cap = (name: string) => ({ kind: 'script_capability', tool: SCRIPT_TOOL, name });
@@ -203,17 +204,13 @@ describe('scriptFeatures: nothing in a script leaves it', () => {
 });
 
 describe('scriptFeatures: odd input', () => {
-  it('stays fast on pathological input', () => {
-    const inputs = [
-      '/'.repeat(200_000),
-      "'".repeat(200_000),
-      '('.repeat(200_000),
-      '\\'.repeat(200_000),
-    ];
-    const started = Date.now();
-    for (const code of inputs) scriptFeatures(code);
-    expect(Date.now() - started).toBeLessThan(2_000);
-  });
+  it.each(['/', "'", '(', '\\', '/*', 'a.', '"\\'])(
+    'reads a script made only of %s once, not again and again',
+    (part) => {
+      const run = (n: number) => scriptFeatures(part.repeat(n / part.length));
+      expect(growth(run, 12_000)).toBeLessThan(GROWS_WITH_THE_SQUARE);
+    }
+  );
 
   it('hands unlisted names to a local callback, and only there', () => {
     const seen: string[] = [];
