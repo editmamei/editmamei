@@ -1071,7 +1071,7 @@ describe('module_update telemetry wiring', () => {
     const fake = fakeDelivery('9.9.10');
     return {
       config: cfg,
-      fetchImpl: async (url: string, init?: RequestInit) => {
+      fetchImpl: async (...[url, init]: Parameters<typeof fake.fetchImpl>) => {
         const res = await fake.fetchImpl(url, init);
         if (!url.includes('/v1/modules/manifest')) return res;
         const m = JSON.parse(await res.text()) as { modules: Record<string, { abi: number }> };
