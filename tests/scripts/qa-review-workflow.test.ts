@@ -13,6 +13,11 @@ const workflow = readFileSync(
 const HEAD = 'a'.repeat(40);
 const OLD = 'b'.repeat(40);
 
+/** When the head was committed, and a minute to either side of it. */
+const NOON = '2026-05-04T12:00:00Z';
+const BEFORE = '2026-05-04T11:59:00Z';
+const AFTER = '2026-05-04T12:01:00Z';
+
 const script = workflow
   .slice(workflow.indexOf('          script: |\n') + '          script: |\n'.length)
   .split('\n')
@@ -23,7 +28,10 @@ const review = (sha: string, verdict = 'pass', exercised = 'npm test; read the d
   `### QA review\n\nQA-Reviewed: ${sha}\nVerdict: ${verdict}\nExercised: ${exercised}\n\nFindings:\n- none`;
 
 interface Case {
-  comments?: Array<{ body: string; by?: string; association?: string }>;
+  /** `at`: when it was last written. Without one, after the head commit. */
+  comments?: Array<{ body: string; by?: string; association?: string; at?: string }>;
+  /** When the head was committed; an error when GitHub does not say. */
+  committed?: string | Error;
   files?: string[];
   author?: string;
   permission?: string;
@@ -49,6 +57,11 @@ async function statuses(c: Case): Promise<Array<{ state: string; description: st
       },
       issues: { listComments },
       repos: {
+        getCommit: async ({ ref }: { ref: string }) => {
+          expect(ref).toBe(HEAD);
+          if (c.committed instanceof Error) throw c.committed;
+          return { data: { commit: { committer: { date: c.committed ?? NOON } } } };
+        },
         createCommitStatus: async (s: (typeof set)[number]) => void set.push(s),
         getCollaboratorPermissionLevel: async () => ({
           data: { permission: c.permission ?? 'write' },
@@ -62,6 +75,7 @@ async function statuses(c: Case): Promise<Array<{ state: string; description: st
             body: x.body,
             user: { login: x.by ?? 'dev' },
             author_association: x.association ?? 'MEMBER',
+            updated_at: x.at ?? AFTER,
           })),
   };
   const context = {
@@ -113,6 +127,29 @@ describe('the qa-review status', () => {
     for (const body of wrong) {
       expect((await last({ comments: [{ body }] })).state, body).toBe('failure');
     }
+  });
+
+  it('waits after a push, though an older review comment named no full SHA', async () => {
+    const old = { body: review(OLD.slice(0, 7)), at: BEFORE };
+    const s = await last({ comments: [old] });
+    expect(s).toEqual({
+      state: 'pending',
+      description: 'Waiting for a QA review of aaaaaaa. See .github/qa-review.md.',
+    });
+    // It hides neither a good review of this head nor one that has to be corrected.
+    expect((await last({ comments: [old, { body: review(HEAD) }] })).state).toBe('success');
+    const wrong = { body: review(HEAD, 'looks good'), at: BEFORE };
+    expect((await last({ comments: [old, wrong] })).state).toBe('failure');
+  });
+
+  it('fails on a comment without a full SHA that was written or edited since the push', async () => {
+    const body = review(HEAD.slice(0, 7));
+    for (const at of [NOON, AFTER]) {
+      expect((await last({ comments: [{ body, at }] })).state, at).toBe('failure');
+    }
+    // When GitHub does not say how old the head is, someone has to look.
+    const unknown = { comments: [{ body, at: BEFORE }], committed: new Error('answered 502') };
+    expect((await last(unknown)).state).toBe('failure');
   });
 
   it('reads a comment typed on the web, with CRLF line ends, the same way', async () => {

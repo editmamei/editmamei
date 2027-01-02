@@ -202,7 +202,7 @@ jobs:
 
             const reviews = comments
               .filter((c) => TRUSTED.has(c.author_association))
-              .map((c) => ({ user: c.user.login, fields: parse(c.body ?? '') }))
+              .map((c) => ({ user: c.user.login, at: c.updated_at, fields: parse(c.body ?? '') }))
               .filter(({ fields }) => fields !== null);
 
             const wellFormed = reviews.filter(
@@ -224,10 +224,23 @@ jobs:
 
             // No valid review. Say what is needed next. A comment someone has to
             // correct is a failure; a review still to come is only waited for.
-            const malformed = reviews.filter(
-              ({ fields }) =>
-                (fields.sha === head || !fields.sha) && (!fields.sha || !fields.verdict || !fields.exercised),
-            );
+            // One without a valid SHA does not say which code it is for: last written before the
+            // head commit, it was for an earlier one. This only picks between two states that block.
+            const isOlderThanHead = async (written) => {
+              try {
+                const { data } = await github.rest.repos.getCommit({ owner, repo, ref: head });
+                return Date.parse(written) < Date.parse(data.commit.committer.date);
+              } catch {
+                return false;
+              }
+            };
+            const malformed = [];
+            for (const { at, fields } of reviews) {
+              const wrong = fields.sha
+                ? fields.sha === head && (!fields.verdict || !fields.exercised)
+                : !(await isOlderThanHead(at));
+              if (wrong) malformed.push(fields);
+            }
             const stale = reviews.filter(({ fields }) => fields.sha && fields.sha !== head);
 
             let state = 'pending';

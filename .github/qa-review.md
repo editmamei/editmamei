@@ -6,7 +6,8 @@ comment in the format below, stamped with the pull request's current head SHA,
 posted by someone with write access. This file is the canonical instruction set.
 Without one the check waits, which blocks the merge. It fails only when a review
 comment needs correcting: a missing or wrong line, or a collaborator who has no
-write access. This page is where a reviewer, human or agent, starts.
+write access. A comment without a full SHA that is older than the head commit was
+for an earlier head, so the check waits for the next review. This page is where a reviewer, human or agent, starts.
 
 Be clear about what the gate proves. It proves a structured review was recorded
 for exactly this code, and nothing more. It cannot tell a rigorous review from a
