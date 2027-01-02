@@ -653,7 +653,7 @@ try{var __sd=new ActionDescriptor();var __sr=new ActionReference();
 __sr.putEnumerated(__S('adjustmentLayer'),__S('ordinal'),__S('targetEnum'));__sd.putReference(__S('null'),__sr);
 var __lk=new ActionDescriptor();__lk.putString(__S('name'),__leaf);__lk.putPath(__S('from'),__f);
 __sd.putObject(__S('to'),__S('colorLookup'),__lk);executeAction(__S('set'),__sd,DialogModes.NO);}
-catch(__x){if(__tmp){try{__f.remove();}catch(__y){}}throw new Error('Color Lookup: Photoshop could not load '+__leaf+': '+__x.message);}
+catch(__x){if(__tmp){try{__f.remove();}catch(__y){}}var __said=new Error('Color Lookup: Photoshop could not load '+__leaf+': '+__x.message);try{__said.number=__x.number;__said.line=__x.line;}catch(__n){}throw __said;}
 if(__tmp){try{__f.remove();}catch(__z){}}
 ${READ_ADJUSTMENT}`;
 }

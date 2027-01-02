@@ -89,7 +89,9 @@ func init() {
       try {
         doc.save();
       } catch (saveErr) {
-        throw new Error('Could not save "' + closedName + '" (' + (saveErr.message || saveErr) + '): the document is still open. A document never saved has no file to save to, and a PNG or JPEG keeps no layers: save it as a PSD or export a flattened copy first, then close without saving.');
+        var eSaid = new Error('Could not save "' + closedName + '" (' + (saveErr.message || saveErr) + '): the document is still open. A document never saved has no file to save to, and a PNG or JPEG keeps no layers: save it as a PSD or export a flattened copy first, then close without saving.');
+        try { eSaid.number = saveErr.number; eSaid.line = saveErr.line; } catch (eNum) {}
+        throw eSaid;
       } finally {
         app.displayDialogs = prevDialogs;
       }

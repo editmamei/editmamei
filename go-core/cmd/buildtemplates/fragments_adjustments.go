@@ -140,14 +140,18 @@ func init() {
         executeAction(sTID('set'), __lutSet, DialogModes.NO);
       } catch (eLut) {
         try { __clLayer.remove(); } catch (eRm) {}
-        throw new Error('Color Lookup: Photoshop could not load ' + __lutLeaf + ': ' + eLut.message);
+        var eSaid = new Error('Color Lookup: Photoshop could not load ' + __lutLeaf + ': ' + eLut.message);
+        try { eSaid.number = eLut.number; eSaid.line = eLut.line; } catch (eNum) {}
+        throw eSaid;
       }
 
       try {
         layer = __clLayer.merge();
       } catch (eMg) {
         try { __clLayer.remove(); } catch (eRm2) {}
-        throw new Error('Color Lookup: could not merge the LUT down: ' + eMg.message);
+        var eSaid = new Error('Color Lookup: could not merge the LUT down: ' + eMg.message);
+        try { eSaid.number = eMg.number; eSaid.line = eMg.line; } catch (eNum) {}
+        throw eSaid;
       }
       if (layer.id !== __clTargetId) {
         throw new Error('Color Lookup: the merge did not land on the target layer.');
@@ -445,7 +449,9 @@ func init() {
     } catch (eLut) {
       try { newLayer.remove(); } catch (eRm) {}
       if (__lutTemp) { try { __lutFile.remove(); } catch (eT) {} }
-      throw new Error('Color Lookup: Photoshop could not load ' + __lutLeaf + ': ' + eLut.message);
+      var eSaid = new Error('Color Lookup: Photoshop could not load ' + __lutLeaf + ': ' + eLut.message);
+      try { eSaid.number = eLut.number; eSaid.line = eLut.line; } catch (eNum) {}
+      throw eSaid;
     }
     if (__lutTemp) { try { __lutFile.remove(); } catch (eT2) {} }`,
 

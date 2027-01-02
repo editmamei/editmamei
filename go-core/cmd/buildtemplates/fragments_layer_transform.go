@@ -177,7 +177,9 @@ func init() {
         layer.name = __bgName;
         __backgroundPromoted = true;
       } catch (eBg) {
-        throw new Error('Could not promote background layer: ' + eBg.message);
+        var eSaid = new Error('Could not promote background layer: ' + eBg.message);
+        try { eSaid.number = eBg.number; eSaid.line = eBg.line; } catch (eNum) {}
+        throw eSaid;
       }
     }
 
@@ -208,7 +210,9 @@ func init() {
         layer.name = __bgName;
         __backgroundPromoted = true;
       } catch (eBg) {
-        throw new Error('Could not promote background layer: ' + eBg.message);
+        var eSaid = new Error('Could not promote background layer: ' + eBg.message);
+        try { eSaid.number = eBg.number; eSaid.line = eBg.line; } catch (eNum) {}
+        throw eSaid;
       }
     }
 
@@ -241,7 +245,9 @@ func init() {
         layer.name = __bgName;
         __backgroundPromoted = true;
       } catch (eBg) {
-        throw new Error('Could not promote background layer: ' + eBg.message);
+        var eSaid = new Error('Could not promote background layer: ' + eBg.message);
+        try { eSaid.number = eBg.number; eSaid.line = eBg.line; } catch (eNum) {}
+        throw eSaid;
       }
     }
 
@@ -279,7 +285,9 @@ func init() {
         layer.name = __bgName;
         __backgroundPromoted = true;
       } catch (eBg) {
-        throw new Error('Could not promote background layer: ' + eBg.message);
+        var eSaid = new Error('Could not promote background layer: ' + eBg.message);
+        try { eSaid.number = eBg.number; eSaid.line = eBg.line; } catch (eNum) {}
+        throw eSaid;
       }
     }
 
@@ -333,7 +341,9 @@ func init() {
         layer.name = __bgName;
         __backgroundPromoted = true;
       } catch (eBg) {
-        throw new Error('Could not promote background layer: ' + eBg.message);
+        var eSaid = new Error('Could not promote background layer: ' + eBg.message);
+        try { eSaid.number = eBg.number; eSaid.line = eBg.line; } catch (eNum) {}
+        throw eSaid;
       }
     }
 
@@ -406,7 +416,9 @@ func init() {
         layer.name = __bgName;
         __backgroundPromoted = true;
       } catch (eBg) {
-        throw new Error('Could not promote background layer: ' + eBg.message);
+        var eSaid = new Error('Could not promote background layer: ' + eBg.message);
+        try { eSaid.number = eBg.number; eSaid.line = eBg.line; } catch (eNum) {}
+        throw eSaid;
       }
     }
 
@@ -561,7 +573,9 @@ func init() {
         layer.name = __bgName;
         __backgroundPromoted = true;
       } catch (eBg) {
-        throw new Error('Could not promote background layer: ' + eBg.message);
+        var eSaid = new Error('Could not promote background layer: ' + eBg.message);
+        try { eSaid.number = eBg.number; eSaid.line = eBg.line; } catch (eNum) {}
+        throw eSaid;
       }
     }
 
@@ -589,7 +603,9 @@ func init() {
         layer.name = __bgName;
         __backgroundPromoted = true;
       } catch (eBg) {
-        throw new Error('Could not promote background layer: ' + eBg.message);
+        var eSaid = new Error('Could not promote background layer: ' + eBg.message);
+        try { eSaid.number = eBg.number; eSaid.line = eBg.line; } catch (eNum) {}
+        throw eSaid;
       }
     }
     %s

@@ -103,9 +103,11 @@ func init() {
           // channel is the last one.
           savedChannel = doc.channels[doc.channels.length - 1];
         } catch (eSave) {
-          throw new Error(
+          var eSaid = new Error(
             'create_layer_mask: failed to save selection for adjustment-layer mask update: ' + eSave.message
           );
+          try { eSaid.number = eSave.number; eSaid.line = eSave.line; } catch (eNum) {}
+          throw eSaid;
         }
 
         try {

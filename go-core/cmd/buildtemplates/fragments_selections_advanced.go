@@ -86,7 +86,9 @@ func init() {
     } catch (eRun) {
       endPixelSampling(doc, __samp);
       abortRangeSelection(doc, savedCh);
-      throw new Error('Select Color Range failed: ' + eRun.message);
+      var eSaid = new Error('Select Color Range failed: ' + eRun.message);
+      try { eSaid.number = eRun.number; eSaid.line = eRun.line; } catch (eNum) {}
+      throw eSaid;
     }
     endPixelSampling(doc, __samp);
     combineWithSavedSelection(doc, savedCh, selType);
@@ -127,7 +129,9 @@ func init() {
     } catch (eRun) {
       endPixelSampling(doc, __samp);
       abortRangeSelection(doc, savedCh);
-      throw new Error('Select Color Preset failed: ' + eRun.message);
+      var eSaid = new Error('Select Color Preset failed: ' + eRun.message);
+      try { eSaid.number = eRun.number; eSaid.line = eRun.line; } catch (eNum) {}
+      throw eSaid;
     }
     endPixelSampling(doc, __samp);
     combineWithSavedSelection(doc, savedCh, selType);
@@ -168,7 +172,9 @@ func init() {
     } catch (eRun) {
       endPixelSampling(doc, __samp);
       abortRangeSelection(doc, savedCh);
-      throw new Error('Select Luminance Range failed: ' + eRun.message);
+      var eSaid = new Error('Select Luminance Range failed: ' + eRun.message);
+      try { eSaid.number = eRun.number; eSaid.line = eRun.line; } catch (eNum) {}
+      throw eSaid;
     }
     endPixelSampling(doc, __samp);
     combineWithSavedSelection(doc, savedCh, selType);
@@ -216,7 +222,9 @@ func init() {
     try {
       executeAction(sTID('smartBrushWorkspace'), sbDesc, DialogModes.NO);
     } catch (eRun) {
-      throw new Error('Refine Edge failed (requires an active selection): ' + eRun.message);
+      var eSaid = new Error('Refine Edge failed (requires an active selection): ' + eRun.message);
+      try { eSaid.number = eRun.number; eSaid.line = eRun.line; } catch (eNum) {}
+      throw eSaid;
     }
 
     return {
@@ -269,7 +277,9 @@ func init() {
     } catch (eRun) {
       endPixelSampling(doc, __samp);
       abortRangeSelection(doc, savedCh);
-      throw new Error('Magic Wand failed: ' + eRun.message);
+      var eSaid = new Error('Magic Wand failed: ' + eRun.message);
+      try { eSaid.number = eRun.number; eSaid.line = eRun.line; } catch (eNum) {}
+      throw eSaid;
     }
     endPixelSampling(doc, __samp);
     combineWithSavedSelection(doc, savedCh, selType);
@@ -400,7 +410,9 @@ func init() {
       // fails with "command 'Make' is not currently available."
       // See restoreCompositeChannel docstring at top of extendscript.ts.
       restoreCompositeChannel(doc);
-      throw new Error('Selection preview render failed: ' + eRender.message);
+      var eSaid = new Error('Selection preview render failed: ' + eRender.message);
+      try { eSaid.number = eRender.number; eSaid.line = eRender.line; } catch (eNum) {}
+      throw eSaid;
     }
 
     // Restore source active doc, delete the temp channel, AND restore the

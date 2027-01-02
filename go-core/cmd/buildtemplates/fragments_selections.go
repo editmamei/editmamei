@@ -163,7 +163,9 @@ func init() {
     } catch (eRun) {
       if (savedCh) { try { savedCh.remove(); } catch (e) {} }
       restoreCompositeChannel(doc);
-      throw new Error('Select Polygon failed: ' + eRun.message);
+      var eSaid = new Error('Select Polygon failed: ' + eRun.message);
+      try { eSaid.number = eRun.number; eSaid.line = eRun.line; } catch (eNum) {}
+      throw eSaid;
     }
     combineWithSavedSelection(doc, savedCh, selType);
 
@@ -219,7 +221,9 @@ func init() {
     } catch (eRun) {
       if (savedCh) { try { savedCh.remove(); } catch (e) {} }
       restoreCompositeChannel(doc);
-      throw new Error('Select Ellipse failed: ' + eRun.message);
+      var eSaid = new Error('Select Ellipse failed: ' + eRun.message);
+      try { eSaid.number = eRun.number; eSaid.line = eRun.line; } catch (eNum) {}
+      throw eSaid;
     }
     combineWithSavedSelection(doc, savedCh, selType);
 
@@ -264,7 +268,9 @@ func init() {
       executeAction(charIDToTypeID(%s), modDesc, DialogModes.NO);
     } catch (eRun) {
       restoreCompositeChannel(doc);
-      throw new Error('Modify Selection failed: ' + eRun.message);
+      var eSaid = new Error('Modify Selection failed: ' + eRun.message);
+      try { eSaid.number = eRun.number; eSaid.line = eRun.line; } catch (eNum) {}
+      throw eSaid;
     }
 
     return {
@@ -305,7 +311,9 @@ func init() {
       executeAction(charIDToTypeID(%s), growDesc, DialogModes.NO);
     } catch (eRun) {
       restoreCompositeChannel(doc);
-      throw new Error('Grow/Similar Selection failed: ' + eRun.message);
+      var eSaid = new Error('Grow/Similar Selection failed: ' + eRun.message);
+      try { eSaid.number = eRun.number; eSaid.line = eRun.line; } catch (eNum) {}
+      throw eSaid;
     }
 
     return {
@@ -355,7 +363,9 @@ func init() {
       executeAction(charIDToTypeID('Trnf'), trnfDesc, DialogModes.NO);
     } catch (eRun) {
       restoreCompositeChannel(doc);
-      throw new Error('Transform Selection failed: ' + eRun.message);
+      var eSaid = new Error('Transform Selection failed: ' + eRun.message);
+      try { eSaid.number = eRun.number; eSaid.line = eRun.line; } catch (eNum) {}
+      throw eSaid;
     }
 
     return {
