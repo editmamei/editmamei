@@ -560,7 +560,10 @@ describe('the server under the guard', () => {
       structuredContent: { document, ...more },
     });
 
-    it('holds each call to its document, and only there', async () => {
+    it.each([
+      ['from another device', () => new RemoteDocuments(true)],
+      ['of the person’s own apps', () => undefined],
+    ])('holds each call %s to its document', async (_whose, docs) => {
       const held: string[] = [];
       const call = async (docs: RemoteDocuments | undefined) => {
         const s = inPhotoshop(docs);
@@ -572,12 +575,9 @@ describe('the server under the guard', () => {
         });
         await s.handleToolCall('inspect', { document: 'ps:7' });
       };
-      await call(new RemoteDocuments(true));
+      await call(docs());
       expect(held[0]).toBe('');
       expect(held[1]).toContain('=== 7');
-      held.length = 0;
-      await call(undefined);
-      expect(held).toEqual(['', '']);
     });
 
     it('takes a photo for its own only when the call opened it', async () => {

@@ -11,6 +11,7 @@ import {
 import { FULL_NOTE } from '@editmamei/platform/restart-notice.ts';
 import { classifyError } from '@editmamei/utils/session-log.ts';
 import { GoSnippetClient, coreBinaryName } from '@editmamei/api/snippet-client.ts';
+import { holdDocument, leftActive, steadily } from '@editmamei/core/steady-document.ts';
 import { makeConnection, FakePhotoshopConnection } from '../fixtures/fake-connection.ts';
 import { makeSnippetClient, FakeSnippetClient } from '../fixtures/fake-snippet-client.ts';
 import { assertToolShape, callTool, textOf } from '../fixtures/tool-helpers.ts';
@@ -293,6 +294,19 @@ describe('createActionTools', () => {
       expect(text).toContain('how the action ended is not known');
       expect(text).toContain('Check the document before playing it again');
       expect(classifyError(text)).toBe('timeout');
+    });
+
+    it('reads the record also when the action closed the document it began in', async () => {
+      const text = await steadily(async () => {
+        leftActive(7);
+        const held = holdDocument();
+        const { c, text } = await play(() => ({ known: true, finished: true }));
+        const [action, outcome] = c.allScripts();
+        expect(action).toContain(held);
+        expect(outcome).not.toContain(held);
+        return text;
+      });
+      expect(text).toContain('Photoshop has finished it');
     });
 
     it('keeps the note about a Photoshop that has to be started again', async () => {

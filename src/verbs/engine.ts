@@ -13,6 +13,7 @@
  */
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { delegateApprovalTo, isNestedCall } from '../core/call-approval.js';
+import { steadily } from '../core/steady-document.js';
 import type { ToolResult, ToolSpec } from '../core/tool-registry.js';
 import { CORE_VERBS } from './catalog.js';
 import { checkVerbArgs, LAYER_FIELDS, normalizeCall } from './check-args.js';
@@ -660,7 +661,12 @@ export class VerbEngine {
     );
   }
 
-  async call(verb: VerbSpec, args: Record<string, unknown>): Promise<ToolResult> {
+  /** Each call is held to the document it works on, as a step of a list too. */
+  call(verb: VerbSpec, args: Record<string, unknown>): Promise<ToolResult> {
+    return steadily(() => this.callHeld(verb, args));
+  }
+
+  private async callHeld(verb: VerbSpec, args: Record<string, unknown>): Promise<ToolResult> {
     const asked = args[REPLACE_LAST];
     if (asked === undefined || !REPLACING.has(verb.name)) return this.once(verb, args);
     const replace = saysReplace(asked);

@@ -32,6 +32,9 @@ earlier versions are preserved in the archived wiki repository's
   above its reply. Before, it was only a tiny picture among the steps, even when you asked to see it.
 - **The Mindsets preview in Editmamei Desktop says the Portraitist.** On the free plan it still showed the mindset's old name, the
   Retoucher.
+- **An edit in Photoshop stays on its own photo.** When you clicked another photo's tab during an edit, or another AI app worked in the same
+  Photoshop, the rest of the edit or an undo could land on that other photo and still be reported as done on the first. The edit now goes
+  back to its photo, and the answer says so. If that photo was closed, the edit stops and leaves the others alone.
 
 ## [Editmamei Desktop 0.12.8] — 2026-12-30
 

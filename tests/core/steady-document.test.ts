@@ -1,36 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { PhotoshopAPIFactory } from '@editmamei/api/photoshop-api.ts';
-import { decodeScriptResult } from '@editmamei/platform/script-result.ts';
-import { apart, DOCUMENT_GONE, steadily } from '@editmamei/core/steady-document.ts';
+import {
+  apart,
+  DOCUMENT_GONE,
+  holdTo,
+  steadily,
+  wasSwitchedBack,
+} from '@editmamei/core/steady-document.ts';
 import { makeConnection } from '../fixtures/fake-connection.ts';
-
-/** Just enough of Photoshop to run the wrapped scripts: documents, and which one is active. */
-function photoshop(ids: number[]) {
-  const documents = ids.map((id) => ({ id, edits: 0 }));
-  const app = {
-    documents,
-    active: documents[0] as (typeof documents)[number] | undefined,
-    preferences: {},
-    get activeDocument() {
-      if (!this.active) throw new Error('no document');
-      return this.active;
-    },
-    set activeDocument(d) {
-      this.active = d;
-    },
-  };
-  const run = (script: string): unknown => {
-    const body = `return (${script.trim().replace(/;$/, '')})`;
-    const f = new Function('app', '$', 'Units', 'TypeUnits', 'DialogModes', 'LayerKind', body);
-    return decodeScriptResult(String(f(app, {}, {}, {}, {}, {})));
-  };
-  return { app, run };
-}
-
-async function api(run: (script: string) => unknown) {
-  const conn = makeConnection({ resultFor: run });
-  return new PhotoshopAPIFactory(conn.asConnection()).createAPI();
-}
+import { photoshop, scriptingOver as api } from '../fixtures/scripted-photoshop.ts';
 
 const EDIT = 'app.activeDocument.edits++; return app.activeDocument.id;';
 
@@ -117,7 +95,66 @@ describe('a call that is several scripts', () => {
     });
   });
 
-  it('changes nothing for the person’s own apps', async () => {
+  it('can say that it had to go back to its document, and only then', async () => {
+    const { app, run, makeActive } = photoshop([1, 2]);
+    const ps = await api(run);
+    await steadily(async () => {
+      await ps.executeScript('return 1;');
+      await ps.executeScript('app.activeDocument = app.documents[1]; return 1;');
+      await ps.executeScript(EDIT);
+      expect(wasSwitchedBack()).toBe(false);
+      makeActive(1);
+      await expect(ps.executeScript('throw new Error("no");')).rejects.toThrow('no');
+      expect(wasSwitchedBack()).toBe(true);
+      expect(app.active?.id).toBe(2);
+    });
+    expect(wasSwitchedBack()).toBe(false);
+  });
+
+  it('can be held to a document that it names, also after the one before was closed', async () => {
+    const { app, run, close } = photoshop([1, 2, 3]);
+    const ps = await api(run);
+    await steadily(async () => {
+      await ps.executeScript('return 1;');
+      close(1);
+      await expect(ps.executeScript(EDIT)).rejects.toThrow(DOCUMENT_GONE);
+      holdTo(3);
+      expect(await ps.executeScript(EDIT)).toBe(3);
+    });
+    expect(app.documents.map((d) => d.edits)).toEqual([0, 1]);
+  });
+
+  it('lets each step in it start free, and goes on where the step ended', async () => {
+    const { app, run, makeActive, open, close } = photoshop([1, 2]);
+    const ps = await api(run);
+    await steadily(async () => {
+      await ps.executeScript('return 1;');
+      close(1);
+      await steadily(async () => {
+        expect(await ps.executeScript(EDIT)).toBe(2);
+        makeActive(2);
+        open(3);
+        expect(await ps.executeScript(EDIT)).toBe(2);
+      });
+      expect(wasSwitchedBack()).toBe(true);
+      makeActive(3);
+      expect(await ps.executeScript(EDIT)).toBe(2);
+      // A step that ran no script moves nothing.
+      await steadily(async () => undefined);
+      makeActive(3);
+      expect(await ps.executeScript(EDIT)).toBe(2);
+      // One whose document is gone leaves nothing to go on with.
+      await steadily(async () => {
+        await ps.executeScript('return 1;');
+        close(2);
+        await expect(ps.executeScript(EDIT)).rejects.toThrow(DOCUMENT_GONE);
+      });
+      await expect(ps.executeScript(EDIT)).rejects.toThrow(DOCUMENT_GONE);
+    });
+    expect(app.documents.map((d) => [d.id, d.edits])).toEqual([[3, 0]]);
+  });
+
+  it('changes nothing outside a call', async () => {
     const { app, run } = photoshop([1, 2]);
     const ps = await api(run);
     await ps.executeScript('return 1;');

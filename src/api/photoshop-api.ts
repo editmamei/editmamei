@@ -160,6 +160,7 @@ class ExtendScriptPhotoshopAPI implements PhotoshopAPI {
   var __originalRulerUnits = null;
   var __originalTypeUnits = null;
   var __originalDisplayDialogs = null;
+  var __switchedBack = false;
   try { __originalRulerUnits = app.preferences.rulerUnits; } catch (e) {}
   try { __originalTypeUnits = app.preferences.typeUnits; } catch (e) {}
   try { __originalDisplayDialogs = app.displayDialogs; } catch (e) {}
@@ -343,7 +344,7 @@ class ExtendScriptPhotoshopAPI implements PhotoshopAPI {
     // is never confused with how it ended. A script that legitimately returns
     // a string beginning with the failure marker used to come back as a thrown
     // error; inside an envelope it round-trips untouched.
-    return __mcpJsonEncode({ __em: 1, ok: true, value: result, active: __activeId() });
+    return __mcpJsonEncode({ __em: 1, ok: true, value: result, active: __activeId(), switchedBack: __switchedBack });
   } catch (error) {
     // Photoshop's error carries more than a message. Passing the number and
     // line through means a failure can be identified rather than string-matched
@@ -358,7 +359,8 @@ class ExtendScriptPhotoshopAPI implements PhotoshopAPI {
       __em: 1,
       ok: false,
       error: { message: __message, number: __number, line: __line },
-      active: __activeId()
+      active: __activeId(),
+      switchedBack: __switchedBack
     });
   } finally {
     __unitsBack();

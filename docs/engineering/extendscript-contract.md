@@ -46,6 +46,20 @@ Inside a snippet, test `error.number` first and keep the English text only as a 
 English text: `decodeScriptResult` adds the English meaning of these four to a message that lacks it. A snippet that
 catches an error and throws its own must copy `.number` onto it, or that meaning is lost.
 
+## One document per call
+
+A tool call is often several scripts, and each acts on the document that is active when it runs. A person, or another
+program that uses the same Photoshop, can make another document active in between.
+[`steady-document.ts`](../../src/core/steady-document.ts) keeps the call on its own: each envelope says which document
+the script left active, and the wrapper makes the next script of the call go back to that one first, in the same script.
+If that document was closed, the script does nothing and the rest of the call stops. When it had to go back, the result
+says so in its text and in `switched_back`.
+
+- A snippet that activates another document on purpose needs nothing extra: the call follows it.
+- A script that finds its document by id, as `focusDocument` does, runs inside `apart`, and then calls `holdTo` with that
+  id.
+- Work that belongs to no call, such as a background check, runs inside `apart`.
+
 ## Units preamble
 
 Ruler units and type units are forced to `Units.PIXELS` / `TypeUnits.POINTS` for the duration of

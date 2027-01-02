@@ -33,6 +33,8 @@ interface ResultEnvelope {
   error?: { message?: unknown; number?: unknown; line?: unknown };
   /** The document active when the script ended, for `steadily`. */
   active?: unknown;
+  /** True when another document was active when the script began, and it went back to its own. */
+  switchedBack?: unknown;
 }
 
 function isEnvelope(payload: unknown): payload is ResultEnvelope {
@@ -124,7 +126,7 @@ export function decodeScriptResult(raw: string): unknown {
   if (!isEnvelope(parsed)) return parsed;
   const detail = parsed.error ?? {};
   if (!parsed.ok && detail.message === DOCUMENT_GONE) documentGone();
-  else leftActive(parsed.active);
+  else leftActive(parsed.active, parsed.switchedBack);
 
   if (parsed.ok) return parsed.value;
 

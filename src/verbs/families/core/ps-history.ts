@@ -10,6 +10,7 @@
  * When the history changed between two calls (the person edited by hand, or an escape hatch ran),
  * the record for that document is dropped: undoing then would take back someone else's work.
  */
+import { apart, holdTo } from '../../../core/steady-document.js';
 import { VerbError, type BindContext, type DocRef, type HistoryTracker } from '../../types.js';
 import { script } from '../../adapters/photoshop-lib.js';
 
@@ -76,19 +77,25 @@ ${history ? `try{return {history:(function(){${READ_HISTORY}})()};}catch(__fe){}
 return {};`;
 }
 
-/** Focus `doc` (and read its history): the document missing is the only error. */
+/**
+ * Focus `doc` (and read its history): the document missing is the only error. What the call runs from here on stays on
+ * this document, also when a person or another program makes another one active in between.
+ */
 export async function focusDocument(
   doc: DocRef,
   ctx: BindContext,
   history: boolean
 ): Promise<HistoryRead | undefined> {
   // A host without direct scripting: the document tool's activate, and no history.
-  const r = ctx.executeScript
-    ? ((await script(ctx, focusScript(Number(doc.id), history))) as
-        { missing?: boolean; history?: unknown } | undefined)
-    : {
-        missing: (await ctx.invoke('ps_document', { op: 'activate', id: Number(doc.id) })).isError,
-      };
+  const r = await apart(async () =>
+    ctx.executeScript
+      ? ((await script(ctx, focusScript(Number(doc.id), history))) as
+          { missing?: boolean; history?: unknown } | undefined)
+      : {
+          missing: (await ctx.invoke('ps_document', { op: 'activate', id: Number(doc.id) }))
+            .isError,
+        }
+  );
   if (r?.missing) {
     throw new VerbError(
       `Photoshop document ${doc.id} isn't open. inspect what=documents lists what is.`,
@@ -96,6 +103,7 @@ export async function focusDocument(
       { document: `ps:${doc.id}` }
     );
   }
+  holdTo(Number(doc.id));
   return asHistory(r?.history);
 }
 

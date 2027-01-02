@@ -30,7 +30,7 @@ import {
 } from './remote-guard.js';
 import { photoshopId, remoteDocuments } from './remote-documents.js';
 import { FULL_NOTE } from '../platform/restart-notice.js';
-import { apart, steadily } from './steady-document.js';
+import { apart, steadily, SWITCHED_BACK, wasSwitchedBack } from './steady-document.js';
 import { EDITION } from '../edition.js';
 import { VERSION } from '../version.js';
 import { Session } from './session.js';
@@ -242,6 +242,17 @@ function withRestartNotice(result: ToolResult, notice: string): ToolResult {
     content: [...result.content, { type: 'text' as const, text: notice }],
     ...(result.structuredContent
       ? { structuredContent: { ...result.structuredContent, restart_photoshop: notice } }
+      : {}),
+  };
+}
+
+/** In the text and in the data, as above. */
+function withSwitchedBack(result: ToolResult): ToolResult {
+  return {
+    ...result,
+    content: [...result.content, { type: 'text' as const, text: SWITCHED_BACK }],
+    ...(result.structuredContent
+      ? { structuredContent: { ...result.structuredContent, switched_back: SWITCHED_BACK } }
       : {}),
   };
 }
@@ -1559,7 +1570,10 @@ export class EditmameiServer {
           ? () => runWithToolBudget({ ...budgetContextFor(name, REMOTE_LONG_MS), stopped }, call)
           : call;
       const ours = remoteDocuments();
-      let result = await (ours ? steadily(run) : run());
+      let result = await steadily(async () => {
+        const answer = await run();
+        return wasSwitchedBack() ? withSwitchedBack(answer) : answer;
+      });
       if (ours && !result.isError && MAKES_A_DOCUMENT.has(name)) {
         const made = result.structuredContent as Record<string, unknown> | undefined;
         const id = photoshopId(made?.document);

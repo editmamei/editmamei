@@ -15,6 +15,7 @@ import { runScript } from '../utils/run-script.js';
 import { validateArgs, type JsonSchemaObject } from '../utils/validate.js';
 import { toolErrorResult, runSnippetTool } from '../utils/tool-helpers.js';
 import { loadSettings } from '../core/settings.js';
+import { apart } from '../core/steady-document.js';
 import { FULL_NOTE } from '../platform/restart-notice.js';
 import {
   ACTION_OUTCOME_TIMEOUT_MS,
@@ -251,7 +252,10 @@ async function afterTimeout(
   let outcome: { known?: boolean; started?: boolean; finished?: boolean; reason?: string } = {};
   try {
     const script = await snippetClient.build('actionOutcome', { callId: played.callId });
-    outcome = (await runScript(connection, script, ACTION_OUTCOME_TIMEOUT_MS)) as typeof outcome;
+    // The record belongs to no document, and the one this call is held to may be closed by now.
+    outcome = (await apart(() =>
+      runScript(connection, script, ACTION_OUTCOME_TIMEOUT_MS)
+    )) as typeof outcome;
   } catch {
     // Not known, then: said below.
   }

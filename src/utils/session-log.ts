@@ -340,6 +340,7 @@ export const ERROR_CLASS_TABLE: Array<{ errorClass: string; pattern: RegExp }> =
   { errorClass: 'no_selection', pattern: /Nothing is selected(?::| to make a mask from)/ },
   // ── Target not found (first — these messages end in user-chosen names) ───
   // Quotes the document asked for, then lists the open ones.
+  { errorClass: 'no_document', pattern: /was working on was closed in Photoshop/ },
   { errorClass: 'no_document', pattern: /No open document matches (?:name "|id )/ },
   {
     errorClass: 'layer_not_found',
