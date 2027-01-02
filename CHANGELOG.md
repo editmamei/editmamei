@@ -59,6 +59,8 @@ earlier versions are preserved in the archived wiki repository's
 - **A system keychain that can't be read is no longer taken for a sign-out.** The chat in Editmamei Desktop said that your sign-in had ended,
   and the plan could read as one without cloud photos. The chat now says that the keychain could not be read, and you can try again.
   Remote control looks at the keychain again after a few minutes. Before, it showed this computer as not added until you restarted the app.
+- **Check for updates ends when the update server does not answer.** After 30 seconds Editmamei Desktop says so, and you can press it again.
+  Before, its buttons could stay grey until you restarted the app.
 
 ## [Editmamei Desktop 0.12.8] — 2026-12-30
 

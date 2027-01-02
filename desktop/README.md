@@ -122,7 +122,8 @@ only from `install`; `tests/desktop/design-rule.test.ts` fails if the server pat
 
 ## Updates
 
-Settings > About calls `update_check` / `update_install`. When the window opens, the app calls `update_settings`, and
+Settings > About calls `update_check` / `update_install`; a check that gets no answer in 30 seconds ends as one that did not reach the
+server. When the window opens, the app calls `update_settings`, and
 `update_check_at_launch` when that says `check`; the command reads the setting again itself, gives up after 10 seconds and
 reports a failure as no update. The answer is in `update-check.json` in the app's config folder, not in the engine's
 `settings.json`, because an older engine drops keys it does not know when it saves that file. The first

@@ -79,6 +79,8 @@ impl From<&Update> for UpdateInfo {
 
 /// How long the check at launch may take. Not set on the updater itself, whose timeout covers the download too.
 const LAUNCH_LIMIT: Duration = Duration::from_secs(10);
+/// The same for the button. Someone waits for it, and it can be pressed again.
+const BUTTON_LIMIT: Duration = Duration::from_secs(30);
 
 const UNSEEN_TRIES: u32 = 5;
 const UNSEEN_AGAIN: Duration = Duration::from_secs(60);
@@ -107,6 +109,9 @@ pub fn endpoint_override(raw: Option<String>) -> Result<Option<Url>, String> {
 /// Said when the app runs from the Nix store: it was installed with Nix, which updates it.
 const NIX_UPDATE: &str = "This copy was installed with Nix. Update it with Nix the way you installed it, for example `nix profile upgrade`.";
 
+const UNREACHED: &str =
+    "Editmamei could not reach the update server. Check your internet connection, then try again.";
+
 /// What a failed check tells the person. The server answering without an update file is not a
 /// connection problem, so it does not send them to check their internet.
 fn check_error(e: &tauri_plugin_updater::Error) -> &'static str {
@@ -116,9 +121,7 @@ fn check_error(e: &tauri_plugin_updater::Error) -> &'static str {
         Error::TargetNotFound(_) | Error::TargetsNotFound(_) => {
             "No update is published for this computer yet. Download the newest installer from editmamei.com."
         }
-        Error::Reqwest(_) | Error::Network(_) => {
-            "Editmamei could not reach the update server. Check your internet connection, then try again."
-        }
+        Error::Reqwest(_) | Error::Network(_) => UNREACHED,
         _ => "The update server's answer could not be read. Try again later.",
     }
 }
@@ -144,13 +147,22 @@ async fn find(app: &AppHandle) -> Result<Option<Update>, AppError> {
         .map_err(|e| AppError::from(check_error(&e)))
 }
 
+/// What a check the person asked for found. One that gets no answer in time ends like one that did not reach the server.
+async fn in_time<T>(
+    limit: Duration,
+    check: impl Future<Output = Result<T, AppError>>,
+) -> Result<T, AppError> {
+    let answer = tokio::time::timeout(limit, check).await;
+    answer.unwrap_or_else(|_| Err(AppError::from(UNREACHED)))
+}
+
 /// The button in Settings. It works whatever the launch setting says, because the person asked.
 #[tauri::command]
 pub async fn update_check(
     app: AppHandle,
     pending: State<'_, PendingUpdate>,
 ) -> Result<Option<UpdateInfo>, AppError> {
-    let found = find(&app).await?;
+    let found = in_time(BUTTON_LIMIT, find(&app)).await?;
     let info = found.as_ref().map(UpdateInfo::from);
     pending.0.lock().unwrap().answer(found);
     crate::remote::newer_version(&app, info.is_some());
@@ -489,6 +501,23 @@ mod launch_tests {
             quietly(yes, Duration::from_millis(20), never).await,
             Err(())
         );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_button_does_not_wait_for_a_server_that_never_answers() {
+        let began = tokio::time::Instant::now();
+        let never = std::future::pending::<Result<Option<i32>, AppError>>();
+        let e = in_time(BUTTON_LIMIT, never).await.unwrap_err();
+        assert!(e.message.contains("could not reach the update server"));
+        assert_eq!(began.elapsed().as_secs(), BUTTON_LIMIT.as_secs());
+        // An answer, and a failure of its own, come through as they are.
+        assert_eq!(
+            in_time(BUTTON_LIMIT, async { Ok(Some(1)) }).await,
+            Ok(Some(1))
+        );
+        let own = AppError::from(NIX_UPDATE);
+        let failed = in_time(BUTTON_LIMIT, async { Err::<(), _>(own.clone()) }).await;
+        assert_eq!(failed, Err(own));
     }
 
     #[tokio::test]
