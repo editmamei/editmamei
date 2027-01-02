@@ -18,6 +18,7 @@ import {
   levelsScript,
   restoreScript,
   deleteSnapshotScript,
+  refuseGroupWithSelection,
   refuseToRasterize,
   retryOnHiddenLayer,
   script,
@@ -1209,6 +1210,7 @@ const layerOps: Record<string, Binding> = {
     'ps_copy_to_new_layer',
     async (a, ctx) => {
       await targetLayer(ctx, a);
+      await refuseGroupWithSelection(ctx);
       if (a.group !== undefined) await requireGroup(ctx, a.group);
       const r = await ctx.invoke('ps_copy_to_new_layer', {});
       if (r.isError) return r;

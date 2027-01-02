@@ -60,7 +60,7 @@ class Group extends Layer implements Holder {
  * Top first: the "Edits" group with the "Inner" group in it, then an older layer. Each tool but
  * ps_group and the setters makes a layer on top with the older one's name.
  */
-function photoshop(made: { refuses?: Refuses; group?: boolean } = {}) {
+function photoshop(made: { refuses?: Refuses; group?: boolean; selected?: boolean } = {}) {
   const top = new Group(1, 'document');
   const edits = new Group(10, 'Edits – sky');
   const inner = new Group(11, 'Inner');
@@ -96,6 +96,10 @@ function photoshop(made: { refuses?: Refuses; group?: boolean } = {}) {
     },
     executeScript: async (body) => {
       bodies.push(body);
+      if (body.includes('return {group:'))
+        return made.selected && doc.activeLayer instanceof Group
+          ? { group: doc.activeLayer.name }
+          : {};
       if (!body.includes('layerSets')) return { name: doc.activeLayer.name };
       const run = new Function('app', 'ElementPlacement', body);
       return run({ activeDocument: doc }, { INSIDE: 'INSIDE', PLACEBEFORE: 'PLACEBEFORE' });
@@ -152,6 +156,19 @@ describe('a new layer that goes into a group in Photoshop', () => {
     await makers[1]![1].run(makers[1]![2], ps.ctx);
     expect(ps.edits.layers.map((l) => l.id)).toEqual([30, 11]);
     expect(ps.doc.activeLayer.id).toBe(30);
+  });
+
+  it('copies no selection from a group, which Photoshop would copy whole', async () => {
+    const ps = photoshop({ selected: true });
+    ps.doc.activeLayer = ps.edits;
+    await expect(makers[1]![1].run({ op: 'copy_selection' }, ps.ctx)).rejects.toThrow(
+      '"Edits – sky" is a group, and Photoshop would copy all of it, not the selected part: name one of its layers in layer. Nothing was edited.'
+    );
+    expect(ps.calls).toEqual([]);
+    // One layer in it is taken.
+    ps.doc.activeLayer = ps.older;
+    await makers[1]![1].run({ op: 'copy_selection' }, ps.ctx);
+    expect(ps.calls.map((c) => c.tool)).toEqual(['ps_copy_to_new_layer']);
   });
 
   it.each(['throws', 'stays'] as const)(

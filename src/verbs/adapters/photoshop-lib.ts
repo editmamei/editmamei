@@ -379,6 +379,21 @@ export const refuseToRasterize = (ctx: BindContext) =>
     instead: ', or work its effect into the layer below it with layer op=merge_down',
   });
 
+/** {group} when something is selected and the active layer is a group. */
+const SELECTED_GROUP = `${AM}
+var l=app.activeDocument.activeLayer;if(l&&l.typename==='LayerSet'&&${HAS_SELECTION})return {group:l.name};return {};`;
+
+/** Refuses a group for a copy of the selected part: Photoshop copies all of it and ignores the selection. */
+export async function refuseGroupWithSelection(ctx: BindContext): Promise<void> {
+  const r = (await script(ctx, SELECTED_GROUP)) as { group?: unknown } | undefined;
+  if (typeof r?.group !== 'string') return;
+  throw new VerbError(
+    `"${r.group}" is a group, and Photoshop would copy all of it, not the selected part: name one of its layers in layer. Nothing was edited.`,
+    'bad_input',
+    { fields: ['layer'] }
+  );
+}
+
 /** Where an effect went when the selected layer was an adjustment layer; empty otherwise. */
 export interface MovedEffect {
   from?: string;

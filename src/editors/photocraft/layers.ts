@@ -460,6 +460,12 @@ export async function copySelection(
     throw new PhotoCraftError('Nothing is selected to copy. Nothing was changed.', 'bad_input');
   }
   const l = pick(s.all, s.active, layer);
+  if (l.group) {
+    throw new PhotoCraftError(
+      `${l.name} is a group: name one of its layers in layer. Nothing was changed.`,
+      'bad_input'
+    );
+  }
   const parent = into !== undefined ? pick(s.all, s.active, into) : undefined;
   if (parent && !parent.group)
     throw new PhotoCraftError(`${parent.name} is not a group.`, 'bad_input');

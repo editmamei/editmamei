@@ -231,6 +231,18 @@ describe('history by verb calls', () => {
     expect(rows(fake).length).toBe(before);
   });
 
+  it('copies no selection from a group', async () => {
+    const fake = fakePhotoCraft({
+      hasSelection: true,
+      layers: [{ name: 'Outer', children: [{ name: 'In' }] }, { name: 'Photo' }],
+    });
+    setPhotoCraft(fake.backend);
+    await expect(verb('layer', 'copy_selection', { layer: 'Outer' })).rejects.toThrow(
+      'Outer is a group: name one of its layers in layer. Nothing was changed.'
+    );
+    expect(fake.commands()).not.toContain('layer.new.layerViaCopy');
+  });
+
   it('forgets redo after a new edit, and refuses when History has shifted', async () => {
     const fake = fakePhotoCraft();
     setPhotoCraft(fake.backend);

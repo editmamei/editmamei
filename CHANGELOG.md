@@ -18,6 +18,8 @@ earlier versions are preserved in the archived wiki repository's
 - **Looking at a selection works when Photoshop keeps very few history states.** With History States set to 3 or less, the picture of a
   selection failed and left a channel named `editmamei-see` in the photo. Its histogram, and `inspect` of the selection, failed too.
   Adding a live effect to a layer that has a masked one failed as well, and left a selection behind.
+- **`layer` op=copy_selection no longer copies a whole group.** With something selected and a group named, or selected, Photoshop copied all
+  of the group and the answer said that it worked. It is refused now, in Photoshop and PhotoCraft, and asks for one of the group's layers.
 - **`plan_edit` says why a photo could not be read.** When the editor was busy with other work, it told the assistant that the photo was
   not open, though it was. The assistant now gets the editor's own reason and can send the checklist again.
 - **A chat reply from Editmamei AI ends when someone else signs in to Editmamei Desktop.** On a computer that two people share, the reply
