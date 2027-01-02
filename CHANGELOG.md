@@ -68,6 +68,9 @@ earlier versions are preserved in the archived wiki repository's
 - **Black-and-white and palette masks can be imported in PhotoCraft.** `saved_selection` with `op=import` took only PNG masks of 8 bits or
   more per channel. It now also takes gray ones of 1, 2 and 4 bits and ones with a color palette, which many programs write for a plain
   mask.
+- **`run_steps` takes the photo once for all its steps.** A `document` given beside the steps was ignored without a word, so the steps
+  worked on whichever photo was current. It now goes to each step that names none, up to one that opens a photo. With `on_error=rollback`
+  it is refused, as a step with its own `document` is.
 
 ## [Editmamei Desktop 0.12.8] — 2026-12-30
 

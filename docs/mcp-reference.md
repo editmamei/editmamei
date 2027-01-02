@@ -58,7 +58,7 @@ MCP client ──stdio, JSON-RPC──▶ editmamei (Node.js MCP server)
 - **Edits aimed at a thing.** `on: "the red car"` (or `not_on`) in `add_adjustment`, `add_effect` and `layer_mask` selects it for that one call, and puts the selection back after. The result's `target` says where it was found.
 - **Another try in one call.** `replace_last: true` takes back the last edit, when the same tool made it, and makes the new one in its place. The result says `replaced`. It needs an editor with undo, so GIMP doesn't list it.
 - **Images as content blocks.** An edit's result shows the photo after it, and `run_steps` one picture at the end. Preview tools return JPEGs as MCP image content, 1024 pixels on the long edge by default and up to 8192 on request, which is how the model checks its own work. Setting `privacy.send_previews_to_llm` to `false` strips every image block from every result at the server boundary, nested results included.
-- **Multi-step calls.** `run_steps` runs up to 25 steps in one call, in any connected editor.
+- **Multi-step calls.** `run_steps` runs up to 25 steps in one call, in any connected editor. A `document` given beside the steps goes to each step that names none, up to one that opens a photo.
 - **Only finished tools ship.** A new tool is registered at a `dev` tier and stays out of the tool list until it works in every editor it names ([`src/core/tool-tiers.ts`](../src/core/tool-tiers.ts)).
 - **Listed in the [MCP Registry](https://registry.modelcontextprotocol.io)** as `io.github.editmamei/editmamei-photoshop-mcp` ([server.json](../server.json)).
 

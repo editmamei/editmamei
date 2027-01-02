@@ -65,6 +65,7 @@ import {
   type EditorId,
   type VerbSpec,
   isDirect,
+  scopeOf,
 } from './types.js';
 
 export type SurfaceMode = 'tools' | 'both' | 'verbs';
@@ -697,6 +698,15 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
     registered.add(verb.name);
   }
 
+  /** What a step of run_steps acts on (steps.ts); an op it doesn't name counts as the verb's own scope. */
+  const stepScope = (
+    name: string,
+    args: Record<string, unknown>
+  ): VerbSpec['scope'] | undefined => {
+    const verb = verbs.get(name);
+    return verb && scopeOf(verb, verb.opField ? String(args[verb.opField]) : 'default');
+  };
+
   // ── engine-level verbs ────────────────────────────────────────────────────
 
   /** tool_guide: one verb's guide in full, or the verbs and ops a query points at. */
@@ -1206,6 +1216,7 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
                     invoke: (name, a) => h.invokeTool(name, a),
                     has,
                     loadedEditors: () => engine!.router.loaded(),
+                    scope: stepScope,
                     ...(opts.stepsServedOnly
                       ? {
                           served: (name: string) => registered.has(name) && has(name),
