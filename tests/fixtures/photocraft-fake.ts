@@ -118,7 +118,9 @@ export interface FakeOptions {
   selected?: number[];
   /** The folders the engine is told PhotoCraft may read. Default: the temp folder. */
   readRoots?: string[];
-  mode?: 'bridge' | 'headless';
+  mode?: 'auto' | 'bridge' | 'headless';
+  /** What agent_folders reports, read at each call (auto mode asks). Default: nothing. */
+  agentFolders?: () => unknown;
   /** Layers above the Background, top first. */
   layers?: FakeLayerSeed[];
   /** false: the bottom layer is a normal layer, not a Background. */
@@ -1063,6 +1065,8 @@ export function fakePhotoCraft(opts: FakeOptions = {}) {
           return { data: ids.map((id) => ({ id, label: id, enabled: true })), images: [] };
         case 'control_call':
           return { data: { session: session(), dialogs: opts.dialogs ?? [] }, images: [] };
+        case 'agent_folders':
+          return { data: opts.agentFolders?.() ?? {}, images: [] };
         case 'session_list':
           return { data: session(), images: [] };
         case 'doc_select':

@@ -215,10 +215,9 @@ export async function importSelection(
   name: string,
   layer?: string
 ): Promise<Imported> {
-  await pc.connect();
   // One spelling for the check and the read: the system follows a link before a `..` after it.
   const full = resolve(path);
-  if (!pc.insideReadRoots(full)) {
+  if (!(await pc.mayRead(full))) {
     throw new PhotoCraftError(pc.outsideReadRoots('Nothing was changed.'), 'bad_input');
   }
   // The file before any edit: a bad one is refused with the document untouched.

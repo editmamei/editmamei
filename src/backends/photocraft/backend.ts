@@ -358,9 +358,9 @@ export class PhotoCraftBackend {
   private readonly openLink: (config: PhotoCraftConfig) => Promise<PhotoCraftLink>;
   private link: PhotoCraftLink | null = null;
   private connecting: Promise<PhotoCraftLink> | null = null;
-  /** The write folder PhotoCraft reported at connect time; undefined until then or when unknown. */
+  /** The write folder PhotoCraft last reported; undefined until connected or when unknown. */
   private grantedWriteRoot: string | undefined;
-  /** The read folders PhotoCraft reported at connect time; undefined until then or when unknown. */
+  /** The read folders PhotoCraft last reported; undefined until connected or when unknown. */
   private grantedReadRoots: string[] | undefined;
   /** Every command id PhotoCraft listed at connect time. */
   private known = new Set<string>();
@@ -460,6 +460,11 @@ export class PhotoCraftBackend {
     } catch {
       return;
     }
+    this.takeGrantedFolders(data);
+  }
+
+  /** Keep what an `agent_folders` report says; what it leaves out stays as it was. */
+  private takeGrantedFolders(data: unknown): void {
     if (typeof data !== 'object' || data === null) return;
     if ('read_folders' in data && Array.isArray(data.read_folders)) {
       this.grantedReadRoots = data.read_folders.filter(
@@ -470,10 +475,11 @@ export class PhotoCraftBackend {
     const named = typeof data.write_folder === 'string' ? data.write_folder.trim() : '';
     // Only an absolute local folder: anything else can't bound a write, so it counts as none.
     const granted = named && !localPathProblem(named) ? named : '';
-    if (granted !== this.config.writeRoot) {
+    const before = this.writeRoot;
+    if (granted !== before) {
       logger.info(
         granted
-          ? `PhotoCraft writes to ${granted} (its own setting), not ${this.config.writeRoot}`
+          ? `PhotoCraft writes to ${granted} (its own setting), not ${before}`
           : 'PhotoCraft grants this session no write folder'
       );
     }
@@ -926,12 +932,22 @@ export class PhotoCraftBackend {
 
   /**
    * True when the absolute path `p` is inside a folder this session may read, by name and with its
-   * links followed. For a file the engine reads itself: PhotoCraft holds this line only for the
-   * files it opens. Connect first: PhotoCraft's own folders are known only then.
+   * links followed. Goes by PhotoCraft's last report: `mayRead` asks for a new one first.
    */
   insideReadRoots(p: string): boolean {
     const full = resolve(p);
     return this.readRoots.some((root) => namedInside(root, full) && reallyInside(root, full));
+  }
+
+  /**
+   * `insideReadRoots` by the folders PhotoCraft allows now: the person can change them in its window
+   * at any time, also because a refusal told them to. The engine has to hold this line for a file it
+   * reads itself: PhotoCraft holds it only for the files it opens.
+   */
+  async mayRead(p: string): Promise<boolean> {
+    await this.connect();
+    if (this.grantedReadRoots) this.takeGrantedFolders((await this.call('agent_folders')).data);
+    return this.insideReadRoots(p);
   }
 
   /**

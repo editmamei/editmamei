@@ -46,10 +46,10 @@ export async function openReadable<T>(
   after: string,
   open: () => Promise<T>
 ): Promise<T> {
-  await pc.connect();
+  const inside = await pc.mayRead(resolve(path));
   const outside = () =>
     new VerbError(pc.outsideReadRoots(after), 'bad_input', { editor: E, fields: ['file_path'] });
-  if (pc.knowsReadRoots && !pc.insideReadRoots(resolve(path))) throw outside();
+  if (pc.knowsReadRoots && !inside) throw outside();
   try {
     return await open();
   } catch (e) {
@@ -71,10 +71,9 @@ export async function developReadable(a: Args): Promise<ToolResult> {
     );
   }
   const pc = photoCraft();
-  await pc.connect();
   // One spelling for the check and the read: the system follows a link before a `..` after it.
   const file_path = resolve(localPath('file_path', a.file_path));
-  if (!pc.insideReadRoots(file_path)) {
+  if (!(await pc.mayRead(file_path))) {
     throw new VerbError(pc.outsideReadRoots('Nothing was opened.'), 'bad_input', {
       editor: E,
       fields: ['file_path'],
