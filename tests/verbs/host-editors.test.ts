@@ -405,6 +405,20 @@ describe('run_steps on a host that serves only verbs', () => {
     expect(steps(r)).toContain('1 of 1 steps ran');
   });
 
+  it('gives a step what the host’s team settings say', async () => {
+    const heard: string[] = [];
+    const { registered } = host([CLOUD], undefined, {
+      stepsTeam: () => ({
+        filledIn: (_name, args) => ({ ...args, file_path: 'boat.jpg' }),
+        hear: (name, args) => void heard.push(`${name} ${String(args.file_path)}`),
+        tell: (result) => ({ ...result, content: [{ type: 'text', text: 'told' }] }),
+      }),
+    });
+    const r = await registered.get('run_steps')!.handler({ steps: [{ tool: 'open_photo' }] });
+    expect(heard).toEqual(['open_photo boat.jpg']);
+    expect(steps(r)).toBe('told');
+  });
+
   it('refuses an old name and a tool underneath alike, naming no verb for either', async () => {
     const old = await run(true, [{ tool: 'gimp_open_document', args: { file_path: 'a.jpg' } }]);
     expect(old.isError).toBe(true);

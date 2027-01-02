@@ -55,6 +55,8 @@ earlier versions are preserved in the archived wiki repository's
   earlier state from its history.
 - **The answer to `select` says why its picture is missing.** When the picture of a selection could not be made, the answer said nothing of
   it. In Photoshop it also names what could not be cleaned up, such as a saved selection `editmamei-see` in the photo.
+- **The steps of `run_steps` follow what you set for your team.** A new canvas in such a list did not start in the editor you chose for
+  designs, a sound did not get your loudness, and a plan came without your other choices. An editor or loudness that a step names stays.
 
 ## [Editmamei Desktop 0.12.8] — 2026-12-30
 

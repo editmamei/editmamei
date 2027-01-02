@@ -7,6 +7,7 @@
 import type { EditmameiModule, ToolInterceptor } from '../kernel/host-api.js';
 import { KERNEL_ABI } from '../kernel/host-api.js';
 import type { ToolResult } from '../core/tool-registry.js';
+import type { StepsTeam } from '../verbs/steps.js';
 import type { TeamSettings } from '../core/team-settings.js';
 import { plansDesign } from '../verbs/pro-schemas.js';
 import {
@@ -153,6 +154,19 @@ export function teamInterceptor(deps: TeamDeps): ToolInterceptor {
       const result = await next(args);
       return withLines(result, linesFor(call.name, args, result.structuredContent, t));
     },
+  };
+}
+
+/** The same for the steps of one run_steps list, whose calls the interceptor does not see. */
+export function teamSteps(deps: TeamDeps): StepsTeam {
+  const t = deps.read();
+  const lines = new Set<string>();
+  return {
+    filledIn: (name, args) => filledIn(name, args, t, deps),
+    hear: (name, args, result) => {
+      for (const line of linesFor(name, args, result.structuredContent, t)) lines.add(line);
+    },
+    tell: (result) => withLines(result, [...lines]),
   };
 }
 

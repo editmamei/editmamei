@@ -49,7 +49,7 @@ import { rulesEditor } from './correct/index.js';
 import { TARGET_FIELDS } from './correct/target.js';
 import { withNativeOps } from './native.js';
 import { normalizeCall } from './check-args.js';
-import { runSteps } from './steps.js';
+import { runSteps, type StepsTeam } from './steps.js';
 import { defaultEditorSetting } from './router.js';
 import { rawDevelopersHere } from './raw-develop.js';
 import { remoteDocuments } from '../core/remote-documents.js';
@@ -172,6 +172,8 @@ export interface VerbsModuleOptions {
   strictCritic?(): boolean;
   /** The team settings the loaded modules follow, for status. */
   teamSettingsFollowed?(): string[];
+  /** See StepsDeps.team. */
+  stepsTeam?(): StepsTeam;
   /** A tool tools/list shows that isn't a verb, so tool_guide can answer for it. */
   served?(name: string): PlainTool | undefined;
   /**
@@ -1184,6 +1186,7 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
                     invoke: (name, a) => h.invokeTool(name, a),
                     has,
                     loadedEditors: () => engine!.router.loaded(),
+                    ...(opts.stepsTeam ? { team: opts.stepsTeam } : {}),
                     ...(opts.stepsServedOnly
                       ? {
                           served: (name: string) => registered.has(name) && has(name),

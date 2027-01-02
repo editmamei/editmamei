@@ -13,7 +13,9 @@ import {
 } from '@editmamei/core/team-settings.ts';
 import type { ToolResult } from '@editmamei/core/tool-registry.ts';
 import { filledIn, linesFor, TEAM_FIELD, teamInterceptor } from '@editmamei/team/module.ts';
+import { teamSteps } from '@editmamei/team/module.ts';
 import { HEADING, LEVELS } from '@editmamei/team/words.ts';
+import { runSteps } from '@editmamei/verbs/steps.ts';
 
 type Args = Record<string, unknown>;
 
@@ -162,6 +164,86 @@ describe('a value the call leaves open', () => {
     expect(filledIn('make_sound', { op: 'render', loudness: -9 }, t, d).loudness).toBe(-9);
     expect(filledIn('make_video', { op: 'render' }, t, d)).not.toHaveProperty('loudness');
     expect(filledIn('make_sound', { op: 'guide' }, t, d)).not.toHaveProperty('loudness');
+  });
+});
+
+describe('the steps of run_steps', () => {
+  const list = async (
+    steps: { tool: string; args?: Args }[],
+    team: TeamSettings,
+    { more = {}, fails = [] as string[], loaded = ['photoshop', 'gimp', 'photocraft'] } = {}
+  ) => {
+    const got: [string, Args][] = [];
+    const result = await runSteps(
+      {
+        invoke: async (tool, args) => {
+          got.push([tool, args]);
+          return {
+            content: [{ type: 'text', text: 'done' }],
+            structuredContent: { mindset: args.mindset },
+            ...(fails.includes(tool) ? { isError: true } : {}),
+          };
+        },
+        has: () => true,
+        loadedEditors: () => loaded,
+        team: () => teamSteps(deps(team, { usable: loaded })),
+      },
+      { steps, ...more }
+    );
+    return { got, result };
+  };
+  const text = (r: ToolResult) => (r.content as { text: string }[]).map((c) => c.text).join('\n');
+
+  it('get what the person set where they leave it open, and only there', async () => {
+    const { got } = await list(
+      [
+        { tool: 'new_canvas', args: { width: 10 } },
+        { tool: 'new_canvas', args: { width: 10, editor: 'gimp' } },
+        { tool: 'add_adjustment', args: { type: 'exposure' } },
+      ],
+      { design_editor: 'photocraft' }
+    );
+    expect(got.map(([, a]) => a)).toEqual([
+      { width: 10, editor: 'photocraft' },
+      { width: 10, editor: 'gimp' },
+      { type: 'exposure' },
+    ]);
+  });
+
+  it('reach Photoshop as one list with what the person set too', async () => {
+    const { got } = await list(
+      [{ tool: 'make_sound', args: { op: 'render' } }],
+      { sound_level: 'quiet' },
+      { more: { on_error: 'rollback' }, loaded: ['photoshop'] }
+    );
+    expect(got).toHaveLength(1);
+    expect(got[0]![0]).toBe('ps_sequence');
+    expect(got[0]![1].steps).toEqual([
+      { tool: 'make_sound', args: { op: 'render', loudness: LEVELS.quiet } },
+    ]);
+  });
+
+  it('add what the person chose to the answer once, however many of them plan', async () => {
+    const plans = ['romantic', 'explorer'].map((mindset) => ({
+      tool: 'plan_edit',
+      args: { mindset },
+    }));
+    const { result } = await list(plans, { strength: 'light' });
+    expect(text(result).split(HEADING)).toHaveLength(2);
+    expect(result.structuredContent![TEAM_FIELD]).toEqual([
+      expect.stringContaining('Colorist, light'),
+    ]);
+  });
+
+  it('add nothing for a step that failed, or with nothing set', async () => {
+    const plan = [{ tool: 'plan_edit', args: { mindset: 'romantic' } }];
+    const on = { more: { on_error: 'continue' } };
+    const failed = await list(plan, { strength: 'light' }, { ...on, fails: ['plan_edit'] });
+    expect(failed.result.isError).toBeFalsy();
+    expect(text(failed.result)).not.toContain(HEADING);
+    const none = await list(plan, {});
+    expect(none.got).toEqual([['plan_edit', { mindset: 'romantic' }]]);
+    expect(none.result.structuredContent).not.toHaveProperty(TEAM_FIELD);
   });
 });
 

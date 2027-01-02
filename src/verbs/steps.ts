@@ -50,6 +50,16 @@ const ROLLBACK_UNSAFE_VERBS = new Set([
   'actions',
 ]);
 
+/** What a person set for their team, for the steps of one list: no interceptor sees those. */
+export interface StepsTeam {
+  /** The arguments of a step with what the person set where it says nothing. */
+  filledIn(name: string, args: Record<string, unknown>): Record<string, unknown>;
+  /** Keep what the answer of a step that went well adds for the AI. */
+  hear(name: string, args: Record<string, unknown>, result: ToolResult): void;
+  /** The answer of the whole list with what was kept, each line once. */
+  tell(result: ToolResult): ToolResult;
+}
+
 export interface StepsDeps {
   invoke(name: string, args: Record<string, unknown>): Promise<ToolResult>;
   has(name: string): boolean;
@@ -64,6 +74,8 @@ export interface StepsDeps {
   refused?: ReadonlySet<string>;
   /** False on a host whose surface never had old names: an old name is only "not available". */
   oldNames?: boolean;
+  /** The person's team settings, read once for the list. */
+  team?(): StepsTeam;
   /** The clock, in ms; Date.now when left out. */
   now?(): number;
 }
@@ -230,6 +242,8 @@ export async function runSteps(
   const hintText = hints.length
     ? `\nOld names in this list (they still run): ${hints.map((h) => `step ${h.step} ${h.tool} is now ${h.verb}`).join('; ')}.`
     : '';
+  const team = deps.team?.();
+  const set = (s: Step): Step => (team ? { ...s, args: team.filledIn(s.tool, s.args) } : s);
 
   if (onError === 'rollback') {
     const photoshopOnly = deps.loadedEditors().every((e) => e === 'photoshop');
@@ -267,7 +281,7 @@ export async function runSteps(
       );
     }
     const r = await deps.invoke('ps_sequence', {
-      steps,
+      steps: steps.map(set),
       on_error: 'rollback',
       ...(args.return !== undefined ? { return: args.return } : {}),
     });
@@ -298,20 +312,21 @@ export async function runSteps(
   const now = deps.now ?? Date.now;
   const startedAt = now();
   let capped: { step: number; tool: string } | null = null;
-  for (const [i, s] of steps.entries()) {
+  for (const [i, asked] of steps.entries()) {
     // Checked between steps only: a step already running is never cut short, and each step
     // keeps its own full budget however long the list has run.
     if (now() - startedAt > SEQUENCE_OVERALL_TIMEOUT_MS) {
-      capped = { step: i + 1, tool: s.tool };
+      capped = { step: i + 1, tool: asked.tool };
       results.push({
         step: i + 1,
-        tool: s.tool,
+        tool: asked.tool,
         ok: false,
         message: `Sequence exceeded its ${SEQUENCE_OVERALL_TIMEOUT_MS}ms budget before this step could run.`,
         error_class: 'timeout',
       });
       break;
     }
+    const s = set(asked);
     let r: ToolResult;
     try {
       r = await deps.invoke(s.tool, s.args);
@@ -321,6 +336,7 @@ export async function runSteps(
         isError: true,
       };
     }
+    if (!r.isError) team?.hear(s.tool, s.args, r);
     results.push({
       step: i + 1,
       tool: s.tool,
@@ -350,7 +366,7 @@ export async function runSteps(
   const head = capped
     ? `Sequence exceeded its ${SEQUENCE_OVERALL_TIMEOUT_MS}ms budget before step ${capped.step} (${capped.tool}) could run; stopped after ${capped.step - 1}/${steps.length} step(s).`
     : `${results.length - failed} of ${steps.length} steps ran${failed ? `, ${failed} failed` : ''}${stopped ? (onError === 'continue' ? '; stopped at a failed open' : '; stopped at the first failure') : ''}.`;
-  return {
+  const result: ToolResult = {
     content: [
       {
         type: 'text',
@@ -368,4 +384,5 @@ export async function runSteps(
       ...(hints.length ? { legacy_names: hints } : {}),
     },
   };
+  return team ? team.tell(result) : result;
 }

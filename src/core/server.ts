@@ -99,7 +99,7 @@ import {
   type VerbsModule,
 } from '../verbs/module.js';
 import { defaultEditorFromEnv, defaultEditorSetting } from '../verbs/router.js';
-import { createTeamModule } from '../team/module.js';
+import { createTeamModule, teamSteps, type TeamDeps } from '../team/module.js';
 import { coveringVerb, oldCall } from '../verbs/legacy.js';
 import { FAMILIES, RENAMED_TOOLS, TOOL_FAMILIES } from '../verbs/catalog.js';
 import {
@@ -1105,15 +1105,14 @@ export class EditmameiServer {
     // both, or (the "neither detected" fallback) ceModule alone. Neither only
     // when the pin names PhotoCraft, which then loads even where it isn't found:
     // an empty surface could not say what is missing.
-    const builtins: EditmameiModule[] = [
-      // First, so what the person set comes last in an answer.
-      createTeamModule({
-        read: () => readTeam(),
-        usable: (editor, tool, op) => this.canRunIn(editor, tool, op),
-        photoEditor: () => defaultEditorSetting(),
-        editorFixed: () => defaultEditorFromEnv() !== undefined || this.remoteGuard !== undefined,
-      }),
-    ];
+    const team: TeamDeps = {
+      read: () => readTeam(),
+      usable: (editor, tool, op) => this.canRunIn(editor, tool, op),
+      photoEditor: () => defaultEditorSetting(),
+      editorFixed: () => defaultEditorFromEnv() !== undefined || this.remoteGuard !== undefined,
+    };
+    // First, so what the person set comes last in an answer.
+    const builtins: EditmameiModule[] = [createTeamModule(team)];
     if (this.editorOpts.registerPhotoshop) builtins.push(ceModule);
     if (this.editorOpts.registerGimp) builtins.push(gimpModule);
     // PhotoCraft: loaded when the decision allows it (photoCraftAllowed) and it is installed, or
@@ -1153,6 +1152,7 @@ export class EditmameiServer {
         previewsAllowed: () => this.previewsAllowed(),
         strictCritic: () => readTeam().photo_critic === 'strict',
         teamSettingsFollowed: () => this.kernel.teamSettingsFollowed(),
+        stepsTeam: () => teamSteps(team),
         // Only what tools/list shows, so the guide never describes a tool the surface hides.
         served: (name) => this.advertisedTools().find((t) => t.name === name),
       });
