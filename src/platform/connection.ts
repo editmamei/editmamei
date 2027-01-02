@@ -69,6 +69,13 @@ const MIN_ANSWER_CHECK_MS = 2_000;
 /** How old an answer to "how full is Photoshop" may be while scripts run. Asking starts a process. */
 export const HOW_FULL_TTL_MS = 20_000;
 
+/**
+ * What became of a script that timed out. `ended`: Photoshop answers again, and it runs one script at a time. `busy`: it
+ * does not answer yet. `failed`: it could not be asked, because it has quit or answered with an error. `restarted`: the
+ * Photoshop that answers is another one than the one that had the script, so nobody finished it.
+ */
+export type AfterTimeout = 'ended' | 'busy' | 'failed' | 'restarted';
+
 export interface PhotoshopConnectionOptions {
   /** Injected clock (tests). Defaults to Date.now. */
   now?: () => number;
@@ -128,12 +135,16 @@ export class PhotoshopConnection {
    * `awaited` once a script times out. A timeout stops the wait, not Photoshop,
    * which can still be running that script, so the next script waits for
    * Photoshop to answer first. After that, how the wait ended: `failed` when the
-   * check broke for another reason than a busy Photoshop. It lives here because
+   * check broke for another reason than a busy Photoshop, `restarted` when another
+   * Photoshop answered than the one that had the script. It lives here because
    * this object is the one thing the host and a separately bundled module both
    * hold: state in a shared utility would exist once per bundle, and a timeout in
    * one wouldn't be seen by the other.
    */
-  private answer: 'answered' | 'awaited' | 'failed' = 'answered';
+  private answer: 'answered' | 'awaited' | 'failed' | 'restarted' = 'answered';
+
+  /** The Photoshop processes when that script timed out. Undefined: not known. */
+  private hadTheScript: Promise<number[] | undefined> = Promise.resolve(undefined);
 
   /** Whether a full wait for that answer has already run out, so the next ones are short. */
   private waitedInFull = false;
@@ -340,6 +351,7 @@ export class PhotoshopConnection {
           this.answer = 'awaited';
           this.waitedInFull = false;
           this.busySince = this.now();
+          this.hadTheScript = this.processIds().catch(() => undefined);
           throw error;
         }
         if (!isBusyRefusal(message)) {
@@ -365,14 +377,22 @@ export class PhotoshopConnection {
 
   /**
    * After a script timed out, waits up to `limitMs` for Photoshop to answer
-   * again. True once it has, so whatever it was still doing has ended. False
-   * when it stayed busy, or the check failed in another way.
+   * again, and says what became of the script.
    */
-  async waitUntilFree(limitMs: number): Promise<boolean> {
+  async waitForEnd(limitMs: number): Promise<AfterTimeout> {
     return this.inLine(async (joinedAt) => {
       await this.waitForAnswer(limitMs, joinedAt);
-      return this.answer === 'answered';
+      if (this.answer === 'answered') return 'ended';
+      return this.answer === 'awaited' ? 'busy' : this.answer;
     });
+  }
+
+  /** Whether none of the processes that ran when the script timed out is there any more. Not known reads as no. */
+  private async wasRestarted(): Promise<boolean> {
+    const before = await this.hadTheScript;
+    if (!before) return false;
+    const now = await this.processIds().catch(() => undefined);
+    return !!now?.length && !now.some((id) => before.includes(id));
   }
 
   /**
@@ -409,7 +429,7 @@ export class PhotoshopConnection {
       try {
         const left = Math.max(until - this.now(), MIN_ANSWER_CHECK_MS);
         await this.host.adapter.run("'ready';", left);
-        this.answer = 'answered';
+        this.answer = (await this.wasRestarted()) ? 'restarted' : 'answered';
         this.busySince = undefined;
         return undefined;
       } catch (error) {

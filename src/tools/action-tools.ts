@@ -241,7 +241,22 @@ async function afterTimeout(
     throw new Error(text + full, { cause: timeout });
   };
 
-  if (!(await connection.waitUntilFree(PHOTOSHOP_SETTLE_TIMEOUT_MS))) {
+  const after = await connection.waitForEnd(PHOTOSHOP_SETTLE_TIMEOUT_MS);
+  if (after === 'failed') {
+    return fail(
+      `the call timed out after ${seconds(limitMs)}, and how the action ended could not be asked: Photoshop ` +
+        'has quit, or it answered with an error. Check the document before playing it again: some or all ' +
+        'of its steps may have run.'
+    );
+  }
+  if (after === 'restarted') {
+    return fail(
+      `the call timed out after ${seconds(limitMs)}, and Photoshop has been started again since, so the ` +
+        'action may not have got to its end. Check which documents are open, and how they look, before ' +
+        'playing it again.'
+    );
+  }
+  if (after === 'busy') {
     return fail(
       `the call timed out after ${seconds(limitMs)}, and Photoshop has not answered since. The action may ` +
         'still be playing, or waiting for someone to answer a dialog in Photoshop. Do not play it again: ' +

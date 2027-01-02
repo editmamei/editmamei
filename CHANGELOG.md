@@ -35,6 +35,11 @@ earlier versions are preserved in the archived wiki repository's
 - **An edit in Photoshop stays on its own photo.** When you clicked another photo's tab during an edit, or another AI app worked in the same
   Photoshop, the rest of the edit or an undo could land on that other photo and still be reported as done on the first. The edit now goes
   back to its photo, and the answer says so. If that photo was closed, the edit stops and leaves the others alone.
+- **A PSD is no longer reported as saved when Photoshop stopped and started again during a long save.** The file could be there and hold only
+  a part. Editmamei now says that it may be incomplete, and says the same kind of thing for a photo that was being opened or an Action
+  that was playing.
+- **A long Action in a Photoshop that has quit is no longer said to be still playing.** An Action that stopped part way also no longer
+  comes with the advice to try again at once.
 
 ## [Editmamei Desktop 0.12.8] — 2026-12-30
 

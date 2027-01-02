@@ -1,4 +1,4 @@
-import { PhotoshopConnection } from '@editmamei/platform/connection.ts';
+import { type AfterTimeout, PhotoshopConnection } from '@editmamei/platform/connection.ts';
 import { describe, it, expect, beforeEach, beforeAll, afterAll, afterEach } from 'vitest';
 import { mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -13,6 +13,7 @@ import {
   setPathPlatformForTests,
 } from '@editmamei/utils/local-path.ts';
 import { getToolTimeoutMs } from '@editmamei/utils/operation-timeouts.ts';
+import { classifyError } from '@editmamei/utils/session-log.ts';
 
 // Written with Windows paths: apply Windows path rules on every runner.
 beforeAll(() => setPathPlatformForTests('win32'));
@@ -405,6 +406,21 @@ describe('createDocumentTools', () => {
       expect(textOf(result)).toContain('post-timeout check confirmed');
     });
 
+    it('says that Photoshop was started again, and does not look for the file in the new one', async () => {
+      const restarted = makeConnection({
+        after: 'restarted',
+        throwOnExecute: new Error(TIMEOUT_MSG),
+      });
+      const tools = createDocumentTools(restarted.asConnection(), makeSnippetClient());
+      const result = await callTool(tools, 'ps_open_document', {
+        file_path: 'E:/photos/IMG_0001.DNG',
+      });
+      expect(result.isError).toBe(true);
+      expect(textOf(result)).toContain('Photoshop has been started again since');
+      expect(classifyError(textOf(result))).toBe('timeout');
+      expect(restarted.executions.length).toBe(1);
+    });
+
     it('does NOT fire on a non-timeout error — one script sent, original message preserved', async () => {
       const failing = makeConnection({ throwOnExecute: new Error('File not found: E:/nope.DNG') });
       const sc = makeSnippetClient();
@@ -509,7 +525,7 @@ describe('createDocumentTools', () => {
     });
 
     it('keeps the original timeout error, and sends no probe, while Photoshop stays busy', async () => {
-      const probing = makeConnection({ throwOnExecute: new Error(TIMEOUT_MSG), free: false });
+      const probing = makeConnection({ throwOnExecute: new Error(TIMEOUT_MSG), after: 'busy' });
       const tools = createDocumentTools(probing.asConnection(), makeSnippetClient());
 
       const result = await callTool(tools, 'ps_open_document', { file_path: 'E:/photo.DNG' });
@@ -826,10 +842,10 @@ describe('ps_save_psd timeout budget and post-timeout check', () => {
     setPathPlatformForTests('win32');
   });
 
-  /** Save times out after "Photoshop" ran `writes`; `free`: whether Photoshop answers again. */
-  function timingOut(writes: () => void, free = true) {
+  /** Save times out after "Photoshop" ran `writes`; `after`: what became of the script. */
+  function timingOut(writes: () => void, after: AfterTimeout = 'ended') {
     return makeConnection({
-      free,
+      after,
       resultFor: (script: string) => {
         if (isSave(script)) {
           writes();
@@ -923,7 +939,7 @@ describe('ps_save_psd timeout budget and post-timeout check', () => {
   });
 
   it('keeps the timeout error when Photoshop stays busy (the save is still running)', async () => {
-    const conn = timingOut(() => writeFileSync(out, 'partial'), false);
+    const conn = timingOut(() => writeFileSync(out, 'partial'), 'busy');
     const res = await callTool(
       createDocumentTools(conn.asConnection(), makeSnippetClient()),
       'ps_save_psd',
@@ -931,6 +947,17 @@ describe('ps_save_psd timeout budget and post-timeout check', () => {
     );
     expect(res.isError).toBe(true);
     expect(textOf(res)).toContain('120000ms');
+  });
+
+  it('does not take the file for saved when Photoshop was started again meanwhile', async () => {
+    const conn = timingOut(() => writeFileSync(out, 'partial'), 'restarted');
+    const tools = createDocumentTools(conn.asConnection(), makeSnippetClient());
+    const res = await callTool(tools, 'ps_save_psd', { output_path: out });
+    expect(res.isError).toBe(true);
+    expect(textOf(res)).toContain('Photoshop has been started again since');
+    expect(textOf(res)).toContain('may be missing or incomplete');
+    expect(textOf(res)).not.toContain('may still be writing');
+    expect(classifyError(textOf(res))).toBe('timeout');
   });
 
   it('through the real connection: a refused check is waited out, and a broken one is no proof', async () => {

@@ -56,12 +56,14 @@ const PENDING_STATE_HINT =
 const PENDING_STATE_RE = /pending|in progress|modal|currently in|(?:dialog|window|panel) is open/i;
 
 /**
- * The photoshop-api.ts empty-envelope synthetic message carries its own
- * (fuller) recovery advice and matches the pending-state signature —
- * appending the hint on top would stack two partly-contradictory
- * instructions. Detected by its distinctive closing phrase.
+ * Messages that carry their own (fuller) recovery advice and can match the
+ * pending-state signature: the photoshop-api.ts empty-envelope one, and an
+ * action that stopped part way, whose reason is Photoshop's own text.
+ * Appending the hint on top would stack two partly-contradictory instructions.
+ * Detected by their distinctive phrases.
  */
-const HAS_OWN_ADVICE_RE = /dismiss any open Photoshop dialog/i;
+const HAS_OWN_ADVICE_RE =
+  /dismiss any open Photoshop dialog|before playing it again|do not play it again/i;
 
 /**
  * The single catch-tail for tool handlers.

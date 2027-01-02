@@ -861,16 +861,19 @@ async function closeDocument(
  * when the file is found open, or null when the probe itself times out /
  * errors, or completes but doesn't find the file — a genuine failure, so the
  * caller falls back to the original timeout error rather than a false
- * positive.
+ * positive. 'restarted' when another Photoshop answers than the one that was
+ * opening the file.
  */
 async function reprobeOpenDocument(
   connection: PhotoshopConnection,
   snippetClient: SnippetClient,
   filePath: string
-): Promise<Record<string, unknown> | null> {
+): Promise<Record<string, unknown> | 'restarted' | null> {
   try {
     const probeScript = await snippetClient.build('probeOpenDocument', { filePath });
-    if (!(await connection.waitUntilFree(OPEN_DOCUMENT_REPROBE_TIMEOUT_MS))) return null;
+    const after = await connection.waitForEnd(OPEN_DOCUMENT_REPROBE_TIMEOUT_MS);
+    if (after === 'restarted') return after;
+    if (after !== 'ended') return null;
     const result = (await runScript(connection, probeScript, OPEN_DOCUMENT_REPROBE_TIMEOUT_MS)) as {
       success?: boolean;
     } & Record<string, unknown>;
@@ -929,6 +932,16 @@ async function openDocumentPipeline(
 
     if (filePath !== undefined && isScriptTimeoutMessage(message)) {
       const reprobed = await reprobeOpenDocument(connection, snippetClient, filePath);
+      if (reprobed === 'restarted') {
+        return toolErrorResult(
+          'Error opening document',
+          new Error(
+            `the open timed out after ${OPEN_DOCUMENT_TIMEOUT_MS}ms, and Photoshop has been started again ` +
+              'since. Check which documents are open before you go on.',
+            { cause: error }
+          )
+        );
+      }
       if (reprobed) {
         const note =
           `Document opened (the open exceeded the ${OPEN_DOCUMENT_TIMEOUT_MS}ms budget and was ` +
@@ -957,14 +970,17 @@ async function openDocumentPipeline(
  *
  * Returns a success result, or null when Photoshop does not answer, or
  * the file is missing, empty or stale; the caller then reports the original
- * timeout error.
+ * timeout error. 'restarted' when another Photoshop answers than the one that
+ * was writing: the file can be there and hold only a part.
  */
 async function reprobeSavedPsd(
   connection: PhotoshopConnection,
   outputPath: string,
   startedAt: number
-): Promise<ToolResult | null> {
-  if (!(await connection.waitUntilFree(SAVE_PSD_REPROBE_TIMEOUT_MS))) return null;
+): Promise<ToolResult | 'restarted' | null> {
+  const after = await connection.waitForEnd(SAVE_PSD_REPROBE_TIMEOUT_MS);
+  if (after === 'restarted') return after;
+  if (after !== 'ended') return null;
   let size: number;
   let modifiedMs: number;
   try {
@@ -1058,15 +1074,21 @@ async function savePsdPipeline(
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     if (isScriptTimeoutMessage(message)) {
+      const saved = await reprobeSavedPsd(connection, outputPath, startedAt);
       res =
-        (await reprobeSavedPsd(connection, outputPath, startedAt)) ??
-        toolErrorResult(
-          'Error saving PSD',
-          new Error(
-            `${message} Photoshop may still be writing the file: check whether ${outputPath} ` +
-              'was just modified before saving again.'
-          )
-        );
+        saved !== 'restarted' && saved !== null
+          ? saved
+          : toolErrorResult(
+              'Error saving PSD',
+              new Error(
+                saved === 'restarted'
+                  ? `the save timed out after ${getToolTimeoutMs('ps_save_psd')}ms, and Photoshop has been ` +
+                      `started again since. ${outputPath} may be missing or incomplete. Check which ` +
+                      'documents are open, and save to a new name.'
+                  : `${message} Photoshop may still be writing the file: check whether ${outputPath} ` +
+                      'was just modified before saving again.'
+              )
+            );
     } else {
       res = toolErrorResult('Error saving PSD', error);
     }

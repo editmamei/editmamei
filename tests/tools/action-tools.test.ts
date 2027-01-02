@@ -8,6 +8,7 @@ import {
   PHOTOSHOP_SETTLE_TIMEOUT_MS,
   PLAY_ACTION_TIMEOUT_MS,
 } from '@editmamei/utils/operation-timeouts.ts';
+import type { AfterTimeout } from '@editmamei/platform/connection.ts';
 import { FULL_NOTE } from '@editmamei/platform/restart-notice.ts';
 import { classifyError } from '@editmamei/utils/session-log.ts';
 import { GoSnippetClient, coreBinaryName } from '@editmamei/api/snippet-client.ts';
@@ -184,10 +185,10 @@ describe('createActionTools', () => {
     /** Plays an action that times out, with what the record then says. */
     async function play(
       record: () => unknown,
-      { free = true, error = TIMEOUT }: { free?: boolean; error?: string } = {}
+      { after = 'ended', error = TIMEOUT }: { after?: AfterTimeout; error?: string } = {}
     ) {
       const c = makeConnection({
-        free,
+        after,
         resultFor: (script) => {
           if (snippetOf(script) === 'actionOutcome') return record();
           throw new Error(error);
@@ -241,6 +242,39 @@ describe('createActionTools', () => {
       expect(classifyError(text)).toBe('ps_command_unavailable');
     });
 
+    it.each([
+      'The command "Transform" is not available while a modal state is pending.',
+      'A transform is in progress.',
+    ])(
+      'gives one piece of advice, also when the reason reads as a pending edit: %s',
+      async (reason) => {
+        const { text } = await play(() => ({
+          known: true,
+          started: true,
+          finished: false,
+          reason,
+        }));
+        expect(text).toContain('check the document before playing it again');
+        expect(text).not.toContain('Commit or cancel it');
+      }
+    );
+
+    it.each([
+      ['failed', 'Photoshop has quit, or it answered with an error'],
+      ['restarted', 'Photoshop has been started again since'],
+    ] as const)('does not say it still plays when the wait %s', async (after, says) => {
+      const { result, text, played } = await play(() => ({ known: true, finished: true }), {
+        after,
+      });
+      expect(result.isError).toBe(true);
+      expect(text).toContain(says);
+      expect(text).toContain('before playing it again');
+      expect(text).not.toContain('still be playing');
+      expect(text).not.toContain('has not answered since');
+      expect(classifyError(text)).toBe('timeout');
+      expect(played).toEqual(['playAction']);
+    });
+
     it.each(['', '  ', undefined])('says so when Photoshop gave no reason (%j)', async (reason) => {
       const { result, text } = await play(() => ({
         known: true,
@@ -267,7 +301,7 @@ describe('createActionTools', () => {
 
     it('says not to play it again while Photoshop does not answer, and asks it nothing', async () => {
       const { result, text, played } = await play(() => ({ known: true, finished: true }), {
-        free: false,
+        after: 'busy',
       });
       expect(result.isError).toBe(true);
       expect(text).toContain('timed out after 120 seconds');
