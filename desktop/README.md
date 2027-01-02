@@ -388,7 +388,7 @@ The time that the app goes on with its window closed is not in the open time (`o
 - **The line** (`link.rs`): one outgoing WebSocket over TLS 1.3. Nothing listens on a port. It is off until
   the person turns it on.
 - **With the window closed** (`background.rs`, `at_login.rs`, `awake.rs`): while it is on, closing the window hides it and the app goes on, with an
-  icon beside the clock that opens the app, stops the edit, turns remote control off or quits. The icon is there whenever the app
+  icon beside the clock (also between two of its own tries to turn on after an update) that opens the app, stops the edit, turns remote control off or quits. The icon is there whenever the app
   runs without a window (in the menu bar of a Mac it is `menu-bar-icon.png`, the shape of `app-icon-small.png` that macOS colors, made by hand); where it may not be drawn (Linux, or the system refused it), the window is minimized instead. "Start with Windows" is a switch that is off until the person sets it: an entry in their own list of
   startup programs, gone after an uninstall. On a Mac the entry is `<identifier>.background.plist` in their LaunchAgents folder, which
   macOS shows under Login Items; it stays when the app is dragged to the Trash, and then starts nothing. A start by the system opens no

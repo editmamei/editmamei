@@ -298,6 +298,15 @@ struct Now {
 }
 
 impl Now {
+    /// The phase, as what the app does without its window goes by. Between two tries by itself it is off, and still to come.
+    #[cfg(feature = "remote")]
+    fn phase_ahead(&self) -> Phase {
+        match self.phase {
+            Phase::Off if self.by_itself.is_again() => Phase::Starting,
+            phase => phase,
+        }
+    }
+
     /// `gone`: this computer's key is deleted. Said, not left open: what was read before this cannot take its place. When
     /// the key could not be deleted, it is read again.
     fn forgotten(&mut self, gone: bool) {
@@ -1906,7 +1915,7 @@ pub fn on_close(app: &AppHandle, api: &tauri::CloseRequestApi) {
     #[cfg(feature = "remote")]
     if let Some(w) = app.get_webview_window("main") {
         let state = app.state::<RemoteState>();
-        let phase = state.now.lock().unwrap().phase;
+        let phase = state.now.lock().unwrap().phase_ahead();
         let folder = folder::on_now(app).0;
         let icon = state.drawn.lock().unwrap().is_some();
         let how = closing(phase, folder, icon, cfg!(target_os = "linux"));
@@ -2329,6 +2338,18 @@ mod tests {
         }
         assert!(!goes_on(Phase::Off, false) && !goes_on(Phase::Stopping, false));
         assert!(goes_on(Phase::Off, true) && goes_on(Phase::Stopping, true));
+        // Between two tries of the app itself it is still to come. After the last one it is off.
+        let mut now = Now::default();
+        let mine = now.by_itself.begin().unwrap();
+        now.by_itself.failed(mine, true);
+        assert!(goes_on(now.phase_ahead(), false));
+        now.by_itself.failed(mine, false);
+        assert!(!goes_on(now.phase_ahead(), false));
+        now.by_itself.failed(mine, true);
+        now.by_itself.by_person();
+        assert!(!goes_on(now.phase_ahead(), false));
+        now.phase = Phase::Stopping;
+        assert!(!goes_on(now.phase_ahead(), false));
     }
 
     /// Connect decides whether the sign-in of the app is recent enough. Where it is not, there is no computer and no error, and
