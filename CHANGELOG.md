@@ -42,6 +42,8 @@ earlier versions are preserved in the archived wiki repository's
   through the same photo, when the assistant worded your request a little differently the second time.
 - **Details on a question in the chat shows what your yes runs.** With Editmamei AI, the card in Editmamei Desktop showed the short step
   that the assistant asked for, not the full one with all of its settings.
+- **What you marked on a photo in the chat is still there when you come back.** In Editmamei Desktop, marks that were not sent yet were
+  lost when you opened another screen, such as Settings. The chat also stays where you were reading.
 
 ## [Editmamei Desktop 0.12.8] — 2026-12-30
 

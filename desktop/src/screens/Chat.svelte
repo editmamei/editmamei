@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, tick } from 'svelte';
+  import { onMount, tick, untrack } from 'svelte';
   import Conversation from '../lib/chat/Conversation.svelte';
   import ToolCard from '../lib/chat/ToolCard.svelte';
   import type { CardAnswers } from '../lib/chat/approvals';
@@ -59,10 +59,37 @@
     folderToGrant: (name, args) => chat.folderToGrant(name, args)
   };
 
-  const asked = takeAsk();
+  /** False while another screen is shown: the chat stays as it is, out of sight (App.svelte). */
+  let { visible = true }: { visible?: boolean } = $props();
+
+  let asked = takeAsk();
   draft.add(asked);
+  let root: HTMLDivElement;
   let box: HTMLTextAreaElement | undefined = $state();
   let list: HTMLDivElement;
+
+  /** Each time the person comes to the chat. */
+  function arrive() {
+    const more = takeAsk();
+    draft.add(more);
+    if (asked || more) box?.focus();
+    // A question that came up meanwhile gets the keyboard, as one that comes up in view does.
+    else root.querySelector<HTMLElement>('[data-testid="approval-card"]')?.focus();
+    asked = '';
+    void engine
+      .ready()
+      .then(() => engine.lookForEditor())
+      .catch(() => {});
+    void chat.refresh();
+  }
+  $effect(() => {
+    if (!visible) return;
+    untrack(arrive);
+    return () => {
+      choosing = false;
+      dragging = false;
+    };
+  });
   /** Seconds the model has been silent since the last thing that moved. */
   let elapsed = $state(0);
 
@@ -87,14 +114,6 @@
     const hasKey = await chat.useAnthropic();
     if (!hasKey) openSettings('models');
   }
-
-  onMount(() => {
-    void engine
-      .ready()
-      .then(() => engine.lookForEditor())
-      .catch(() => {});
-    void chat.refresh();
-  });
 
   /** The view keeps up with new messages; false once the person scrolls up to read. */
   let following = true;
@@ -205,13 +224,12 @@
   }
 
   onMount(() => {
-    if (asked) box?.focus();
     let unlisten: (() => void) | undefined;
     let gone = false;
     const listening = (async () =>
       getCurrentWebview().onDragDropEvent((ev) => {
         const p = ev.payload;
-        if (choosing) dragging = false;
+        if (choosing || !visible) dragging = false;
         else if (p.type === 'enter' || p.type === 'over') dragging = true;
         else if (p.type === 'leave') dragging = false;
         else {
@@ -281,14 +299,26 @@
   }
 </script>
 
-<!-- Edge to edge in the page's padding; at the top only when no notice is above it. -->
-<div class="-mx-8 -mb-8 flex min-h-80 flex-1 flex-col first:-mt-8" data-testid="chat">
+<!-- Edge to edge in the page's padding; at the top only when no notice is above it. Out of sight it keeps its size (not
+     display: none), so a panel in it is not drawn anew and the conversation stays where it was read. -->
+<div
+  bind:this={root}
+  class="-mx-8 -mb-8 flex min-h-80 flex-1 flex-col first:-mt-8"
+  class:invisible={!visible}
+  class:absolute={!visible}
+  class:inset-x-8={!visible}
+  class:top-0={!visible}
+  class:bottom-8={!visible}
+  inert={!visible}
+  data-testid="chat"
+>
   <!-- Narrow: the title with Chats and New chat on one row, the model and modes below. Wide: one row, as before. -->
   <header class="@container border-b border-prompt-border bg-prompt px-6 py-3">
     <div class="flex flex-wrap items-center gap-x-4 gap-y-2">
     <h1 class="text-xl font-bold tracking-tight">Chat</h1>
     <div class="ml-auto flex items-center gap-2 text-sm @min-[56rem]:order-last @min-[56rem]:ml-0" data-testid="chat-session-actions">
-      <ChatHistory />
+      <!-- Its drawer listens to the whole window, so it goes with the screen. -->
+      {#if visible}<ChatHistory />{/if}
       <button
         type="button"
         onclick={() => chat.clear()}
@@ -690,4 +720,4 @@
   </footer>
 </div>
 
-{#if choosing}<CloudPicker onpick={fromCloud} onclose={() => (choosing = false)} />{/if}
+{#if choosing && visible}<CloudPicker onpick={fromCloud} onclose={() => (choosing = false)} />{/if}

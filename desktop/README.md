@@ -271,6 +271,9 @@ number (`imagesLeftOut` in `lib/chat/images.ts`): a request has limits that the 
 the oldest previews go, many at once, and a note takes their place, so the start of the request stays the same in between and the
 provider's cache keeps working. Photos the person attached go only when the request would not fit.
 
+Once it was open, the chat stays where it is when another screen is shown, out of sight and out of reach of the keyboard (`App.svelte`), so
+what the person marked in a panel and has not sent is still there. It keeps its size then: a panel would draw itself anew in an empty one.
+
 A picture a tool returns stays small, in its step. Two kinds show in full under their step (`picturesToShow` in `lib/chat/steps.ts`):
 the letters of a font, and the before and after of `compare`.
 

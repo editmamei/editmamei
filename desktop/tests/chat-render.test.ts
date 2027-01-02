@@ -132,7 +132,7 @@ describe('model text renders inert', () => {
 describe('the chat screen', () => {
   it('takes the height that is left under a notice, and keeps up with a picture that loads', () => {
     const read = (f: string) => readFileSync(resolve(__dirname, '../src', f), 'utf8');
-    const root = /<div class="([^"]*)" data-testid="chat">/.exec(read('screens/Chat.svelte'))?.[1].split(' ') ?? [];
+    const root = /<div\s+bind:this=\{root\}\s+class="([^"]*)"[^>]*?data-testid="chat"\s*>/.exec(read('screens/Chat.svelte'))?.[1].split(' ') ?? [];
     expect(root).toEqual(expect.arrayContaining(['flex-1', 'first:-mt-8']));
     expect(root).not.toContain('-m-8');
     expect(root.filter((c) => /^h-/.test(c))).toEqual([]);
