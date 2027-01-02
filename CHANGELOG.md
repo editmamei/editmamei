@@ -75,6 +75,8 @@ earlier versions are preserved in the archived wiki repository's
   people share, the photos in an older folder could be offered for the account of the other one.
 - **Editmamei Desktop says why an account takes no more new computers.** After too many in a few days it only said "Editmamei Connect did not
   add this computer. Try again." It now shows the reason, and when to try again.
+- **Cancel keeps the photo folder off, also just after you signed in in the browser.** Editmamei Desktop switched it on all the same while it was
+  still adding the computer.
 
 ## [Editmamei Desktop 0.12.8] — 2026-12-30
 

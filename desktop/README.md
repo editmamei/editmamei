@@ -458,7 +458,8 @@ The time that the app goes on with its window closed is not in the open time (`o
 - **The photo folder** (`folder/`, Windows only): the photo storage of the person's account as a folder in File Explorer, made with
   Windows' own Cloud Files. It is on the Cloud photos page, off until the person turns it on, and does not need remote control to be
   on. Turning it on adds this computer to their account when it is in none: without a browser within 15 minutes of signing in to the
-  app (Connect decides, once for each sign-in), and otherwise with a sign-in in the browser. It also starts the app with Windows from then on, without
+  app (Connect decides, once for each sign-in), and otherwise with a sign-in in the browser. Cancel leaves the folder off at any step
+    of that; a computer that was added by then stays in the account. It also starts the app with Windows from then on, without
   a window (the first start of each version has one): photos that are not downloaded can be opened only while it runs. The page has a switch for that, and what the person says
   there stays when the folder is turned off and on again. Each photo is there once, with its real size and date: in the folder of an album, or beside those
   folders. Its bytes come when a program opens it, and "Always keep on this device" and "Free up space" work as in other cloud

@@ -930,33 +930,53 @@ async fn sign_in_for_folder(app: &AppHandle) -> Result<(), AppError> {
     if state.identity()?.is_some() {
         return Ok(());
     }
-    // From here on the person can stop it: the browser does not open after that.
-    let (quit, mut quits) = watch::channel(false);
+    // From here on the person can stop it, until the computer is added.
+    let (quit, quits) = watch::channel(false);
     *state.signing.lock().unwrap() = Some(quit);
-    let own = added_by_own(app, For::Photos).await;
-    if !matches!(own, Ok(None)) || *quits.borrow() {
-        state.signing.lock().unwrap().take();
-        return match own? {
-            Some(_) => Ok(()),
-            None => Err(AppError::cancelled()),
-        };
-    }
-    folder::signing_in(app, true);
-    let token = tokio::select! {
-        biased;
-        _ = link::asked(&mut quits) => Err(AppError::cancelled()),
-        t = connect.one_time_token(DEVICES_PATH, open_sign_in) => t.map_err(AppError::from),
+    let sign_in = || {
+        folder::signing_in(app, true);
+        connect.one_time_token(DEVICES_PATH, open_sign_in)
     };
+    let add = |token| added_by(app, token, For::Photos);
+    let done = added_unless_stopped(quits, added_by_own(app, For::Photos), sign_in, add).await;
     state.signing.lock().unwrap().take();
-    let done = match token {
-        Ok(t) => added_by(app, t, For::Photos)
-            .await
-            .map(|_| ())
-            .map_err(AppError::from),
-        Err(e) => Err(e),
-    };
     folder::signing_in(app, false);
     done
+}
+
+/// Adds this computer with the sign-in there is (`own`), or else with one from the browser. `quits`: the person wants it no
+/// more. The browser does not open after that, and a computer that is added by then stays added, with nothing else switched on.
+async fn added_unless_stopped<T, S, A>(
+    mut quits: watch::Receiver<bool>,
+    own: impl Future<Output = Result<Option<T>, String>>,
+    sign_in: impl FnOnce() -> S,
+    add: impl FnOnce(String) -> A,
+) -> Result<(), AppError>
+where
+    S: Future<Output = Result<String, String>>,
+    A: Future<Output = Result<T, String>>,
+{
+    let heard = quits.clone();
+    let wanted = || {
+        (!*heard.borrow())
+            .then_some(())
+            .ok_or_else(AppError::cancelled)
+    };
+    let own = own.await;
+    wanted()?;
+    if own?.is_some() {
+        return Ok(());
+    }
+    let token = tokio::select! {
+        biased;
+        _ = link::asked(&mut quits) => return Err(AppError::cancelled()),
+        t = sign_in() => t?,
+    };
+    // Not dropped half way: the account may have the computer by then.
+    let added = add(token).await;
+    wanted()?;
+    added?;
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -2339,6 +2359,58 @@ mod tests {
             f.state.lock().unwrap().devices = Some((status, said));
             let no = enroll(&app, &token, For::Remote, &key).await;
             assert_eq!(no.err().unwrap(), shown, "{status} {message}");
+        }
+    }
+
+    /// Cancel at each step of adding a computer for the photo folder.
+    #[tokio::test]
+    async fn a_photo_folder_is_not_switched_on_after_cancel() {
+        #[derive(Clone, Copy, PartialEq, Debug)]
+        enum At {
+            Own,
+            SignIn,
+            Add,
+            Never,
+        }
+        for (at, has_own) in [
+            (At::Own, true),
+            (At::Own, false),
+            (At::SignIn, false),
+            (At::Add, false),
+            (At::Never, true),
+            (At::Never, false),
+        ] {
+            let (quit, quits) = watch::channel(false);
+            let steps = Mutex::new(Vec::new());
+            let step = |now: At| {
+                steps.lock().unwrap().push(now);
+                if now == at {
+                    quit.send_replace(true);
+                }
+            };
+            let own = async {
+                step(At::Own);
+                Ok(has_own.then_some(()))
+            };
+            let sign_in = || async {
+                step(At::SignIn);
+                tokio::task::yield_now().await;
+                Ok("token".to_string())
+            };
+            let add = |token| {
+                assert_eq!(token, "token");
+                step(At::Add);
+                async { Ok(()) }
+            };
+            let done = added_unless_stopped(quits, own, sign_in, add).await;
+            let code = done.map_err(|e| e.code);
+            let steps = steps.into_inner().unwrap();
+            if at == At::Never {
+                assert_eq!(code, Ok(()));
+            } else {
+                assert_eq!(code, Err("cancelled"), "{at:?}");
+                assert_eq!(steps.last(), Some(&at), "nothing follows");
+            }
         }
     }
 
