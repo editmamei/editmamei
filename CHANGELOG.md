@@ -92,6 +92,8 @@ earlier versions are preserved in the archived wiki repository's
   disappeared from PhotoCraft with edits in it, nothing was said.
 - **Steps run over Remote control can answer in full.** An AI app that asked for everything each step said got the words and pictures, but
   not the numbers and names beside them.
+- **The steps for Remote control say why the folder buttons are off while it starts.** A folder you just added also no longer goes away for a
+  moment, and the keyboard stays at the button after **Leave it there**.
 
 ## [Editmamei Desktop 0.12.8] — 2026-12-30
 

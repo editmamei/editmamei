@@ -424,7 +424,7 @@ The time that the app goes on with its window closed is not in the open time (`o
 - **A layout** (`make_graphic`, where the engine has it): a page laid out as layers in a new document. It may show photos that are open here,
   by their ids, and each is checked like the document of any other call. It takes no files, and the engine draws the page without network or
   scripts. It has 105 seconds, less than the call itself, so that the engine is not ended in the middle of a build; one
-  that is cut short all the same may be left open there, and the page says so. A build may install the
+  that is cut short all the same may be left open there, and the page says so. The AI app hears the engine's own reason too. A build may install the
   fonts that the page uses, for this user of the computer.
 - **Photo files** (`photos.rs`): two more switches, both off until the person sets them. With the first, a photo that the person added
   in their account is copied to `From my account` in the chosen folder when an app opens it as `upload:<id>` (kept for a day) or

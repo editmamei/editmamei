@@ -50,6 +50,9 @@ class Remote {
 
   /** What the plan has, as last heard, and whether someone was signed in then. */
   private included = $state<(Included & { signedIn: boolean }) | null>(null);
+  /** Counts what came in about the status: a look that began before the newest of it says nothing new. */
+  private news = 0;
+
   private asked = 0;
   /** The question that `included` answers. */
   private heard = 0;
@@ -150,6 +153,11 @@ class Remote {
     return true;
   }
 
+  private take(s: RemoteStatus): void {
+    this.news++;
+    this.status = s;
+  }
+
   /**
    * Takes this computer out of the account, which turns off all of it. Null when that worked, or why it did not. `out`: the
    * account does not have it any more, and only its key is still here.
@@ -159,10 +167,10 @@ class Remote {
     this.busy = 'remote_forget';
     try {
       // Only this ends a sign-in for the folder that waits for the browser, and the computer cannot leave before that ends.
-      if (this.folderGoing) this.status = await remoteCall('remote_folder_off');
-      this.status = await remoteCall('remote_forget');
+      if (this.folderGoing) this.take(await remoteCall('remote_folder_off'));
+      this.take(await remoteCall('remote_forget'));
       // The browser may have been faster.
-      if (this.folderGoing) this.status = await remoteCall('remote_folder_off');
+      if (this.folderGoing) this.take(await remoteCall('remote_folder_off'));
       return this.status?.has_key ? { why: 'Try again in a moment.', out: false } : null;
     } catch (e) {
       return { why: errorText(e), out: errorCode(e) === 'key_left' };
@@ -175,7 +183,7 @@ class Remote {
   start(): () => void {
     const off = listenHere<RemoteStatus>('remote://status', (e) => {
       const lost = !!this.status?.remote && !e.payload.remote && e.payload.has_key;
-      this.status = e.payload;
+      this.take(e.payload);
       this.remember();
       // The page names the computer that has it now.
       if (lost) void this.ask();
@@ -186,9 +194,10 @@ class Remote {
 
   /** What the person changed in the system's own settings is not told to the app. */
   async refresh(): Promise<void> {
+    const news = this.news;
     const now = await remoteCall('remote_status').catch(() => null);
-    if (!now) return;
-    this.status = now;
+    if (!now || news !== this.news) return;
+    this.take(now);
     this.remember();
   }
 
@@ -198,7 +207,7 @@ class Remote {
     else this.error = '';
     this.busy = name;
     try {
-      this.status = await f();
+      this.take(await f());
     } catch (e) {
       // Turned off while it was starting: that is what the person asked for.
       if (errorCode(e) === 'cancelled') return;
