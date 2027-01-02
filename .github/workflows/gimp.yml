@@ -98,6 +98,11 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
+      # GIMP picks its math by the processor, and runners with one label differ in it. Named in the
+      # log, so that a run whose picture differs can be compared with one that passed.
+      - name: name the processor and the runner image
+        run: node -p "[os.cpus()[0].model, os.cpus().length + ' cores', process.env.PROCESSOR_IDENTIFIER, process.env.ImageOS, process.env.ImageVersion].join(' | ')"
+
       - name: Restore cached GIMP installer
         id: cache-gimp-installer
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
@@ -268,6 +273,10 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      # For the same comparison as in the Windows job.
+      - name: name the processor and the runner image
+        run: node -p "[os.cpus()[0].model, os.cpus().length + ' cores', process.env.PROCESSOR_IDENTIFIER, process.env.ImageOS, process.env.ImageVersion].join(' | ')"
 
       - name: Install Flatpak + Flathub remote
         run: |

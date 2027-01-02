@@ -64,13 +64,23 @@ describe('gimp.yml runs the live suite on every pull request that touches the GI
     expect(workflow).not.toMatch(/run: npx vitest run tests\/gimp-live\n/);
   });
 
+  const job = (name: string) => {
+    const header = `\n  ${name}:\n`;
+    const start = workflow.indexOf(header);
+    expect(start, `${name} is defined`).toBeGreaterThan(-1);
+    return '\n' + workflow.slice(start + header.length).split(/\n {2}[a-z][a-z0-9-]*:\n/)[0];
+  };
+
+  it('the Windows and Linux logs name the processor before the suite runs', () => {
+    for (const name of ['gimp-windows', 'gimp-linux']) {
+      const before = job(name).split('EDITMAMEI_REQUIRE_GIMP')[0];
+      expect(before, name).toMatch(
+        /\n {8}run: node -p ".*os\.cpus\(\)\[0\]\.model.*ImageVersion.*"\n/
+      );
+    }
+  });
+
   it('starts the advisory macOS job only by hand, as the Apple Silicon nightly does, and the rest on the schedule too', () => {
-    const job = (name: string) => {
-      const header = `\n  ${name}:\n`;
-      const start = workflow.indexOf(header);
-      expect(start, `${name} is defined`).toBeGreaterThan(-1);
-      return '\n' + workflow.slice(start + header.length).split(/\n {2}[a-z][a-z0-9-]*:\n/)[0];
-    };
     expect(job('gimp-macos')).toMatch(/\n {4}if: github\.event_name == 'workflow_dispatch'\n/);
     expect(job('gimp-windows')).toMatch(/\n {4}if: inputs\.only != 'apple-silicon'\n/);
     expect(job('gimp-linux')).toMatch(/\n {4}if: inputs\.only != 'apple-silicon'\n/);
