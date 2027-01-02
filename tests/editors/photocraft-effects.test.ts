@@ -87,6 +87,22 @@ describe('PhotoCraft add_effect', () => {
     expect(sent('filter.other.offset')[0]).toEqual({ horizontal: 20, vertical: -5 });
   });
 
+  it('keeps a vignette that lightens as it is, until the call gives an amount', async () => {
+    const { verb, logo } = setup();
+    await verb('add_effect', 'vignette', { amount: 30 });
+    const now = () => logo().smartFilters![0]!.params as Record<string, number>;
+    // Made lighter by hand in PhotoCraft.
+    now().vignetteAmount = 30;
+    const listed = await verb('manage_filters', 'list', {});
+    const [filter] = listed.structuredContent!.filters as { settings: { amount: number } }[];
+    expect(filter!.settings.amount).toBeLessThan(0);
+    await verb('add_effect', 'vignette', { edit: '1', feather: 80 });
+    expect(now().vignetteAmount).toBe(30);
+    expect(now().vignetteFeather).toBeGreaterThan(88);
+    await verb('add_effect', 'vignette', { edit: '1', amount: 40 });
+    expect(now().vignetteAmount).toBeLessThan(0);
+  });
+
   it('bakes into a pixel layer with smart false; refuses that on a smart object', async () => {
     const { fake, verb } = setup({ layers: [{ name: 'Logo' }, { name: 'Portrait', smart: true }] });
     const r = await verb('add_effect', 'median', { radius_px: 2, smart: false, layer: 'Logo' });

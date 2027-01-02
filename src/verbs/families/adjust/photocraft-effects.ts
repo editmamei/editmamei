@@ -398,13 +398,18 @@ export function codecFor(type: string, style?: unknown): Codec {
   return k;
 }
 
-/** Camera Raw's vignette, in the verb's terms and back. Camera Raw darkens with a negative amount. */
-const vignetteRead = (p: Params) =>
-  vignetteFrom({
+/** Whether Camera Raw's vignette lightens: it darkens with a negative amount. */
+const lightens = (p: Params | undefined) => Number(p?.vignetteAmount) > 0;
+
+/** Camera Raw's vignette in the verb's terms: one that lightens has an amount below 0, as in Photoshop. */
+const vignetteRead = (p: Params) => {
+  const v = vignetteFrom({
     ...(p.vignetteAmount !== undefined ? { amount: Math.abs(Number(p.vignetteAmount)) } : {}),
     ...(p.vignetteMidpoint !== undefined ? { midpoint: Number(p.vignetteMidpoint) } : {}),
     ...(p.vignetteFeather !== undefined ? { feather: Number(p.vignetteFeather) } : {}),
   });
+  return lightens(p) ? { ...v, amount: -v.amount } : v;
+};
 
 function vignetteParams(a: Args, now?: Params): Params {
   const given = (['amount', 'midpoint', 'feather'] as const).filter((f) => a[f] !== undefined);
@@ -414,7 +419,8 @@ function vignetteParams(a: Args, now?: Params): Params {
     ...Object.fromEntries(given.map((f) => [f, Number(a[f])])),
   });
   return {
-    vignetteAmount: -v.amount,
+    // The table is for one that darkens, which is all an amount in the call can ask for.
+    vignetteAmount: lightens(now) && a.amount === undefined ? now!.vignetteAmount : -v.amount,
     vignetteMidpoint: v.midpoint,
     vignetteFeather: v.feather,
   };

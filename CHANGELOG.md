@@ -59,6 +59,8 @@ earlier versions are preserved in the archived wiki repository's
   designs, a sound did not get your loudness, and a plan came without your other choices. An editor or loudness that a step names stays.
 - **A design mindset gives the plan of a design however its name is written.** `plan_edit` with `Headliner` or `Brand Keeper` took the call
   for a photo: without Pro you got the plan of a photo edit, and with Pro it asked which photo.
+- **Changing the edge of a vignette that lightens no longer turns it dark in PhotoCraft.** One made by hand there became a dark one when
+  only its feather or midpoint was changed. Giving an amount still makes it darken.
 
 ## [Editmamei Desktop 0.12.8] — 2026-12-30
 
