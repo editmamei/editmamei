@@ -883,12 +883,27 @@ fn was_ours(app: &AppHandle, root: &Path, user: &str) -> bool {
     kept.user == user && kept.folder == root
 }
 
-/// Whether what is in it came from the account of someone else: it is not this person's to add to theirs.
+/// Whether what is in it came from the account of someone else: it is not this person's to add to theirs. So is a folder in
+/// one of theirs, and one that has theirs in it with anything left there.
 fn was_others(kept: &Kept, s: &Settings, root: &Path, user: &str) -> bool {
-    let earlier = s.earlier.iter().find(|e| e.folder == root);
-    (kept.folder == root && !kept.user.is_empty() && kept.user != user)
-        || (s.folder.as_deref() == Some(root) && s.is_theirs(user).is_err())
-        || earlier.is_some_and(|e| e.user != user)
+    let others = |folder: &Path, of: &str| {
+        !of.is_empty()
+            && of != user
+            && (is_in(root, folder) || (is_in(folder, root) && !is_empty(folder)))
+    };
+    if others(&kept.folder, &kept.user) {
+        return true;
+    }
+    if let (Some(folder), Some(of)) = (&s.folder, &s.user)
+        && others(folder, of)
+    {
+        return true;
+    }
+    // The last one first: what was someone else's before this very folder was this person's says nothing any more.
+    s.earlier
+        .iter()
+        .take_while(|e| e.folder != root || e.user != user)
+        .any(|e| others(&e.folder, &e.user))
 }
 
 /// The photos that would go to the account. None: there are none.

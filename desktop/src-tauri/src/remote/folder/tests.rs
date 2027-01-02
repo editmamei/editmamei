@@ -2803,6 +2803,74 @@ fn an_earlier_photo_folder_stays_the_one_of_the_person_it_was() {
 }
 
 #[test]
+fn a_folder_around_or_in_an_earlier_one_of_someone_else_is_not_added() {
+    use super::{Earlier, Kept, Settings, to_ask, was_others};
+    use std::path::Path;
+    let root = std::env::temp_dir().join(format!("editmamei-around-{}", std::process::id()));
+    let inner = root.join("Editmamei Photos");
+    let album = inner.join("Trip");
+    let beside = root.join("Editmamei Photos 2");
+    for dir in [&album, &beside] {
+        std::fs::create_dir_all(dir).unwrap();
+        std::fs::write(dir.join("a.jpg"), "one").unwrap();
+    }
+    std::fs::write(inner.join("b.jpg"), "two").unwrap();
+    // The app made the photo folder of the first person in the one they chose.
+    let by_list = Settings {
+        earlier: vec![Earlier {
+            folder: inner.clone(),
+            user: "one".into(),
+        }],
+        ..Default::default()
+    };
+    let by_settings = Settings {
+        folder: Some(inner.clone()),
+        user: Some("one".into()),
+        ..Default::default()
+    };
+    let by_kept = Kept {
+        user: "one".into(),
+        folder: inner.clone(),
+        ..Default::default()
+    };
+    let (no_kept, no_set) = (Kept::default(), Settings::default());
+    for (kept, s) in [
+        (&no_kept, &by_list),
+        (&no_kept, &by_settings),
+        (&by_kept, &no_set),
+    ] {
+        let ask = |dir: &Path, user: &str| to_ask(dir, false, was_others(kept, s, dir, user), None);
+        for dir in [&root, &inner, &album] {
+            assert!(ask(dir, "two").is_err());
+            assert!(ask(dir, "one").is_ok_and(|f| f.is_some()));
+        }
+        // One beside it, with a name that begins the same, has nothing of theirs.
+        assert!(ask(&beside, "two").is_ok_and(|f| f.is_some()));
+    }
+    // An empty folder in it has nothing of anyone.
+    let empty = inner.join("New");
+    std::fs::create_dir(&empty).unwrap();
+    let others = was_others(&no_kept, &by_list, &empty, "two");
+    assert_eq!(to_ask(&empty, false, others, None), Ok(None));
+    // Of two that were photo folders, the last one says whose the photos are.
+    let both = |first: (&Path, &str), then: (&Path, &str)| {
+        let mut s = Settings::default();
+        s.remember(first.0, first.1);
+        s.remember(then.0, then.1);
+        s
+    };
+    let s = both((&inner, "one"), (&root, "two"));
+    assert!(!was_others(&no_kept, &s, &root, "two"));
+    let s = both((&root, "two"), (&inner, "one"));
+    assert!(was_others(&no_kept, &s, &root, "two"));
+    // With nothing left in it, the folder around it is free.
+    std::fs::remove_dir_all(&inner).unwrap();
+    std::fs::create_dir(&inner).unwrap();
+    assert!(!was_others(&no_kept, &by_list, &root, "two"));
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
 fn what_is_in_a_folder_from_the_account_of_someone_else_is_not_added() {
     use std::path::Path;
     let root = Path::new("C:/Photos");

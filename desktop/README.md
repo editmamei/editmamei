@@ -460,7 +460,7 @@ The time that the app goes on with its window closed is not in the open time (`o
   Windows' own Cloud Files. It is on the Cloud photos page, off until the person turns it on, and does not need remote control to be
   on. Turning it on adds this computer to their account when it is in none: without a browser within 15 minutes of signing in to the
   app (Connect decides, once for each sign-in), and otherwise with a sign-in in the browser. Cancel leaves the folder off at any step
-    of that; a computer that was added by then stays in the account. It also starts the app with Windows from then on, without
+  of that; a computer that was added by then stays in the account. It also starts the app with Windows from then on, without
   a window (the first start of each version has one): photos that are not downloaded can be opened only while it runs. The page has a switch for that, and what the person says
   there stays when the folder is turned off and on again. Each photo is there once, with its real size and date: in the folder of an album, or beside those
   folders. Its bytes come when a program opens it, and "Always keep on this device" and "Free up space" work as in other cloud
@@ -474,7 +474,7 @@ The time that the app goes on with its window closed is not in the open time (`o
     is gone in the account. A photo moved into a hidden album that is gone in the account goes back to its place, and an edit of it
     goes to the account from there. It stays where it is while its place has another file of the photo, or while that place is not
     there and it was not edited. Refused with the reason: one that another program keeps in a cloud, one that was the photo
-    folder of another account, last or before, and one that cannot be read whole.
+    folder of another account, last or before, or is in or around such a folder, and one that cannot be read whole.
   - `plan.rs` compares the folder, the account and what was last the same in both, and does nothing itself; `sync.rs` carries it out
     one step at a time; `shell.rs` is Windows; `line.rs` is the account, each request signed with this computer's key.
   - A photo that is saved again is stored as a new version and the original stays beside it. A later save replaces only the version that
