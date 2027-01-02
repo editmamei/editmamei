@@ -210,11 +210,11 @@ describe('PhotoCraft add_adjustment saturation, color_temperature, clarity', () 
     expect(sent('filter.convertForSmartFilters')).toHaveLength(1);
     expect(sent('filter.cameraRaw')[0]).toEqual({ clarity: 25, dehaze: 10 });
     expect(r.structuredContent).toMatchObject({ layer: 'Photo', filter_id: 1, kind: 'clarity' });
-    await run('add_adjustment', 'clarity', { type: 'clarity', edit: 'Photo', clarity: 40 });
+    await run('add_adjustment', 'clarity', { type: 'clarity', edit: 'Photo', clarity: -40 });
     expect(sent('layer.smartFilter.setParams')[0]).toEqual({
       layer: expect.any(Number),
       index: 0,
-      params: { clarity: 40 },
+      params: { clarity: -40 },
     });
   });
 

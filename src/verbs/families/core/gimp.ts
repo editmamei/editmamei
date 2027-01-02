@@ -233,6 +233,14 @@ function gimpAdjustmentArgs(type: string, a: Args, ctx: BindContext): Args {
       { editor: E, fields: no }
     );
   }
+  // Clarity is a high-pass there, which can only add contrast.
+  if (type === 'clarity' && Number(a.clarity) < 0) {
+    throw new VerbError(
+      `${editorLabelFor(ctx, 'GIMP')} takes clarity 0 to 100: below 0, which softens, is not in it. To soften, use add_effect type=surface_blur.`,
+      'unsupported_field',
+      { editor: E, fields: ['clarity'] }
+    );
+  }
   const out = pick(a, ...ADJ_FIELDS[type]);
   if (type === 'exposure' && a.offset !== undefined) {
     const black = -Number(a.offset) / 2 ** Number(a.exposure ?? 0);

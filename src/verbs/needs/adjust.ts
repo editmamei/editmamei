@@ -293,6 +293,14 @@ export const ADJUST: Record<string, VerbNeeds> = {
       },
       { kind: 'lacks', editors: ['gimp'], ops: ['clarity'], fields: ['dehaze'], fix: LEAVE_OUT },
       {
+        kind: 'takes',
+        editors: ['gimp'],
+        ops: ['clarity'],
+        field: 'clarity',
+        range: [0, 100],
+        fix: LEAVE_OUT,
+      },
+      {
         kind: 'lacks',
         editors: ['gimp'],
         ops: ['channel_mixer'],
