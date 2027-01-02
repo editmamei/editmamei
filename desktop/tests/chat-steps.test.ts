@@ -2,7 +2,23 @@ import { describe, expect, it } from 'vitest';
 import { render } from 'svelte/server';
 import ToolCard from '../src/lib/chat/ToolCard.svelte';
 import { cardLabel } from '../src/lib/chat/describe';
-import { atEnd, conversationItems, FOLLOW_SLACK, follows, stepsCountText, stepsOpen, stepsSummary } from '../src/lib/chat/steps';
+import {
+  atEnd,
+  conversationItems,
+  finishedPictures,
+  FOLLOW_SLACK,
+  follows,
+  NOT_WHOLE,
+  SAME_LOOK,
+  SHOW_THE_WHOLE,
+  stepsCountText,
+  stepsOpen,
+  stepsSummary
+} from '../src/lib/chat/steps';
+import { SHOWS } from '../../src/verbs/correct/looks';
+import { ALL_VERB_NAMES, ESCAPE_HATCHES } from '../../src/verbs/catalog';
+import { envelope } from '../../src/verbs/engine';
+import { outcomeFromResult } from '../src/lib/chat/results';
 import type { ChatMsg } from '../src/lib/chat/types';
 import ConversationTest from './fixtures/ConversationTest.svelte';
 
@@ -81,6 +97,109 @@ describe('the conversation layout', () => {
     const images = ['before', 'after'].map((data) => ({ data, mimeType: 'image/jpeg' }));
     const [row] = conversationItems([tool('a'), tool('b', { name: 'compare', images })]);
     expect(row.kind === 'steps' && stepsSummary(row.steps).image?.data).toBe('after');
+  });
+});
+
+describe('the finished result of a turn', () => {
+  const pic = (data: string) => ({ data, mimeType: 'image/jpeg' });
+  const ask: ChatMsg = { role: 'user', text: 'a card' };
+  const reply: ChatMsg = { role: 'assistant', text: 'Done.', toolCalls: [] };
+  const call = (name: string, args: Record<string, unknown> = {}, images: string[] = [], more: Partial<Tool> = {}) =>
+    tool(name, { name, args, images: images.map(pic), ...more });
+  /** What shows above the reply that ends a turn of these calls. */
+  const after = (...calls: ChatMsg[]) => finishedPictures([ask, ...calls, reply]).get(calls.length + 1)?.map((p) => p.data);
+
+  it('is the newest picture of the whole photo or design, whichever call gave it', () => {
+    expect(after(call('preview', { max_px: 800 }, ['a']))).toEqual(['a']);
+    expect(after(call('preview', {}, ['a']), call('add_adjustment', { type: 'vibrance' }, ['b']))).toEqual(['b']);
+    expect(after(call('make_graphic', { op: 'build' }), call('preview', {}, ['card']))).toEqual(['card']);
+    expect(after(call('make_graphic', { op: 'preview' }, ['layout']))).toEqual(['layout']);
+    expect(after(call('history', { op: 'undo' }, ['back']))).toEqual(['back']);
+    // The small tool for a preview.
+    expect(after(call('look', {}, ['small']))).toEqual(['small']);
+  });
+
+  it('is the photo of a review, not its close-ups, and every photo of a review of several', () => {
+    expect(after(call('plan_edit', { op: 'review' }, ['whole', 'part', 'part']))).toEqual(['whole']);
+    expect(after(call('plan_edit', { op: 'review', documents: ['ps:1', 'ps:2'] }, ['one', 'two']))).toEqual(['one', 'two']);
+    // A review with nothing to show leaves the edit before it as the newest picture.
+    expect(after(call('fill', { op: 'color_layer' }, ['edit']), call('plan_edit', { op: 'review' }))).toEqual(['edit']);
+  });
+
+  it('looks past calls that leave the photo as it was, and their own pictures', () => {
+    const region = { x: 0, y: 0, width: 10, height: 10 };
+    for (const c of [
+      call('preview', { region }, ['part']),
+      call('look_closer', region, ['part']),
+      call('preview', { annotations: [{ type: 'selection' }] }, ['drawn on']),
+      call('selection_preview', {}, ['red']),
+      call('select', { mode: 'sky' }, ['red']),
+      call('get_histogram', { region }, ['part']),
+      call('relight', { op: 'preview' }, ['a try']),
+      call('compare', { op: 'regions' }),
+      call('export_photo'),
+      call('add_adjustment', { type: 'curves' }, [], { isError: true }),
+      call('layer', { op: 'delete' }, [], { isError: true, approval: { state: 'denied', destructive: true } })
+    ])
+      expect(after(call('crop', {}, ['edit']), c), JSON.stringify([c.name, c.args])).toEqual(['edit']);
+  });
+
+  it('shows nothing rather than a picture from before the last change, or a part of the photo', () => {
+    for (const c of [
+      call('retouch', { op: 'fill' }, ['repaired part']),
+      call('layer', { op: 'set' }),
+      call('make_graphic', { op: 'build' }),
+      call('new_canvas'),
+      call('make_video', { op: 'render' }, ['stills']),
+      call('a_verb_from_later', {}, ['who knows'])
+    ])
+      expect(after(call('preview', {}, ['old']), c), c.name).toBeUndefined();
+    expect(after()).toBeUndefined();
+  });
+
+  it('does not repeat what shows in full already, and comes back once the photo changed after it', () => {
+    const compare = call('compare', { op: 'before_after' }, ['before', 'after']);
+    expect(after(call('crop', {}, ['edit']), compare)).toBeUndefined();
+    expect(after(call('crop', {}, ['edit']), call('draw_font', {}, ['letters']))).toBeUndefined();
+    expect(after(call('preview', {}, ['photo']), call('mark_up', {}, ['photo']))).toBeUndefined();
+    expect(after(compare, call('crop', {}, ['edit']))).toEqual(['edit']);
+  });
+
+  it('waits for the end of the turn, and keeps each turn to its own pictures', () => {
+    const turn = [ask, call('crop', {}, ['one']), reply];
+    const keys = (messages: ChatMsg[], running = false) => [...finishedPictures(messages, running).keys()].sort((a, b) => a - b);
+    expect(keys([...turn, ...turn])).toEqual([2, 5]);
+    // The newest turn is still running: its words may not be the last.
+    expect(keys([...turn, ...turn], true)).toEqual([2]);
+    // A question answered without a call gets no picture of an earlier turn.
+    expect(keys([...turn, ask, reply])).toEqual([2]);
+    // Words between two steps are not the reply; a notice after the reply changes nothing.
+    expect(keys([ask, call('crop', {}, ['a']), reply, call('crop', {}, ['b']), reply, { role: 'notice', text: 'Cut off.' }])).toEqual([4]);
+    // Stopped, or ended by an error: no finished result.
+    expect(keys([ask, call('crop', {}, ['a']), { role: 'notice', text: 'Stopped.' }])).toEqual([]);
+    expect(keys([ask, call('crop', {}, ['a']), { role: 'assistant', text: 'I', toolCalls: [], error: 'Lost.' }])).toEqual([]);
+    expect(keys([ask, call('crop', {}, ['a']), reply, call('crop', {}, ['b'], { pending: true })])).toEqual([]);
+  });
+
+  it('knows every engine verb that changes the look, and takes none of them for one that does not', () => {
+    const known = [...SHOW_THE_WHOLE, ...Object.keys(NOT_WHOLE)];
+    expect(Object.keys(SHOWS).filter((v) => !known.includes(v))).toEqual([]);
+    expect(known.filter((v) => !(v in SHOWS))).toEqual([]);
+    expect([...SAME_LOOK].filter((v) => v in SHOWS)).toEqual([]);
+    const real: readonly string[] = [...ALL_VERB_NAMES, ...ESCAPE_HATCHES, 'load_tools'];
+    expect([...SAME_LOOK].filter((v) => !real.includes(v))).toEqual([]);
+  });
+
+  it('shows above the reply, outside the steps, once the turn is over', () => {
+    const messages = [ask, call('add_adjustment', { type: 'curves' }, ['QUJD']), call('export_photo'), reply];
+    const body = (running: boolean) => render(ConversationTest, { props: { messages, running } }).body;
+    const done = body(false);
+    expect(done.match(/data-testid="result-picture"/g)).toHaveLength(1);
+    expect(done).toMatch(/src="data:image\/jpeg;base64,QUJD" alt="The result"/);
+    const at = done.indexOf('data-testid="result-picture"');
+    expect(at).toBeGreaterThan(done.lastIndexOf('</details>'));
+    expect(at).toBeLessThan(done.indexOf('data-testid="msg-assistant"'));
+    expect(body(true)).not.toContain('result-picture');
   });
 });
 
@@ -209,6 +328,31 @@ describe('tool cards in plain words', () => {
     expect(cardLabel('change_font', { font: 'f1:B' }, at)).toBe('Change the font f1:B and compare it with how it was');
     expect(cardLabel('save_font', { font: 'f1:B', name: 'Paper Moon' }, at)).toBe('Save the font Paper Moon and make it ready to use on this computer');
     expect(cardLabel('my_fonts', {}, at)).toBe('List your fonts');
+  });
+
+  it('keep what is for the model off the row: the document note, and the text beside a preview', () => {
+    const row = (over: Partial<Tool>) => {
+      const { body } = render(ToolCard, { props: { call: tool('p', over) } });
+      return body.slice(0, body.indexOf('</summary>'));
+    };
+    /** A result's text with the engine's own note. */
+    const told = (text: string, isError = false, doc = true) =>
+      outcomeFromResult(
+        envelope({ content: [{ type: 'text', text }], isError }, 'photoshop', doc ? { editor: 'photoshop', id: '7' } : undefined, 'the document is open there')
+      ).text;
+    const images = [{ data: PNG, mimeType: 'image/png' }];
+    expect(told('x')).toContain('[Photoshop ps:7] (the document is open there)');
+    expect(row({ text: told('Layout 6085ec66, flattened, 731x1024'), images })).not.toMatch(/ps:7|6085ec66/);
+    for (const text of [told('Cropped to 800x600.'), told('Cropped to 800x600.', false, false)]) {
+      const edit = row({ name: 'crop', text });
+      expect(edit).toContain('Cropped to 800x600.');
+      expect(edit).not.toMatch(/ps:7|open there/);
+    }
+    const failed = row({ name: 'crop', isError: true, text: told('crop needs region.', true) });
+    expect(failed).toContain('crop needs region.');
+    expect(failed).not.toMatch(/ps:7|open there/);
+    // Without its picture, the preview's text says why there is none.
+    expect(row({ text: 'Pictures are off.' })).toContain('Pictures are off.');
   });
 
   it('leave out the text of a look-up that worked, and show a failed step whole', () => {

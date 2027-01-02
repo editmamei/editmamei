@@ -1,7 +1,8 @@
 // How the conversation is laid out: each message on its own, except a run of tool calls, which folds into one row of
 // steps that opens to show each card. A reply with nothing in it but its calls shows nothing, so it does not break a run;
 // neither does a call held back while its tools loaded.
-import type { ChatMsg, ImagePart } from './types';
+import { toVerbCall } from './small-tools';
+import type { ChatMsg, ImagePart, ToolCall } from './types';
 
 type Tool = Extract<ChatMsg, { role: 'tool' }>;
 
@@ -70,6 +71,123 @@ export function picturesToShow(m: Tool): ShownPicture[] {
   return m.images.length === 2
     ? [{ image: before, caption: 'Before' }, { image: after, caption: 'After' }]
     : m.images.map((image) => ({ image }));
+}
+
+/**
+ * The verbs whose answer shows the whole photo or design as the call left it. A test holds this against the engine's own
+ * list (src/verbs/correct/looks.ts): a verb of that list is here or in NOT_WHOLE.
+ */
+export const SHOW_THE_WHOLE: ReadonlySet<string> = new Set([
+  'open_photo',
+  'history',
+  'crop',
+  'canvas_size',
+  'transform_image',
+  'convert_mode',
+  'add_adjustment',
+  'add_effect',
+  'manage_filters',
+  'develop',
+  'match_layer',
+  'layer',
+  'layer_mask',
+  'layer_style',
+  'smart_object',
+  'transform_layer',
+  'warp_layer',
+  'place_image',
+  'apply_image',
+  'relight',
+  'replace_sky',
+  'text',
+  'shape',
+  'path',
+  'paint',
+  'fill',
+  'apply_look',
+  'remove_object',
+  'recolor',
+  'crop_for_platform',
+  'product_shot'
+]);
+
+/** The engine's other verbs that change the look, and why their picture is not the result. */
+export const NOT_WHOLE: Readonly<Record<string, string>> = {
+  retouch: 'shows the repaired part',
+  mark_up: 'its panel shows the photo',
+  actions: 'never runs in the chat'
+};
+
+/** The verbs that leave the look as it was: a picture taken before one is still the photo. Their own pictures show something else. */
+export const SAME_LOOK: ReadonlySet<string> = new Set([
+  'status',
+  'tool_guide',
+  'load_tools',
+  'list_folder',
+  'inspect',
+  'get_histogram',
+  'compare',
+  'selection_preview',
+  'find_objects',
+  'read_scene',
+  'select',
+  'modify_selection',
+  'saved_selection',
+  'guides',
+  'resize',
+  'export_photo',
+  'close_photo',
+  'my_mindset'
+]);
+
+/**
+ * The pictures of the whole photo or design a call answered with; 'same' when the call left the look as it was, and
+ * 'changed' when it may not have, with no such picture to show for it.
+ */
+function wholePictures(call: ToolCall, images: readonly ImagePart[]): ImagePart[] | 'same' | 'changed' {
+  const { name, args } = toVerbCall(call);
+  const { op } = args;
+  const first = images.length ? images.slice(0, 1) : 'changed';
+  if (name === 'preview') return args.region === undefined && args.annotations === undefined && images.length ? images.slice(0, 1) : 'same';
+  if (name === 'make_graphic') return op === 'preview' ? first : 'changed';
+  // A review shows the photo and then parts of it, or each photo it was given.
+  if (name === 'plan_edit') {
+    if (!images.length) return 'same';
+    return Array.isArray(args.documents) && args.documents.length > 1 ? [...images] : images.slice(0, 1);
+  }
+  if (SAME_LOOK.has(name) || (name === 'relight' && op === 'preview')) return 'same';
+  return SHOW_THE_WHOLE.has(name) ? first : 'changed';
+}
+
+/**
+ * The finished result of each turn, by the index of the reply it shows above: the newest picture of the whole photo or
+ * design. Nothing when the look may have changed since, or when the newest picture already shows in full. The app
+ * decides this, so it is the same with every model. `running`: the last turn is not over, so its result is not known.
+ */
+export function finishedPictures(messages: readonly ChatMsg[], running = false): Map<number, ImagePart[]> {
+  const out = new Map<number, ImagePart[]>();
+  let reply = -1;
+  let over = !running;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i];
+    if (m.role === 'user') {
+      reply = -1;
+      over = true;
+    } else if (m.role === 'assistant') {
+      // The reply that ends a turn is the last of it, with words and no calls.
+      if (over && m.text && !m.error && !m.toolCalls.length) reply = i;
+      if (!silent(m)) over = false;
+    } else if (m.role === 'tool') {
+      over = false;
+      // A call that failed or was declined changed nothing the person is told of.
+      if (reply < 0 || m.pending || m.isError) continue;
+      const seen = picturesToShow(m).length ? 'changed' : wholePictures({ id: m.callId, name: m.name, args: m.args }, m.images);
+      if (seen === 'same') continue;
+      if (seen !== 'changed') out.set(reply, seen);
+      reply = -1;
+    }
+  }
+  return out;
 }
 
 /** The small picture of a call: of a comparison, the photo as it is now. */

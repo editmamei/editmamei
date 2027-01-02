@@ -57,11 +57,20 @@ export const DESCRIBED_ARGS: Record<string, string[]> = {
   [ADD_PHOTO_TOOL]: ['file_path']
 };
 
+/**
+ * A result's text without the engine's line on where the call went ("[PhotoCraft pc:0] (the document is open there)"),
+ * which is for the model. It comes first, or last when the call failed.
+ */
+export const withoutDocumentNote = (text: string): string => text.replace(/^\[[^\]\n]+\] \(.*\)$/m, '').trim();
+
 /** Calls that only look something up for the model: a card shows no result text for one that worked. */
 const LOOKUPS = new Set(['status', 'tool_guide', 'load_tools']);
 
 /** Whether a card leaves out the result text of a call that worked, because it only told the model something. */
 export const isLookup = (name: string): boolean => LOOKUPS.has(name.replace(/^(ps|gimp)_/, ''));
+
+/** Calls whose picture says it all: a card that has it shows no text beside it. */
+export const isLook = (name: string): boolean => ['preview', 'get_preview', 'look', 'look_closer'].includes(name.replace(/^(ps|gimp)_/, ''));
 
 const words = (s: string) => {
   const t = s.replace(/_/g, ' ');

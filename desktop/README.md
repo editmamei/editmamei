@@ -269,8 +269,13 @@ number (`imagesLeftOut` in `lib/chat/images.ts`): a request has limits that the 
 the oldest previews go, many at once, and a note takes their place, so the start of the request stays the same in between and the
 provider's cache keeps working. Photos the person attached go only when the request would not fit.
 
-A picture a tool returns stays small, in its step. Two kinds show in full in the conversation (`picturesToShow` in `lib/chat/steps.ts`):
+A picture a tool returns stays small, in its step. Two kinds show in full under their step (`picturesToShow` in `lib/chat/steps.ts`):
 the letters of a font, and the before and after of `compare`.
+
+When a turn is over, its result shows in full above the final reply (`finishedPictures`, same file): the newest picture of the whole
+photo or design. The app picks it, not the model, and shows none when something may have changed the look after that picture (a retouch
+answers with the repaired part alone, a built design with no picture) or when the newest picture shows in full already. A new engine verb
+that changes the look goes into one of the lists there; a test compares them with the engine's.
 
 - **Editmamei AI on the account** (`src-tauri/src/account_ai.rs`, `lib/chat/account-ai.ts`): signing in brings its models,
   with no key. Which ones, their names, their order and the one a new person starts on come from the service: `account_models` reads

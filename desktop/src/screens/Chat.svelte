@@ -470,7 +470,7 @@
 
     <!-- A new or opened chat is a new messages array: a fresh view, so rows opened in the last chat don't carry over. -->
     {#key chat.messages}
-      <Conversation messages={chat.messages} doc={chat.lastOpenedName} editor={engine.editor} {answers} {openPath}>
+      <Conversation messages={chat.messages} running={chat.busy} doc={chat.lastOpenedName} editor={engine.editor} {answers} {openPath}>
         {#snippet underTool(m)}
           {#if m.panel && m.panelClosed}
             <p class="text-xs text-brand-light" data-testid="panel-closed">Panel (closed): {toolTitle(m.panel.toolName)}</p>
