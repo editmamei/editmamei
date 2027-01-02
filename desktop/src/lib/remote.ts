@@ -179,7 +179,8 @@ export const LEFT = {
   no_room: 'Your storage is full',
   no_album: 'Its folder could not become an album. Give the folder another name',
   refused: 'Your account did not take it',
-  no_bin: 'Deleted in your account. Windows cannot move it to the Recycle Bin, so it stays here'
+  no_bin: 'Deleted in your account. Windows cannot move it to the Recycle Bin, so it stays here',
+  in_use: 'Deleted in your account. It is in use here, so it stays for now'
 } as const;
 
 const photos = (n: number) => (n === 1 ? '1 photo' : `${n.toLocaleString()} photos`);

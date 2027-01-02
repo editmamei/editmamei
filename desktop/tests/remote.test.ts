@@ -829,6 +829,7 @@ describe('the Remote control page', () => {
     expect(body).toContain(LEFT.kind);
     expect(body).toContain('And 2 more');
     expect(folderCard({ left: [{ file: 'a.jpg', why: 'no_bin' }], left_count: 1 })).toContain('cannot move it to the Recycle Bin');
+    expect(folderCard({ left: [{ file: 'a.jpg', why: 'in_use' }], left_count: 1 })).toContain('It is in use here, so it stays for now');
   });
 
   it('never calls a folder that waits on', () => {

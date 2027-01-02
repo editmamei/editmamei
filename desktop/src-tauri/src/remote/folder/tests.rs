@@ -37,6 +37,8 @@ struct World {
     lost: BTreeSet<Id>,
     /// Files that cannot be marked.
     stuck: BTreeSet<Place>,
+    /// Files that another program has open: they cannot go.
+    held: BTreeSet<Place>,
     /// What was moved to the Recycle Bin, and whether this computer has none.
     bin: Vec<String>,
     no_bin: bool,
@@ -270,6 +272,9 @@ impl Here for Pc {
         let f = w.files.get(at).ok_or("gone")?;
         if (f.text.len() as u64, f.written) != was || (f.here && !f.clean) {
             return Err("changed".into());
+        }
+        if w.held.contains(at) {
+            return Err("in use".into());
         }
         // One that stays counts now, and not again when it goes.
         let (id, stays, now) = (f.id.clone(), f.here && w.no_bin, w.now);
@@ -1501,6 +1506,42 @@ fn a_file_that_cannot_be_marked_keeps_no_other_from_going() {
         r.settle();
         r.agrees();
         assert_eq!(r.show().len(), 19 - n);
+    }
+}
+
+#[test]
+fn a_photo_that_cannot_go_is_shown_and_not_tried_all_the_time() {
+    for here in [true, false] {
+        let mut r = Rig::new();
+        let ids = ["one", "two"].map(|t| r.w().add(&format!("{t}.jpg"), t, &[]));
+        r.settle();
+        let at = Place::new(None, "one.jpg");
+        r.w().files.values_mut().for_each(|f| f.here = here);
+        r.settle();
+        r.w().held.insert(at.clone());
+        ids.iter().for_each(|id| drop(r.w().photos.remove(id)));
+        // It can be over in a moment.
+        for _ in 0..2 {
+            let d = r.round().unwrap();
+            assert_eq!((d.soon, d.left), (true, vec![]));
+        }
+        for _ in 0..3 {
+            let d = r.round().unwrap();
+            assert_eq!((d.soon, d.left), (false, vec![(at.clone(), Why::InUse)]));
+            assert_eq!((r.show(), r.calls()), (vec!["one.jpg".into()], vec![]));
+        }
+        // It goes at the next look after that is over.
+        r.w().held.clear();
+        let d = r.round().unwrap();
+        assert_eq!((d.soon, d.left, r.show().len()), (true, vec![], 0));
+        assert_eq!(r.w().bin.len(), if here { 2 } else { 0 });
+        assert!(!r.settle().soon);
+        // The next one of that name begins anew.
+        let id = r.w().add("one.jpg", "one", &[]);
+        r.settle();
+        r.w().held.insert(at);
+        r.w().photos.remove(&id);
+        assert!(r.round().unwrap().soon);
     }
 }
 

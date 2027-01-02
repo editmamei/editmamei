@@ -489,7 +489,8 @@ The time that the app goes on with its window closed is not in the open time (`o
     would delete older things in the bin to make room. One that stayed in a hidden folder is the person's own once the account has the
     photo again, and the photo comes back in its place. The bytes of a photo that the account does not have are never freed: not for
     "Free up space", nor when Windows wants room. Such a file gets the mark of "Always keep on this device", which Windows also heeds
-    while the app does not run.
+    while the app does not run. One that cannot go because another program has it open is tried again at each look, and after three
+    the page names it.
   - Some programs write to a file and put its date back. So a file that Windows does not say is unchanged is read, and only one with the
     same bytes as its photo counts as that photo.
   - A file that cannot be kept (another kind, over 100 MB, in a folder inside a folder, no room) stays where it is, and the page says why.
