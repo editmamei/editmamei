@@ -1054,6 +1054,7 @@ ${PHOTOCRAFT_SAVES_LINE}` : ''),
 
   /** The saved chat this conversation is, or null. */
   get savedId(): string | null {
+    void this.savedTick; // The id comes with the first save: who shows it follows that.
     return this.history.id;
   }
 

@@ -20,7 +20,7 @@
 
   function ask() {
     asked = Date.now();
-    // The warning says whether the chat is saved: its newest turn is, by then.
+    // The warning says whether the chat is saved, and changes when this save is done.
     void chat.saveNow();
     if (needsConfirm(chat.messages, workingHere(remote.status, asked))) confirming = true;
     else install();
