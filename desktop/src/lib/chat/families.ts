@@ -370,10 +370,17 @@ export interface LoadOutcome extends Outcome {
   loaded?: string[];
 }
 
-const familyLine = (f: CatalogFamily) => `${f.label} (${f.tools.join(', ')})`;
+const NONE_OFF: ReadonlySet<string> = new Set();
+/** A family's tools as the model reads them, without those switched off in this turn (`off`, the loop's moveOn). */
+const toolsLine = (f: CatalogFamily, off: ReadonlySet<string>) => f.tools.filter((n) => !off.has(n)).join(', ') || 'every tool is switched off for now';
 
 /** Runs a load_tools call: loads every family it names that this chat has. */
-export function runLoadTools(args: Record<string, unknown>, catalog: ToolCatalog, loaded: ReadonlySet<string>): LoadOutcome {
+export function runLoadTools(
+  args: Record<string, unknown>,
+  catalog: ToolCatalog,
+  loaded: ReadonlySet<string>,
+  off: ReadonlySet<string> = NONE_OFF
+): LoadOutcome {
   const asked = Array.isArray(args.families) ? args.families.filter((v): v is string => typeof v === 'string') : typeof args.families === 'string' ? [args.families] : [];
   const ids = catalog.families.map((f) => f.id);
   const found = catalog.families.filter((f) => asked.includes(f.id));
@@ -388,7 +395,7 @@ export function runLoadTools(args: Record<string, unknown>, catalog: ToolCatalog
   const names = found.flatMap((f) => f.tools);
   const after = new Set([...loaded, ...names]);
   const text = [
-    `Loaded ${found.map(familyLine).join('; ')}. You can call these tools now.`,
+    `Loaded ${found.map((f) => `${f.label} (${toolsLine(f, off)})`).join('; ')}.${names.every((n) => off.has(n)) ? '' : ' You can call these tools now.'}`,
     unknown.length ? `No family is called ${unknown.map((u) => `"${u}"`).join(', ')}; the families are: ${ids.join(', ')}.` : '',
     `Loaded families: ${loadedLabels(catalog, after).join(', ')}.`
   ]
@@ -401,7 +408,12 @@ export function runLoadTools(args: Record<string, unknown>, catalog: ToolCatalog
  * A call to a tool whose family is not loaded: the family is loaded and the call is not run (the model never saw the
  * tool's settings), so the model calls it again.
  */
-export function autoLoad(name: string, catalog: ToolCatalog, loaded: ReadonlySet<string>): LoadOutcome | null {
+export function autoLoad(
+  name: string,
+  catalog: ToolCatalog,
+  loaded: ReadonlySet<string>,
+  off: ReadonlySet<string> = NONE_OFF
+): LoadOutcome | null {
   const f = catalog.familyOf.get(name);
   if (!f) return null;
   if (loaded.has(name)) {
@@ -410,7 +422,7 @@ export function autoLoad(name: string, catalog: ToolCatalog, loaded: ReadonlySet
   }
   const after = new Set([...loaded, ...f.tools]);
   return {
-    text: `"${name}" was not run: its family, ${f.label}, was not loaded. It is loaded now (${f.tools.join(', ')}), so call ${name} again. Loaded families: ${loadedLabels(catalog, after).join(', ')}.`,
+    text: `"${name}" was not run: its family, ${f.label}, was not loaded. It is loaded now (${toolsLine(f, off)}), so call ${name} again. Loaded families: ${loadedLabels(catalog, after).join(', ')}.`,
     images: [],
     isError: true,
     loaded: f.tools

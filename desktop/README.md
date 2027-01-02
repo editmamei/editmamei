@@ -316,7 +316,10 @@ tool loading, the providers' request and reply shapes) and its three components 
 import nothing from Tauri or the rest of the app, and `tests/chat-core.test.ts` keeps that set closed. The app reaches the
 providers through `anthropic-tauri.ts` and `openai-tauri.ts` (the Rust commands above). `fetch-io.ts` holds fetch transports with
 the same request rules, for a server; no app file imports it (a test checks), so the rules above hold for the app.
-`runServerTurn` runs a turn in pieces (pause, save, go on) and `settleInterrupted` repairs one that was cut short.
+`runServerTurn` runs a turn in pieces (pause, save, go on) and `settleInterrupted` repairs one that was cut short. Where nobody
+watches, `moveOn` keeps a turn going: a tool that keeps failing is switched off for the rest of it, by the verb it runs as, and a step
+repeated without end is not run. `smallTools` may be a function, for a host with small tools of its own: it turns a small tool's call
+into the verb's call. The app uses neither.
 
 `lib/chat/`: `loop.ts` runs a turn (model call, tool calls through the window's engine client, repeat, 12-step cap, Stop), `tools.ts`
 picks the tools the chat may offer, and `families.ts` sorts them into a small core and families the model loads with `load_tools`. On
