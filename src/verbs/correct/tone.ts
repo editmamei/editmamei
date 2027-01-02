@@ -3,8 +3,8 @@
  * carries. Two kinds of damage are easy to miss in a small picture and plain in numbers: light
  * parts that wash out, and blacks that turn gray.
  */
-import { decode } from 'jpeg-js';
 import type { ToolResult } from '../../core/tool-registry.js';
+import { pictureIn, pictureOf, type Picture } from './picture.js';
 import type { Args } from './work.js';
 
 export interface Tone {
@@ -23,40 +23,31 @@ const WASHED_STRICT = 4;
 const HAD_BLACK = 30;
 /** Darkest tones at this level or over look gray. A dark photo that looks right ends in the 20s. */
 const GRAY_BLACK = 36;
-/** The pictures measured are small; a larger one is not worth the time. */
-const MAX_PIXELS = 3_000_000;
+
+function tonesOf({ data }: Picture): Tone | undefined {
+  const pixels = Math.floor(data.length / 3);
+  if (!pixels) return undefined;
+  const levels = new Uint32Array(256);
+  for (let i = 0; i < pixels * 3; i += 3) {
+    levels[Math.round(0.3 * data[i]! + 0.59 * data[i + 1]! + 0.11 * data[i + 2]!)]!++;
+  }
+  let white = 0;
+  for (let l = NEAR_WHITE; l < 256; l++) white += levels[l]!;
+  let black = 0;
+  for (let seen = levels[0]!; seen < pixels / 100; seen += levels[++black]!);
+  return { nearWhite: (white / pixels) * 100, black };
+}
 
 /** The tones of a JPEG, or undefined when it can't be read. */
 export function toneOf(jpeg: Buffer): Tone | undefined {
-  try {
-    const { data } = decode(jpeg, {
-      useTArray: true,
-      formatAsRGBA: false,
-      maxResolutionInMP: MAX_PIXELS / 1e6,
-      maxMemoryUsageInMB: 64,
-    });
-    const pixels = Math.floor(data.length / 3);
-    if (!pixels) return undefined;
-    const levels = new Uint32Array(256);
-    for (let i = 0; i < pixels * 3; i += 3) {
-      levels[Math.round(0.3 * data[i]! + 0.59 * data[i + 1]! + 0.11 * data[i + 2]!)]!++;
-    }
-    let white = 0;
-    for (let l = NEAR_WHITE; l < 256; l++) white += levels[l]!;
-    let black = 0;
-    for (let seen = levels[0]!; seen < pixels / 100; seen += levels[++black]!);
-    return { nearWhite: (white / pixels) * 100, black };
-  } catch {
-    return undefined;
-  }
+  const picture = pictureOf(jpeg);
+  return picture && tonesOf(picture);
 }
 
 /** The tones of the first JPEG in a result. */
 export function toneIn(result: ToolResult | undefined): Tone | undefined {
-  const image = (result?.content ?? []).find(
-    (c) => c.type === 'image' && c.mimeType === 'image/jpeg'
-  );
-  return image?.type === 'image' ? toneOf(Buffer.from(image.data, 'base64')) : undefined;
+  const picture = pictureIn(result);
+  return picture && tonesOf(picture);
 }
 
 /**
