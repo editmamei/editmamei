@@ -298,7 +298,7 @@ export const ADJUST: Record<string, VerbNeeds> = {
         ops: ['clarity'],
         field: 'clarity',
         range: [0, 100],
-        fix: LEAVE_OUT,
+        fix: ask('0 to 100, or add_effect surface_blur to soften'),
       },
       {
         kind: 'lacks',
