@@ -251,6 +251,16 @@ requirements, detection locations, and troubleshooting: [docs/gimp.md](gimp.md).
 
 ---
 
+## PhotoCraft
+
+Editmamei drives PhotoCraft too, with nothing to set up: when PhotoCraft is installed in one of its
+usual places, Editmamei finds it when it starts and loads it with your other editors. Edits show up in the PhotoCraft
+window when it is open and allows AI agents. Otherwise PhotoCraft runs in the background and you follow along
+through previews. To leave it out, set `EDITMAMEI_PHOTOCRAFT` to `off` in the server's `env`. Where
+Editmamei looks, the folders PhotoCraft may use, and the other settings: [docs/photocraft.md](photocraft.md).
+
+---
+
 ## Editor-named packages
 
 Two small npm packages start the same server with one editor's tools:
