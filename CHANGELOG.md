@@ -54,6 +54,8 @@ earlier versions are preserved in the archived wiki repository's
   downloads them.
 - **The setup steps in Editmamei Desktop ask for one AI, not two.** You need an AI app or the chat, not both, so they are one step now. It
   is done when either is ready, and says which.
+- **Home in Editmamei Desktop no longer stays on "Checking whether Photoshop is open..."** That happened when the editing engine had stopped
+  and the chat started it again.
 
 ## [Editmamei Desktop 0.12.8] — 2026-12-30
 

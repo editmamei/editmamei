@@ -362,14 +362,23 @@ class EngineSession {
 
   /** Waits for a connect that is already under way (the Home screen starts it) and starts one if there is none. */
   async ready(timeoutMs = 30_000): Promise<void> {
-    if (this.status === 'idle' || this.status === 'error') await this.connect();
+    const starts = this.status === 'idle' || this.status === 'error';
+    if (starts) await this.connect();
     const t0 = Date.now();
     while (this.status === 'starting' && Date.now() - t0 < timeoutMs) await new Promise((r) => setTimeout(r, 150));
     if (this.status !== 'ready') throw new Error(this.error || 'The engine is not running.');
+    // The start took away what a screen was told about the editor, and that screen does not ask again by itself.
+    if (starts && this.wanted) void this.runPing();
   }
 
   private again: ReturnType<typeof setTimeout> | undefined;
   private asked = 0;
+  /** A screen has asked about the editor since the app opened. */
+  private wanted = false;
+  /** Counts the questions to the editor. */
+  private questions = 0;
+  /** The newest question that was answered: the answer to an older one says nothing new. */
+  private heard = 0;
 
   /** An editor that may still be starting is asked again until it answers: nobody has to press Check again for it. */
   private askAgain(): void {
@@ -394,14 +403,21 @@ class EngineSession {
   }
 
   private async askEditor(): Promise<void> {
-    if (!this.client) return;
+    this.wanted = true;
+    const client = this.client;
+    if (!client) return;
+    const question = ++this.questions;
+    /** An engine that is gone, or a newer answer, leaves nothing to say. */
+    const late = () => client !== this.client || question < this.heard;
     // Which editor to ask depends on whether Photoshop is installed.
     await this.checkEditors();
-    if (!this.client) return;
+    if (client !== this.client) return;
     const t0 = performance.now();
     try {
       const tool = pingTool((n) => this.hasTool(n), this.editor);
-      const res = await this.client.callTool({ name: tool, arguments: {} });
+      const res = await client.callTool({ name: tool, arguments: {} });
+      if (late()) return;
+      this.heard = question;
       const content = Array.isArray(res.content) ? res.content : [];
       const text = content
         .map((c) => (c.type === 'text' ? c.text : ''))
@@ -435,6 +451,8 @@ class EngineSession {
         this.ping = { isError: !!res.isError, text, data };
       }
     } catch (e) {
+      if (late()) return;
+      this.heard = question;
       this.ping = { isError: true, text: errorText(e), data: null };
     }
     this.pingMs = Math.round(performance.now() - t0);
