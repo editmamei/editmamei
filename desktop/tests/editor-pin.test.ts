@@ -1,4 +1,5 @@
 // "Editors to use" in Settings, and what each choice does to the rest of the app.
+import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 import { render } from 'svelte/server';
 
@@ -6,7 +7,8 @@ const invoke = vi.fn(async (..._: unknown[]): Promise<unknown> => ({ code: 0, st
 vi.mock('@tauri-apps/api/core', () => ({ invoke: (...a: unknown[]) => invoke(...a) }));
 
 import { engine } from '../src/lib/engine.svelte';
-import { leftOutNote } from '../src/lib/default-editor';
+import { DEFAULT_EDITORS, EDITOR_PINS } from '../../src/core/settings';
+import { isMissing, leftOutNote } from '../src/lib/default-editor';
 import { editorPinOptions } from '../src/lib/editor-pin';
 import EditorRow from '../src/lib/settings/EditorRow.svelte';
 import { drivenEditor, editorAwaitingRestart, openChoices } from '../src/lib/tool-names';
@@ -45,6 +47,40 @@ describe('the choices of editors to use', () => {
     });
     expect(body).toContain('appearance-none');
     expect(body).toContain('Only PhotoCraft');
+  });
+});
+
+describe('what is saved', () => {
+  it('is what the engine takes, in the Rust lists that let it through too', () => {
+    const rust = readFileSync(new URL('../src-tauri/src/cli.rs', import.meta.url), 'utf8');
+    const list = (name: string) => {
+      const found = new RegExp(`const ${name}: [^=]*= \\[([^\\]]*)\\]`).exec(rust)?.[1] ?? '';
+      return [...found.matchAll(/"([^"]+)"/g)].map((m) => m[1]);
+    };
+    expect(list('EDITORS')).toEqual(EDITOR_PINS);
+    expect(list('DEFAULT_EDITORS')).toEqual(['auto', ...DEFAULT_EDITORS]);
+    // The page offers all of them too.
+    expect(editorPinOptions(all).map((o) => o.value)).toEqual(EDITOR_PINS);
+  });
+
+  it('is taken over by the rest of the app when the settings are read', () => {
+    engine.followSettings({ editor: 'gimp', default_editor: 'photocraft' });
+    expect([engine.pinnedEditor, engine.defaultEditor]).toEqual(['gimp', 'photocraft']);
+    // A file without a default, and one that could not be read.
+    engine.followSettings({ editor: 'photoshop' });
+    expect([engine.pinnedEditor, engine.defaultEditor]).toEqual(['photoshop', 'auto']);
+    engine.followSettings(null);
+    expect([engine.pinnedEditor, engine.defaultEditor]).toEqual(['auto', 'auto']);
+  });
+
+  it('is followed by a line about the editor when that is missing, and only then', () => {
+    const row = (photocraftFound: boolean) => {
+      const options = editorPinOptions({ ...all, saved: 'photocraft', photocraftFound });
+      const missing = isMissing(options, 'photocraft') ? 'It is not on this computer now.' : '';
+      return render(EditorRow, { props: { label: 'Editors to use', help: 'h', options, missing, value: 'photocraft', testid: 'pin', save: async () => {} } }).body;
+    };
+    expect(row(false)).toMatch(/data-testid="pin-missing">It is not on this computer now\./);
+    expect(row(true)).not.toContain('pin-missing');
   });
 });
 

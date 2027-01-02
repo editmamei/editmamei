@@ -16,6 +16,7 @@ vi.mock('@editmamei/backends/photocraft/detect.ts', async (importOriginal) => {
 
 import { EditmameiServer } from '@editmamei/core/server.ts';
 import { resolveBootEditors } from '@editmamei/backends/detect-editors.ts';
+import { Logger } from '@editmamei/utils/logger.ts';
 import type { Settings } from '@editmamei/core/settings.ts';
 
 useSessionLogSandbox();
@@ -99,6 +100,22 @@ describe('EDITMAMEI_PHOTOCRAFT beside a pin', () => {
     vi.stubEnv('EDITMAMEI_PHOTOCRAFT', 'off');
     expect(loadedBy(await boot('auto', 'win32'))).toEqual(['photoshop', 'gimp']);
     expect(loadedBy(await boot('photocraft', 'win32'))).toEqual([]);
+  });
+
+  it('says in the log that no editor is loaded, and only then', async () => {
+    const warn = vi.spyOn(Logger.prototype, 'warn');
+    const said = () => warn.mock.calls.filter(([m]) => String(m).startsWith('No editor is loaded'));
+    try {
+      await boot('photocraft', 'win32');
+      vi.stubEnv('EDITMAMEI_PHOTOCRAFT', 'off');
+      await boot('auto', 'win32');
+      expect(said()).toEqual([]);
+      await boot('photocraft', 'win32');
+      expect(said()).toHaveLength(1);
+      expect(said()[0]![0]).toContain('EDITMAMEI_PHOTOCRAFT=off leaves it out');
+    } finally {
+      warn.mockRestore();
+    }
   });
 });
 

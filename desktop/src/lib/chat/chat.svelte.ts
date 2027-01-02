@@ -766,13 +766,17 @@ class ChatStore {
     const key = this.modelKey;
     this.runPanels = 0;
     let end: TurnEnd = 'error';
+    let sent = true;
     try {
       await engine.ready();
       // Which editor's tools to offer depends on whether Photoshop is installed (asked once per engine start).
       await engine.checkEditors();
       // A message sent before the app knew: nothing goes to the model without an editor.
       await engine.lookForEditor();
-      if (this.editorBlocker) throw new Error('There is no photo editor to work in yet, so the AI has not seen this message. It goes along with your next one.');
+      if (this.editorBlocker) {
+        sent = false;
+        throw new Error('There is no photo editor to work in yet, so the AI has not seen this message. It goes along with your next one.');
+      }
       const provider = this.provider(io);
       this.turnOpen = this.usingOpenModel;
       const hosted = provider.id !== 'ollama';
@@ -889,11 +893,11 @@ ${PHOTOCRAFT_SAVES_LINE}` : ''),
       const { steps, toolCalls } = countRun(this.messages, from);
       reportRun({
         mode,
-        end,
+        end: sent ? end : null,
         steps,
         toolCalls,
         panels: this.runPanels,
-        target,
+        target: sent ? target : null,
         ...(end === 'error' ? { errorMessage: lastReplyError(this.messages, from) } : {})
       });
       // A finished Plan-mode turn whose reply lays out a plan is the one "Go ahead" carries out.

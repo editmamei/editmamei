@@ -239,6 +239,12 @@ class EngineSession {
     this.defaultEditor = value;
   }
 
+  /** Takes over what the settings file says about the editors. Null: it could not be read. */
+  followSettings(s: Pick<SettingsFile, 'editor' | 'default_editor'> | null): void {
+    this.pinnedEditor = s?.editor ?? 'auto';
+    this.defaultEditor = s?.default_editor ?? 'auto';
+  }
+
   /** Saves which editors the engine may load (`config set editor`). */
   async setEditorPin(value: SettingsFile['editor']): Promise<void> {
     await setConfig('editor', value);
@@ -266,8 +272,7 @@ class EngineSession {
         this.photocraftFound = s.editors.photocraft?.found ?? null;
         this.engineEdition = s.edition ?? null;
         const settings = await getSettings().catch(() => null);
-        this.defaultEditor = settings?.default_editor ?? 'auto';
-        this.pinnedEditor = settings?.editor ?? 'auto';
+        this.followSettings(settings);
         this.team = settings?.team ?? null;
       },
       () => {
