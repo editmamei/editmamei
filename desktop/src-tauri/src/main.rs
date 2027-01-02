@@ -54,6 +54,7 @@ fn bring_up(app: &AppHandle) {
         let _ = w.show();
         let _ = w.unminimize();
         let _ = w.set_focus();
+        telemetry::window_shown(app, true);
     }
     remote::window_shown(app);
 }

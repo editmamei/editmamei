@@ -1862,6 +1862,7 @@ pub fn on_close(app: &AppHandle, api: &tauri::CloseRequestApi) {
         }
         api.prevent_close();
         let _ = if how == Closing::Hide {
+            crate::telemetry::window_shown(app, false);
             w.hide()
         } else {
             w.minimize()

@@ -460,7 +460,30 @@ struct Session {
     day: String,
     started: u64,
     last_seen: u64,
+    /// How long the window was closed while the app went on without it.
+    hidden_s: u64,
+    /// Since when it is closed now.
+    hidden_since: Option<u64>,
     counters: BTreeMap<String, u64>,
+}
+
+impl Session {
+    /// Said again, it changes nothing.
+    fn window_shown(&mut self, now: u64, shown: bool) {
+        if !shown {
+            self.hidden_since.get_or_insert(now);
+        } else if let Some(since) = self.hidden_since.take() {
+            self.hidden_s += now.saturating_sub(since);
+        }
+    }
+
+    /// How long the window was open, when the session ends then.
+    fn open_s(&self, end: u64) -> u64 {
+        let hidden = self.hidden_since.map_or(0, |t| end.saturating_sub(t));
+        end.saturating_sub(self.started)
+            .saturating_sub(self.hidden_s.saturating_add(hidden))
+            .min(OPEN_S_MAX)
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -491,7 +514,8 @@ impl Saved {
             "last_version": self.last_version,
             "update_failed": self.update_failed,
             "session": self.session.as_ref().map(|s| json!({
-                "day": s.day, "started": s.started, "last_seen": s.last_seen, "counters": s.counters,
+                "day": s.day, "started": s.started, "last_seen": s.last_seen,
+                "hidden_s": s.hidden_s, "hidden_since": s.hidden_since, "counters": s.counters,
             })),
             "counts": self.counts.iter().map(|c| json!({
                 "day": c.day, "dim": c.dim, "kind": c.kind, "key": c.key, "count": c.count,
@@ -518,6 +542,8 @@ impl Saved {
                 day: str_of(s, "day"),
                 started: u64_of(s, "started"),
                 last_seen: u64_of(s, "last_seen"),
+                hidden_s: u64_of(s, "hidden_s"),
+                hidden_since: s.get("hidden_since").and_then(Value::as_u64),
                 counters: s
                     .get("counters")
                     .and_then(Value::as_object)
@@ -629,7 +655,7 @@ impl Saved {
         };
         let day_end = day_start(&s.day).map(|d| d + 86_400).unwrap_or(u64::MAX);
         let end = until.min(day_end);
-        let open_s = end.saturating_sub(s.started).min(OPEN_S_MAX);
+        let open_s = s.open_s(end);
         let mut event = Map::new();
         for (k, v) in [
             ("v", json!(2)),
@@ -655,6 +681,8 @@ impl Saved {
             day: day_bucket(now),
             started: now,
             last_seen: now,
+            hidden_s: 0,
+            hidden_since: None,
             counters: BTreeMap::new(),
         });
     }
@@ -678,6 +706,7 @@ impl Saved {
             if s.day == today {
                 break;
             }
+            let hidden = s.hidden_since.is_some();
             match day_start(&s.day) {
                 Some(start) if s.day < today && alive_until > start + 86_400 => {
                     // Still running at midnight: close this day there and carry on from midnight.
@@ -686,12 +715,16 @@ impl Saved {
                     self.start_session(midnight);
                     if let Some(next) = self.session.as_mut() {
                         next.last_seen = last_seen.max(midnight);
+                        next.window_shown(midnight, !hidden);
                     }
                 }
                 _ => {
                     // Not seen past this day's midnight (or the clock moved back): end it then, start fresh now.
                     self.close_session(alive_until);
                     self.start_session(now);
+                    if let Some(next) = self.session.as_mut() {
+                        next.window_shown(now, !hidden);
+                    }
                     return true;
                 }
             }
@@ -1076,6 +1109,15 @@ impl Telemetry {
         }
     }
 
+    /// The window was closed while the app goes on, or can be seen again. The time in between is no open time.
+    pub fn window_shown(&self, now: u64, shown: bool) {
+        self.record(now, |st, _| {
+            if let Some(s) = st.session.as_mut() {
+                s.window_shown(now, shown);
+            }
+        });
+    }
+
     pub fn screen(&self, now: u64, id: &str) {
         if let Some(screen) = SCREENS.iter().find(|s| **s == id) {
             self.bump(now, &format!("screen_{screen}"), None, None, 1);
@@ -1420,6 +1462,11 @@ pub fn on_exit(app: &AppHandle) {
     let t = app.state::<Telemetry>();
     t.close(now_secs());
     tauri::async_runtime::block_on(t.flush(EXIT_TIMEOUT));
+}
+
+/// The window was closed while the app goes on without it, or can be seen again.
+pub fn window_shown(app: &AppHandle, shown: bool) {
+    app.state::<Telemetry>().window_shown(now_secs(), shown);
 }
 
 #[tauri::command]

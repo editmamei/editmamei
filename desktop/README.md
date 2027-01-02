@@ -383,6 +383,7 @@ can always be turned off. The code is in `src-tauri/src/remote/`.
 
 Usage events do not depend on the feature. The app sends them, under the person's own setting, when it is a release build with the
 identifier `com.editmamei.desktop`. A trial needs an identifier of its own (as in `tauri.remote.conf.json`) and sends none.
+The time that the app goes on with its window closed is not in the open time (`open_s`); what the app does then is still counted.
 
 - **The line** (`link.rs`): one outgoing WebSocket over TLS 1.3. Nothing listens on a port. It is off until
   the person turns it on.
