@@ -4181,13 +4181,9 @@ def _op_layer_duplicate(img, args):
     layer = _layer(img, args)
     ledgered = _ledgered_filter_names_on(img, _layer_subtree(layer))
     if ledgered:
-        raise ValueError(
-            'cannot duplicate %r: it carries Editmamei filter(s) %s. GIMP has no way to rename a '
-            "copied filter in this build (DrawableFilter.set_name does not exist), and the ledger "
-            "is keyed by filter name, so the copy's filter would silently rewrite the original's "
-            'own record the next time either is re-edited. Bake it first (gimp_bake) or delete it, '
-            'then duplicate.' % (layer.get_name(), ', '.join(repr(n) for n in sorted(set(ledgered))))
-        )
+        # A copied filter keeps its name (there is no DrawableFilter.set_name) and the ledger is
+        # keyed by name, so a later change to either one would rewrite the other's record.
+        raise ValueError(lib.copy_refusal(layer.get_name(), ledgered, layer.is_group()))
     copy = layer.copy()
     if copy is None:
         raise lib.OpError('gimp_op_failed', 'GIMP could not duplicate this layer')

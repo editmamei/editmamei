@@ -42,6 +42,8 @@ earlier versions are preserved in the archived wiki repository's
   with the usual folders.
 - **The check of an edit says when one change can't make a white thing white.** A white cup lit warm inside and cool outside is without a
   color in one part and yellow in another. The assistant is now told both, and to correct only the yellow part.
+- **GIMP says plainly why it can't copy a layer that has live edits.** It names them and the two ways on: bake the layer first, or put the
+  new edit on the layer itself.
 
 ## [Editmamei Desktop 0.12.8] — 2026-12-30
 

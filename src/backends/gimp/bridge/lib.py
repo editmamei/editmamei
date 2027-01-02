@@ -3821,6 +3821,20 @@ def wrapped_line_count(ink_bottom_row, pitch, explicit_lines):
     return max(1, lines)
 
 
+def copy_refusal(layer_name, edits, is_group=False):
+    """Why a layer with live edits (`edits`, their names) is not duplicated, and the two ways on."""
+    return (
+        "cannot duplicate %r: %s live edits that GIMP can't copy: %s. Bake %s first (bake), which "
+        'makes the edits part of the pixels, then duplicate. Or put the new edit on the layer '
+        'itself instead of a copy. Nothing was changed.' % (
+            layer_name,
+            'layers in it have' if is_group else 'it has',
+            ', '.join(repr(n) for n in sorted(set(edits))),
+            'those layers' if is_group else 'the layer',
+        )
+    )
+
+
 TEXT_REPORT_MAX_CHARS = 200
 
 
