@@ -20,6 +20,24 @@ const directKeys = (a: EditorAdapter): string[] =>
   );
 const pcKeys = directKeys(photocraftAdapter);
 
+/** Why each promoted op of these editors would still stay hidden in the community edition. */
+const stillHidden = (adapters: EditorAdapter[]): string[] =>
+  adapters.flatMap((a) =>
+    Object.entries(a.bindings).flatMap(([verb, ops]) =>
+      Object.entries(ops ?? {})
+        .filter(([op, b]) => {
+          const promoted = OP_TIERS[opTierKey(verb, op, a.editor)] === 'community';
+          return b !== undefined && isDirect(b) && promoted;
+        })
+        .filter(([op]) => !isOpAllowedInEdition(verb, op, a.editor, 'community'))
+        .map(([op]) =>
+          isEditorAllowedInEdition(a.editor, 'community')
+            ? `${verb} ${op} in ${a.editor}`
+            : `${verb} ${op}: ${a.editor} has no community row in EDITOR_TIERS`
+        )
+    )
+  );
+
 describe('op tiers', () => {
   it('every row names an op an editor binds directly', () => {
     const known = new Set(
@@ -34,6 +52,29 @@ describe('op tiers', () => {
       .flatMap((a) => directKeys(a))
       .filter((k) => OP_TIERS[k] !== 'dev');
     expect(open).toEqual(['place_image_cut_out_photoshop']);
+  });
+
+  it('a community row is enough for an op to ship, whatever its editor', () => {
+    expect(stillHidden([photoshopAdapter, gimpAdapter, photocraftAdapter])).toEqual([]);
+  });
+
+  it('names the editor that keeps a promoted op hidden', () => {
+    // The op is bound and its row says community; only its editor is unknown.
+    const binding = photocraftAdapter.bindings.select!.subject!;
+    const elsewhere = {
+      ...photocraftAdapter,
+      editor: 'no_such_editor',
+      bindings: { select: { subject: binding } },
+    };
+    const row = OP_TIERS as Record<string, string>;
+    row.select_subject_no_such_editor = 'community';
+    try {
+      expect(stillHidden([elsewhere as unknown as EditorAdapter])).toEqual([
+        'select subject: no_such_editor has no community row in EDITOR_TIERS',
+      ]);
+    } finally {
+      delete row.select_subject_no_such_editor;
+    }
   });
 
   it('PhotoCraft runs in the community and pro editions', () => {
