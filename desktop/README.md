@@ -45,6 +45,8 @@ desktop/
     resources/             Staged output, gitignored
   scripts/stage-engine.mjs Stages node.exe + production node_modules + dist + launcher + render helper (prunes unused wasm)
   scripts/release-local.mjs Builds a signed installer and writes latest.json
+  scripts/icons.mjs        Builds src-tauri/icons from two drawings (npm run icons): app-icon.png, and app-icon-small.png for 71 px and
+                           less. Don't run tauri icon by itself, which makes every size from one drawing
   scripts/fetch-fonts.mjs  Fetches the compose fonts in fonts.lock into resources/fonts, each checked against its sum
   tests/                   vitest (transport framing)
 ```

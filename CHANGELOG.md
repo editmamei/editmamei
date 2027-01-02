@@ -99,6 +99,8 @@ earlier versions are preserved in the archived wiki repository's
 - **An update that Editmamei Desktop found by itself is offered also when Check for updates fails meanwhile.** It was dropped until the next
   check.
 - **Installing an update right after a reply saves that reply first.** Editmamei Desktop said that the chat was saved a moment before it was.
+- **The icon of Editmamei Desktop is clearer in Linux launchers that show it at 48 or 64 pixels.** The packages now carry the simpler drawing
+  for that size too.
 
 ## [Editmamei Desktop 0.12.8] — 2026-12-30
 
