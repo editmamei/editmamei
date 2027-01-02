@@ -128,7 +128,7 @@ describe('finding a photo', () => {
   it('lists the newest for no name, and says that there are more', async () => {
     answers.library_ask = account(Array.from({ length: 30 }, (_, i) => photo(i + 1, `p${i}.jpg`)));
     const { text } = await find('');
-    expect(text).toContain("The user's newest cloud photos, and there are more:");
+    expect(text).toContain("The user's newest cloud photos, and there are 10 more:");
     expect(text.match(/^- id /gm)).toHaveLength(20);
   });
 
@@ -136,7 +136,37 @@ describe('finding a photo', () => {
     answers.library_ask = account(Array.from({ length: 1100 }, (_, i) => photo(i + 1, `p${i}.jpg`)));
     expect((await find('p999')).text).not.toContain('None of the');
     expect((await find('p1050')).text).toContain('Only the newest 1000 photos were looked at');
-    expect(lists()).toBe(10);
+    // Five answers each, and the question whether there is one more.
+    expect(lists()).toBe(12);
+  });
+
+  it('does not say that it was cut short at exactly 1000', async () => {
+    answers.library_ask = account(Array.from({ length: 1000 }, (_, i) => photo(i + 1, `p${i}.jpg`)));
+    const out = await find('p1050');
+    expect(out.text).toContain('None of the 1000 cloud photos');
+    expect(out.text).not.toContain('Only the newest');
+  });
+
+  it('says what of the albums it did not look at', async () => {
+    const trip = (n: number) => Array.from({ length: n }, (_, i) => photo(i + 1, `p${i}.jpg`));
+    const albums = (...sizes: number[]) => sizes.map((n, i) => ({ id: id(90 + i), name: `Trip ${i}`, photos: trip(n) }));
+    answers.library_ask = account([], albums(201, 3));
+    expect((await find('trip')).text).toContain('\nOnly the newest 200 photos of the album "Trip 0" were looked at.');
+    answers.library_ask = account([], albums(200, 3));
+    expect((await find('trip')).text).not.toContain('Only');
+    answers.library_ask = account([], albums(1, 1, 1, 1, 1, 1, 1));
+    expect((await find('trip')).text).toContain('\nOnly 5 of the 7 albums with such a name were looked into.');
+  });
+
+  it('lists kept photos and exports together for no name, the newest first', async () => {
+    answers.library_ask = account(Array.from({ length: 25 }, (_, i) => photo(28 - i, `p${i}.jpg`)));
+    const at = (day: number, name: string) => ({ name, url: LINK.replace('/a', `/${day % 10}`), expiresAt: new Date(2026, 0, day + 1, 12).toISOString() });
+    listConnectPhotos.mockResolvedValue({ downloads: [at(27, 'older.png'), at(30, 'newest.png')], uploads: [] });
+    const { text } = await find('');
+    const names = text.split('\n').filter((l) => l.startsWith('- id')).map((l) => /"(.*?)"/.exec(l)![1]);
+    expect(names).toHaveLength(20);
+    expect(names.slice(0, 4)).toEqual(['newest.png', 'p0.jpg', 'p1.jpg', 'older.png']);
+    expect(text).toContain('and there are 7 more:');
   });
 
   it('has the exports of the last day too, and never gives their link', async () => {
@@ -145,6 +175,11 @@ describe('finding a photo', () => {
     expect(out.text).toContain('- id export-1: "boat.png", exported in the last 24 hours');
     expect(out.text).not.toContain('files/');
     expect((await find('')).text).toContain('- id export-1:');
+  });
+
+  it('says nothing of the end of an export when it cannot be read', async () => {
+    listConnectPhotos.mockResolvedValue({ downloads: [{ name: 'boat.png', url: LINK, expiresAt: 'soon' }], uploads: [] });
+    expect((await find('boat')).text).toContain('- id export-1: "boat.png", exported in the last 24 hours\n');
   });
 
   it('tells exports of one name apart', async () => {

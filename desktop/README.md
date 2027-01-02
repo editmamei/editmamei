@@ -227,7 +227,8 @@ Direct launcher test: piping `initialize` + `tools/list` into the installed `edi
   `check_edit` checks the result, both through the engine's `plan_edit`. They are there on every plan, for an engine whose `plan_edit` takes
   a `checklist`. They change no photo, so they never ask first and run in Plan mode too. The planning tools take the list with the plan.
 - **The chat reaches cloud photos** (`lib/chat/cloud-photos.ts`) with three tools of the app, for every model and plan. `find_cloud_photos` looks
-  through the photos kept in the account (the newest 1,000) and the exports of the last 24 hours, by name or album. `get_cloud_photo` brings one that was
+  through the photos kept in the account (the newest 1,000) and the exports of the last 24 hours, by name or album; without a name it lists the newest
+  of both together. It says so when there was more than it looked at. `get_cloud_photo` brings one that was
   found in this chat to the computer, and the chat may then read that file and nothing beside it. `add_to_cloud_photos` adds a file and always
   asks first; Stop does not take back an upload that has begun, and the chat says so. The model gets names, albums, dates and sizes, never a link or a picture. Signed out, without photo storage, or in a build without the
   `remote` feature, the answer says why and what the person can do. All that a turn asks goes with the sign-in it began under, whichever

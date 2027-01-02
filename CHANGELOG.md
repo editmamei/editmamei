@@ -44,6 +44,9 @@ earlier versions are preserved in the archived wiki repository's
   that the assistant asked for, not the full one with all of its settings.
 - **What you marked on a photo in the chat is still there when you come back.** In Editmamei Desktop, marks that were not sent yet were
   lost when you opened another screen, such as Settings. The chat also stays where you were reading.
+- **The chat says what it found in your cloud photos more exactly.** In Editmamei Desktop, the newest exports are in the list when you
+  ask for your newest photos. The assistant hears when an album was too long to look through, and no longer that photos were left out
+  when none were.
 
 ## [Editmamei Desktop 0.12.8] — 2026-12-30
 
