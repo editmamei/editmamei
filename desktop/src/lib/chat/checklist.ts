@@ -90,7 +90,7 @@ function idsIn(given: unknown): unknown[] {
  * The photos a call to one of the two tools names: none, the one, or several. Undefined when one is no id: left out, the
  * call would be about another photo.
  */
-function photosOf(args: Record<string, unknown>): Record<string, unknown> | undefined {
+export function photosOf(args: Record<string, unknown>): Record<string, unknown> | undefined {
   const given = isEmpty(args.documents) ? args.document : args.documents;
   const ids = (isEmpty(given) ? [] : idsIn(given)).map((v) => (typeof v === 'string' || typeof v === 'number' ? String(v).trim() : v)).filter((v) => !isEmpty(v));
   if (!ids.every((v) => typeof v === 'string')) return undefined;

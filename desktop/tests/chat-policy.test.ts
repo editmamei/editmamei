@@ -233,6 +233,8 @@ describe('what the person sees', () => {
     for (const editor of ['Photoshop', 'GIMP', null] as const) {
       const p = systemPrompt({ canSeeImages: true, editor });
       expect(p).toContain('Never write [image]');
+      expect(p).toContain('no tool names and no document ids');
+      expect(p).not.toContain('the tool you would use');
       // Only the verbs have it: with one editor's older tools there is no compare to name.
       expect(p.includes('compare op=before_after with include_previews=true')).toBe(editor === null);
       expect(p.includes('the app shows the newest picture of the whole photo or design above your reply')).toBe(editor === null);

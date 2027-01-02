@@ -16,7 +16,7 @@
   type Notice = Extract<ChatMsg, { role: 'notice' }>;
   let {
     messages,
-    running = false,
+    running,
     doc,
     editor,
     answers,
@@ -26,7 +26,7 @@
   }: {
     messages: ChatMsg[];
     /** The assistant is still working on the last message, so that turn has no finished result yet. */
-    running?: boolean;
+    running: boolean;
     /** The document opened last, which the tool cards can name. */
     doc?: string;
     editor?: EditorName;

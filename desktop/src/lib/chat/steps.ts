@@ -1,7 +1,11 @@
 // How the conversation is laid out: each message on its own, except a run of tool calls, which folds into one row of
 // steps that opens to show each card. A reply with nothing in it but its calls shows nothing, so it does not break a run;
 // neither does a call held back while its tools loaded.
+import { CHECK_TOOL, LIST_TOOL, photosOf } from './checklist';
+import { LOAD_TOOLS } from './families';
+import { GENERAL_PLAN_TOOL, MINDSET_TOOL, PLAN_VERB } from './preplan';
 import { toVerbCall } from './small-tools';
+import { ADD_PHOTO_TOOL, FIND_PHOTOS_TOOL, GET_PHOTO_TOOL } from './tools';
 import type { ChatMsg, ImagePart, ToolCall } from './types';
 
 type Tool = Extract<ChatMsg, { role: 'tool' }>;
@@ -118,11 +122,10 @@ export const NOT_WHOLE: Readonly<Record<string, string>> = {
   actions: 'never runs in the chat'
 };
 
-/** The verbs that leave the look as it was: a picture taken before one is still the photo. Their own pictures show something else. */
+/** The calls that leave the look as it was: a picture taken before one is still the photo. Their own pictures show something else. */
 export const SAME_LOOK: ReadonlySet<string> = new Set([
   'status',
   'tool_guide',
-  'load_tools',
   'list_folder',
   'inspect',
   'get_histogram',
@@ -135,43 +138,145 @@ export const SAME_LOOK: ReadonlySet<string> = new Set([
   'saved_selection',
   'guides',
   'resize',
+  'bake',
   'export_photo',
   'close_photo',
-  'my_mindset'
+  'my_mindset',
+  'my_looks',
+  'check_listing',
+  'make_font',
+  'make_sound',
+  'report_problem',
+  'request_upload',
+  'my_photos',
+  'share_edit',
+  // The app's own tools.
+  LOAD_TOOLS,
+  LIST_TOOL,
+  GENERAL_PLAN_TOOL,
+  FIND_PHOTOS_TOOL,
+  GET_PHOTO_TOOL,
+  ADD_PHOTO_TOOL
 ]);
 
-/**
- * The pictures of the whole photo or design a call answered with; 'same' when the call left the look as it was, and
- * 'changed' when it may not have, with no such picture to show for it.
- */
-function wholePictures(call: ToolCall, images: readonly ImagePart[]): ImagePart[] | 'same' | 'changed' {
-  const { name, args } = toVerbCall(call);
-  const { op } = args;
-  const first = images.length ? images.slice(0, 1) : 'changed';
-  if (name === 'preview') return args.region === undefined && args.annotations === undefined && images.length ? images.slice(0, 1) : 'same';
-  if (name === 'make_graphic') return op === 'preview' ? first : 'changed';
-  // A review shows the photo and then parts of it, or each photo it was given.
-  if (name === 'plan_edit') {
-    if (!images.length) return 'same';
-    return Array.isArray(args.documents) && args.documents.length > 1 ? [...images] : images.slice(0, 1);
+/** The same for single ops of the verbs in SHOW_THE_WHOLE, as `verb op`. */
+export const SAME_LOOK_OPS: ReadonlySet<string> = new Set([
+  'apply_image calculations',
+  'layer merge_visible',
+  'layer stamp_visible',
+  'layer flatten',
+  'layer rasterize',
+  'layer copy_selection',
+  'layer_mask apply',
+  'smart_object convert',
+  'path create',
+  'path from_selection',
+  'path to_selection',
+  'path clip',
+  'path delete',
+  'path list',
+  'history checkpoint',
+  'history delete',
+  'layer_style list',
+  'manage_filters list',
+  'develop read_layer',
+  'relight preview'
+]);
+
+/** Ops that change the look only through these fields: a rename leaves the photo as it was. */
+export const LOOK_FIELDS: Readonly<Record<string, readonly string[]>> = {
+  'layer create': ['fill'],
+  'layer set': ['opacity', 'fill_opacity', 'blend_mode', 'blend_space', 'visible', 'clipped'],
+  'layer_mask set': ['enabled'],
+  'convert_mode default': ['color_mode']
+};
+
+/** The calls that look at the whole photo or design and change nothing. */
+const LOOKS_AT_IT: ReadonlySet<string> = new Set(['preview', 'make_graphic', PLAN_VERB, CHECK_TOOL, MINDSET_TOOL]);
+
+/** What a call says of the look: whether it may have changed it, and its pictures of the whole photo or design. */
+interface Look {
+  changed: boolean;
+  whole: ImagePart[];
+}
+
+const SAME: Look = { changed: false, whole: [] };
+
+function lookOf({ name, args }: ToolCall, images: readonly ImagePart[]): Look {
+  const op = typeof args.op === 'string' ? args.op : 'default';
+  const first = images.slice(0, 1);
+  if (LOOKS_AT_IT.has(name)) {
+    if (name === 'preview') return args.region === undefined && args.annotations === undefined ? { changed: false, whole: first } : SAME;
+    if (name === 'make_graphic') return op === 'preview' ? { changed: false, whole: first } : { changed: true, whole: [] };
+    if (name !== CHECK_TOOL && op !== 'review') return SAME;
+    // A review of one photo shows it and then parts of it; one of several shows each.
+    const { documents } = photosOf(args) ?? {};
+    return { changed: false, whole: Array.isArray(documents) && new Set(documents).size > 1 ? [...images] : first };
   }
-  if (SAME_LOOK.has(name) || (name === 'relight' && op === 'preview')) return 'same';
-  return SHOW_THE_WHOLE.has(name) ? first : 'changed';
+  const key = `${name} ${op}`;
+  if (SAME_LOOK.has(name) || SAME_LOOK_OPS.has(key)) return SAME;
+  const by = Object.prototype.hasOwnProperty.call(LOOK_FIELDS, key) ? LOOK_FIELDS[key] : undefined;
+  if (by?.every((f) => args[f] === undefined || args[f] === 'transparent')) return SAME;
+  return { changed: true, whole: SHOW_THE_WHOLE.has(name) ? first : [] };
+}
+
+/** A failed call that says it did nothing: refused by the chat or by the engine. */
+const DID_NOTHING = /^Not run\b|^The user declined\b|\bis not available in the chat\.|\bNothing was (?:changed|done)\b/;
+/** The engine took the last edit back for this one, so the photo may not be as it was, whatever else the text says. */
+const TOOK_BACK = /\btaken back\b/;
+
+/**
+ * Whether a failed call may have changed the photo all the same: an editor that stopped answering can have done the work.
+ * Only a call that says it did nothing, or one that changes nothing anyway, is sure to have left it.
+ */
+function mayHaveChanged(m: Tool, call: ToolCall): boolean {
+  if (m.approval?.state === 'denied' || heldWhileLoading(m) || !lookOf(call, []).changed) return false;
+  return TOOK_BACK.test(m.text) || !DID_NOTHING.test(m.text);
+}
+
+/** Whether a comparison showed the whole photo as it is now. */
+const comparedWhole = (m: Tool): boolean => m.name === COMPARE && m.args.region === undefined && picturesToShow(m).length > 0;
+
+/** The result of the calls of one turn, newest first: none when it is not known, or in full view already. */
+function resultOf(calls: readonly Tool[]): ImagePart[] | undefined {
+  let found: ImagePart[] | undefined;
+  for (const m of calls) {
+    if (m.pending) return undefined;
+    const call = toVerbCall({ id: m.callId, name: m.name, args: m.args });
+    if (m.isError) {
+      if (mayHaveChanged(m, call)) return found;
+      continue;
+    }
+    if (comparedWhole(m)) return undefined;
+    if (!found && TO_CHOOSE_FROM.has(m.name) && m.images.length) return undefined;
+    const look = lookOf(call, m.images);
+    if (!found && look.whole.length) found = look.whole;
+    // What came before a change shows another look: it is no result, and no repeat of this one.
+    if (look.changed) return found;
+  }
+  return found;
 }
 
 /**
  * The finished result of each turn, by the index of the reply it shows above: the newest picture of the whole photo or
- * design. Nothing when the look may have changed since, or when the newest picture already shows in full. The app
- * decides this, so it is the same with every model. `running`: the last turn is not over, so its result is not known.
+ * design. Nothing when the look may have changed since, or when it shows in full already. The app decides this, so it is
+ * the same with every model. `running`: the last turn is not over, so its result is not known.
  */
-export function finishedPictures(messages: readonly ChatMsg[], running = false): Map<number, ImagePart[]> {
+export function finishedPictures(messages: readonly ChatMsg[], running: boolean): Map<number, ImagePart[]> {
   const out = new Map<number, ImagePart[]>();
   let reply = -1;
   let over = !running;
+  let calls: Tool[] = [];
+  const close = () => {
+    const shown = reply < 0 ? undefined : resultOf(calls);
+    if (shown) out.set(reply, shown);
+    reply = -1;
+    calls = [];
+  };
   for (let i = messages.length - 1; i >= 0; i--) {
     const m = messages[i];
     if (m.role === 'user') {
-      reply = -1;
+      close();
       over = true;
     } else if (m.role === 'assistant') {
       // The reply that ends a turn is the last of it, with words and no calls.
@@ -179,14 +284,10 @@ export function finishedPictures(messages: readonly ChatMsg[], running = false):
       if (!silent(m)) over = false;
     } else if (m.role === 'tool') {
       over = false;
-      // A call that failed or was declined changed nothing the person is told of.
-      if (reply < 0 || m.pending || m.isError) continue;
-      const seen = picturesToShow(m).length ? 'changed' : wholePictures({ id: m.callId, name: m.name, args: m.args }, m.images);
-      if (seen === 'same') continue;
-      if (seen !== 'changed') out.set(reply, seen);
-      reply = -1;
+      if (reply >= 0) calls.push(m);
     }
   }
+  close();
   return out;
 }
 

@@ -61,7 +61,7 @@ export const DESCRIBED_ARGS: Record<string, string[]> = {
  * A result's text without the engine's line on where the call went ("[PhotoCraft pc:0] (the document is open there)"),
  * which is for the model. It comes first, or last when the call failed.
  */
-export const withoutDocumentNote = (text: string): string => text.replace(/^\[[^\]\n]+\] \(.*\)$/m, '').trim();
+export const withoutDocumentNote = (text: string): string => text.replace(/^\[[A-Z][A-Za-z ]*(?: [a-z]+:[^\]\s]+)?\] \(.*\)$/m, '').trim();
 
 /** Calls that only look something up for the model: a card shows no result text for one that worked. */
 const LOOKUPS = new Set(['status', 'tool_guide', 'load_tools']);

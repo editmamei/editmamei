@@ -274,8 +274,9 @@ the letters of a font, and the before and after of `compare`.
 
 When a turn is over, its result shows in full above the final reply (`finishedPictures`, same file): the newest picture of the whole
 photo or design. The app picks it, not the model, and shows none when something may have changed the look after that picture (a retouch
-answers with the repaired part alone, a built design with no picture) or when the newest picture shows in full already. A new engine verb
-that changes the look goes into one of the lists there; a test compares them with the engine's.
+answers with the repaired part alone, a built design with no picture, and an editor that stopped answering may have done the work) or when
+it shows in full already. Every verb, and every op the engine lists as leaving the look alone, has its place in the lists there; tests
+compare them with the engine's (`src/verbs/correct/looks.ts`). A new tool of the app's own goes there too.
 
 - **Editmamei AI on the account** (`src-tauri/src/account_ai.rs`, `lib/chat/account-ai.ts`): signing in brings its models,
   with no key. Which ones, their names, their order and the one a new person starts on come from the service: `account_models` reads
