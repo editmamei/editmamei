@@ -11,11 +11,16 @@ import {
   type TeamChoiceKey,
   type TeamSettings,
 } from '@editmamei/core/team-settings.ts';
-import type { ToolResult } from '@editmamei/core/tool-registry.ts';
-import { filledIn, linesFor, TEAM_FIELD, teamInterceptor } from '@editmamei/team/module.ts';
-import { teamSteps } from '@editmamei/team/module.ts';
-import { HEADING, LEVELS } from '@editmamei/team/words.ts';
 import { runSteps } from '@editmamei/verbs/steps.ts';
+import type { ToolResult } from '@editmamei/core/tool-registry.ts';
+import {
+  filledIn,
+  linesFor,
+  TEAM_FIELD,
+  teamInterceptor,
+  teamSteps,
+} from '@editmamei/team/module.ts';
+import { HEADING, LEVELS } from '@editmamei/team/words.ts';
 
 type Args = Record<string, unknown>;
 
