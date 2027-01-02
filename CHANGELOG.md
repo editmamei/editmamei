@@ -17,6 +17,7 @@ earlier versions are preserved in the archived wiki repository's
   folder it could not see.
 - **Looking at a selection works when Photoshop keeps very few history states.** With History States set to 3 or less, the picture of a
   selection failed and left a channel named `editmamei-see` in the photo. Its histogram, and `inspect` of the selection, failed too.
+  Adding a live effect to a layer that has a masked one failed as well, and left a selection behind.
 - **`plan_edit` says why a photo could not be read.** When the editor was busy with other work, it told the assistant that the photo was
   not open, though it was. The assistant now gets the editor's own reason and can send the checklist again.
 - **A chat reply from Editmamei AI ends when someone else signs in to Editmamei Desktop.** On a computer that two people share, the reply

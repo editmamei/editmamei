@@ -219,8 +219,68 @@ describe('add_effect in Photoshop', () => {
       expect(tools([...v.calls, ...d.calls])).not.toContain('ps_apply_camera_raw');
     });
 
-    it('steps back over the states the look at the mask took, whatever happens', () => {
-      expect(EFFECTS_MASKED).toContain('finally{d.activeHistoryState=at;}');
+    /** Look at a mask that covers `covers` of the layer, with the step back working or not. */
+    const look = (covers: 'all' | 'part', canStepBack: boolean) => {
+      let selected = false;
+      const steps: string[] = [];
+      const doc = {
+        get activeHistoryState() {
+          return 'before';
+        },
+        set activeHistoryState(to: string) {
+          if (!canStepBack) throw new Error('The object is no longer there');
+          steps.push(to);
+          selected = false;
+        },
+        selection: {
+          deselect: () => {
+            steps.push('deselect');
+            selected = false;
+          },
+        },
+      };
+      class Descriptor {
+        putReference() {}
+        putProperty() {}
+        putEnumerated() {}
+      }
+      const given: Record<string, unknown> = {
+        app: { activeDocument: doc },
+        ActionDescriptor: Descriptor,
+        ActionReference: Descriptor,
+        DialogModes: {},
+        charIDToTypeID: (s: string) => s,
+        stringIDToTypeID: (s: string) => s,
+        executeActionGet: () => ({ hasKey: () => selected }),
+        executeAction: (event: string) => {
+          selected = event === 'set' || covers === 'part';
+        },
+      };
+      const read = new Function(...Object.keys(given), EFFECTS_MASKED)(...Object.values(given));
+      return { read, selected, steps };
+    };
+
+    it('steps back over the states the look at the mask took', () => {
+      for (const covers of ['all', 'part'] as const) {
+        expect(look(covers, true)).toEqual({
+          read: { part: covers === 'part', unread: false },
+          selected: false,
+          steps: ['before'],
+        });
+      }
+    });
+
+    it('clears the selection when Photoshop kept too few states to step back', () => {
+      expect(look('part', false)).toEqual({
+        read: { part: true, unread: false },
+        selected: false,
+        steps: ['deselect'],
+      });
+      expect(look('all', false)).toEqual({
+        read: { part: false, unread: false },
+        selected: false,
+        steps: [],
+      });
     });
   });
 

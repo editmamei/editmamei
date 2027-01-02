@@ -414,7 +414,9 @@ return {name:app.activeDocument.activeLayer.name,effects:n,mask:m,selected:${HAS
 /**
  * Whether the live effects' mask on the selected layer leaves part of it out: taken as a selection
  * and inverted, a mask that covers everything leaves nothing. Photoshop reports the mask even when
- * it is all white, and gives no histogram of it. `unread`: it could not be taken.
+ * it is all white, and gives no histogram of it. `unread`: it could not be taken. Only for when
+ * nothing is selected: with very few history states kept there is no stepping back, and the way
+ * back is to select nothing again.
  */
 export const EFFECTS_MASKED = `${AM}
 var d=app.activeDocument,at=d.activeHistoryState,part=false,unread=false;
@@ -424,7 +426,7 @@ y.putEnumerated(t('channel'),t('channel'),t('filterMask'));a.putReference(t('to'
 executeAction(t('set'),a,DialogModes.NO);
 part=!${HAS_SELECTION};
 if(!part){executeAction(t('inverse'),undefined,DialogModes.NO);part=${HAS_SELECTION};}
-}catch(e){unread=true;}finally{d.activeHistoryState=at;}
+}catch(e){unread=true;}finally{try{d.activeHistoryState=at;}catch(e){if(${HAS_SELECTION})d.selection.deselect();}}
 return {part:part,unread:unread};`;
 
 /**
