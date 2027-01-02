@@ -1774,6 +1774,27 @@ async fn steps_go_on_after_a_failed_one_only_when_asked_and_never_past_a_failed_
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_list_that_did_nothing_is_no_success_also_when_it_went_on() {
+    let mut r = rig("stepsnone", Allow::default());
+    let a = r.open("a.jpg").await;
+    let bad = step(
+        "export_photo",
+        json!({ "file_path": "no/such.jpg", "document": a }),
+    );
+    let crop = step("crop", json!({ "aspect": "4:5", "document": a }));
+    for (steps, failed) in [
+        (json!([bad]), true),
+        (json!([bad, bad]), true),
+        (json!([bad, crop]), false),
+        (json!([crop, bad]), false),
+    ] {
+        let list = json!({ "steps": steps, "on_error": "continue" });
+        let said = r.ask("run_steps", list).await;
+        assert_eq!(said["result"]["isError"], failed, "{said}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn steps_stop_when_the_person_stops_them_and_what_was_done_is_told() {
     let mut r = rig("stepsstop", Allow::default());
     let a = r.open("a.jpg").await;

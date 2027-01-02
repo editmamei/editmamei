@@ -655,7 +655,8 @@ impl<H: Host> Session<H> {
             return (Answer::error("canceled", &text), Outcome::Stopped);
         }
         let text = format!("{head}\n{}", lines.join("\n"));
-        let error = unsure || (bad > 0 && (!steps.go_on || ran < count));
+        // Also one that was told to go on and did nothing at all.
+        let error = unsure || (bad > 0 && (!steps.go_on || ran < count || bad == ran));
         let mut r = json!({
             "isError": error,
             "content": [{ "type": "text", "text": text }],
