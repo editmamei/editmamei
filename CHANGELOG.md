@@ -71,6 +71,8 @@ earlier versions are preserved in the archived wiki repository's
 - **Downloading several cloud photos never replaces a file.** A file that got a photo's name while it was downloading was written over. The
   photo is now saved beside it, with a number.
 - **Photos with names like `con.a.jpg` can be opened from your account.** Windows keeps such names for itself, so they now start with `_`.
+- **Every earlier photo folder stays with the person it belonged to.** Editmamei Desktop remembered only the last one. On a computer that two
+  people share, the photos in an older folder could be offered for the account of the other one.
 
 ## [Editmamei Desktop 0.12.8] — 2026-12-30
 

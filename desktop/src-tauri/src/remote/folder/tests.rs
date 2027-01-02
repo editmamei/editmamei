@@ -2704,6 +2704,64 @@ fn the_folder_stays_one_persons_and_a_no_to_starting_with_windows_is_kept() {
 }
 
 #[test]
+fn an_earlier_photo_folder_stays_the_one_of_the_person_it_was() {
+    use super::{Earlier, Kept, Settings, was_others};
+    let root = std::env::temp_dir().join(format!("editmamei-earlier-{}", std::process::id()));
+    let (x, y) = (root.join("x"), root.join("y"));
+    for dir in [&x, &y] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    let kept = |folder: &std::path::Path, user: &str| Kept {
+        user: user.into(),
+        folder: folder.into(),
+        ..Default::default()
+    };
+    // One person has the first folder, and then another one.
+    let mut s = Settings::default().turned_on(&x, "one", &Kept::default());
+    s.off(false);
+    s.choose(y.clone());
+    let mut s = s.turned_on(&y, "one", &kept(&x, "one"));
+    s.off(false);
+    let s: Settings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+    let last = kept(&y, "one");
+    assert!(was_others(&last, &s, &x, "two"));
+    assert!(!was_others(&last, &s, &x, "one"));
+    assert!(!was_others(&last, &s, &root, "two"));
+    // An earlier version kept no list: what it says of its last folders is taken over.
+    let old = format!(
+        r#"{{"on":false,"folder":{:?},"user":"one","login":null}}"#,
+        x
+    );
+    let mut old: Settings = serde_json::from_str(&old).unwrap();
+    old.choose(y.clone());
+    assert!(was_others(&Kept::default(), &old, &x, "two"));
+    let old = Settings::default().turned_on(&y, "one", &kept(&x, "one"));
+    assert!(was_others(&last, &old, &x, "two"));
+    // Emptied and then switched on by someone else, it is theirs.
+    let mut s = s.turned_on(&x, "two", &last);
+    assert!(was_others(&Kept::default(), &s, &x, "one"));
+    assert!(!was_others(&Kept::default(), &s, &x, "two"));
+    // A folder that is gone is forgotten, and so is the oldest of many.
+    std::fs::remove_dir_all(&y).unwrap();
+    s.remember(&x, "two");
+    assert_eq!(
+        s.earlier,
+        [Earlier {
+            folder: x.clone(),
+            user: "two".into()
+        }]
+    );
+    for n in 0..30 {
+        let dir = root.join(n.to_string());
+        std::fs::create_dir(&dir).unwrap();
+        s.remember(&dir, "one");
+    }
+    assert_eq!(s.earlier.len(), 20);
+    assert!(was_others(&Kept::default(), &s, &root.join("29"), "two"));
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
 fn what_is_in_a_folder_from_the_account_of_someone_else_is_not_added() {
     use std::path::Path;
     let root = Path::new("C:/Photos");
