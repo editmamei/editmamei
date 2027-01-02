@@ -277,6 +277,10 @@ export function anthropicBody(
   };
 }
 
+/** The answer to a call that the length limit cut off. */
+const CUT_CALL =
+  'The reply reached its length limit in this call, so the call was cut off and was not run. Call the tool again with all of its arguments.';
+
 /**
  * Text and tool calls out of a Messages API response. The short notes a current model writes between tool calls come
  * back as thinking blocks with text (display "updates"); they are shown in order with the reply's text. The content
@@ -296,7 +300,9 @@ export function parseAnthropicReply(res: unknown): ProviderReply {
     else if (b.type === 'thinking' && typeof b.thinking === 'string' && b.thinking.trim()) parts.push(b.thinking.trim());
     else if (b.type === 'tool_use' && typeof b.id === 'string' && typeof b.name === 'string') {
       const input = b.input && typeof b.input === 'object' && !Array.isArray(b.input) ? (b.input as Record<string, unknown>) : {};
-      toolCalls.push({ id: b.id, name: b.name, args: input });
+      // The reply ended in the middle of this call, and what is there of its input reads like a whole one.
+      const cut = r.stop_reason === 'max_tokens' && b === content[content.length - 1];
+      toolCalls.push({ id: b.id, name: b.name, args: input, ...(cut ? { invalid: CUT_CALL } : {}) });
     }
   }
   return {

@@ -47,6 +47,8 @@ earlier versions are preserved in the archived wiki repository's
 - **The chat says what it found in your cloud photos more exactly.** In Editmamei Desktop, the newest exports are in the list when you
   ask for your newest photos. The assistant hears when an album was too long to look through, and no longer that photos were left out
   when none were.
+- **The chat runs no step that was cut off in the middle.** When a reply from Claude reached its length limit inside a step, Editmamei
+  Desktop ran it with the settings that had come so far. The assistant is now asked to send the whole step again.
 
 ## [Editmamei Desktop 0.12.8] — 2026-12-30
 
