@@ -72,6 +72,37 @@ describe('PhotoCraft modify_selection', () => {
     expect(fake.state.alpha).toEqual(['Inner']);
     expect(r.structuredContent).toMatchObject({ saved_selection: 'Inner' });
   });
+
+  it('saves nothing when the change leaves nothing selected, and gives the selection back', async () => {
+    for (const savedSelections of [[], ['Inner']]) {
+      const { fake, verb, sent } = setup({
+        hasSelection: true,
+        empties: 'select.modify.contract',
+        savedSelections,
+      });
+      expect(
+        await refusal(verb('modify_selection', 'contract', { px: 90, save_as: 'Inner' }))
+      ).toMatch(/left nothing selected.*Nothing was saved/);
+      expect(sent('select.saveSelection').filter((p) => p.name === 'Inner')).toEqual([]);
+      expect(fake.state.alpha).toEqual(savedSelections);
+      expect(fake.state.hasSelection).toBe(true);
+    }
+  });
+
+  it('saves no refined edge that selects nothing, and gives the selection back', async () => {
+    const { fake, verb, sent } = setup({
+      hasSelection: true,
+      empties: (id, p) => id === 'select.loadSelection' && p.channel === 'mask',
+    });
+    expect(
+      await refusal(
+        verb('modify_selection', 'refine_edge', { decontaminate: true, save_as: 'Hair' })
+      )
+    ).toMatch(/left nothing selected.*Nothing was saved/);
+    expect(sent('select.saveSelection').filter((p) => p.name === 'Hair')).toEqual([]);
+    expect(fake.state.alpha).toEqual([]);
+    expect(fake.state.hasSelection).toBe(true);
+  });
 });
 
 describe('PhotoCraft saved_selection', () => {

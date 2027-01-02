@@ -112,8 +112,8 @@ export interface FakeOptions {
   reopenShowsOpen?: boolean;
   /** What PhotoCraft's own subject/sky selection reports. */
   classical?: { selected: boolean; coverage: number };
-  /** The command that leaves nothing selected. */
-  empties?: string;
+  /** The command that leaves nothing selected, or a test of each command for it. */
+  empties?: string | ((id: string, params: Record<string, unknown>) => boolean);
   /** The box around whatever is selected. */
   selected?: number[];
   /** The folders the engine is told PhotoCraft may read. Default: the temp folder. */
@@ -438,7 +438,8 @@ export function fakePhotoCraft(opts: FakeOptions = {}) {
       const r = opts.classical ?? { selected: true, coverage: 0.25 };
       state.hasSelection = r.selected;
       return r;
-    } else if (id === opts.empties) state.hasSelection = false;
+    } else if (typeof opts.empties === 'function' ? opts.empties(id, params) : id === opts.empties)
+      state.hasSelection = false;
     else if (id.startsWith('select.') && id !== 'select.inverse') state.hasSelection = true;
     switch (id) {
       case 'history.newSnapshot':

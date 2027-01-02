@@ -62,6 +62,9 @@ earlier versions are preserved in the archived wiki repository's
 - **A license key that is no longer accepted is named as the reason.** When Pro did not unlock because the license server had turned the
   key down, `status` blamed an AI client that restarts too fast, and a restart never helped. It now says that the key is no longer
   accepted and which key to use. `editmamei license` also no longer says "offline" when the server was reached and turned the check down.
+- **A selection change that leaves nothing is no longer saved as a selection in PhotoCraft.** `modify_selection` with `save_as` saved an
+  empty selection when the change left nothing, such as a contract larger than the selection, and said that it worked. It now says that
+  nothing was left and saves nothing. The current selection, and a saved one of that name, stay as they were.
 
 ## [Editmamei Desktop 0.12.8] — 2026-12-30
 
