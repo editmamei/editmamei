@@ -150,8 +150,11 @@ class Remote {
     return true;
   }
 
-  /** Takes this computer out of the account, which turns off all of it. Says why when that did not work, or ''. */
-  async leave(): Promise<string> {
+  /**
+   * Takes this computer out of the account, which turns off all of it. Null when that worked, or why it did not. `out`: the
+   * account does not have it any more, and only its key is still here.
+   */
+  async leave(): Promise<{ why: string; out: boolean } | null> {
     this.error = '';
     this.busy = 'remote_forget';
     try {
@@ -160,9 +163,9 @@ class Remote {
       this.status = await remoteCall('remote_forget');
       // The browser may have been faster.
       if (this.folderGoing) this.status = await remoteCall('remote_folder_off');
-      return this.status?.has_key ? 'Try again in a moment.' : '';
+      return this.status?.has_key ? { why: 'Try again in a moment.', out: false } : null;
     } catch (e) {
-      return errorText(e);
+      return { why: errorText(e), out: errorCode(e) === 'key_left' };
     } finally {
       if (this.busy === 'remote_forget') this.busy = '';
     }

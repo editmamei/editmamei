@@ -1973,6 +1973,17 @@ pub async fn remote_clear_activity(app: AppHandle) -> Result<Status, AppError> {
     .await?
 }
 
+/// The key could not be deleted (`why`). `told`: the account does not have this computer any more, and the window says so.
+fn key_left(told: bool, why: String) -> AppError {
+    if !told {
+        return why.into();
+    }
+    AppError::new(
+        "key_left",
+        "This computer is not in your account any more, but its key could not be removed from the system keychain.",
+    )
+}
+
 /// Takes this computer out of the account and deletes its key. The key goes even when Connect cannot be reached: without
 /// it, nothing can connect as this computer.
 #[tauri::command]
@@ -1991,7 +2002,7 @@ pub async fn remote_forget(app: AppHandle) -> Result<Status, AppError> {
     let mut told = true;
     if let Some(id) = state.kept()? {
         told = id.place == Role::Out || leave(connect, &id).await;
-        state.forget_identity()?;
+        state.forget_identity().map_err(|why| key_left(told, why))?;
     } else {
         // Someone took the key out of the keychain already.
         state.now.lock().unwrap().forgotten(true);
@@ -2533,6 +2544,18 @@ mod tests {
         // The key is still there: the keychain is asked again.
         now.forgotten(false);
         assert_eq!(now.place_or(Some(Ok(Some(Role::Out))), at), Some(Role::Out));
+    }
+
+    #[test]
+    fn a_key_that_stays_does_not_hide_that_the_account_was_told() {
+        let why =
+            || "This computer's key could not be removed from the system keychain.".to_string();
+        let told = key_left(true, why());
+        assert_eq!(told.code, "key_left");
+        assert!(told.message.contains("not in your account any more"));
+        assert!(told.message.contains("key could not be removed"));
+        // The account may still have it then.
+        assert_eq!(key_left(false, why()), AppError::from(why()));
     }
 
     #[test]

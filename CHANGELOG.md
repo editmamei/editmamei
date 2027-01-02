@@ -61,6 +61,8 @@ earlier versions are preserved in the archived wiki repository's
   Remote control looks at the keychain again after a few minutes. Before, it showed this computer as not added until you restarted the app.
 - **Check for updates ends when the update server does not answer.** After 30 seconds Editmamei Desktop says so, and you can press it again.
   Before, its buttons could stay grey until you restarted the app.
+- **The question before you sign out goes away when someone else signs in to Editmamei Desktop.** So does the reason why an earlier try
+  did not work. When only the computer's key could not be deleted, the app no longer says that the computer is still in your account.
 
 ## [Editmamei Desktop 0.12.8] — 2026-12-30
 
