@@ -4,7 +4,8 @@
  * map, with the numbers.
  *
  * It opens only the test charts it writes itself, names the document it opened in every call,
- * stops a case when its open fails, and closes without saving. Telemetry is off and the engine
+ * stops a case when its open fails, and closes without saving. A close that fails fails its case,
+ * and the run ends with exit code 1 when a document it opened is still open. Telemetry is off and the engine
  * runs with a scratch home, so no settings or logs of the person running it are touched. GIMP on
  * Windows needs two things under a scratch home: its profile folder named outright
  * (GIMP3_DIRECTORY; with USERPROFILE moved, Windows can't resolve its usual one and GIMP hangs on
@@ -32,6 +33,7 @@ import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { CASES, CHARTS, PHOTO_CASES, type ConformanceCase } from '../src/verbs/reference/cases.js';
 import { decodeImage, encodePng } from '../src/verbs/reference/image.js';
 import { compare, deltaMap, heatMap, type Difference } from '../src/verbs/reference/metrics.js';
+import { closeCase, leftOpen, textOf, type CallResult } from './lib/conformance-close.js';
 
 interface Options {
   editor: string;
@@ -87,14 +89,6 @@ function verdict(d: Difference): Verdict {
   return d.p95 <= 2 ? 'match' : d.p95 <= 5 ? 'close' : 'differs';
 }
 
-function textOf(r: { content?: { type: string; text?: string }[] }): string {
-  return (r.content ?? [])
-    .filter((c) => c.type === 'text')
-    .map((c) => c.text)
-    .join(' ')
-    .slice(0, 400);
-}
-
 async function main(): Promise<void> {
   const o = parse(process.argv.slice(2));
   const dirs = {
@@ -137,11 +131,7 @@ async function main(): Promise<void> {
   const client = new Client({ name: 'editmamei-conformance', version: '0' });
   await client.connect(transport);
   const call = (name: string, args: Record<string, unknown>) =>
-    client.callTool({ name, arguments: args }, { timeout: 180000 }) as Promise<{
-      isError?: boolean;
-      content?: { type: string; text?: string }[];
-      structuredContent?: Record<string, unknown>;
-    }>;
+    client.callTool({ name, arguments: args }, { timeout: 180000 }) as Promise<CallResult>;
 
   const before = new Map<string, Row>(
     o.baseline
@@ -173,6 +163,7 @@ async function main(): Promise<void> {
   }
 
   const rows: Row[] = [];
+  const openedHere = new Set<string>();
   for (const { name, c, file: sourceFile } of jobs) {
     if (o.only && !o.only.includes(name) && !o.only.includes(c.name)) continue;
     const t0 = Date.now();
@@ -202,6 +193,7 @@ async function main(): Promise<void> {
       console.log(`FAIL ${name}: ${row.error}`);
       continue;
     }
+    openedHere.add(document);
     try {
       for (const s of c.steps) {
         const r = await call(s.verb, { ...s.args, document });
@@ -225,7 +217,7 @@ async function main(): Promise<void> {
     } catch (e) {
       row.error = e instanceof Error ? e.message : String(e);
     } finally {
-      await call('close_photo', { document, save: false });
+      await closeCase(call, document, row);
     }
     row.ms = Date.now() - t0;
     const was = before.get(name);
@@ -239,11 +231,17 @@ async function main(): Promise<void> {
     const d = row.diff;
     console.log(
       `${row.drift ? 'DRIFT ' : ''}${row.verdict.padEnd(7)} ${name.padEnd(24)} ${
-        d?.sameSize
+        row.error ??
+        (d?.sameSize
           ? `mean ${d.mean.toFixed(2)} p95 ${d.p95.toFixed(2)} max ${d.max.toFixed(1)}`
-          : (row.error ?? 'size differs')
+          : 'size differs')
       }`
     );
+  }
+  const left = await leftOpen(call, openedHere);
+  if (left) {
+    console.error(`FAIL documents: ${left}`);
+    process.exitCode = 1;
   }
   await client.close();
 
