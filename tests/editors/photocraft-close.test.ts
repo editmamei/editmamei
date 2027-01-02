@@ -35,6 +35,8 @@ describe('close_photo in PhotoCraft', () => {
     expect(text).toContain('other.jpg is pc:0 now (was pc:1)');
     expect(r.structuredContent).toMatchObject({
       closed: true,
+      // What a list of steps passes on from a step.
+      note: 'Other photos have new ids: other.jpg is pc:0 now (was pc:1).',
       new_ids: [{ name: 'other.jpg', document: 'pc:0', was: 'pc:1' }],
     });
   });

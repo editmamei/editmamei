@@ -1441,16 +1441,17 @@ export const photocraftCore: AdapterBindings = {
       );
       const index = docIndex(ctx);
       const { name, moved } = await closePhoto(photoCraft(), index);
+      if (!moved.length) return result(`Closed ${name}.`, { closed: index });
+      // In `note` as well: a list of steps passes that on, and only the first line of a text.
+      const tell = (note: string, more = {}) =>
+        result(`Closed ${name}. ${note}`, { closed: index, note, ...more });
       if (moved === 'unknown') {
-        return result(
-          `Closed ${name}. PhotoCraft may have given the other open photos new ids: read them with inspect what=documents before the next call.`,
-          { closed: index }
+        return tell(
+          'PhotoCraft may have given the other open photos new ids: read them with inspect what=documents before the next call.'
         );
       }
-      if (!moved.length) return result(`Closed ${name}.`, { closed: index });
       const ids = moved.map((m) => `${m.name} is pc:${m.to} now (was pc:${m.from})`);
-      return result(`Closed ${name}. Other photos have new ids: ${ids.join('; ')}.`, {
-        closed: index,
+      return tell(`Other photos have new ids: ${ids.join('; ')}.`, {
         new_ids: moved.map((m) => ({
           name: m.name,
           document: `pc:${m.to}`,
