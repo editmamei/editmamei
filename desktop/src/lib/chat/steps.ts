@@ -180,16 +180,29 @@ export const SAME_LOOK_OPS: ReadonlySet<string> = new Set([
   'layer_style list',
   'manage_filters list',
   'develop read_layer',
-  'relight preview'
+  'relight preview',
+  'replace_sky list_skies',
+  'develop read_file',
+  'develop list_presets'
 ]);
 
-/** Ops that change the look only through these fields: a rename leaves the photo as it was. */
-export const LOOK_FIELDS: Readonly<Record<string, readonly string[]>> = {
-  'layer create': ['fill'],
-  'layer set': ['opacity', 'fill_opacity', 'blend_mode', 'blend_space', 'visible', 'clipped'],
-  'layer_mask set': ['enabled'],
-  'convert_mode default': ['color_mode']
+/**
+ * Ops that leave the look as it was while a call sets nothing but these fields: a rename. Any other field counts as a
+ * change, as the engine takes other names for its own ("blend" for blend_mode) and the call here is as the model sent it.
+ */
+export const SAME_LOOK_FIELDS: Readonly<Record<string, readonly string[]>> = {
+  'layer create': ['name', 'opacity', 'blend_mode', 'width_px', 'height_px'],
+  'layer set': ['layer', 'name', 'locked'],
+  'layer_mask set': ['layer', 'kind', 'linked'],
+  'convert_mode default': ['bit_depth', 'screen_lpi', 'screen_angle_degrees', 'dot_shape']
 };
+
+/** The fields that only say which call this is, and where. */
+const WHERE = ['op', 'document', 'editor'];
+
+/** Whether a call sets nothing but `fields`. A transparent fill is none. */
+const setsOnly = (args: Record<string, unknown>, fields: readonly string[]): boolean =>
+  Object.entries(args).every(([k, v]) => v === undefined || WHERE.includes(k) || fields.includes(k) || (k === 'fill' && v === 'transparent'));
 
 /** The calls that look at the whole photo or design and change nothing. */
 const LOOKS_AT_IT: ReadonlySet<string> = new Set(['preview', 'make_graphic', PLAN_VERB, CHECK_TOOL, MINDSET_TOOL]);
@@ -206,7 +219,7 @@ function lookOf({ name, args }: ToolCall, images: readonly ImagePart[]): Look {
   const op = typeof args.op === 'string' ? args.op : 'default';
   const first = images.slice(0, 1);
   if (LOOKS_AT_IT.has(name)) {
-    if (name === 'preview') return args.region === undefined && args.annotations === undefined ? { changed: false, whole: first } : SAME;
+    if (name === 'preview') return setsOnly(args, ['max_px', 'quality']) ? { changed: false, whole: first } : SAME;
     if (name === 'make_graphic') return op === 'preview' ? { changed: false, whole: first } : { changed: true, whole: [] };
     if (name !== CHECK_TOOL && op !== 'review') return SAME;
     // A review of one photo shows it and then parts of it; one of several shows each.
@@ -215,15 +228,27 @@ function lookOf({ name, args }: ToolCall, images: readonly ImagePart[]): Look {
   }
   const key = `${name} ${op}`;
   if (SAME_LOOK.has(name) || SAME_LOOK_OPS.has(key)) return SAME;
-  const by = Object.prototype.hasOwnProperty.call(LOOK_FIELDS, key) ? LOOK_FIELDS[key] : undefined;
-  if (by?.every((f) => args[f] === undefined || args[f] === 'transparent')) return SAME;
-  return { changed: true, whole: SHOW_THE_WHOLE.has(name) ? first : [] };
+  const harmless = Object.prototype.hasOwnProperty.call(SAME_LOOK_FIELDS, key) ? SAME_LOOK_FIELDS[key] : undefined;
+  if (harmless && setsOnly(args, harmless)) return SAME;
+  // Only a relight that was carried out shows the photo: a try of it keeps nothing.
+  const shows = name === 'relight' ? op === 'render' : SHOW_THE_WHOLE.has(name);
+  return { changed: true, whole: shows ? first : [] };
 }
 
 /** A failed call that says it did nothing: refused by the chat or by the engine. */
-const DID_NOTHING = /^Not run\b|^The user declined\b|\bis not available in the chat\.|\bNothing was (?:changed|done)\b/;
-/** The engine took the last edit back for this one, so the photo may not be as it was, whatever else the text says. */
-const TOOK_BACK = /\btaken back\b/;
+const DID_NOTHING = /^Not run\b|^Plan mode is on\b|^The user declined\b|\bis not available in the chat\.|\bNothing was (?:changed|done)\b/;
+/** The engine did something around the call, and may not have undone it, whatever else the text says. */
+const DID_SOMETHING = /\btaken back\b|\bputting things back failed\b/;
+/** Verbs that run several steps: one that says it did nothing can follow one that worked. */
+const SEVERAL_STEPS: ReadonlySet<string> = new Set([
+  'run_steps',
+  'batch',
+  'apply_look',
+  'product_shot',
+  'crop_for_platform',
+  'recolor',
+  'remove_object'
+]);
 
 /**
  * Whether a failed call may have changed the photo all the same: an editor that stopped answering can have done the work.
@@ -231,15 +256,17 @@ const TOOK_BACK = /\btaken back\b/;
  */
 function mayHaveChanged(m: Tool, call: ToolCall): boolean {
   if (m.approval?.state === 'denied' || heldWhileLoading(m) || !lookOf(call, []).changed) return false;
-  return TOOK_BACK.test(m.text) || !DID_NOTHING.test(m.text);
+  return SEVERAL_STEPS.has(call.name) || DID_SOMETHING.test(m.text) || !DID_NOTHING.test(m.text);
 }
 
 /** Whether a comparison showed the whole photo as it is now. */
-const comparedWhole = (m: Tool): boolean => m.name === COMPARE && m.args.region === undefined && picturesToShow(m).length > 0;
+const comparedWhole = (m: Tool): boolean => m.name === COMPARE && setsOnly(m.args, ['channels', 'max_px', 'include_previews']) && picturesToShow(m).length > 0;
 
 /** The result of the calls of one turn, newest first: none when it is not known, or in full view already. */
 function resultOf(calls: readonly Tool[]): ImagePart[] | undefined {
   let found: ImagePart[] | undefined;
+  /** What was found is not the photo a comparison shows: a layout, or several photos. */
+  let apart = false;
   for (const m of calls) {
     if (m.pending) return undefined;
     const call = toVerbCall({ id: m.callId, name: m.name, args: m.args });
@@ -247,10 +274,13 @@ function resultOf(calls: readonly Tool[]): ImagePart[] | undefined {
       if (mayHaveChanged(m, call)) return found;
       continue;
     }
-    if (comparedWhole(m)) return undefined;
+    if (comparedWhole(m)) return apart ? found : undefined;
     if (!found && TO_CHOOSE_FROM.has(m.name) && m.images.length) return undefined;
     const look = lookOf(call, m.images);
-    if (!found && look.whole.length) found = look.whole;
+    if (!found && look.whole.length) {
+      found = look.whole;
+      apart = call.name === 'make_graphic' || found.length > 1;
+    }
     // What came before a change shows another look: it is no result, and no repeat of this one.
     if (look.changed) return found;
   }

@@ -8,9 +8,9 @@ import {
   finishedPictures,
   FOLLOW_SLACK,
   follows,
-  LOOK_FIELDS,
   NOT_WHOLE,
   SAME_LOOK,
+  SAME_LOOK_FIELDS,
   SAME_LOOK_OPS,
   SHOW_THE_WHOLE,
   stepsCountText,
@@ -18,7 +18,7 @@ import {
   stepsSummary
 } from '../src/lib/chat/steps';
 import { SAME_LOOK as ENGINE_SAME_LOOK, SHOWS, showsLook } from '../../src/verbs/correct/looks';
-import { ALL_VERB_NAMES } from '../../src/verbs/catalog';
+import { ALL_VERB_NAMES, CORE_VERBS } from '../../src/verbs/catalog';
 import { TOOL_FAMILIES } from '../../src/verbs/verb-names';
 import { envelope } from '../../src/verbs/engine';
 import { CHECK_TOOL, LIST_TOOL } from '../src/lib/chat/checklist';
@@ -206,6 +206,24 @@ describe('the finished result of a turn', () => {
     expect(after(call('layer', { op: 'delete' }, [], { isError: true, text: 'timed out' }), call('preview', {}, ['now']))).toEqual(['now']);
   });
 
+  it('takes a field it does not know for a change, as the engine takes other names for its own', () => {
+    const old = call('preview', {}, ['old']);
+    for (const args of [{ blend: 'multiply' }, { settings: { opacity: 50 } }, { opacity: 50 }]) {
+      const set = { op: 'set', layer: 'Sky', ...args };
+      expect(after(old, call('layer', set, ['new'])), JSON.stringify(args)).toEqual(['new']);
+      expect(after(old, call('layer', set, [], { isError: true, text: 'timed out' })), JSON.stringify(args)).toBeUndefined();
+    }
+    expect(after(call('crop', {}, ['whole']), call('preview', { box: { x: 0, y: 0, width: 9, height: 9 } }, ['part']))).toEqual(['whole']);
+    expect(after(old, call('relight', { settings: { op: 'preview' } }, ['a try']))).toBeUndefined();
+  });
+
+  it('does not look past a failure that can follow work already done', () => {
+    const failed = (name: string, text: string) => after(call('crop', {}, ['edit']), call(name, { op: 'x' }, [], { isError: true, text }));
+    expect(failed('run_steps', '1 of 2 steps ran, 1 failed; FAILED 2. layer: Nothing was changed: no such layer.')).toBeUndefined();
+    expect(failed('add_effect', 'Nothing was changed: nothing matches "dog". not_done: putting things back failed')).toBeUndefined();
+    expect(failed('crop', 'Plan mode is on, so "crop" was not run: it can change the photo.')).toEqual(['edit']);
+  });
+
   it('does not repeat what shows in full already, and comes back once the photo changed after it', () => {
     const compare = call('compare', { op: 'before_after' }, ['before', 'after']);
     expect(after(call('crop', {}, ['edit']), compare)).toBeUndefined();
@@ -217,6 +235,8 @@ describe('the finished result of a turn', () => {
     // A comparison of one part does not show the photo.
     const part = call('compare', { op: 'before_after', region: { x: 0, y: 0, width: 9, height: 9 } }, ['before', 'after']);
     expect(after(call('crop', {}, ['edit']), part)).toEqual(['edit']);
+    // A layout made after the comparison is another picture.
+    expect(after(compare, call('make_graphic', { op: 'preview' }, ['card']))).toEqual(['card']);
     // Letters are no photo: a look at it after them shows.
     expect(after(call('draw_font', {}, ['letters']), call('preview', {}, ['photo']))).toEqual(['photo']);
   });
@@ -242,13 +262,18 @@ describe('the finished result of a turn', () => {
     expect(Object.keys(SHOWS).sort()).toEqual([...verbs].sort());
     expect([...SAME_LOOK].filter((v) => v in SHOWS)).toEqual([]);
     const verbOf = (key: string) => key.split(' ')[0];
-    // Every op the engine calls unchanged, less the ones of whole verbs; the rest have a rule of their own.
-    const ops = Object.keys(ENGINE_SAME_LOOK).filter((k) => !SAME_LOOK.has(verbOf(k)) && !['plan_edit', 'new_canvas'].includes(verbOf(k)));
+    // Every op the engine calls unchanged or read-only, less the ones of whole verbs; the rest have a rule of their own.
+    const reads = CORE_VERBS.filter((v) => v.name in SHOWS).flatMap((v) => v.ops.filter((o) => o.readOnly).map((o) => `${v.name} ${o.name}`));
+    const ops = [...new Set([...Object.keys(ENGINE_SAME_LOOK), ...reads])].filter((k) => !SAME_LOOK.has(verbOf(k)) && !['plan_edit', 'new_canvas', 'actions'].includes(verbOf(k)));
     expect([...SAME_LOOK_OPS].sort()).toEqual(ops.sort());
     const byField = Object.entries(SHOWS).flatMap(([v, list]) => list.filter((op) => !showsLook(v, op, {})).map((op) => `${v} ${op}`));
-    expect(Object.keys(LOOK_FIELDS).sort()).toEqual(byField.sort());
-    for (const [key, fields] of Object.entries(LOOK_FIELDS))
-      for (const f of fields) expect(showsLook(verbOf(key), key.split(' ')[1]!, { [f]: 'x' }), `${key} ${f}`).toBe(true);
+    expect(Object.keys(SAME_LOOK_FIELDS).sort()).toEqual(byField.sort());
+    // Field by field, for all the fields the op takes.
+    for (const [key, harmless] of Object.entries(SAME_LOOK_FIELDS)) {
+      const [verb, op] = key.split(' ') as [string, string];
+      const all = CORE_VERBS.find((v) => v.name === verb)!.ops.find((o) => o.name === op)!.fields!;
+      expect(all.filter((f) => !showsLook(verb, op, { [f]: 'x' })).sort(), key).toEqual([...harmless].sort());
+    }
   });
 
   it('has a place for every verb and every small tool, so a new one has to choose', () => {
