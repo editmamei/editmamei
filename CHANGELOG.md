@@ -40,6 +40,8 @@ earlier versions are preserved in the archived wiki repository's
   that was playing.
 - **A long Action in a Photoshop that has quit is no longer said to be still playing.** An Action that stopped part way also no longer
   comes with the advice to try again at once.
+- **A photo or new canvas that Photoshop opened is no longer reported as failed.** Photoshop sometimes opens it, reports an error from the
+  same step and leaves no photo active, and then every later step failed too. Editmamei now makes the new one active and goes on.
 
 ## [Editmamei Desktop 0.12.8] — 2026-12-30
 

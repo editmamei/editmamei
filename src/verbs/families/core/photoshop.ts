@@ -84,7 +84,7 @@ import { isRemote } from '../../../core/remote-guard.js';
 import { remoteDocuments } from '../../../core/remote-documents.js';
 import { resolveSidecarPath } from '../../../raw/sidecar-path.js';
 import { js } from '../text/photoshop.js';
-import { getSelectionInfo } from '../../../api/extendscript/_helpers.js';
+import { getSelectionInfo, openNewHelper } from '../../../api/extendscript/_helpers.js';
 import { selectionInfoResult } from '../../../tools/selection-tools.js';
 import { withCameraRawReport } from '../../raw-develop.js';
 import { describePsLayer, readLayerScript, type PsLayerRead } from './ps-layer.js';
@@ -1603,9 +1603,9 @@ export function isRawPath(path: string): boolean {
  * develops it from its sidecar, and the layer keeps the raw for later development.
  */
 export function openRawScript(path: string, bits: 8 | 16): string {
-  return `var o=new CameraRAWOpenOptions();o.bitsPerChannel=BitsPerChannelType.${bits === 16 ? 'SIXTEEN' : 'EIGHT'};
+  return `${openNewHelper}var o=new CameraRAWOpenOptions();o.bitsPerChannel=BitsPerChannelType.${bits === 16 ? 'SIXTEEN' : 'EIGHT'};
 var was=app.displayDialogs;app.displayDialogs=DialogModes.NO;var d;
-try{d=app.open(new File(${js(path)}),o,true);}finally{app.displayDialogs=was;}
+try{d=__openNew(function(){return app.open(new File(${js(path)}),o,true);});}finally{app.displayDialogs=was;}
 return {id:d.id,name:d.name,layer:d.activeLayer.name,smart:__kindOf(d.activeLayer)===LayerKind.SMARTOBJECT};`;
 }
 

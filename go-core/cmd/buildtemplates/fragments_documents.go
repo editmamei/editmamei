@@ -4,18 +4,21 @@ import "editmamei-core/internal/vault"
 
 func init() {
 	addFragments(map[string]string{
-		// newDocument. Slots: 1=getContextInfo, 2=width, 3=height, 4=resolution,
-		// 5=colorMode (raw enum).
+		// newDocument. Slots: 1=getContextInfo, 2=openNewHelper, 3=width,
+		// 4=height, 5=resolution, 6=colorMode (raw enum).
 		vault.NewDoc: `
     %s
+    %s
 
-    var doc = app.documents.add(
-      UnitValue(%s, 'px'),
-      UnitValue(%s, 'px'),
-      %s,
-      'New Document',
-      %s // TODO: validator enforces enum
-    );
+    var doc = __openNew(function () {
+      return app.documents.add(
+        UnitValue(%s, 'px'),
+        UnitValue(%s, 'px'),
+        %s,
+        'New Document',
+        %s // TODO: validator enforces enum
+      );
+    });
     return { id: doc.id, name: doc.name, context: getContextInfo() };
   `,
 
@@ -208,9 +211,9 @@ func init() {
   `,
 
 		// openDocumentPipeline. Slots: 1=getContextInfo, 2=bitsPerChannelHelper,
-		// 3=isWindows(jsBool), 4=filePath(already-open compare), 5=filePath,
-		// 6=filePath, 7=filePath, 8=rawBits(jsNum), 9=suppressDialogs(literal),
-		// 10=filePath. Keep this inventory current: it is the only readable map
+		// 3=openNewHelper, 4=isWindows(jsBool), 5=filePath(already-open compare),
+		// 6=filePath, 7=filePath, 8=filePath, 9=rawBits(jsNum),
+		// 10=suppressDialogs(literal), 11=filePath. Keep this inventory current: it is the only readable map
 		// of the order, and a stale one is how the next insertion lands in the
 		// wrong position and emits %!s(MISSING) or swaps a path for a bool. (The
 		// bits_per_channel comment had backtick chars in the TS source;
@@ -257,6 +260,7 @@ func init() {
 		// (Kept out here rather than inside the raw string: fragment comments
 		// ship in every emitted script across the COM/AppleScript boundary.)
 		vault.OpenDoc: `
+    %s
     %s
     %s
 
@@ -389,12 +393,14 @@ func init() {
         // object but rejects it at open falls back rather than failing the
         // whole call — which is what the caller is told happens.
         try {
-          doc = __mcpRawOpts ? app.open(imageFile, __mcpRawOpts) : app.open(imageFile);
+          doc = __openNew(function () {
+            return __mcpRawOpts ? app.open(imageFile, __mcpRawOpts) : app.open(imageFile);
+          });
         } catch (eRawOpen) {
-          doc = app.open(imageFile);
+          doc = __openNew(function () { return app.open(imageFile); });
         }
       } else {
-        doc = app.open(imageFile);
+        doc = __openNew(function () { return app.open(imageFile); });
       }
       return {
         success: true,

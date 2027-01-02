@@ -99,6 +99,11 @@ const (
 	// moveLayerToGroup).
 	MoveInto = "hmi"
 
+	// OpenNew runs an open or a new document, and keeps the document when
+	// Photoshop made it and then threw (newDocument, openDocument).
+	// Mirrored in src/api/extendscript/_helpers.ts.
+	OpenNew = "hon"
+
 	// text family
 	CreateText  = "tx1" // createTextLayer
 	SetFont     = "tx2" // setTextFont

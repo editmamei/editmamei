@@ -120,6 +120,12 @@ func moveIntoGroupHelper() string {
 	return tpl[vault.MoveInto]
 }
 
+// openNewHelper returns __openNew, which runs an open or a new document and
+// keeps the document when Photoshop made it and then threw.
+func openNewHelper() string {
+	return tpl[vault.OpenNew]
+}
+
 // duplicateForOp returns the auto-duplicate-first fragment, or the
 // apply-to-active branch when applyToActiveLayer is true.
 func duplicateForOp(opName string, applyToActiveLayer bool) string {

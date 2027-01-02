@@ -54,6 +54,7 @@ func newDocument(width, height, resolution float64, colorMode string) string {
 	return fmt.Sprintf(
 		tpl[vault.NewDoc],
 		getContextInfo(),
+		openNewHelper(),
 		jsNum(width), jsNum(height), jsNum(resolution),
 		colorMode, // raw enum (allow-listed against newDocumentModeSet in registry.build)
 	)
@@ -249,6 +250,7 @@ func openDocumentPipelineForPlatform(filePath string, suppressDialogs bool, rawB
 		tpl[vault.OpenDoc],
 		getContextInfo(),
 		bitsPerChannelHelper(),
+		openNewHelper(),
 		jsBool(isWindows),
 		fp, fp, fp, fp,
 		jsNum(rawBits),

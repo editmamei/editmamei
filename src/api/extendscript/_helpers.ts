@@ -62,6 +62,28 @@ function normName(s) {
 `;
 
 /**
+ * `__openNew(make)` runs `make`, an open or a new document, and returns the document. From some
+ * states Photoshop makes the document and throws from the same call, with no document active, so
+ * every later call fails too: when exactly one document is new after a throw, it is made active
+ * and kept. Otherwise the error goes on as it came. Mirrors `vault.OpenNew` in the go-core.
+ */
+export const openNewHelper = `
+function __openNew(make) {
+  var before = '|';
+  for (var i = 0; i < app.documents.length; i++) before += app.documents[i].id + '|';
+  try { return make(); } catch (e) {
+    var made = null, count = 0;
+    for (var j = 0; j < app.documents.length; j++) {
+      if (before.indexOf('|' + app.documents[j].id + '|') < 0) { made = app.documents[j]; count++; }
+    }
+    if (count !== 1) throw e;
+    try { app.activeDocument = made; } catch (eAct) { throw e; }
+    return made;
+  }
+}
+`;
+
+/**
  * Name-miss error builder — mirrors `vault.NotFound` in the go-core (the
  * mirror guard pins the two bodies together). A bare "Layer not found: X" is a
  * dead end for the caller; naming what IS there lets the next call succeed

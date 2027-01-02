@@ -6,6 +6,7 @@
  * to the new canvas and not the photo before it.
  */
 import { VerbError, type AdapterBindings, type BindContext, type Binding } from '../../types.js';
+import { openNewHelper } from '../../../api/extendscript/_helpers.js';
 import { HAS_SELECTION, script } from '../../adapters/photoshop-lib.js';
 import { ok, sc, withFields } from '../../adapters/util.js';
 import {
@@ -60,7 +61,7 @@ export function newCanvasScript(a: Args): string {
   const transparent = fill === 'transparent';
   const paint = !transparent && fill !== '#ffffff' ? fill.slice(1) : undefined;
   const name = typeof a.name === 'string' ? JSON.stringify(a.name) : 'undefined';
-  return `var d=app.documents.add(UnitValue(${Number(a.width)},'px'),UnitValue(${Number(a.height)},'px'),${Number(a.ppi ?? 72)},${name},NewDocumentMode.${NEW_MODE[String(a.color_mode ?? 'rgb')]},DocumentFill.${transparent ? 'TRANSPARENT' : 'WHITE'},1,BitsPerChannelType.${BITS[Number(a.bit_depth ?? 8)]});
+  return `${openNewHelper}var d=__openNew(function(){return app.documents.add(UnitValue(${Number(a.width)},'px'),UnitValue(${Number(a.height)},'px'),${Number(a.ppi ?? 72)},${name},NewDocumentMode.${NEW_MODE[String(a.color_mode ?? 'rgb')]},DocumentFill.${transparent ? 'TRANSPARENT' : 'WHITE'},1,BitsPerChannelType.${BITS[Number(a.bit_depth ?? 8)]});});
 ${paint ? `var col=new SolidColor();col.rgb.hexValue=${JSON.stringify(paint)};d.selection.selectAll();d.selection.fill(col);d.selection.deselect();` : ''}
 return {id:d.id,name:d.name,width:d.width.as('px'),height:d.height.as('px')};`;
 }

@@ -321,6 +321,27 @@ function __moveIntoGroup(layer, group) {
 }
 `,
 
+		// OpenNew — from some states Photoshop opens or makes the document and
+		// throws from the same call, with no document active, so every later call
+		// fails too. Making the new document active clears that. It is only taken
+		// for the one this call made when exactly one is new; otherwise the
+		// error goes on as it came, number and all.
+		vault.OpenNew: `
+function __openNew(make) {
+  var before = '|';
+  for (var i = 0; i < app.documents.length; i++) before += app.documents[i].id + '|';
+  try { return make(); } catch (e) {
+    var made = null, count = 0;
+    for (var j = 0; j < app.documents.length; j++) {
+      if (before.indexOf('|' + app.documents[j].id + '|') < 0) { made = app.documents[j]; count++; }
+    }
+    if (count !== 1) throw e;
+    try { app.activeDocument = made; } catch (eAct) { throw e; }
+    return made;
+  }
+}
+`,
+
 		// LayerCountRecursive — recursive layer counter (Phase 4, 2026-07):
 		// doc.layers.length only counts TOP-LEVEL entries — a group nested three
 		// deep contributes exactly 1 to that count no matter how many
