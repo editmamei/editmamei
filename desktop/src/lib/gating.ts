@@ -42,8 +42,12 @@ export function suggestionAction(s: Suggestion, edition: Edition): 'fill' | 'upg
   return s.pro && edition === 'free' ? 'upgrade' : 'fill';
 }
 
-/** The plan badge at the foot of the sidebar. It says what is on here, so a plan whose Pro is not on yet is not named. `plan`: what the account calls it. */
-export function planBadge(edition: Edition, checking: boolean, plan: string | null): { text: string; upgrade: boolean } {
+/**
+ * The plan badge at the foot of the sidebar. It says what is on here, so a plan whose Pro is not on yet is not named. `plan`:
+ * what the account calls it. `notLoaded`: Pro is on, and the engine does not have its tools.
+ */
+export function planBadge(edition: Edition, checking: boolean, plan: string | null, notLoaded = false): { text: string; upgrade: boolean } {
   if (checking) return { text: 'Checking plan', upgrade: false };
+  if (notLoaded) return { text: 'Pro did not load', upgrade: false };
   return edition === 'pro' ? { text: plan ?? 'Pro', upgrade: false } : { text: 'Free', upgrade: true };
 }

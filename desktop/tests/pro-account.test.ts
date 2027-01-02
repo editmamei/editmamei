@@ -138,6 +138,70 @@ describe('an engine that started with a license that had ended', () => {
   });
 });
 
+describe('an engine without the Pro tools of a license that works', () => {
+  const RESTARTS = 'The engine loads its tools when it restarts.';
+  let repaired: object;
+  beforeEach(() => {
+    edition.license = PRO_LICENSE as never;
+    here.license = PRO_LICENSE;
+    engine.moduleReady = null;
+    repaired = { code: 0, stdout: '  Installed pro module v9.9.9.\n', stderr: '' };
+    const usual = invoke.getMockImplementation()!;
+    invoke.mockImplementation((cmd, args) => (cmd === 'repair' ? Promise.resolve(repaired) : usual(cmd, args)));
+  });
+
+  it('is told to restart only when the tools are on this computer', () => {
+    for (const page of [Account, License]) {
+      expect(html(page)).toContain('Editmamei Pro did not load.');
+      expect(html(page)).not.toContain(RESTARTS);
+    }
+    engine.moduleReady = '9.9.9';
+    for (const page of [Account, License]) expect(html(page)).toContain(RESTARTS);
+    engine.moduleReady = null;
+  });
+
+  it('gets them when the person tries again, and starts again with them', async () => {
+    await pro.fetchTools();
+    expect(restart).toHaveBeenCalledTimes(1);
+    expect(edition.isPro).toBe(true);
+    expect(pro.waiting).toBe(false);
+  });
+
+  it('is not restarted under a photo that is open', async () => {
+    engine.used = true;
+    await pro.fetchTools();
+    expect(restart).not.toHaveBeenCalled();
+    expect(pro.restartDue).toBe('on');
+    pro.later();
+    expect(html(Account)).toContain(RESTARTS);
+    // The next start did not find them after all.
+    engine.starts++;
+    expect(html(Account)).not.toContain(RESTARTS);
+  });
+
+  it.each([
+    { code: 1, stdout: '', stderr: '  Error: no answer' },
+    { code: 0, stdout: '  Nothing to install: no answer', stderr: '' }
+  ])('says so when they could not be downloaded ($code)', async (out) => {
+    repaired = out;
+    await pro.fetchTools();
+    expect(restart).not.toHaveBeenCalled();
+    expect(pro.fetching).toBe(false);
+    const page = html(Account);
+    expect(page).toContain('The Pro tools could not be downloaded.');
+    expect(page).toContain('no answer');
+    expect(page).toContain('Try again');
+  });
+
+  it('is left alone when the person signed out during the download', async () => {
+    const fetching = pro.fetchTools();
+    pro.forget();
+    await fetching;
+    expect(restart).not.toHaveBeenCalled();
+    expect(pro.fetching).toBe(false);
+  });
+});
+
 describe('an engine in use', () => {
   it.each(['a photo was opened', 'the chat is answering'])('is restarted only when the person says so (%s)', async (why) => {
     here.found = 'on';

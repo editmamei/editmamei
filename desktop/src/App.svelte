@@ -107,9 +107,9 @@
     }
   }
 
-  // The plan comes from the engine's tools and the license, so it is read once the engine is up.
+  // The plan comes from the engine's tools and the license, so it is read once the engine is up, or could not start.
   $effect(() => {
-    if (engine.status === 'ready') void edition.refresh();
+    if (!edition.checking) void edition.refresh();
   });
 </script>
 

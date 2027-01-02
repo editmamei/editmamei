@@ -7,6 +7,7 @@
   import { nav } from '../lib/nav.svelte';
   import { pro } from '../lib/pro.svelte';
   import { remote } from '../lib/remote-state.svelte';
+  import { missingSentence } from '../lib/pro-words';
   import ProAccount from '../lib/ProAccount.svelte';
   import { PRO_ADDS } from '../lib/gating';
   import { chat } from '../lib/chat/chat.svelte';
@@ -159,8 +160,8 @@
     ? 'Checking your plan...'
     : edition.isPro
       ? `You are on Editmamei ${remote.plan ?? 'Pro'}.`
-      : pro.waiting
-        ? 'Editmamei Pro is on. The engine loads its tools when it restarts.'
+      : pro.missing
+        ? missingSentence(pro.missing)
         : 'You are on the Free plan.'}
 </p>
 

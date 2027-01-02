@@ -255,6 +255,9 @@ Someone who is signed in does not have to paste their license key (`src-tauri/sr
 - **One step at a time.** Asking, pasting, deactivating and signing out take turns, and the person's own step ends an open question.
 - The engine lists the Pro tools at its start, so it restarts once Pro is on: by itself when it has done nothing yet, otherwise when
   the person says so. Signing out restarts it only when it has the Pro tools, and never without asking when a photo may be open.
+- **Pro is on, and the engine has no Pro tools** (`edition.notLoaded`): the tools stay as on Free, and the sidebar says that Pro did not
+  load. The plan's pages say why (`missing` in `lib/pro.svelte.ts`): a restart loads them, the engine does not run, or the tools are not
+  here. Then "Try again" runs the engine's `repair`, because the engine asks for them again by itself only after a while.
 - **A failed activation is not tried again by itself:** each one can take one of the license's places. That holds
   across starts, and for an app that was closed during the activation.
 

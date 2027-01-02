@@ -49,6 +49,9 @@ earlier versions are preserved in the archived wiki repository's
   when none were.
 - **The chat runs no step that was cut off in the middle.** When a reply from Claude reached its length limit inside a step, Editmamei
   Desktop ran it with the settings that had come so far. The assistant is now asked to send the whole step again.
+- **Editmamei Desktop says when Pro did not load.** With an active license whose Pro tools were missing, it showed "Free" and offered an
+  upgrade, or said that a restart would load them when they were not downloaded. Plan and license now says what is wrong, and **Try again**
+  downloads them.
 
 ## [Editmamei Desktop 0.12.8] — 2026-12-30
 

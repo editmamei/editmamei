@@ -69,11 +69,13 @@
   const proTools = $derived(
     engine.status !== 'ready'
       ? 'Not checked yet'
-      : edition.isFree
-        ? 'Locked (Free plan)'
-        : hasMindsets((n) => engine.hasTool(n))
-          ? 'Unlocked'
-          : 'Not installed'
+      : edition.notLoaded
+        ? 'Did not load'
+        : edition.isFree
+          ? 'Locked (Free plan)'
+          : hasMindsets((n) => engine.hasTool(n))
+            ? 'Unlocked'
+            : 'Not installed'
   );
   const pill = $derived(
     engine.status === 'ready' && !restarting

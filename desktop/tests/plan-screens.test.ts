@@ -44,7 +44,9 @@ const PLANS = {
   none: { tools: VERBS, license: { activated: false, entitled: false, reason: 'no-license' } },
   // A license that has run out: the engine lists the module's tools to say why they are locked.
   lapsed: { tools: [...VERBS, ...MODULE], license: { activated: true, entitled: false, reason: 'expired' } },
-  pro: { tools: [...VERBS, ...MODULE], license: { activated: true, entitled: true, reason: 'ok' } }
+  pro: { tools: [...VERBS, ...MODULE], license: { activated: true, entitled: true, reason: 'ok' } },
+  // A license that works, and an engine without the module.
+  missing: { tools: VERBS, license: { activated: true, entitled: true, reason: 'ok' } }
 } as const;
 
 function be(plan: keyof typeof PLANS): void {
@@ -89,6 +91,37 @@ describe('the screens', () => {
     expect(html(Chat)).toContain('data-pro="false"');
     expect(html(Chat)).not.toContain('data-pro="true"');
     expect(html(Health)).toContain('Unlocked');
+  });
+});
+
+describe('Pro that did not load', () => {
+  it('is not called Free anywhere, and no screen offers to buy it', () => {
+    be('missing');
+    expect(edition.isPro).toBe(false);
+    const badge = /<(\w+)[^>]*data-testid="plan-badge"[\s\S]*?<\/\1>/.exec(sidebar())![0];
+    expect(badge).toContain('Pro did not load');
+    expect(badge).toMatch(/^<button/);
+    expect(badge).not.toMatch(/Upgrade|data-plan="free"/);
+    for (const page of [html(License), html(Account)]) {
+      expect(page).toContain('Editmamei Pro did not load.');
+      expect(page).toContain('data-testid="pro-fetch"');
+      expect(page).not.toMatch(/Free plan|Upgrade to Pro/);
+    }
+    expect(html(Health)).toMatch(/data-testid="pro-tools"[^>]*>Did not load</);
+  });
+
+  it('is said also when the engine could not start, and not while it starts or for a license that ended', () => {
+    be('missing');
+    engine.toolNames = [];
+    engine.tools = [];
+    engine.status = 'error';
+    expect(sidebar()).toContain('Pro did not load');
+    expect(html(License)).toContain('because the engine is not running');
+    expect(html(License)).toContain('data-testid="pro-waiting-restart"');
+    engine.status = 'starting';
+    expect(sidebar()).toContain('Checking plan');
+    be('lapsed');
+    expect(sidebar()).not.toContain('did not load');
   });
 });
 

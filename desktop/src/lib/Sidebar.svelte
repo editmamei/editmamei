@@ -17,7 +17,7 @@
 
   let { current, onselect }: { current: ScreenId; onselect: (id: ScreenId) => void } = $props();
 
-  const badge = $derived(planBadge(edition.value, edition.checking, remote.plan));
+  const badge = $derived(planBadge(edition.value, edition.checking, remote.plan, edition.notLoaded));
   const item = (active: boolean) =>
     'flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-sm font-medium transition-colors hover:bg-brand-light ' +
     (active ? 'bg-brand-deep text-accent' : 'text-paper/85');
@@ -86,15 +86,15 @@
     >
       <span>Settings</span>
     </button>
-    {#if badge.upgrade}
+    {#if badge.upgrade || edition.notLoaded}
       <button
         type="button"
         data-testid="plan-badge"
-        data-plan="free"
+        data-plan={badge.upgrade ? 'free' : 'not-loaded'}
         onclick={() => openSettings('plan')}
         class="mt-2 flex w-full items-center justify-between rounded-lg bg-brand-deep px-3 py-2 text-left text-sm font-semibold text-paper hover:bg-brand-light"
       >
-        <span>Free &middot; <span class="text-accent">Upgrade</span></span>
+        {#if badge.upgrade}<span>Free &middot; <span class="text-accent">Upgrade</span></span>{:else}{badge.text}{/if}
       </button>
     {:else}
       <div

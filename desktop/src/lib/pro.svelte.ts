@@ -3,10 +3,12 @@
 import { invoke } from '@tauri-apps/api/core';
 import { chat } from './chat/chat.svelte';
 import { connectLinkState as link } from './connect-state.svelte';
+import { repair } from './cli';
 import { edition } from './edition.svelte';
 import { engine } from './engine.svelte';
+import { errorText } from './errors';
 import { proUnlocked } from './guidance';
-import { heardFound, leftSentence, type ProFound, type ProLeft } from './pro-words';
+import { heardFound, leftSentence, type ProFound, type ProLeft, type ProMissing } from './pro-words';
 import { proToolsLocked } from './tool-names';
 
 /** How long after "Upgrade to Pro" a return to the window counts as coming back from buying it. */
@@ -25,6 +27,12 @@ class AccountPro {
   restarting = $state(false);
   /** The engine start that Pro came on or went off under, while the person has not restarted it. */
   private due = $state<{ start: number; pro: 'on' | 'off' } | null>(null);
+  /** The engine start that the Pro tools came to this computer under: the next start loads them. */
+  private here = $state<number | null>(null);
+  /** The Pro tools are being downloaded because the person asked. */
+  fetching = $state(false);
+  /** What the engine said when that did not work. */
+  notFetched = $state<string | null>(null);
   /** Counts the person's own steps (`forget`): what was asked or started before one has nothing to say after it. */
   private era = 0;
   private buyingUntil = 0;
@@ -43,7 +51,15 @@ class AccountPro {
 
   /** The license works, and the running engine started without the Pro tools. */
   get waiting(): boolean {
-    return engine.status === 'ready' && edition.license?.entitled === true && !edition.toolsLoaded;
+    return this.missing !== null;
+  }
+
+  /** What the engine needs before it has the tools of a license that works, or null when it has them. */
+  get missing(): ProMissing | null {
+    if (!edition.notLoaded) return null;
+    if (engine.status !== 'ready') return 'engine';
+    const here = engine.moduleReady !== null || this.here === engine.starts || proToolsLocked(engine.tools);
+    return here ? 'restart' : 'download';
   }
 
   async refresh(): Promise<void> {
@@ -110,9 +126,29 @@ class AccountPro {
     // Nobody asked, and only locked tools are sure to need a restart. An engine without any may be downloading them, which a
     // restart would break off.
     if (found === 'already' && atStart && !proToolsLocked(engine.tools)) return;
+    await this.loadTools();
+  }
+
+  /** The Pro tools are on this computer now, and the engine has to start again to have them. */
+  private async loadTools(): Promise<void> {
+    this.here = engine.starts;
     // A restart ends the chat's turn and closes photos that are open in an editor without a window.
     if (chat.busy || engine.used) this.due = { start: engine.starts, pro: 'on' };
     else await this.restart();
+  }
+
+  /** Downloads the Pro tools now. The engine does that at its start, but not again soon after a try that failed. */
+  async fetchTools(): Promise<void> {
+    if (this.fetching) return;
+    const era = this.era;
+    this.fetching = true;
+    this.notFetched = null;
+    const out = await repair().catch((e) => ({ code: 1, stdout: '', stderr: errorText(e) }));
+    if (era !== this.era) return;
+    this.fetching = false;
+    // It also ends well when there was nothing to install.
+    if (out.code === 0 && /^\s*Installed /m.test(out.stdout)) await this.loadTools();
+    else this.notFetched = (out.stderr || out.stdout).trim();
   }
 
   /** Starts the engine again, with the Pro tools or without them. */
@@ -147,6 +183,9 @@ class AccountPro {
     this.buyingUntil = 0;
     this.found = null;
     this.due = null;
+    this.here = null;
+    this.fetching = false;
+    this.notFetched = null;
     this.notice = '';
   }
 

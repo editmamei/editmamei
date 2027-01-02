@@ -22,6 +22,11 @@ class EditionStore {
     return deriveEdition(engine.toolNames, this.license);
   }
 
+  /** The license works, and the running engine has no Pro tools. The tools stay as on Free, and no screen calls it that. */
+  get notLoaded(): boolean {
+    return !this.checking && this.license?.entitled === true && !this.toolsLoaded;
+  }
+
   get isPro(): boolean {
     return this.value === 'pro';
   }
