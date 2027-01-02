@@ -44,6 +44,8 @@ earlier versions are preserved in the archived wiki repository's
   same step and leaves no photo active, and then every later step failed too. Editmamei now makes the new one active and goes on.
 - **A new layer goes into its group in Photoshop, not an older layer with the same name.** With a layer of that name already there, a new
   adjustment, fill, shape or copied selection could stay outside the group while the older layer moved into it.
+- **Placing a picture in Photoshop leaves an empty layer in place.** When an empty layer was selected, Photoshop put the picture where that
+  layer was, and the layer and its name were gone. A cut-out with a shadow did the same. The picture now goes above it.
 
 ## [Editmamei Desktop 0.12.8] — 2026-12-30
 

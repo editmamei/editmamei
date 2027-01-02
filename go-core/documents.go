@@ -75,6 +75,7 @@ func placeImage(filePath string, x, y float64, widthPercent, heightPercent float
 		tpl[vault.PlaceImg],
 		helperFunctions(),
 		getContextInfo(),
+		moveIntoGroupHelper(),
 		fp, fp, xs, ys,
 		wCond, hCond,
 		fp, xs, ys,

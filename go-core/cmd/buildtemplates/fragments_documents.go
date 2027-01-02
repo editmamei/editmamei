@@ -22,10 +22,15 @@ func init() {
     return { id: doc.id, name: doc.name, context: getContextInfo() };
   `,
 
-		// placeImage. Slots: 1=helperFunctions, 2=getContextInfo, 3=filePath(jsLit),
-		// 4=filePath(jsLit), 5=x, 6=y, 7=widthPercent conditional line,
-		// 8=heightPercent conditional line, 9=filePath(jsLit), 10=x, 11=y.
+		// placeImage. Slots: 1=helperFunctions, 2=getContextInfo,
+		// 3=moveIntoGroupHelper (for __orPutBack), 4=filePath(jsLit),
+		// 5=filePath(jsLit), 6=x, 7=y, 8=widthPercent conditional line,
+		// 9=heightPercent conditional line, 10=filePath(jsLit), 11=x, 12=y.
+		// Photoshop uses up an empty pixel layer that is active: the picture
+		// takes its place and its name is gone. So over one, a layer is made for
+		// it to use up, and taken out again if it did not.
 		vault.PlaceImg: `
+    %s
     %s
     %s
 
@@ -55,9 +60,36 @@ func init() {
     %s
     %s
 
-    executeAction(cTID('Plc '), desc, DialogModes.NO);
+    var doc = app.activeDocument;
+    var over = doc.activeLayer;
+    var empty = false;
+    try {
+      if (over.typename === 'ArtLayer' && __kindOf(over) === LayerKind.NORMAL) {
+        var b = over.bounds;
+        empty = b[2].as('px') <= b[0].as('px') || b[3].as('px') <= b[1].as('px');
+      }
+    } catch (eEmpty) {}
+    if (empty) {
+      __orPutBack(doc, function () {
+        var spare = over.parent.artLayers.add();
+        var spareId = spare.id;
+        spare.move(over, ElementPlacement.PLACEBEFORE);
+        doc.activeLayer = spare;
+        executeAction(cTID('Plc '), desc, DialogModes.NO);
+        var placed = doc.activeLayer;
+        var beside = over.parent.layers;
+        for (var si = beside.length - 1; si >= 0; si--) {
+          if (beside[si].id === spareId && placed.id !== spareId) {
+            beside[si].remove();
+            doc.activeLayer = placed;
+          }
+        }
+      });
+    } else {
+      executeAction(cTID('Plc '), desc, DialogModes.NO);
+    }
 
-    var layer = app.activeDocument.activeLayer;
+    var layer = doc.activeLayer;
     var result = {
       placed: true,
       layerName: layer.name,
