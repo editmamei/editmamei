@@ -5,8 +5,10 @@
  *
  * It opens only the test charts it writes itself, names the document it opened in every call,
  * stops a case when its open fails, and closes without saving. A close that fails fails its case,
- * and the run ends with exit code 1 when a document it opened is still open. Telemetry is off and the engine
- * runs with a scratch home, so no settings or logs of the person running it are touched. GIMP on
+ * and the run ends with exit code 1 when a document it opened is still open, or when no case could
+ * be compared at all. Telemetry is off and the engine runs with a scratch home, so no settings or
+ * logs of the person running it are touched. PhotoCraft opens files only from folders it was given,
+ * so the run names its own folder (and the --photos one) for it. GIMP on
  * Windows needs two things under a scratch home: its profile folder named outright
  * (GIMP3_DIRECTORY; with USERPROFILE moved, Windows can't resolve its usual one and GIMP hangs on
  * "Cannot create folder ''"), and HOME left alone (moving HOME hangs GIMP silently). The engine
@@ -27,13 +29,19 @@
  * more than 1 since that run.
  */
 import { createWriteStream, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { basename, extname, join, resolve } from 'node:path';
+import { basename, delimiter, extname, join, resolve } from 'node:path';
 import { Client } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { CASES, CHARTS, PHOTO_CASES, type ConformanceCase } from '../src/verbs/reference/cases.js';
 import { decodeImage, encodePng } from '../src/verbs/reference/image.js';
 import { compare, deltaMap, heatMap, type Difference } from '../src/verbs/reference/metrics.js';
-import { closeCase, leftOpen, textOf, type CallResult } from './lib/conformance-close.js';
+import {
+  closeCase,
+  leftOpen,
+  nothingCompared,
+  textOf,
+  type CallResult,
+} from './lib/conformance-close.js';
 
 interface Options {
   editor: string;
@@ -118,6 +126,12 @@ async function main(): Promise<void> {
       : { USERPROFILE: dirs.home, HOME: dirs.home }),
     EDITMAMEI_TELEMETRY_URL: 'off',
     EDITMAMEI_EDITOR: o.editor,
+    ...(o.editor === 'photocraft'
+      ? {
+          EDITMAMEI_PHOTOCRAFT_READ_ROOTS: [o.out, ...(o.photos ? [o.photos] : [])].join(delimiter),
+          EDITMAMEI_PHOTOCRAFT_WRITE_ROOT: o.out,
+        }
+      : {}),
     ...(o.verbose ? { EDITMAMEI_VERBOSE_LOGGING: '1' } : {}),
   });
   const transport = new StdioClientTransport({
@@ -237,6 +251,11 @@ async function main(): Promise<void> {
           : 'size differs')
       }`
     );
+  }
+  const nothing = nothingCompared(rows);
+  if (nothing) {
+    console.error(`FAIL run: ${nothing}`);
+    process.exitCode = 1;
   }
   const left = await leftOpen(call, openedHere);
   if (left) {

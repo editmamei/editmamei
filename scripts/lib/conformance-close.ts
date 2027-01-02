@@ -1,7 +1,7 @@
 /**
  * How the conformance kit (scripts/conformance.ts) closes what it opened. A document that stays
  * open is a failure of its case: the next cases then run in an editor that fills up, and the
- * person running the kit finds the charts in it afterwards.
+ * person running the kit finds the charts in it afterwards. It also says when a run proved nothing.
  */
 
 export interface CallResult {
@@ -35,6 +35,16 @@ export async function closeCase(
   if (why === undefined) return;
   row.verdict = 'failed';
   row.error = `${row.error ? `${row.error}; then ` : ''}close_photo: ${why}`;
+}
+
+/** What is wrong with a run that measured nothing: it must not pass for a clean one. */
+export function nothingCompared(
+  rows: readonly { error?: string; diff?: unknown }[]
+): string | undefined {
+  if (rows.some((r) => r.diff)) return undefined;
+  if (!rows.length) return 'no case was run (does --only name one?)';
+  const first = rows.find((r) => r.error)?.error ?? 'no reason given';
+  return `none of the ${rows.length} cases could be compared; the first: ${first}`;
 }
 
 /** What is wrong at the end of a run: documents of its own still open, or no answer about them. */
