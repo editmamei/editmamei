@@ -184,7 +184,9 @@ describe('tool_guide', () => {
     expect(text).toContain('centered where none is found');
     expect(text).toContain('where each crop went');
     expect(text).toContain('a crop, a resize by long_edge or one side, or raw settings run photo');
-    expect(text).toContain('The action file of export_action holds one crop for every photo, a centered one');
+    expect(text).toContain(
+      'The action file of export_action holds one crop for every photo, a centered one'
+    );
     expect(text).not.toContain('a centered crop to that ratio');
   });
 
