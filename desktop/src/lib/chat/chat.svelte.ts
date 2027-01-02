@@ -755,6 +755,7 @@ class ChatStore {
   /** `era`: the sign-in the turn is for, asked before the waits below, in which someone else may sign in. */
   private async runLoop(era: Promise<number> = signInEra()): Promise<void> {
     this.busy = true;
+    this.lastPlan.newMessage();
     const abort = new AbortController();
     this.abort = abort;
     this.onAccount = this.usingAccount;

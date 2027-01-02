@@ -151,6 +151,26 @@ describe('a plan with the list', () => {
       ['plan', undefined]
     ]);
   });
+
+  it('sends another list with a mark, and says what the engine made of it', async () => {
+    const sent: Args[] = [];
+    const call = async (_name: string, args: Args) => {
+      sent.push(args);
+      if (args.op === 'find') return { structuredContent: { suggestions: [{ mindset: 'explorer', name: 'The Explorer' }] } };
+      const kept = args.checklist ? [{ type: 'text', text: 'KEPT. First: look at the region again.' }] : [];
+      return { content: [{ type: 'text', text: 'THE PLAN' }, ...kept], structuredContent: { document: 'ps:1' } };
+    };
+    const last = new LastPlan();
+    const plan = (args: Args, list: unknown) => planWithMindset({ request: 'make it better', ...args }, 'plan_edit', call, last, false, undefined, list);
+    const more = [...POINTS, { goal: 'Cropped square', check: 'shape', value: '1:1' }];
+    await plan({}, POINTS);
+    const out = await plan({ request: 'better, and square', subject: [1, 2, 3, 4] }, more);
+    expect(out.text).toMatch(/^Marked the subject\..*\n\nKEPT\. First: look at the region again\.$/);
+    expect((await plan({ subject: [1, 2, 3, 5] }, more)).text).not.toContain('KEPT');
+    await plan({ subject: [1, 2, 3, 6] }, undefined);
+    await plan({ subject: [1, 2, 3, 7] }, more);
+    expect(sent.slice(1).map((a) => a.checklist)).toEqual([POINTS, more, undefined, undefined, undefined]);
+  });
 });
 
 describe('the chat', () => {
@@ -245,6 +265,26 @@ describe('the chat', () => {
     expect(calls.filter((c) => c.checklist).map((c) => [c.mindset, c.checklist])).toEqual([
       [undefined, POINTS],
       ['explorer', POINTS]
+    ]);
+  });
+
+  it('plans the request of the next message afresh, with its own list, also when it marks the subject', async () => {
+    be('pro');
+    const { sent: calls, call } = fakeEngine();
+    vi.spyOn(engine, 'proxyCall').mockImplementation((async (p: { name: string; arguments: Args }) => call(p.name, p.arguments)) as never);
+    const next = [{ goal: 'Black and white', check: 'look' }];
+    const subject = [1, 2, 3, 4];
+    await sent('inkling');
+    await run('plan_with_mindset', { request: 'make it better', checklist: POINTS });
+    await run('plan_with_mindset', { request: 'improve this photo', subject, checklist: POINTS });
+    await sent('inkling');
+    await run('plan_with_mindset', { request: 'moody black and white', document: 'ps:1', subject, checklist: next });
+    expect(calls.map((c) => [c.op, c.checklist])).toEqual([
+      ['find', undefined],
+      ['plan', POINTS],
+      ['plan', undefined],
+      ['find', undefined],
+      ['plan', next]
     ]);
   });
 });

@@ -385,6 +385,23 @@ describe('marking the subject and reviewing', () => {
     expect(await run({ request: 'great for a print', subject }, 6)).toEqual(['plan', 'find', 'plan']);
   });
 
+  it('plans afresh for other words after the next message, and still marks for the same words', async () => {
+    const last = new LastPlan();
+    await planWithMindset({ request, document: 'ps:5' }, 'plan_edit', engine({ find: FOUND, plan: planned(5) }).call, last);
+    last.newMessage();
+    const same = engine({ plan: planned(5) });
+    expect((await planWithMindset({ request, document: 'ps:5', subject }, 'plan_edit', same.call, last)).text).toContain('still holds');
+    expect(same.calls.map((c) => c.args.op)).toEqual(['plan']);
+    last.newMessage();
+    const other = engine({ find: FOUND, plan: planned(5) });
+    const out = await planWithMindset({ request: 'now in black and white', document: 'ps:5', subject }, 'plan_edit', other.call, last);
+    expect(other.calls.map((c) => c.args.op)).toEqual(['find', 'plan']);
+    expect(out.text).toContain('THE WHOLE PLAN');
+    // That plan is of this message, so a mark in other words is about it.
+    const again = engine({ plan: planned(5) });
+    expect((await planWithMindset({ request: 'black and white', subject }, 'plan_edit', again.call, last)).text).toContain('still holds');
+  });
+
   it.each([{ document: 'ps:5' }, {}])('keeps the mindset when the same photo is marked in other words (%o)', async (photo) => {
     const last = new LastPlan();
     const e = engine({ find: FOUND, plan: planned(5) });

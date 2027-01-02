@@ -32,8 +32,8 @@ earlier versions are preserved in the archived wiki repository's
   above its reply. Before, it was only a tiny picture among the steps, even when you asked to see it.
 - **The Mindsets preview in Editmamei Desktop says the Portraitist.** On the free plan it still showed the mindset's old name, the
   Retoucher.
-- **Saving a photo from PhotoCraft in the chat asks nothing when the file goes to PhotoCraft's own output folder.** Editmamei Desktop said
-  each time that the file was outside your working folder, also with "Allow all". Replacing a file still asks.
+- **With "Allow all", saving a photo from PhotoCraft in the chat asks nothing when the file goes to PhotoCraft's own output folder.**
+  Editmamei Desktop still said each time that the file was outside your working folder. Replacing a file still asks.
 - **Editmamei AI can take back an edit in GIMP when Photoshop is your default editor, and the other way round.** The chat in Editmamei
   Desktop gave it the tools of the default editor. It now goes by the editor that the photo is open in.
 - **Remote control says when a list of steps did nothing at all.** An AI app that had asked to go on after a failed step was told that
