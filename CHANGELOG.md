@@ -40,6 +40,8 @@ earlier versions are preserved in the archived wiki repository's
   refused. It now starts in another editor you have, and the answer says which.
 - **A search for Photoshop that hangs no longer holds up your other editors.** Each step of it now has a time limit, and the search goes on
   with the usual folders.
+- **The check of an edit says when one change can't make a white thing white.** A white cup lit warm inside and cool outside is without a
+  color in one part and yellow in another. The assistant is now told both, and to correct only the yellow part.
 
 ## [Editmamei Desktop 0.12.8] — 2026-12-30
 

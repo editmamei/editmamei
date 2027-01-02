@@ -358,13 +358,33 @@ describe('a point held against the photo', () => {
     });
 
     it('leaves a white cup on a cream cloth, or one with a colored side, to the eye', () => {
-      const part = [
-        'look',
-        'its place is partly yellow: that may be the thing itself, or something by it',
-      ];
-      expect(found(place([WHITE, 60], [PALE, 40]))).toEqual(part);
-      expect(found(place([WHITE, 40], [PALE, 20], [GRAY, 40]))).toEqual(part);
+      const [result, said] = found(place([WHITE, 60], [PALE, 40]));
+      expect(result).toBe('look');
+      expect(said).toContain('it may also be something by it');
+      expect(found(place([WHITE, 40], [PALE, 20], [GRAY, 40]))[0]).toBe('look');
       expect(found(place([WHITE, 41], [PALE, 19], [GRAY, 40]))[0]).toBe('met');
+    });
+
+    it('names both parts of a white thing that is tinted in one of them', () => {
+      for (const parts of [
+        [
+          [WHITE, 50],
+          [PALE, 50],
+        ],
+        [
+          [WHITE, 45],
+          [PALE, 25],
+          [TEA, 30],
+        ],
+      ] as [Rgb, number][][]) {
+        const [result, said] = found(place(...parts));
+        expect(result).toBe('look');
+        expect(said).toMatch(/^part of its place is without a color and part is yellow: /);
+        expect(said).toContain('no change of the whole photo can fix it');
+        expect(said).toContain('select the yellow part');
+      }
+      // Blue light on a side is named as such.
+      expect(found(place([WHITE, 60], [[190, 210, 240], 40]))[1]).toContain('part is blue:');
     });
 
     it('does not call a shaded white cup colored for a small bright thing beside it', () => {
@@ -386,10 +406,10 @@ describe('a point held against the photo', () => {
     });
 
     it('names each color that a place has a part of', () => {
-      expect(found(place([[40, 120, 60], 20], [PALE, 30], [WHITE, 50]))[1]).toContain(
+      expect(found(place([[40, 120, 60], 20], [[175, 165, 80], 30], [WHITE, 50]))[1]).toContain(
         'partly yellow and green:'
       );
-      expect(found(place([[40, 120, 60], 9], [PALE, 40], [WHITE, 51]))[1]).toContain(
+      expect(found(place([[40, 120, 60], 9], [[175, 165, 80], 40], [WHITE, 51]))[1]).toContain(
         'partly yellow:'
       );
     });
