@@ -455,15 +455,24 @@ export async function identifyRaw(
   return { make: cameraLabel(fields[1]), model: cameraLabel(fields[2]), width, height };
 }
 
+/** LibRaw's words for a file that stops too early. It goes on after them and exits 0, with part of the picture missing. */
+const CUT_OFF = /: unexpected end of file/;
+/** LibRaw's words for data it could not make sense of. It goes on after these too; `badData` says what they mean. */
+const CORRUPTED = /: data corrupted at \d+/;
+
 /**
- * LibRaw's own words for data it could not make sense of. It goes on after them and exits 0, which
- * for a compression it does not know (Nikon's high efficiency NEF) is a picture of noise.
+ * Whether what LibRaw printed means the picture it wrote is no good. Corrupted data counts only for
+ * a Nikon: LibRaw says it of a high efficiency NEF, which it cannot read and writes as noise, but
+ * also of many good iPhone ProRAW files, whose picture is right.
  */
-const BAD_DATA = /: (data corrupted at \d+|unexpected end of file)/;
+function badData(stderr: string, make: string | undefined): boolean {
+  return CUT_OFF.test(stderr) || (CORRUPTED.test(stderr) && /^nikon\b/i.test(make ?? ''));
+}
 
 /**
  * Converts `input` to `output` (both names inside `cwd`). Success is exit 0, a non-empty output
- * file, and no word of corrupted or cut off data; any other warning is only logged.
+ * file, and no word of bad data from a camera of this `make` (`badData`); any other warning is
+ * only logged.
  */
 export async function decodeRaw(
   tools: LibRawTools,
@@ -473,6 +482,7 @@ export async function decodeRaw(
   output: string,
   develop: RawDevelop,
   sixteenBit: boolean,
+  make: string | undefined,
   timeoutMs = DECODE_TIMEOUT_MS
 ): Promise<void> {
   const ran = await start(
@@ -486,7 +496,7 @@ export async function decodeRaw(
   if (outcome === 'timeout') throw new RawError('dcraw_emu was stopped (time limit)', 'timeout');
   if (outcome === 'crashed') throw new RawError(`dcraw_emu crashed (${ran.code})`, 'failed');
   if (outcome === 'exit') throw new RawError(`dcraw_emu exited ${ran.code}`, 'unreadable');
-  if (BAD_DATA.test(ran.stderr))
+  if (badData(ran.stderr, make))
     throw new RawError('dcraw_emu found corrupted or missing data', 'unreadable');
   const written = join(cwd, output);
   if (!existsSync(written) || statSync(written).size === 0)
@@ -662,7 +672,16 @@ export async function withDevelopedRaw<T>(
       : { width: 0, height: 0 };
     if (developer === 'libraw' || program === undefined) {
       if (deps.tools === undefined) throw new RawError('no LibRaw build', 'unavailable');
-      await decodeRaw(deps.tools, run, dir.root, input, 'out.tiff', develop, sixteenBit);
+      await decodeRaw(
+        deps.tools,
+        run,
+        dir.root,
+        input,
+        'out.tiff',
+        develop,
+        sixteenBit,
+        camera.make
+      );
       return await use(dir.path('out.tiff'), camera, { decoder: DECODER_LABEL, sidecar: false });
     }
     const developed = await developExternal(

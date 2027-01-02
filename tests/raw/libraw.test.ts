@@ -17,6 +17,7 @@ import {
   resolveLibRaw,
   withDevelopedRaw,
   type RawDevelop,
+  type Runner,
 } from '@editmamei/raw/libraw.ts';
 import { FAKE_TOOLS, fakeLibRaw } from '../fixtures/fake-libraw.ts';
 
@@ -205,7 +206,7 @@ describe('identifyRaw', () => {
 });
 
 describe('decodeRaw', () => {
-  const decode = (stderr: string) =>
+  const decodeAs = (make: string | undefined, stderr: string) =>
     decodeRaw(
       FAKE_TOOLS,
       fakeLibRaw({ stderr }).run,
@@ -213,16 +214,50 @@ describe('decodeRaw', () => {
       'in.nef',
       'out.tiff',
       base,
-      true
+      true,
+      make
     ).catch((e) => e);
 
-  it('refuses the picture LibRaw wrote of data it could not make sense of', async () => {
+  const decode = (stderr: string) => decodeAs('Nikon', stderr);
+
+  it('refuses the picture LibRaw wrote of a Nikon file it could not make sense of', async () => {
     for (const said of ['in.nef: data corrupted at 12345', 'in.nef: unexpected end of file']) {
       const error = await decode(`${said}\n`);
       expect(error, said).toBeInstanceOf(RawError);
       expect(error.kind, said).toBe('unreadable');
       expect(error.message).not.toContain('12345');
     }
+  });
+
+  it('takes the picture of another camera, where LibRaw says corrupted of good files too', async () => {
+    for (const make of ['Apple', 'Sony', undefined])
+      expect(await decodeAs(make, 'in.dng: data corrupted at 12345\n'), make).toBeUndefined();
+  });
+
+  it('refuses a file that is cut off, whatever the camera', async () => {
+    for (const make of ['Apple', 'NIKON CORPORATION', undefined])
+      expect((await decodeAs(make, 'in.dng: unexpected end of file\n')).kind, make).toBe(
+        'unreadable'
+      );
+  });
+
+  it('goes by the camera that the file names', async () => {
+    const libraw = (make: string) => {
+      const fake = fakeLibRaw({ stderr: 'in.dng: data corrupted at 12345\n' });
+      return {
+        tools: FAKE_TOOLS,
+        run: (async (program, args, options) => {
+          const ran = await fake.run(program, args, options);
+          return { ...ran, stdout: ran.stdout.replace('Canon', make) };
+        }) as Runner,
+      };
+    };
+    const source = join(tmp(), 'a.dng');
+    writeFileSync(source, 'raw');
+    const open = (make: string) =>
+      withDevelopedRaw(libraw(make), source, base, true, async (_t, camera) => camera.make);
+    expect(await open('Apple')).toBe('Apple');
+    await expect(open('Nikon')).rejects.toMatchObject({ kind: 'unreadable' });
   });
 
   it('takes the picture when LibRaw warned of something else', async () => {

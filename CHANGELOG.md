@@ -35,7 +35,8 @@ earlier versions are preserved in the archived wiki repository's
 - **PhotoCraft says why it can't open a photo from another drive or folder.** A JPEG, PNG or PSD outside the folders PhotoCraft may read got
   a raw error. Now `open_photo` and `place_image` name those folders and say what to do: move the file, or allow its folder.
 - **A raw photo that LibRaw can't read no longer opens as colored noise.** A Nikon high efficiency NEF did, and the answer said that it
-  worked. A raw file that LibRaw calls corrupted or cut off is now refused, also when the damage is small.
+  worked. It is now refused, and so is any raw file that is cut off. A Nikon raw with a little damage is refused too.
+- **Good iPhone ProRAW photos open through Remote control.** Some were refused as unreadable, though nothing was wrong with them.
 - **A new canvas with a name or a colored background opens when your designs are set to GIMP.** GIMP can't start one, so the call was
   refused. It now starts in another editor you have, and the answer says which.
 - **A search for Photoshop that hangs no longer holds up your other editors.** Each step of it now has a time limit, and the search goes on
@@ -1153,8 +1154,7 @@ earlier versions are preserved in the archived wiki repository's
     client, and stays off until it says yes.
   - `editmamei config set telemetry.features false`, or **Share feature names** in Claude Desktop.
     Turning off usage stats stops it too. See [privacy](docs/privacy.md).
-- **Delete several GIMP filters in one call.** `gimp_filter` op=delete takes `filter_ids`, up to
-  100. If any id is unknown, nothing is deleted.
+- **Delete several GIMP filters in one call.** `gimp_filter` op=delete takes `filter_ids`, up to 100. If any id is unknown, nothing is deleted.
 
 ### Fixed
 

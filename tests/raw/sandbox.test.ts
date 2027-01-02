@@ -135,7 +135,7 @@ describe('a run', () => {
       ).run();
     expect((await ends('return 2;')).code).toBe(2);
     expect((await ends("throw new Error('unreachable');")).code).toBeNull();
-    // decodeRaw reads this, and refuses the picture.
+    // decodeRaw reads this, and refuses the picture of a Nikon.
     const ran = await ends("printErr('in.nef: data corrupted at 2021892'); return 0;");
     expect(ran).toMatchObject({ code: 0, timedOut: false });
     expect(ran.stderr).toContain('in.nef: data corrupted at 2021892');
