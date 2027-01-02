@@ -84,6 +84,8 @@ earlier versions are preserved in the archived wiki repository's
 - **A photo that is open in another program no longer keeps the photo folder busy.** When it was deleted in your account, Editmamei
   Desktop tried every 2 seconds to move it to the Recycle Bin and told you nothing. Cloud photos now names the file, and it goes once
   the other program lets go of it.
+- **The copy of a raw photo no longer stays on your disk for good when Photoshop takes too long to open it.** With Remote control, each
+  such try left a copy of the photo in the temporary folder. Copies older than a day now go when the next raw photo is opened.
 
 ## [Editmamei Desktop 0.12.8] — 2026-12-30
 

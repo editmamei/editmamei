@@ -1,9 +1,19 @@
-import { describe, it, expect, vi, afterEach } from 'vitest';
-import { readFile, readdir, mkdtemp as realMkdtemp } from 'node:fs/promises';
+import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
+import {
+  mkdir,
+  readFile,
+  readdir,
+  rm,
+  symlink,
+  utimes,
+  writeFile,
+  mkdtemp as realMkdtemp,
+} from 'node:fs/promises';
 import { tmpdir, homedir } from 'node:os';
 import { join } from 'node:path';
 import {
   TempDir,
+  removeOldTempDirs,
   userOwnedTempRoot,
   __setFsOpsForTests,
   __resetForTests,
@@ -249,5 +259,60 @@ describe('userOwnedTempRoot', () => {
     if (process.platform !== 'darwin') return;
     const root = userOwnedTempRoot();
     expect(root).toBe(join(homedir(), 'Library', 'Caches', 'editmamei', 'tmp'));
+  });
+});
+
+describe('removeOldTempDirs', () => {
+  const HOUR = 60 * 60 * 1000;
+  let root: string;
+  beforeEach(async () => {
+    root = await realMkdtemp(join(tmpdir(), 'editmamei-test-'));
+  });
+  afterEach(() => rm(root, { recursive: true, force: true }));
+
+  /** A folder with a file in it, last changed so many hours ago. */
+  async function folder(name: string, hours: number): Promise<string> {
+    const at = join(root, name);
+    await mkdir(at);
+    await writeFile(join(at, 'in.nef'), 'raw');
+    await age(at, hours);
+    return at;
+  }
+  const age = (at: string, hours: number) => {
+    const then = new Date(Date.now() - hours * HOUR);
+    return utimes(at, then, then);
+  };
+
+  it('removes only folders of this name that are older', async () => {
+    await folder('editmamei-raw-old', 25);
+    await folder('editmamei-raw-new', 23);
+    await folder('editmamei-script-old', 25);
+    await folder('my-editmamei-raw-old', 25);
+    await writeFile(join(root, 'editmamei-raw-file'), 'a file');
+    await age(join(root, 'editmamei-raw-file'), 25);
+    await removeOldTempDirs('editmamei-raw-', 24 * HOUR, root);
+    expect((await readdir(root)).sort()).toEqual([
+      'editmamei-raw-file',
+      'editmamei-raw-new',
+      'editmamei-script-old',
+      'my-editmamei-raw-old',
+    ]);
+  });
+
+  it('follows no link, neither one of this name nor one in a folder that goes', async () => {
+    const theirs = await folder('photos', 25);
+    await symlink(theirs, join(root, 'editmamei-raw-link'), 'junction');
+    const old = await folder('editmamei-raw-old', 25);
+    await symlink(theirs, join(old, 'link'), 'junction');
+    await age(old, 25);
+    // An age that is over for everything, also for the link itself.
+    await removeOldTempDirs('editmamei-raw-', -HOUR, root);
+    expect((await readdir(root)).sort()).toEqual(['editmamei-raw-link', 'photos']);
+    expect(await readdir(theirs)).toEqual(['in.nef']);
+  });
+
+  it('says nothing when there is no such place', async () => {
+    const none = join(root, 'none');
+    await expect(removeOldTempDirs('editmamei-raw-', HOUR, none)).resolves.toBeUndefined();
   });
 });
