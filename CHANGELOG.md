@@ -63,6 +63,8 @@ earlier versions are preserved in the archived wiki repository's
   Before, its buttons could stay grey until you restarted the app.
 - **The question before you sign out goes away when someone else signs in to Editmamei Desktop.** So does the reason why an earlier try
   did not work. When only the computer's key could not be deleted, the app no longer says that the computer is still in your account.
+- **A problem report can be sent while the editing engine hangs.** **Send** in Editmamei Desktop waited for the engine without an end. The
+  report now goes without the engine's part after 10 seconds, and keeps the app's log when the engine's answer can't be read.
 
 ## [Editmamei Desktop 0.12.8] — 2026-12-30
 
