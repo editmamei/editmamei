@@ -77,7 +77,7 @@ describe.each(OPS)('%s and a layer with no pixels', (_name, binding, tool) => {
         code: 'bad_input',
         message: expect.stringMatching(
           new RegExp(
-            `^"${layer}" is an adjustment layer, .* name the .*layer in layer.*Nothing was changed\\.$`
+            `^"${layer}" is an adjustment layer, .* name the .*layer in layer.*Nothing was edited\\.$`
           )
         ),
       });

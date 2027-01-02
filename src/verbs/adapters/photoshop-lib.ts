@@ -44,7 +44,7 @@ return {found:f(app.activeDocument)!==null};`
 /**
  * Move the active layer into the group `group`, at its top: the layer itself, as another one can
  * have its name. Photoshop refuses ElementPlacement.INSIDE for a group, so one goes in beside a
- * layer made for it. A move that fails leaves the layer where it was.
+ * layer made for it. A move that fails leaves the layer where it was, or says that it could not.
  */
 export async function moveActiveIntoGroup(ctx: BindContext, group: unknown): Promise<void> {
   await script(
@@ -56,7 +56,8 @@ try{
 if(l.typename==='LayerSet'){var spot=g.artLayers.add();try{l.move(spot,ElementPlacement.PLACEBEFORE);}finally{spot.remove();}d.activeLayer=l;}
 else l.move(g,ElementPlacement.INSIDE);
 if(l.parent.typename!=='LayerSet'||l.parent.id!==g.id)throw new Error('Photoshop did not move "'+l.name+'" into "'+g.name+'".');
-}catch(e){try{d.activeHistoryState=was;d.activeLayer=l;}catch(eBack){}throw e;}
+}catch(e){try{d.activeHistoryState=was;}catch(eBack){var x=new Error(String(e.message).replace(/[.]$/,'')+'. The document could not be put back and may be partly changed.');x.number=e.number;throw x;}
+try{d.activeLayer=l;}catch(eSel){}throw e;}
 return {moved:true};`
   );
 }
@@ -361,7 +362,7 @@ export async function refuseAdjustment(
   const r = (await script(ctx, adjustmentScript(together))) as { adjustment?: unknown } | undefined;
   if (typeof r?.adjustment !== 'string') return;
   throw new VerbError(
-    `"${r.adjustment}" is an adjustment layer, ${why}: name the photo layer in layer${instead}. Nothing was changed.`,
+    `"${r.adjustment}" is an adjustment layer, ${why}: name the photo layer in layer${instead}. Nothing was edited.`,
     'bad_input',
     { fields: ['layer'] }
   );

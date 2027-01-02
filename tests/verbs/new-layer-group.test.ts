@@ -169,4 +169,17 @@ describe('a new layer that goes into a group in Photoshop', () => {
       expect(ps.doc.activeLayer.id).toBe(30);
     }
   );
+
+  it('says so when the failed move could not be put back either', async () => {
+    const ps = photoshop({ refuses: 'throws' });
+    Object.defineProperty(ps.doc, 'activeHistoryState', {
+      get: () => ({}),
+      set: () => {
+        throw new Error('That state is gone');
+      },
+    });
+    await expect(makers[1]![1].run(makers[1]![2], ps.ctx)).rejects.toThrow(
+      'Move is not available. The document could not be put back and may be partly changed.'
+    );
+  });
 });
