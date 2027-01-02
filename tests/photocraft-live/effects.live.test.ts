@@ -12,6 +12,7 @@ import { encodePng } from '@editmamei/verbs/reference/image.ts';
 import {
   apart,
   CALL_TIMEOUT_MS,
+  closeAfter,
   colorAt,
   LiveDoc,
   liveSettings,
@@ -71,7 +72,7 @@ const live = (name: string, run: (d: LiveDoc) => Promise<void>) =>
       try {
         await run(d);
       } finally {
-        await engine.call('close_photo', { document: d.id });
+        await closeAfter(engine, d.id);
       }
     },
     CALL_TIMEOUT_MS

@@ -24,6 +24,7 @@ import {
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { afterEach } from 'vitest';
 import { Client } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { decodeImage, type RgbaImage } from '@editmamei/verbs/reference/image.ts';
@@ -56,7 +57,7 @@ export interface LiveEngine {
   ok(name: string, args?: Record<string, unknown>): Promise<ToolResult>;
   /** How the engine loaded PhotoCraft (its boot log line), or null when it did not. */
   photoCraftLoad(): Promise<{ mode: string; cli: string } | null>;
-  /** Stop the engine, and remove its home when it is a scratch folder. */
+  /** Stop the engine, and remove its home when it is a scratch folder and every test passed. */
   close(): Promise<void>;
 }
 
@@ -67,6 +68,19 @@ export function textOf(r: ToolResult): string {
     .join(' ')
     .slice(0, 800);
 }
+
+/** How each test of this file ended, for `keepsHome`. Registered here, so for every file here. */
+const ended: (string | undefined)[] = [];
+afterEach((ctx) => {
+  ended.push(ctx.task.result?.state);
+});
+
+/**
+ * Whether a scratch home stays after its file, for the engine's log in it: when a test failed, and
+ * when none got to run, because the start itself failed.
+ */
+export const keepsHome = (states: readonly (string | undefined)[]): boolean =>
+  states.length === 0 || states.includes('fail');
 
 /** The home folder for one engine, and whether it is a scratch folder this suite made. */
 export function liveHome(label: string): { home: string; scratch: boolean } {
@@ -146,6 +160,10 @@ export async function startEngine(
       await client.close();
       // Only a folder this suite made; a named home belongs to whoever named it.
       if (!scratch) return;
+      if (keepsHome(ended)) {
+        console.warn(`a test failed: the engine's log is kept in ${logDir}`);
+        return;
+      }
       try {
         rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 });
       } catch (e) {
@@ -185,6 +203,21 @@ export async function openInPhotoCraft(engine: LiveEngine, file: string): Promis
     throw new Error(`open_photo returned no PhotoCraft document id: ${JSON.stringify(r)}`);
   }
   return document;
+}
+
+/**
+ * Close a document when a test is over, passed or failed. A close that fails is written to the log
+ * and not thrown: in a `finally` it would take the place of the test's own failure.
+ */
+export async function closeAfter(
+  engine: Pick<LiveEngine, 'call'>,
+  document: string
+): Promise<void> {
+  const why = await engine.call('close_photo', { document }).then(
+    (r) => (r.isError ? textOf(r) : undefined),
+    (e: unknown) => (e instanceof Error ? e.message : String(e))
+  );
+  if (why !== undefined) console.warn(`could not close ${document}: ${why}`);
 }
 
 export function readImage(path: string): RgbaImage {

@@ -10,6 +10,7 @@ import { fileFacts } from '@editmamei/editors/photocraft/file-facts.ts';
 import { encodePng, type RgbaImage } from '@editmamei/verbs/reference/image.ts';
 import {
   CALL_TIMEOUT_MS,
+  closeAfter,
   liveSettings,
   openInPhotoCraft,
   readImage,
@@ -89,7 +90,7 @@ async function withPhoto(run: (document: string) => Promise<void>, file = square
   try {
     await run(document);
   } finally {
-    await engine.call('close_photo', { document });
+    await closeAfter(engine, document);
   }
 }
 

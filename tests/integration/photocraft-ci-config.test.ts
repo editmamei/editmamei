@@ -12,6 +12,46 @@ import config from '../../vitest.config.ts';
 const REPO_ROOT = resolve(import.meta.dirname, '..', '..');
 const read = (rel: string) => readFileSync(join(REPO_ROOT, rel), 'utf8').replace(/\r\n/g, '\n');
 
+function jobIn(workflow: string, name: string): string {
+  const header = `\n  ${name}:\n`;
+  const start = workflow.indexOf(header);
+  expect(start, `${name} is defined`).toBeGreaterThan(-1);
+  return '\n' + workflow.slice(start + header.length).split(/\n {2}[a-z][a-z0-9-]*:\n/)[0];
+}
+
+const lines = (text: string, key: string) =>
+  text.split('\n').filter((line) => line.includes(key) && !/^\s*#/.test(line));
+
+/** What a merge rule matches: the name as GitHub shows it, not the job's key. */
+const RENDERED = {
+  'photocraft-windows': 'photocraft-live (windows)',
+  'photocraft-macos': 'photocraft-live (macos, advisory)',
+  'photocraft-linux': 'photocraft-live (linux ${{ matrix.package }}, advisory)',
+};
+
+/** Every job runs the suite, under its name, with the checks of what it found switched on. */
+function expectJobsCheck(workflow: string) {
+  for (const [key, name] of Object.entries(RENDERED)) {
+    const job = jobIn(workflow, key);
+    expect(lines(job, '    name: ')[0]).toBe(`    name: ${name}`);
+    // The whole step: an `if:` on it would leave a green job that tested nothing.
+    expect(job).toContain(
+      '\n\n      - name: photocraft-live suite\n        run: npm run test:photocraft\n\n'
+    );
+    // The suite reads a blank value as "do not check".
+    expect(lines(job, 'EDITMAMEI_PC_LIVE_EXPECT_SOURCE')).toEqual([
+      expect.stringMatching(
+        /^ {6}EDITMAMEI_PC_LIVE_EXPECT_SOURCE: (?:install|\$\{\{ matrix\.source \}\})$/
+      ),
+    ]);
+  }
+  // Set once, for every job: a second line anywhere would be an override.
+  expect(lines(workflow, 'EDITMAMEI_PC_LIVE_EXPECT_VERSION')).toEqual([
+    expect.stringMatching(/^ {2}EDITMAMEI_PC_LIVE_EXPECT_VERSION: \d+\.\d+\.\d+$/),
+  ]);
+  expect(lines(workflow, 'EDITMAMEI_PC_LIVE_MODE')).toEqual(['  EDITMAMEI_PC_LIVE_MODE: auto']);
+}
+
 describe('the live PhotoCraft suite is opt-in', () => {
   it('npm test excludes tests/photocraft-live (this run did not name it)', () => {
     expect(config.test?.exclude).toContain('tests/photocraft-live/**');
@@ -26,12 +66,7 @@ describe('the live PhotoCraft suite is opt-in', () => {
 describe('photocraft.yml runs the live suite on every pull request that touches PhotoCraft', () => {
   const workflow = read('.github/workflows/photocraft.yml');
   const pathsBlock = workflow.match(/pull_request:\n\s+paths:\n((?:\s+- '[^']+'\n)+)/);
-  const job = (name: string) => {
-    const header = `\n  ${name}:\n`;
-    const start = workflow.indexOf(header);
-    expect(start, `${name} is defined`).toBeGreaterThan(-1);
-    return '\n' + workflow.slice(start + header.length).split(/\n {2}[a-z][a-z0-9-]*:\n/)[0];
-  };
+  const job = (name: string) => jobIn(workflow, name);
 
   it.each([
     'src/backends/photocraft/**',
@@ -65,6 +100,37 @@ describe('photocraft.yml runs the live suite on every pull request that touches 
       expect(job(name)).toMatch(/\n {8}run: npm run test:photocraft\n/);
     }
     expect(workflow.match(/run: npm run test:photocraft\n/g)).toHaveLength(3);
+  });
+
+  it('every job has its name, runs the suite whatever happened, and checks what it found', () => {
+    expectJobsCheck(workflow);
+    expect(job('photocraft-linux').match(/\n {10}- package: \S+\n {12}source: \S+/g)).toEqual([
+      '\n          - package: deb\n            source: path',
+      expect.stringContaining('- package: appimage\n            source: appimage'),
+    ]);
+  });
+
+  it.each([
+    ['a renamed job', 'name: photocraft-live (windows)', 'name: photocraft (windows)'],
+    [
+      'a condition on the test step',
+      '      - name: photocraft-live suite\n',
+      "      - name: photocraft-live suite\n        if: runner.os == 'Linux'\n",
+    ],
+    [
+      'a blank source on a job',
+      'EDITMAMEI_PC_LIVE_EXPECT_SOURCE: install',
+      "EDITMAMEI_PC_LIVE_EXPECT_SOURCE: ''",
+    ],
+    [
+      'a blank version on a job',
+      '      EDITMAMEI_PC_LIVE_EXPECT_SOURCE: install\n',
+      "      EDITMAMEI_PC_LIVE_EXPECT_SOURCE: install\n      EDITMAMEI_PC_LIVE_EXPECT_VERSION: ''\n",
+    ],
+    ['no mode', '  EDITMAMEI_PC_LIVE_MODE: auto\n', ''],
+  ])('notices %s', (_, from, to) => {
+    expect(workflow).toContain(from);
+    expect(() => expectJobsCheck(workflow.replace(from, to))).toThrow();
   });
 
   it('every job names how PhotoCraft must be found, and the release it installed', () => {

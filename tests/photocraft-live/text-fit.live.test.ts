@@ -8,6 +8,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { encodePng, type RgbaImage } from '@editmamei/verbs/reference/image.ts';
 import {
   CALL_TIMEOUT_MS,
+  closeAfter,
   liveSettings,
   openInPhotoCraft,
   readImage,
@@ -43,7 +44,7 @@ async function withBlank(run: (document: string) => Promise<void>): Promise<void
   try {
     await run(document);
   } finally {
-    await engine.call('close_photo', { document });
+    await closeAfter(engine, document);
   }
 }
 
@@ -266,7 +267,7 @@ describe('PhotoCraft text fit', () => {
           expect(again.structuredContent!.size_px).toBe(r.size_px);
           expect(ink(await picture(document, `ppi-${ppi}-again`))).toEqual(at);
         } finally {
-          await engine.call('close_photo', { document });
+          await closeAfter(engine, document);
         }
       }
       expect(Math.abs(sizes[0]! - sizes[1]!)).toBeLessThanOrEqual(1);

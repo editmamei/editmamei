@@ -9,6 +9,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { encodePng, type RgbaImage } from '@editmamei/verbs/reference/image.ts';
 import {
   CALL_TIMEOUT_MS,
+  closeAfter,
   liveSettings,
   openInPhotoCraft,
   readImage,
@@ -106,7 +107,7 @@ describe('PhotoCraft masks', () => {
         expect(at(170, 80)).toBeLessThanOrEqual(3);
         expect(at(5, 5)).toBeLessThanOrEqual(3);
       } finally {
-        await engine.call('close_photo', { document });
+        await closeAfter(engine, document);
       }
     },
     CALL_TIMEOUT_MS
@@ -161,7 +162,7 @@ describe('PhotoCraft masks', () => {
         expect(at(110, 80)).toBeLessThanOrEqual(5);
         expect(at(180, 140)).toBeLessThanOrEqual(3);
       } finally {
-        await engine.call('close_photo', { document });
+        await closeAfter(engine, document);
       }
     },
     CALL_TIMEOUT_MS
@@ -219,7 +220,7 @@ describe('PhotoCraft masks', () => {
         expect(at(170, 110)).toBeLessThanOrEqual(3);
         expect(at(20, 20)).toBeLessThanOrEqual(3);
       } finally {
-        await engine.call('close_photo', { document });
+        await closeAfter(engine, document);
       }
     },
     CALL_TIMEOUT_MS
@@ -264,7 +265,7 @@ describe('PhotoCraft masks', () => {
         expect(at(100, 30)).toBeLessThanOrEqual(3);
         expect(at(150, 100)).toBeLessThanOrEqual(3);
       } finally {
-        await engine.call('close_photo', { document });
+        await closeAfter(engine, document);
       }
     },
     CALL_TIMEOUT_MS

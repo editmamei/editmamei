@@ -8,6 +8,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { encodePng, type RgbaImage } from '@editmamei/verbs/reference/image.ts';
 import {
   CALL_TIMEOUT_MS,
+  closeAfter,
   liveSettings,
   openInPhotoCraft,
   requireMode,
@@ -72,7 +73,7 @@ describe('an edit of the tones in PhotoCraft', () => {
       try {
         expect(warningOf(await engine.ok('add_adjustment', { ...edit, document }))).toMatch(says);
       } finally {
-        await engine.call('close_photo', { document });
+        await closeAfter(engine, document);
       }
     },
     CALL_TIMEOUT_MS
@@ -94,7 +95,7 @@ describe('an edit of the tones in PhotoCraft', () => {
         });
         expect(warningOf(r)).toMatch(/near white now/);
       } finally {
-        await engine.call('close_photo', { document });
+        await closeAfter(engine, document);
       }
     },
     CALL_TIMEOUT_MS
@@ -118,7 +119,7 @@ describe('without a module', () => {
         const tools = await engine.ok('tool_guide');
         expect(JSON.stringify(tools.structuredContent)).toContain('add_adjustment');
       } finally {
-        await engine.call('close_photo', { document });
+        await closeAfter(engine, document);
       }
     },
     CALL_TIMEOUT_MS

@@ -12,6 +12,7 @@ import { encodePng } from '@editmamei/verbs/reference/image.ts';
 import { compare } from '@editmamei/verbs/reference/metrics.ts';
 import {
   CALL_TIMEOUT_MS,
+  closeAfter,
   liveSettings,
   openInPhotoCraft,
   readImage,
@@ -55,7 +56,7 @@ describe('PhotoCraft edits match the reference', () => {
         expect(d.sameSize).toBe(true);
         expect(d.max).toBeLessThanOrEqual(1);
       } finally {
-        await engine.call('close_photo', { document });
+        await closeAfter(engine, document);
       }
     },
     CALL_TIMEOUT_MS
@@ -104,7 +105,7 @@ describe('PhotoCraft edits match the reference', () => {
             expect(d.visible).toBeLessThanOrEqual(c.name.includes('ellipse') ? 0.005 : 0.002);
           }
         } finally {
-          await engine.call('close_photo', { document });
+          await closeAfter(engine, document);
         }
       },
       CALL_TIMEOUT_MS
@@ -128,7 +129,7 @@ describe('PhotoCraft preview', () => {
         expect(s.scale).toBeCloseTo(long, 2);
         expect(String(s.positions)).toContain(`${chart.width}x${chart.height}`);
       } finally {
-        await engine.call('close_photo', { document });
+        await closeAfter(engine, document);
       }
     },
     CALL_TIMEOUT_MS

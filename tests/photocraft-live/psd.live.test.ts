@@ -12,6 +12,7 @@ import { encodePng } from '@editmamei/verbs/reference/image.ts';
 import { compare } from '@editmamei/verbs/reference/metrics.ts';
 import {
   CALL_TIMEOUT_MS,
+  closeAfter,
   liveSettings,
   openInPhotoCraft,
   readImage,
@@ -101,7 +102,7 @@ describe('PhotoCraft export and the PSD round trip', () => {
         expect(d.sameSize).toBe(true);
         expect(d.max).toBeLessThanOrEqual(1);
       } finally {
-        await engine.call('close_photo', { document: reopened ?? document });
+        await closeAfter(engine, reopened ?? document);
       }
     },
     CALL_TIMEOUT_MS
@@ -135,7 +136,7 @@ describe('PhotoCraft export and the PSD round trip', () => {
         // Flattened copies leave the open document as it was: still layered, still the PNG chart.
         expect((await layers(document)).length).toBe(3);
       } finally {
-        await engine.call('close_photo', { document });
+        await closeAfter(engine, document);
       }
     },
     CALL_TIMEOUT_MS
@@ -155,7 +156,7 @@ describe('PhotoCraft export and the PSD round trip', () => {
         expect(textOf(r)).toContain(engine.writeRoot);
         expect(existsSync(outside)).toBe(false);
       } finally {
-        await engine.call('close_photo', { document });
+        await closeAfter(engine, document);
       }
     },
     CALL_TIMEOUT_MS
