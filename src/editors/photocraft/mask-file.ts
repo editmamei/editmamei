@@ -17,7 +17,7 @@ import {
 import { dirname, resolve } from 'node:path';
 import { PhotoCraftError, type PhotoCraftBackend } from '../../backends/photocraft/backend.js';
 import type { DecodedImage } from '../../detection/runtime.js';
-import { decodePng, encodeGrayPng } from './image.js';
+import { decodePng, encodeGrayPng, pngPixelBits } from './image.js';
 import { readActive } from './inspect.js';
 import { layerState, pick } from './layers.js';
 import { loadMask } from './select.js';
@@ -31,9 +31,6 @@ export const MAX_MASK_SIDE_PX = 30_000;
 export const MAX_MASK_PIXELS = 64_000_000;
 /** The most bytes a mask's pixel data may inflate to (a 16-bit or many-channel PNG is larger). */
 export const MAX_MASK_RAW_BYTES = 256 * 1024 * 1024;
-
-/** Bytes a pixel takes, by PNG color type (gray, RGB, gray-alpha, RGBA), at 8 bits. */
-const PNG_CHANNELS: Record<number, number> = { 0: 1, 2: 3, 4: 2, 6: 4 };
 
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
@@ -54,9 +51,10 @@ export function maskPngSize(buf: Buffer): { width: number; height: number } {
   ) {
     throw new PhotoCraftError('The mask file is not a PNG. Nothing was changed.', 'bad_input');
   }
-  if ((buf[24] !== 8 && buf[24] !== 16) || !(buf[25] in PNG_CHANNELS) || buf[28] !== 0) {
+  const bits = pngPixelBits(buf[25], buf[24]);
+  if (!bits || buf[28] !== 0) {
     throw new PhotoCraftError(
-      'The mask PNG is of a kind that is not read here (fewer than 8 bits, a color palette, or interlaced). Save it as an 8-bit grayscale PNG, not interlaced. Nothing was changed.',
+      'The mask PNG is of a kind that is not read here (interlaced, or damaged). Save it as an 8-bit grayscale PNG, not interlaced. Nothing was changed.',
       'bad_input'
     );
   }
@@ -65,7 +63,7 @@ export function maskPngSize(buf: Buffer): { width: number; height: number } {
   if (!width || !height) {
     throw new PhotoCraftError('The mask PNG has no pixels. Nothing was changed.', 'bad_input');
   }
-  const rawBytes = height * (width * PNG_CHANNELS[buf[25]] * (buf[24] / 8) + 1);
+  const rawBytes = height * (Math.ceil((width * bits) / 8) + 1);
   if (
     width > MAX_MASK_SIDE_PX ||
     height > MAX_MASK_SIDE_PX ||

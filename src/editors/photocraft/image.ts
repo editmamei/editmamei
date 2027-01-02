@@ -80,9 +80,19 @@ export function encodeGrayPng(gray: Uint8Array, width: number, height: number): 
 /** The most pieces of pixel data a PNG may come in: each takes memory, however small it is. */
 const MAX_IDAT_CHUNKS = 500_000;
 
+/** Samples a pixel has, by PNG color type: gray, RGB, palette, gray-alpha, RGBA. */
+const PNG_SAMPLES: Record<number, number> = { 0: 1, 2: 3, 3: 1, 4: 2, 6: 4 };
+
+/** Bits a pixel takes in a PNG of this color type and bit depth, or undefined for a pair a PNG can't have. */
+export function pngPixelBits(type: number, depth: number): number | undefined {
+  const depths = type === 0 ? [1, 2, 4, 8, 16] : type === 3 ? [1, 2, 4, 8] : [8, 16];
+  return type in PNG_SAMPLES && depths.includes(depth) ? PNG_SAMPLES[type]! * depth : undefined;
+}
+
 /**
- * Decode a PNG to RGBA: 8- or 16-bit (16 keeps the high byte), gray, gray-alpha, RGB or RGBA,
- * not interlaced. What PhotoCraft writes for a composite or a channel.
+ * Decode a PNG to RGBA: gray, gray-alpha, RGB or RGBA at 8 or 16 bits (16 keeps the high byte), gray
+ * at 1, 2 or 4 bits, or a color palette; not interlaced. PhotoCraft writes 8-bit ones for a
+ * composite or a channel; a mask file can be any of them.
  */
 export function decodePng(buf: Buffer): DecodedImage {
   let p = 8;
@@ -92,6 +102,8 @@ export function decodePng(buf: Buffer): DecodedImage {
     type = 0,
     interlace = 0;
   const idat: Buffer[] = [];
+  let palette: Buffer = Buffer.alloc(0);
+  let paletteAlpha: Buffer = Buffer.alloc(0);
   while (p + 8 <= buf.length) {
     const len = buf.readUInt32BE(p);
     const kind = buf.toString('ascii', p + 4, p + 8);
@@ -104,6 +116,10 @@ export function decodePng(buf: Buffer): DecodedImage {
       depth = d[8];
       type = d[9];
       interlace = d[12];
+    } else if (kind === 'PLTE') {
+      palette = d;
+    } else if (kind === 'tRNS') {
+      paletteAlpha = d;
     } else if (kind === 'IDAT') {
       if (len > 0) idat.push(d);
       if (idat.length > MAX_IDAT_CHUNKS) throw new Error('Damaged PNG (in too many pieces).');
@@ -111,12 +127,14 @@ export function decodePng(buf: Buffer): DecodedImage {
     if (kind === 'IEND') break;
     p += 12 + len;
   }
-  const channels = ({ 0: 1, 2: 3, 4: 2, 6: 4 } as Record<number, number>)[type];
-  if (!w || !h || !channels || (depth !== 8 && depth !== 16) || interlace) {
+  const channels = PNG_SAMPLES[type];
+  const bits = pngPixelBits(type, depth);
+  if (!w || !h || !channels || !bits || interlace) {
     throw new Error(`Unsupported PNG (type ${type}, ${depth}-bit, interlace ${interlace}).`);
   }
-  const bpp = channels * (depth / 8);
-  const stride = w * bpp;
+  // Filters look back a whole pixel, and at least a byte where pixels share one.
+  const bpp = Math.max(1, bits / 8);
+  const stride = Math.ceil((w * bits) / 8);
   // Inflate no more than the header's size: a small file must not expand without bound.
   const size = h * (stride + 1);
   let raw: Buffer;
@@ -149,8 +167,30 @@ export function decodePng(buf: Buffer): DecodedImage {
       raw[src + x] = v & 255;
     }
   }
-  const step = depth / 8;
   const out = new Uint8Array(w * h * 4);
+  if (type === 3 || depth < 8) {
+    const colors = Math.floor(palette.length / 3);
+    const top = 2 ** depth - 1;
+    for (let y = 0, o = 0; y < h; y++) {
+      const row = y * (stride + 1) + 1;
+      for (let x = 0; x < w; x++, o += 4) {
+        const bit = x * depth;
+        const v = (raw[row + (bit >> 3)] >> (8 - depth - (bit & 7))) & top;
+        if (type === 3) {
+          if (v >= colors) throw new Error('Damaged PNG (a color outside its palette).');
+          out[o] = palette[v * 3];
+          out[o + 1] = palette[v * 3 + 1];
+          out[o + 2] = palette[v * 3 + 2];
+          out[o + 3] = v < paletteAlpha.length ? paletteAlpha[v] : 255;
+        } else {
+          out[o] = out[o + 1] = out[o + 2] = (v * 255) / top;
+          out[o + 3] = 255;
+        }
+      }
+    }
+    return { width: w, height: h, data: out };
+  }
+  const step = depth / 8;
   for (let i = 0, o = 0; i < w * h; i++, o += 4) {
     const s = i * bpp + Math.floor(i / w) + 1;
     const v = (k: number) => raw[s + k * step];

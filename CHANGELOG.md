@@ -65,6 +65,9 @@ earlier versions are preserved in the archived wiki repository's
 - **A selection change that leaves nothing is no longer saved as a selection in PhotoCraft.** `modify_selection` with `save_as` saved an
   empty selection when the change left nothing, such as a contract larger than the selection, and said that it worked. It now says that
   nothing was left and saves nothing. The current selection, and a saved one of that name, stay as they were.
+- **Black-and-white and palette masks can be imported in PhotoCraft.** `saved_selection` with `op=import` took only PNG masks of 8 bits or
+  more per channel. It now also takes gray ones of 1, 2 and 4 bits and ones with a color palette, which many programs write for a plain
+  mask.
 
 ## [Editmamei Desktop 0.12.8] — 2026-12-30
 
