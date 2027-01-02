@@ -278,7 +278,7 @@ describe('closing a photo in PhotoCraft', () => {
     expect(first.isError, textOf(first)).toBeFalsy();
     const closed = await e.call('close_photo', { document: 'pc:0', save: false });
     expect(closed.isError, textOf(closed)).toBeFalsy();
-    e.fake.state.documents = e.fake.state.documents.map((d) => ({ ...d, index: d.index - 1 }));
+    expect(e.fake.state.documents.map((d) => d.name)).toEqual(['other.jpg', 'third.jpg']);
     // Work done outside the engine, so that photo 1 has as much to undo as the edit recorded.
     await e.fake.backend.editing(1);
     await e.fake.backend.run('by hand', [{ id: 'layer.new.layer', params: {} }]);

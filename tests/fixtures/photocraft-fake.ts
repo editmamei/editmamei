@@ -450,7 +450,10 @@ export function fakePhotoCraft(opts: FakeOptions = {}) {
         state.current = Number(params.state);
         return { changed: true, current: state.history[state.current], state: state.current };
       case 'file.close':
-        state.documents = state.documents.filter((d) => d.index !== params.document);
+        // PhotoCraft numbers its documents by position: the ones after this take the number before.
+        state.documents = state.documents
+          .filter((d) => d.index !== params.document)
+          .map((d, index) => ({ ...d, index }));
         // A closed duplicate leaves the shared set showing; its number is free for another document.
         if (state.active === params.document) activate(state.documents[0]?.index ?? 0);
         duplicates.delete(Number(params.document));

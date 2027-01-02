@@ -1440,8 +1440,23 @@ export const photocraftCore: AdapterBindings = {
         'closes without saving: use export_photo first'
       );
       const index = docIndex(ctx);
-      const { name } = await closePhoto(photoCraft(), index);
-      return result(`Closed ${name}.`, { closed: index });
+      const { name, moved } = await closePhoto(photoCraft(), index);
+      if (moved === 'unknown') {
+        return result(
+          `Closed ${name}. PhotoCraft may have given the other open photos new ids: read them with inspect what=documents before the next call.`,
+          { closed: index }
+        );
+      }
+      if (!moved.length) return result(`Closed ${name}.`, { closed: index });
+      const ids = moved.map((m) => `${m.name} is pc:${m.to} now (was pc:${m.from})`);
+      return result(`Closed ${name}. Other photos have new ids: ${ids.join('; ')}.`, {
+        closed: index,
+        new_ids: moved.map((m) => ({
+          name: m.name,
+          document: `pc:${m.to}`,
+          was: `pc:${m.from}`,
+        })),
+      });
     }),
   },
   inspect: {
