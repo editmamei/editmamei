@@ -1213,10 +1213,10 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
               return await engine!.withOnePicture(() =>
                 runSteps(
                   {
+                    scope: stepScope,
                     invoke: (name, a) => h.invokeTool(name, a),
                     has,
                     loadedEditors: () => engine!.router.loaded(),
-                    scope: stepScope,
                     ...(opts.stepsServedOnly
                       ? {
                           served: (name: string) => registered.has(name) && has(name),
