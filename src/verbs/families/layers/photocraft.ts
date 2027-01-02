@@ -10,7 +10,6 @@ import {
   type ChannelSource,
 } from '../../../editors/photocraft/apply-image.js';
 import { photoCraft } from '../../../editors/photocraft/connection.js';
-import { requireLocalPath } from '../../../utils/local-path.js';
 import type { Interpolation, Point, Quad } from '../../../editors/photocraft/steps.js';
 import {
   corners,
@@ -27,6 +26,7 @@ import {
   namedBox,
   direct,
   docIndex,
+  localPath,
   openReadable,
   refuseUnsupported,
   result,
@@ -311,7 +311,7 @@ export const photocraftLayers: AdapterBindings = {
       const at = a.at as number[] | undefined;
       const pc = photoCraft();
       const index = docIndex(ctx);
-      const path = requireLocalPath('file_path', a.file_path);
+      const path = localPath('file_path', a.file_path);
       const how = {
         ...(at ? { at: [at[0]!, at[1]!] as Point } : {}),
         ...(sizeOf(a) ? { size: sizeOf(a) } : {}),

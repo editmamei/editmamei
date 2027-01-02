@@ -7,7 +7,7 @@
  */
 import { resolve } from 'node:path';
 import { previewScale } from '../../../core/preview-scale.js';
-import { localPathProblem, requireLocalPath } from '../../../utils/local-path.js';
+import { localPathProblem } from '../../../utils/local-path.js';
 import { photoCraft } from '../../../editors/photocraft/connection.js';
 import { openPhoto } from '../../../editors/photocraft/open-photo.js';
 import { openDeveloped } from '../../../editors/photocraft/develop.js';
@@ -106,6 +106,7 @@ import {
   direct,
   docIndex,
   blendName,
+  localPath,
   openReadable,
   refuseUnsupported,
   result,
@@ -616,7 +617,7 @@ function adjustment(a: Args, current?: Args): { kind: AdjustmentKind; settings: 
       if (PC_LUTS.includes(lut)) return { kind: 'colorLookup', settings: { lut } };
       // A file named with its folder takes the local-path rule; a bare name is refused below.
       if (/\.(cube|3dl)$/i.test(lut) && /[\\/]/.test(lut)) {
-        return { kind: 'colorLookup', settings: { file: requireLocalPath('lut', lut) } };
+        return { kind: 'colorLookup', settings: { file: localPath('lut', lut) } };
       }
       throw new VerbError(
         `PhotoCraft takes an absolute path to a .cube or .3dl file, or one of its own looks: ${PC_LUTS.join(', ')}. Photoshop's listed LUT names aren't in PhotoCraft.`,
@@ -1415,7 +1416,7 @@ async function openRaw(a: Record<string, unknown>): Promise<ToolResult> {
   const pc = photoCraft();
   await pc.connect();
   // One spelling for the check and the read: the system follows a link before a `..` after it.
-  const file_path = resolve(requireLocalPath('file_path', a.file_path));
+  const file_path = resolve(localPath('file_path', a.file_path));
   // PhotoCraft holds this line only for the files that it opens itself.
   if (!pc.insideReadRoots(file_path)) {
     throw new VerbError(pc.outsideReadRoots('Nothing was opened.'), 'bad_input', {
@@ -1443,7 +1444,7 @@ export const photocraftCore: AdapterBindings = {
         return openRaw(a);
       refuseFields(E, 'open_photo', a, ['file_path', 'bit_depth']);
       const pc = photoCraft();
-      const path = requireLocalPath('file_path', a.file_path);
+      const path = localPath('file_path', a.file_path);
       const depth = a.bit_depth === undefined ? undefined : (Number(a.bit_depth) as 8 | 16 | 32);
       const d = await openReadable(pc, path, 'Nothing was opened.', () =>
         openPhoto(pc, path, depth)
@@ -1537,7 +1538,7 @@ export const photocraftCore: AdapterBindings = {
       const raw = a.file_path;
       const bareName =
         typeof raw === 'string' && !raw.startsWith('~') && localPathProblem(raw) === 'relative';
-      const path = bareName ? raw : requireLocalPath('file_path', raw);
+      const path = bareName ? raw : localPath('file_path', raw);
       const only = (field: string, given: boolean, ext: RegExp, what: string) => {
         if (given && !ext.test(path)) {
           throw new VerbError(`${field} is for ${what} files: this file is not one.`, 'bad_input', {

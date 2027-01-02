@@ -46,6 +46,8 @@ earlier versions are preserved in the archived wiki repository's
   new edit on the layer itself.
 - **Going back to a checkpoint without naming one takes the newest in PhotoCraft too.** It was refused there. `inspect what=history` now
   lists the checkpoints made in this session, and closing any photo clears that list.
+- **PhotoCraft takes a file with `%20` or the like in its name.** Such a name was refused, as in Photoshop, which reads it as another
+  name. PhotoCraft reads it as written. This also holds for mask, LUT and raw files there.
 
 ## [Editmamei Desktop 0.12.8] — 2026-12-30
 

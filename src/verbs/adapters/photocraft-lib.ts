@@ -7,6 +7,7 @@ import { resolve } from 'node:path';
 import type { PhotoCraftBackend } from '../../backends/photocraft/backend.js';
 import { asOneCall, asVerbError } from '../../editors/photocraft/connection.js';
 import { BLEND_NAMES } from '../../editors/photocraft/steps.js';
+import { requireLocalPath } from '../../utils/local-path.js';
 import { VerbError, type BindContext, type Binding } from '../types.js';
 
 export const E = 'photocraft' as const;
@@ -28,6 +29,10 @@ export const direct = (run: (a: Args, ctx: BindContext) => Promise<ToolResult>):
     }
   },
 });
+
+/** A file-path field by the engine's local-path rule. PhotoCraft reads `%20` in a name as written. */
+export const localPath = (field: string, value: unknown): string =>
+  requireLocalPath(field, value, { percentAsWritten: true });
 
 /**
  * Run `open` on a file PhotoCraft opens itself. One outside the folders it may read is refused

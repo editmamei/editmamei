@@ -83,6 +83,8 @@ export interface LocalPathOptions {
   platform?: string;
   /** The home directory a leading `~` stands for. */
   home?: string;
+  /** The editor reads `%20` in a name as those characters (PhotoCraft); Photoshop decodes it. */
+  percentAsWritten?: boolean;
 }
 
 /**
@@ -101,7 +103,7 @@ export function requireLocalPath(
       : value;
   switch (localPathProblem(path, platform)) {
     case undefined:
-      return refuseExtendScriptAmbiguity(field, path as string, platform);
+      return refuseAmbiguousName(field, path as string, platform, opts.percentAsWritten === true);
     case 'not_string':
       throw new PathArgumentError(`"${field}" is required and must be a non-empty string.`);
     case 'unc_or_device':
@@ -171,13 +173,18 @@ const WIN32_DEVICE_NAME_RE =
   /^(con|prn|aux|nul|conin\$|conout\$|com[0-9¹²³]|lpt[0-9¹²³])\s*(\..*)?$/i;
 
 /**
- * The checks a Photoshop path needs beyond localPathProblem, because ExtendScript's File and
- * Node's fs would read it differently: a percent-escape (File decodes `%5F` to `_`, so Node would
- * check a different file than Photoshop writes), and on Windows a `:` past the drive (an NTFS
- * alternate data stream) or a device name.
+ * The checks a path needs beyond localPathProblem: on Windows no `:` past the drive (an NTFS
+ * alternate data stream) and no device name, and for Photoshop no percent-escape, because
+ * ExtendScript's File decodes `%5F` to `_`, so Node would check a different file than Photoshop
+ * writes. `percentAsWritten` is for an editor that doesn't decode it.
  */
-function refuseExtendScriptAmbiguity(field: string, path: string, platform: string): string {
-  if (PERCENT_ESCAPE_RE.test(path)) {
+function refuseAmbiguousName(
+  field: string,
+  path: string,
+  platform: string,
+  percentAsWritten: boolean
+): string {
+  if (!percentAsWritten && PERCENT_ESCAPE_RE.test(path)) {
     throw new PathArgumentError(
       `"${field}" must not contain a percent-escape such as %20 or %5F, got "${path}". Write the characters themselves.`
     );

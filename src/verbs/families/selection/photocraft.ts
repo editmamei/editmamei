@@ -5,7 +5,6 @@
  */
 import { photoCraft } from '../../../editors/photocraft/connection.js';
 import { importSelection } from '../../../editors/photocraft/mask-file.js';
-import { requireLocalPath } from '../../../utils/local-path.js';
 import {
   deleteSelection,
   duplicateSelection,
@@ -18,6 +17,7 @@ import {
 import { select, type Combine, type Step } from '../../../editors/photocraft/steps.js';
 import {
   inWords,
+  localPath,
   namedBox,
   direct,
   docIndex,
@@ -199,7 +199,7 @@ export const photocraftSelection: AdapterBindings = {
       });
     }),
     import: direct(async (a, ctx) => {
-      const path = requireLocalPath('file_path', a.file_path);
+      const path = localPath('file_path', a.file_path);
       const r = await importSelection(
         photoCraft(),
         docIndex(ctx),

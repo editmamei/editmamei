@@ -79,6 +79,16 @@ describe('requireLocalPath', () => {
     ).toThrow(/own drives/);
   });
 
+  it('takes a percent-escape as written for an editor that does not decode it, and nothing else', () => {
+    const win = { platform: 'win32', percentAsWritten: true } as const;
+    expect(requireLocalPath('file_path', 'C:/DCIM/my%20photo.jpg', win)).toBe(
+      'C:/DCIM/my%20photo.jpg'
+    );
+    for (const bad of ['C:/DCIM/a%20b.jpg:c.jpg', 'C:/a%20b/nul.psd', '//server/a%20b.jpg']) {
+      expect(() => requireLocalPath('file_path', bad, win), bad).toThrow(PathArgumentError);
+    }
+  });
+
   it('refuses what ExtendScript would read differently from Node', () => {
     const win = { platform: 'win32' } as const;
     expect(() => requireLocalPath('output_path', 'C:/DCIM/IMG%5F0001.jpg', win)).toThrow(
