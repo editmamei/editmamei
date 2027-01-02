@@ -51,6 +51,8 @@ earlier versions are preserved in the archived wiki repository's
   moved. When two names in the list match one layer, it names both.
 - **An adjustment layer in Photoshop is no longer turned into an empty smart object.** `smart_object` convert did that and lost the
   adjustment, and `bake` in place and `layer` rasterize said they had made pixels of it. All three now refuse it and say what to do.
+- **When Photoshop cannot take back a list of steps, you get the real reason.** A Photoshop that was busy was reported as having dropped the
+  earlier state from its history.
 
 ## [Editmamei Desktop 0.12.8] — 2026-12-30
 

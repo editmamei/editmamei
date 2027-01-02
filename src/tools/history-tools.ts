@@ -18,8 +18,10 @@ const undoSchema: JsonSchemaObject = {
 };
 
 /**
- * Selects a history state by its ID. A state Photoshop has dropped from its history list can't be
- * selected; the script reports that instead of throwing, and the cursor stays where it was.
+ * Selects a history state by its ID. When Photoshop won't, the script reports why instead of
+ * throwing, and the cursor stays where it was. The state counts as dropped from the history only
+ * when every state left was read and none has the ID: Photoshop refuses it while it is busy too.
+ * States are read by index, which an action reference counts from 1, snapshots included.
  */
 export function undoToStateScript(stateId: number): string {
   return `if (app.documents.length === 0) throw new Error('No document is open in Photoshop');
@@ -34,19 +36,35 @@ ref.putIdentifier(charIDToTypeID('HstS'), ${Math.trunc(stateId)});
 var desc = new ActionDescriptor();
 desc.putReference(charIDToTypeID('null'), ref);
 var evicted = false;
-try { executeAction(charIDToTypeID('slct'), desc, DialogModes.NO); } catch (e) { evicted = true; }
+var reason = null;
+try { executeAction(charIDToTypeID('slct'), desc, DialogModes.NO); } catch (e) {
+  reason = String((e && e.message) || e);
+  try {
+    var states = app.activeDocument.historyStates;
+    var there = false;
+    for (var i = 0; i < states.length && !there; i++) {
+      if (states[i].snapshot) continue;
+      var at = new ActionReference();
+      at.putIndex(stringIDToTypeID('historyState'), i + 1);
+      there = executeActionGet(at).getInteger(stringIDToTypeID('ID')) === ${Math.trunc(stateId)};
+    }
+    evicted = !there;
+  } catch (eRead) {}
+}
 var now = __current();
-return { evicted: evicted, stateId: now.id, currentHistoryState: now.name };`;
+return { evicted: evicted, reason: reason, stateId: now.id, currentHistoryState: now.name };`;
 }
 
 async function undoToState(connection: PhotoshopConnection, stateId: number): Promise<ToolResult> {
   try {
-    const r = (await runScript(connection, undoToStateScript(stateId))) as {
+    const { evicted, reason, ...r } = ((await runScript(connection, undoToStateScript(stateId))) ??
+      {}) as {
       evicted?: boolean;
+      reason?: string | null;
       stateId?: number;
       currentHistoryState?: string;
     };
-    if (r?.evicted) {
+    if (evicted) {
       return {
         content: [
           {
@@ -58,11 +76,24 @@ async function undoToState(connection: PhotoshopConnection, stateId: number): Pr
         structuredContent: { undone: false, evicted: true, ...r },
       };
     }
+    if (reason) {
+      const why = reason.replace(/[.\s]*$/, '.');
+      return {
+        content: [
+          {
+            type: 'text' as const,
+            text: `Photoshop could not go back to history state ${stateId}: ${why} Nothing was undone.`,
+          },
+        ],
+        isError: true,
+        structuredContent: { undone: false, reason, ...r },
+      };
+    }
     return {
       content: [
         {
           type: 'text' as const,
-          text: `Went back to history state ${stateId} ("${String(r?.currentHistoryState ?? '')}").`,
+          text: `Went back to history state ${stateId} ("${String(r.currentHistoryState ?? '')}").`,
         },
       ],
       structuredContent: { undone: true, ...r },
@@ -93,6 +124,7 @@ const HISTORY_STEP_RESULT_SCHEMA = {
     currentHistoryState: { type: 'string' },
     stateId: { type: 'number' },
     evicted: { type: 'boolean' },
+    reason: { type: 'string' },
     remainingStates: { type: 'number' },
     availableRedoSteps: { type: 'number' },
     context: { type: 'object' },
@@ -121,7 +153,7 @@ export function createHistoryTools(
       // to_state_id (go back to the history state with that ID, as ps_inspect what=history gives
       // it) is meant for run_steps rollback, so it is left out of the schema that callers read: an
       // ID keeps naming its state when a full history list drops its oldest states, which an index
-      // does not. Any error selecting it is reported as the state having been dropped.
+      // does not.
       handler: async (args) => {
         if (args.to_state_id === undefined) return undo(connection, snippetClient, args);
         const id = args.to_state_id;

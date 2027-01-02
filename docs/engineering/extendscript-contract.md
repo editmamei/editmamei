@@ -46,6 +46,11 @@ Inside a snippet, test `error.number` first and keep the English text only as a 
 English text: `decodeScriptResult` adds the English meaning of these four to a message that lacks it. A snippet that
 catches an error and throws its own must copy `.number` onto it, or that meaning is lost.
 
+**An open can throw and still have opened the document.** From some states Photoshop opens or makes the document, throws from
+the same call and leaves no document active, so every later call fails too. Run `app.open` and `app.documents.add` through
+`__openNew` (`openNewHelper`, in both `_helpers.ts` and the go-core): when exactly one document is new after the error, it
+makes that one active and returns it.
+
 ## One document per call
 
 A tool call is often several scripts, and each acts on the document that is active when it runs. A person, or another

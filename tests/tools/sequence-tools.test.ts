@@ -1137,6 +1137,21 @@ describe('createSequenceTools', () => {
       expect(text).toMatch(/no longer has the state before step 1/);
     });
 
+    it('reports undo_failed with Photoshop’s reason when the state is still there', async () => {
+      const { sc, text } = await rollback(
+        [
+          [50, { ...full, stateId: 100 }],
+          [50, { ...full, stateId: 106 }],
+        ],
+        {
+          ...fail('Photoshop could not go back to history state 100: it is busy.'),
+          structuredContent: { undone: false, reason: 'it is busy.' },
+        }
+      );
+      expect(sc.rollback_reason).toBe('undo_failed');
+      expect(text).toContain('could not go back to history state 100: it is busy.');
+    });
+
     it('reports cursor_moved_backward without undoing when the cursor is older than the capture', async () => {
       const { sc, undos } = await rollback([
         [10, { stateId: 100 }],
