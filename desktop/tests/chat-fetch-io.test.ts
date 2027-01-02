@@ -235,6 +235,41 @@ describe('fetchOpenAIIO', () => {
     );
   });
 
+  describe('with a stated length', () => {
+    /** An answer that states `length`, and how much of it was read. */
+    const stating = (length: number, chunks: number) => {
+      const seen = { read: 0, canceled: false };
+      const body = () =>
+        new ReadableStream<Uint8Array>(
+          {
+            pull(c) {
+              if (seen.read === chunks) return c.close();
+              seen.read++;
+              c.enqueue(new Uint8Array(1024 * 1024).fill(32));
+            },
+            cancel: () => void (seen.canceled = true)
+          },
+          { highWaterMark: 0 }
+        );
+      const f = (async () => new Response(body(), { headers: { 'content-length': String(length) } })) as unknown as typeof fetch;
+      const io = fetchOpenAIIO({ name: 'Acme', baseUrl: 'https://api.acme.example/v1', fetch: f });
+      return { seen, ask: () => io.chat('id', 'p', chatBody, signal()) };
+    };
+    const MB = MAX_ANSWER_BYTES / (1024 * 1024);
+
+    it('over the limit, refuses the answer before it reads any of it', async () => {
+      const { seen, ask } = stating(MAX_ANSWER_BYTES + 1, MB + 4);
+      await expect(ask()).rejects.toThrow('Acme: The answer was larger than this app accepts.');
+      expect(seen).toEqual({ read: 0, canceled: true });
+    });
+
+    it('that is too small, still stops at the limit', async () => {
+      const { seen, ask } = stating(10, MB + 4);
+      await expect(ask()).rejects.toThrow('Acme: The answer was larger than this app accepts.');
+      expect(seen).toEqual({ read: MB + 1, canceled: true });
+    });
+  });
+
   it('stops waiting for the retry when the turn is stopped', async () => {
     const ac = new AbortController();
     const busy = { status: 503, body: { error: { code: 'upstream_unavailable' } } };
