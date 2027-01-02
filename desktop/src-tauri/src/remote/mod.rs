@@ -93,6 +93,8 @@ const START_AGAIN: Duration = Duration::from_secs(30);
 /// How often in a row the relay may say it does not know this computer before that is believed: a clock is often wrong
 /// for a moment after a sleep.
 const UNKNOWN_TRIES: u32 = 6;
+/// How long the page waits before it asks a keychain again that could not be read: a Mac asks the person each time.
+const UNREAD_AGAIN: Duration = Duration::from_secs(300);
 
 // ---------------------------------------------------------------------------------------------
 // What is kept
@@ -287,6 +289,8 @@ struct Now {
     /// What this computer is in the account. Read from the keychain once, then kept up to date. None in it: the keychain has
     /// nothing of an account.
     place: Option<Option<Role>>,
+    /// When the keychain could not be read for that.
+    unread: Option<Instant>,
     by_itself: ByItself,
     /// A newer version of the app was found.
     #[cfg(feature = "remote")]
@@ -297,12 +301,37 @@ impl Now {
     /// `gone`: this computer's key is deleted. Said, not left open: what was read before this cannot take its place. When
     /// the key could not be deleted, it is read again.
     fn forgotten(&mut self, gone: bool) {
+        self.read_again();
         self.place = gone.then_some(None);
     }
 
-    /// `read`: what the keychain said, a moment ago. Anything that was said since then counts instead.
-    fn place_or(&mut self, read: Option<Role>) -> Option<Role> {
-        *self.place.get_or_insert(read)
+    /// The keychain has something else now.
+    fn read_again(&mut self) {
+        self.place = None;
+        self.unread = None;
+    }
+
+    /// Whether the keychain is to be asked what this computer is in the account.
+    fn asks(&self, now: Instant) -> bool {
+        let again = |t: Instant| now.duration_since(t) >= UNREAD_AGAIN;
+        self.place.is_none() && self.unread.is_none_or(again)
+    }
+
+    /// `read`: what the keychain said, a moment ago. Anything that was said since then counts instead. A keychain that could
+    /// not be read said nothing, and is asked again later. None: it was not asked.
+    fn place_or(
+        &mut self,
+        read: Option<Result<Option<Role>, String>>,
+        now: Instant,
+    ) -> Option<Role> {
+        match read {
+            Some(Ok(role)) => *self.place.get_or_insert(role),
+            Some(Err(_)) if self.place.is_none() => {
+                self.unread = Some(now);
+                None
+            }
+            _ => self.place.flatten(),
+        }
     }
 
     /// Added to what the person was told before: they may not have read it yet.
@@ -480,11 +509,11 @@ fn status(app: &AppHandle) -> Status {
         at_login::is_the_only_start(app, on == Some(true));
         on
     });
-    let known = state.now.lock().unwrap().place;
-    let place = known.unwrap_or_else(|| state.kept().ok().flatten().and_then(|id| id.role()));
+    let asks = state.now.lock().unwrap().asks(Instant::now());
+    let read = asks.then(|| state.kept().map(|id| id.and_then(|id| id.role())));
     let photo_folder = state.connect.as_ref().and_then(|_| folder::shown(app));
     let mut now = state.now.lock().unwrap();
-    let place = now.place_or(place);
+    let place = now.place_or(read, Instant::now());
     if state.connect.is_some()
         && let Some(f) = activity_path(app)
     {
@@ -730,7 +759,7 @@ async fn add_computer(
     let (before, key, new) = with_key(state.kept()?, &connect.origin())?;
     let keep = |id: &Identity| {
         state.keep(id)?;
-        state.now.lock().unwrap().place = None;
+        state.now.lock().unwrap().read_again();
         Ok(())
     };
     let asks = enroll(connect, &token, what, &key);
@@ -759,7 +788,7 @@ async fn add_computer(
     }
     update(app, |n| {
         // Read again: the account may have said something else of it by now.
-        n.place = None;
+        n.read_again();
         n.added = (!said.is_empty()).then(|| said.join(" "));
     });
     // It can wait for the folder to end what it does.
@@ -813,7 +842,7 @@ fn forget_photos(app: &AppHandle) {
 #[cfg(all(windows, feature = "remote"))]
 fn is_out(app: &AppHandle, device: &str) {
     if app.state::<RemoteState>().moved(device, Role::Out) {
-        update(app, |n| n.place = None);
+        update(app, Now::read_again);
     }
 }
 
@@ -846,7 +875,7 @@ async fn look(app: &AppHandle) -> Standing {
         let moved = off_thread(move || a.state::<RemoteState>().moved(&device, place)).await;
         if matches!(moved, Ok(true)) {
             // Read again: this computer may have been added anew meanwhile.
-            update(app, |n| n.place = None);
+            update(app, Now::read_again);
         }
     }
     standing
@@ -2496,14 +2525,40 @@ mod tests {
 
     #[test]
     fn a_forgotten_computer_is_not_brought_back_by_an_older_answer() {
-        let mut now = Now::default();
+        let (mut now, at) = (Now::default(), Instant::now());
         let remote = Some(Role::Remote);
-        assert_eq!(now.place_or(remote), remote);
+        assert_eq!(now.place_or(Some(Ok(remote)), at), remote);
         now.forgotten(true);
-        assert_eq!(now.place_or(remote), None);
+        assert_eq!(now.place_or(Some(Ok(remote)), at), None);
         // The key is still there: the keychain is asked again.
         now.forgotten(false);
-        assert_eq!(now.place_or(Some(Role::Out)), Some(Role::Out));
+        assert_eq!(now.place_or(Some(Ok(Some(Role::Out))), at), Some(Role::Out));
+    }
+
+    #[test]
+    fn a_keychain_that_could_not_be_read_is_asked_again_and_an_empty_one_is_not() {
+        let (mut now, at) = (Now::default(), Instant::now());
+        let refused = || Some(Err("The system keychain could not be read.".to_string()));
+        let remote = Some(Role::Remote);
+        assert!(now.asks(at));
+        assert_eq!(now.place_or(refused(), at), None);
+        // Not each time the page is drawn.
+        assert!(!now.asks(at + UNREAD_AGAIN - Duration::from_secs(1)));
+        assert_eq!(now.place_or(None, at), None);
+        let later = at + UNREAD_AGAIN;
+        assert!(now.asks(later));
+        assert_eq!(now.place_or(Some(Ok(remote)), later), remote);
+        assert!(!now.asks(later + UNREAD_AGAIN));
+        // One that fails after another said it changes nothing.
+        assert_eq!(now.place_or(refused(), later), remote);
+        // Once the app wrote a key there, it is asked at once.
+        let mut now = Now::default();
+        now.place_or(refused(), at);
+        now.read_again();
+        assert!(now.asks(at));
+        // Nothing of an account there is an answer.
+        assert_eq!(now.place_or(Some(Ok(None)), at), None);
+        assert!(!now.asks(later));
     }
 
     #[test]
