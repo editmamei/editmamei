@@ -80,8 +80,8 @@ describe('activationSentence (F02)', () => {
 describe('gettingStarted', () => {
   it('is all done when everything is set up', () => {
     const steps = gettingStarted(base());
-    expect(steps.map((s) => s.state)).toEqual(['done', 'done', 'done', 'done']);
-    expect(steps.map((s) => s.action.label)).toEqual(['Restart engine', 'Check again', 'Go to AI apps', 'Go to AI providers']);
+    expect(steps.map((s) => s.state)).toEqual(['done', 'done', 'done']);
+    expect(steps.map((s) => s.action.label)).toEqual(['Restart engine', 'Check again', 'Go to AI providers']);
   });
   it('shows the engine problem in plain words and waits on the editor', () => {
     const steps = gettingStarted(base({ engine: { status: 'error', error: 'The engine process exited.' }, ping: null }));
@@ -130,43 +130,70 @@ describe('gettingStarted', () => {
     }
     expect(gettingStarted(base({ editor: 'GIMP', ping: status('GIMP: no answer') }))[1].state).toBe('problem');
   });
+  /** The ways to an AI, each by itself. */
+  const ways = (i: StartInput) => gettingStarted(i)[2].ways!;
   it('checks while the status loads and is done only when an app uses this one', () => {
-    expect(gettingStarted(base({ clients: null }))[2]).toMatchObject({ state: 'checking', detail: 'Checking your AI apps...' });
-    const none = gettingStarted(base({ clients: [client('cursor')] }))[2];
+    expect(ways(base({ clients: null })).apps).toMatchObject({ state: 'checking', detail: 'Checking your AI apps...' });
+    const none = ways(base({ clients: [client('cursor')] })).apps;
     expect(none.state).toBe('todo');
     expect(none.detail).toContain('Settings, then AI apps');
-    const two = gettingStarted(
+    const two = ways(
       base({ clients: [client('claude_desktop', { entry: 'desktop-launcher' }), client('cursor', { entry: 'desktop-launcher' })] })
-    )[2];
+    ).apps;
     expect(two.detail).toBe('Claude Desktop and Cursor use Editmamei Desktop.');
   });
   it('ignores an app that is set up but not found on this computer', () => {
-    const steps = gettingStarted(base({ clients: [client('cursor', { entry: 'desktop-launcher', detected: false })] }));
-    expect(steps[2].state).toBe('todo');
+    expect(ways(base({ clients: [client('cursor', { entry: 'desktop-launcher', detected: false })] })).apps.state).toBe('todo');
+  });
+  it('needs one AI, an app or the chat, and says which there is', () => {
+    const chatOff = { provider: 'editmamei', loaded: true, blocker: 'Sign in to use Editmamei AI.', signIn: true } as const;
+    const ai = (over: Partial<StartInput>) => {
+      const steps = gettingStarted(base(over));
+      expect(steps.map((s) => s.id)).toEqual(['engine', 'editor', 'ai']);
+      return steps[2];
+    };
+    const [app, otherApp] = [[client('claude_desktop', { entry: 'desktop-launcher' })], [client('cursor')]];
+    const APP = 'Claude Desktop uses Editmamei Desktop.';
+    const CHAT = 'Chat is ready, using Ollama on this computer.';
+    expect(ai({ clients: app, chat: chatOff })).toMatchObject({ state: 'done', detail: APP });
+    for (const clients of [otherApp, [], null]) expect(ai({ clients })).toMatchObject({ state: 'done', detail: CHAT });
+    expect(ai({ clients: app })).toMatchObject({ state: 'done', detail: `${APP} ${CHAT}` });
+
+    const neither = ai({ clients: otherApp, chat: chatOff });
+    expect(neither).toMatchObject({ state: 'todo', action: { id: 'signin' }, secondary: { id: 'setup' } });
+    expect(neither.detail).toMatch(/AI apps.*Or use the chat here\. Sign in to use Editmamei AI\./);
+
+    // No app to set up: signing in to the chat comes first, and nothing leads to the list of apps.
+    const noApp = ai({ clients: [], chat: chatOff });
+    expect(noApp).toMatchObject({ state: 'todo', action: { id: 'signin' }, secondary: { id: 'models' } });
+    expect(noApp.detail).toBe('Sign in to use Editmamei AI. No supported AI app was found on this computer.');
+
+    expect(ai({ clients: null, chat: chatOff }).state).toBe('checking');
+    expect(ai({ clients: [], chat: { ...chatOff, loaded: false } }).state).toBe('checking');
   });
   it('reads the chat step from the provider and the blocker', () => {
-    expect(gettingStarted(base({ chat: { provider: 'ollama', loaded: false, blocker: 'Looking for Ollama...' } }))[3].state).toBe('checking');
-    const blocked = gettingStarted(base({ chat: { provider: 'ollama', loaded: true, blocker: 'Ollama is not running.' } }))[3];
+    expect(ways(base({ chat: { provider: 'ollama', loaded: false, blocker: 'Looking for Ollama...' } })).chat.state).toBe('checking');
+    const blocked = ways(base({ chat: { provider: 'ollama', loaded: true, blocker: 'Ollama is not running.' } })).chat;
     expect(blocked.state).toBe('todo');
     expect(blocked.detail).toBe('Ollama is not running.');
-    expect(gettingStarted(base({ chat: { provider: 'anthropic', loaded: false, blocker: '' } }))[3].state).toBe('done');
+    expect(ways(base({ chat: { provider: 'anthropic', loaded: false, blocker: '' } })).chat.state).toBe('done');
   });
   it('does not ask anyone to sign in while the saved keys are still being read', () => {
     for (const provider of ['anthropic', 'openai-compatible'] as const) {
-      const step = gettingStarted(base({ chat: { provider, loaded: false, blocker: 'Sign in to use Editmamei AI.' } }))[3];
+      const step = ways(base({ chat: { provider, loaded: false, blocker: 'Sign in to use Editmamei AI.' } })).chat;
       expect(step.state).toBe('checking');
       expect(step.detail).not.toContain('Sign in');
     }
   });
   it('names Editmamei AI rather than calling it your own provider', () => {
-    const account = gettingStarted(base({ chat: { provider: 'editmamei', loaded: true, blocker: '' } }))[3];
+    const account = ways(base({ chat: { provider: 'editmamei', loaded: true, blocker: '' } })).chat;
     expect(account).toMatchObject({ state: 'done', detail: 'Chat is ready, using Editmamei AI with your credits.' });
-    const out = gettingStarted(base({ chat: { provider: 'editmamei', loaded: true, blocker: 'Sign in.', signIn: true } }))[3];
+    const out = ways(base({ chat: { provider: 'editmamei', loaded: true, blocker: 'Sign in.', signIn: true } })).chat;
     expect(out).toMatchObject({ state: 'todo', action: { id: 'signin' }, secondary: { id: 'models' } });
-    expect(gettingStarted(base({ chat: { provider: 'editmamei', loaded: false, blocker: 'x' } }))[3].detail).toBe('Checking Editmamei AI...');
-    const ai = gettingStarted(base({ chat: { provider: 'openai-compatible', loaded: true, blocker: '', editmameiAi: true } }))[3];
+    expect(ways(base({ chat: { provider: 'editmamei', loaded: false, blocker: 'x' } })).chat.detail).toBe('Checking Editmamei AI...');
+    const ai = ways(base({ chat: { provider: 'openai-compatible', loaded: true, blocker: '', editmameiAi: true } })).chat;
     expect(ai.detail).toBe('Chat is ready, using Editmamei AI.');
-    const own = gettingStarted(base({ chat: { provider: 'openai-compatible', loaded: true, blocker: '' } }))[3];
+    const own = ways(base({ chat: { provider: 'openai-compatible', loaded: true, blocker: '' } })).chat;
     expect(own.detail).toBe('Chat is set to use your own provider.');
   });
 });

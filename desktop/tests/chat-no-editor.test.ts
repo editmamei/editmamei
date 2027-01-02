@@ -130,7 +130,7 @@ describe('without a photo editor', () => {
 
   it('leaves the setup step of the AI to the AI', async () => {
     await engine.lookForEditor();
-    expect(setup.steps.find((s) => s.id === 'chat')?.detail).not.toContain('photo editor');
+    expect(setup.steps.find((s) => s.id === 'ai')?.ways?.chat.detail).not.toContain('photo editor');
   });
 
   it('says first that an update is installing', async () => {

@@ -22,14 +22,20 @@ export function engineErrorSentence(raw: string): string {
 export type StepState = 'done' | 'todo' | 'checking' | 'problem';
 export type StepActionId = 'restart' | 'recheck' | 'setup' | 'models' | 'gimp' | 'signin' | 'editors';
 
-export interface Step {
-  id: 'engine' | 'editor' | 'apps' | 'chat';
-  title: string;
+/** How one thing stands, and what takes care of it. */
+interface Check {
   state: StepState;
   detail: string;
   action: { id: StepActionId; label: string };
   /** A second button, shown before the main one. */
   secondary?: { id: StepActionId; label: string };
+}
+
+export interface Step extends Check {
+  id: 'engine' | 'editor' | 'ai';
+  title: string;
+  /** The two ways to an AI, each by itself. */
+  ways?: { apps: Check; chat: Check };
 }
 
 export interface StartInput {
@@ -72,7 +78,7 @@ export function editorConnected(ping: { isError: boolean; data?: unknown }): boo
 export const editorStarting = (ping: { data?: unknown } | null): boolean =>
   (ping?.data as { starting?: unknown } | null | undefined)?.starting === true;
 
-/** The four setup steps: on Home until this install is set up, and always in Settings, "Setup and repair". */
+/** The three setup steps: on Home until this install is set up, and always in Settings, "Setup and repair". */
 export function gettingStarted(i: StartInput): Step[] {
   const restarting = i.engine.restarting === true;
   const ready = i.engine.status === 'ready' && !restarting;
@@ -135,7 +141,14 @@ export function gettingStarted(i: StartInput): Step[] {
     editor.secondary = { id: 'restart', label: 'Restart engine' };
   }
 
-  const apps: Step = { id: 'apps', title: 'AI apps set up', state: 'todo', detail: '', action: { id: 'setup', label: 'Go to AI apps' } };
+  return [engine, editor, aiStep(i)];
+}
+
+/** An AI to ask: an AI app, or the chat here. One of them is enough. */
+function aiStep(i: StartInput): Step {
+  const apps: Check = { state: 'todo', detail: '', action: { id: 'setup', label: 'Go to AI apps' } };
+  // An app that is here can be switched over; without one the list of them helps nobody.
+  const noApp = !!i.clients && !i.clients.some((c) => c.detected);
   if (!i.clients) {
     apps.state = 'checking';
     apps.detail = 'Checking your AI apps...';
@@ -144,14 +157,14 @@ export function gettingStarted(i: StartInput): Step[] {
     if (current.length) {
       apps.state = 'done';
       apps.detail = `${list(current.map((c) => c.name))} ${current.length === 1 ? 'uses' : 'use'} Editmamei Desktop.`;
-    } else if (i.clients.some((c) => c.detected)) {
+    } else if (!noApp) {
       apps.detail = 'No AI app uses Editmamei Desktop yet. Open Settings, then AI apps, to switch one over.';
     } else {
-      apps.detail = 'No supported AI app was found on this computer. Open Settings, then AI apps, to see which ones Editmamei Desktop works with.';
+      apps.detail = 'No supported AI app was found on this computer.';
     }
   }
 
-  const chat: Step = { id: 'chat', title: 'Chat model ready', state: 'todo', detail: '', action: { id: 'models', label: 'Go to AI providers' } };
+  const chat: Check = { state: 'todo', detail: '', action: { id: 'models', label: 'Go to AI providers' } };
   if (!i.chat.loaded && (i.chat.blocker || i.chat.provider === 'ollama' || i.chat.provider === 'editmamei')) {
     chat.state = 'checking';
     chat.detail = i.chat.provider === 'editmamei' ? 'Checking Editmamei AI...' : 'Looking for your AI...';
@@ -174,7 +187,14 @@ export function gettingStarted(i: StartInput): Step[] {
     }
   }
 
-  return [engine, editor, apps, chat];
+  const both = [apps, chat];
+  const ready = both.filter((w) => w.state === 'done');
+  const checking = [chat, apps].find((w) => w.state === 'checking');
+  const state = ready.length ? 'done' : checking ? 'checking' : 'todo';
+  const say = (ways: Check[]) => ways.map((w) => w.detail).join(' ');
+  const detail = ready.length ? say(ready) : checking ? checking.detail : noApp ? say([chat, apps]) : `${apps.detail} Or use the chat here. ${chat.detail}`;
+  const secondary = noApp && !ready.length ? chat.secondary : apps.action;
+  return { id: 'ai', title: 'An AI to work with', state, detail, action: chat.action, ...(secondary ? { secondary } : {}), ways: { apps, chat } };
 }
 
 /**
@@ -183,12 +203,10 @@ export function gettingStarted(i: StartInput): Step[] {
  * until it is known.
  */
 export function isSetUp(i: StartInput): boolean | null {
-  const [, , apps, chat] = gettingStarted(i);
+  const ai = aiStep(i).state;
   const editor = i.ping && editorConnected(i.ping) ? true : i.noEditorFound == null ? null : !i.noEditorFound;
-  const states = [apps.state, chat.state];
-  const ai = states.includes('done') ? true : states.includes('checking') ? null : false;
-  if (editor === false || ai === false) return false;
-  return editor && ai;
+  if (editor === false || ai === 'todo') return false;
+  return editor && (ai === 'done' || null);
 }
 
 /** The line on top of Home. */
@@ -201,7 +219,8 @@ export interface ReadyLine {
 }
 
 /** The setup steps in one line: that everything is ready, or the first thing that is wrong and what fixes it. */
-export function readyLine([engine, editor, apps, chat]: Step[], statusError = ''): ReadyLine {
+export function readyLine([engine, editor, ai]: Step[], statusError = ''): ReadyLine {
+  const { apps, chat } = ai.ways!;
   // An engine that has not started is about to: a restart stops it first.
   if (engine.state === 'todo') return { state: 'checking', title: 'Getting ready.', detail: editor.detail, actions: [engine.action] };
   const wrong = [engine, editor].find((s) => s.state === 'problem' || s.state === 'todo');

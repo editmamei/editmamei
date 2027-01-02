@@ -52,6 +52,8 @@ earlier versions are preserved in the archived wiki repository's
 - **Editmamei Desktop says when Pro did not load.** With an active license whose Pro tools were missing, it showed "Free" and offered an
   upgrade, or said that a restart would load them when they were not downloaded. Plan and license now says what is wrong, and **Try again**
   downloads them.
+- **The setup steps in Editmamei Desktop ask for one AI, not two.** You need an AI app or the chat, not both, so they are one step now. It
+  is done when either is ready, and says which.
 
 ## [Editmamei Desktop 0.12.8] — 2026-12-30
 
