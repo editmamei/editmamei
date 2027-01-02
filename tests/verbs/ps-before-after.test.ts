@@ -1,8 +1,10 @@
 /** compare op=before_after in Photoshop, its script run against a stand-in Photoshop. */
 import { writeFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { OP_TIERS } from '@editmamei/core/op-tiers.ts';
 import type { ToolResult } from '@editmamei/core/tool-registry.ts';
 import { photoshopLook } from '@editmamei/verbs/families/look/photoshop.ts';
+import { compare } from '@editmamei/verbs/families/look/spec.ts';
 import type { BindContext } from '@editmamei/verbs/types.ts';
 
 type Filter = { on: boolean };
@@ -220,6 +222,15 @@ const textOf = (r: ToolResult) =>
   (r.content ?? []).map((c) => ('text' in c ? c.text : '')).join('\n');
 
 describe('compare op=before_after in Photoshop', () => {
+  // A shipped edition refuses it in Photoshop, so its words name the editors that do run it.
+  // Promoting the op changes both lines: reword the summary with it.
+  it('is not promised for Photoshop while it is held at dev', () => {
+    expect(OP_TIERS.compare_before_after_photoshop).toBe('dev');
+    const { summary } = compare.ops.find((o) => o.name === 'before_after')!;
+    expect(summary).toMatch(/GIMP.*PhotoCraft/);
+    expect(summary).not.toContain('Photoshop');
+  });
+
   it('measures the photo without and with what is live, and names it', async () => {
     const ps = photoshop(LIVE);
     const r = await ps.compare();
