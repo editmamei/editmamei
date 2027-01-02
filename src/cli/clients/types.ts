@@ -74,4 +74,6 @@ export interface ClientOptions {
 export interface InstallClientOptions extends ClientOptions {
   /** Override the resolved config path / location. Test-only. */
   configPath?: string;
+  /** The environment whose PATH is searched for the client. Test-only; defaults to process.env. */
+  env?: Record<string, string | undefined>;
 }

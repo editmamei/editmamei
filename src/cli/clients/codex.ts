@@ -47,9 +47,9 @@ function resolveConfigPath(opts: InstallClientOptions): string {
   return opts.configPath ?? getCodexConfigPath();
 }
 
-async function detect(configPath: string): Promise<boolean> {
+async function detect(configPath: string, opts: InstallClientOptions): Promise<boolean> {
   if (existsSync(dirname(configPath))) return true;
-  return isOnPath('codex');
+  return isOnPath('codex', { env: opts.env });
 }
 
 const NOT_DETECTED =
@@ -70,7 +70,7 @@ export async function installCodex(
   opts: InstallClientOptions = {}
 ): Promise<InstallResult> {
   const configPath = resolveConfigPath(opts);
-  if (!(await detect(configPath))) {
+  if (!(await detect(configPath, opts))) {
     return { client: CLIENT_NAME, status: 'skipped', configPath, detail: NOT_DETECTED };
   }
 
@@ -125,7 +125,7 @@ export async function installCodex(
 
 export async function uninstallCodex(opts: InstallClientOptions = {}): Promise<UninstallResult> {
   const configPath = resolveConfigPath(opts);
-  if (!(await detect(configPath))) {
+  if (!(await detect(configPath, opts))) {
     return { client: CLIENT_NAME, status: 'skipped', configPath };
   }
 
@@ -178,7 +178,7 @@ export async function readCodexEntry(
 
 export async function statusCodex(opts: InstallClientOptions = {}): Promise<StatusResult> {
   const configPath = resolveConfigPath(opts);
-  if (!(await detect(configPath))) {
+  if (!(await detect(configPath, opts))) {
     return { client: CLIENT_NAME, status: 'not-detected', configPath };
   }
   const r = await read(configPath);

@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { mkdtempSync, mkdirSync, rmSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { installCodex, uninstallCodex, statusCodex } from '@editmamei/cli/clients/codex.ts';
 import { getCodexConfigPath } from '@editmamei/cli/paths.ts';
@@ -292,16 +292,22 @@ describe('installCodex', () => {
     expect(readFileSync(configPath, 'utf8')).toBe(existing + '\n' + FRESH_BLOCK);
   });
 
+  // Both give their own PATH: the real one is slow to search, and may hold a codex.
   it('skips when the Codex home folder is missing and codex is not on PATH', async () => {
     const missing = join(dir, 'nope', 'config.toml');
-    const r = await installCodex(npxEntry, { configPath: missing });
-    // `codex` may be on a developer's PATH; only assert the no-write outcome then.
-    if (r.status === 'skipped') {
-      expect(r.detail).toMatch(/ChatGPT desktop app/);
-      expect(existsSync(missing)).toBe(false);
-    } else {
-      expect(r.status).toBe('created');
-    }
+    const r = await installCodex(npxEntry, { configPath: missing, env: { PATH: dir } });
+    expect(r.status).toBe('skipped');
+    expect(r.detail).toMatch(/ChatGPT desktop app/);
+    expect(existsSync(dirname(missing))).toBe(false);
+  });
+
+  it('creates the Codex home folder when codex is on PATH', async () => {
+    const codex = join(dir, process.platform === 'win32' ? 'codex.cmd' : 'codex');
+    writeFileSync(codex, '', { mode: 0o755 });
+    const missing = join(dir, 'nope', 'config.toml');
+    const r = await installCodex(npxEntry, { configPath: missing, env: { PATH: dir } });
+    expect(r.status).toBe('created');
+    expect(readFileSync(missing, 'utf8')).toBe(FRESH_BLOCK);
   });
 });
 
