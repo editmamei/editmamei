@@ -13,6 +13,7 @@ import {
   BLEND,
   INVERT_MASK,
   movedNote,
+  refuseToRasterize,
   script,
   targetEffectLayer,
   targetLayer,
@@ -1664,6 +1665,7 @@ export const photoshopAdjust: AdapterBindings = {
     in_place: bind('ps_rasterize_layer', async (a, ctx) => {
       refuseFields(E, 'bake in_place', a, ['op', 'layer']);
       await targetLayer(ctx, a);
+      await refuseToRasterize(ctx);
       return ctx.invoke('ps_rasterize_layer', {});
     }),
     new_layer: bind('ps_bake_layer', async (a, ctx) => {

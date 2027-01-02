@@ -335,6 +335,44 @@ ${TARGET_PIXELS_BODY}
 return from===null?{pixels:true}:{from:from,layer:d.activeLayer.name};`;
 }
 
+/**
+ * {adjustment} when the active layer is an adjustment layer; with `together`, only when every
+ * selected layer is one. The kind is read as in effectTargetScript.
+ */
+const adjustmentScript = (together: boolean) => `${AM}
+function adj(id){var r=new ActionReference();r.putIdentifier(c('Lyr '),id);return executeActionGet(r).getInteger(t('layerKind'))===2;}
+try{var l=app.activeDocument.activeLayer,ids=[l.id];
+if(${together}){var r=new ActionReference();r.putProperty(t('property'),t('targetLayersIDs'));
+r.putEnumerated(t('document'),t('ordinal'),t('targetEnum'));var d=executeActionGet(r),k=t('targetLayersIDs');
+if(d.hasKey(k)){var s=d.getList(k);for(var i=0;i<s.count;i++)ids.push(s.getReference(i).getIdentifier());}}
+for(var j=0;j<ids.length;j++)if(!adj(ids[j]))return {};
+return {adjustment:l.name};}catch(e){return {};}`;
+
+/**
+ * Refuses an adjustment layer for an op that needs pixels, before anything is edited. `why` ends
+ * the sentence, `instead` is another way out than naming a layer. With `together` the op takes
+ * every selected layer, so one with pixels among them is enough.
+ */
+export async function refuseAdjustment(
+  ctx: BindContext,
+  why: string,
+  { instead = '', together = false }: { instead?: string; together?: boolean } = {}
+): Promise<void> {
+  const r = (await script(ctx, adjustmentScript(together))) as { adjustment?: unknown } | undefined;
+  if (typeof r?.adjustment !== 'string') return;
+  throw new VerbError(
+    `"${r.adjustment}" is an adjustment layer, ${why}: name the photo layer in layer${instead}. Nothing was changed.`,
+    'bad_input',
+    { fields: ['layer'] }
+  );
+}
+
+/** Refuses an adjustment layer for rasterizing: its effect can only be worked into the layer under it. */
+export const refuseToRasterize = (ctx: BindContext) =>
+  refuseAdjustment(ctx, 'with no pixels to rasterize', {
+    instead: ', or work its effect into the layer below it with layer op=merge_down',
+  });
+
 /** Where an effect went when the selected layer was an adjustment layer; empty otherwise. */
 export interface MovedEffect {
   from?: string;

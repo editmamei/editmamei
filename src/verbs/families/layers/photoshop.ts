@@ -9,6 +9,7 @@ import { VerbError, type AdapterBindings, type BindContext, type Binding } from 
 import {
   AM,
   HAS_SELECTION,
+  refuseAdjustment,
   retryOnHiddenLayer,
   script,
   targetLayer,
@@ -856,6 +857,7 @@ export const photoshopLayers: AdapterBindings = {
   smart_object: {
     convert: bind('ps_convert_to_smart_object', async (a, ctx) => {
       await targetLayer(ctx, a);
+      await refuseAdjustment(ctx, 'and would become an empty smart object', { together: true });
       const r = await ctx.invoke('ps_convert_to_smart_object', { mode: 'convert' });
       const layer = sc(r).layer_name;
       return typeof layer === 'string' && !r.isError ? withFields(r, { layer }) : r;

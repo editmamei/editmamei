@@ -48,6 +48,8 @@ earlier versions are preserved in the archived wiki repository's
   layer was, and the layer and its name were gone. A cut-out with a shadow did the same. The picture now goes above it.
 - **Grouping the Background layer in Photoshop says what to do instead.** The refusal now names the layer and comes before anything is
   moved. When two names in the list match one layer, it names both.
+- **An adjustment layer in Photoshop is no longer turned into an empty smart object.** `smart_object` convert did that and lost the
+  adjustment, and `bake` in place and `layer` rasterize said they had made pixels of it. All three now refuse it and say what to do.
 
 ## [Editmamei Desktop 0.12.8] — 2026-12-30
 

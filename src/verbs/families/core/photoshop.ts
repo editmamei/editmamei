@@ -18,6 +18,7 @@ import {
   levelsScript,
   restoreScript,
   deleteSnapshotScript,
+  refuseToRasterize,
   retryOnHiddenLayer,
   script,
   snapshotScript,
@@ -1200,6 +1201,7 @@ const layerOps: Record<string, Binding> = {
   ),
   rasterize: bind('ps_rasterize_layer', async (a, ctx) => {
     await targetLayer(ctx, a);
+    await refuseToRasterize(ctx);
     return ctx.invoke('ps_rasterize_layer', {});
   }),
   copy_selection: bind(
