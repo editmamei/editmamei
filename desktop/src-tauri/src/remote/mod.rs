@@ -722,6 +722,12 @@ async fn enroll(
         body["for"] = json!("photos");
     }
     let (status, answer) = connect.post_json(DEVICES_PATH, Some(token), &body).await?;
+    // Too many computers, for one: it says which limit, and when to try again.
+    if status == 429
+        && let Some(why) = place::sentence(&answer["message"])
+    {
+        return Err(why);
+    }
     match status {
         200 => {}
         401 => return Ok(None),
@@ -2307,6 +2313,33 @@ mod tests {
         assert!(own_token(&unlinked(&f).0, &app).await.is_none());
         let other = fake().await;
         assert!(own_token(&app, &unlinked(&other).0).await.is_none());
+    }
+
+    #[tokio::test]
+    async fn what_connect_says_about_too_many_computers_is_shown() {
+        use crate::connect::tests::{fake, linked};
+        const SAID: &str = "Too many new computers were added. Try again in a few days.";
+        const GENERAL: &str = "Editmamei Connect did not add this computer. Try again.";
+        let f = fake().await;
+        let (app, _) = linked(&f).await;
+        let token = own_token(&app, &app).await.unwrap();
+        let key = DeviceKey::generate().unwrap();
+        for (status, message, shown) in [
+            (429, json!(SAID), SAID),
+            (429, json!(format!(" {SAID}\n")), SAID),
+            (429, json!("a".repeat(301)), GENERAL),
+            (429, json!("Two\nlines"), GENERAL),
+            (429, json!("Turned \u{202e}around"), GENERAL),
+            (429, json!(""), GENERAL),
+            (429, json!(7), GENERAL),
+            (429, Value::Null, GENERAL),
+            (503, json!(SAID), GENERAL),
+        ] {
+            let said = json!({ "error": "too_many", "message": message });
+            f.state.lock().unwrap().devices = Some((status, said));
+            let no = enroll(&app, &token, For::Remote, &key).await;
+            assert_eq!(no.err().unwrap(), shown, "{status} {message}");
+        }
     }
 
     #[tokio::test]

@@ -94,6 +94,16 @@ pub fn name(v: &Value) -> Option<String> {
     (!name.is_empty()).then_some(name)
 }
 
+/// The longest sentence of the account that is shown.
+const SENTENCE: usize = 300;
+
+/// A sentence of the account for the person, as it is, or None where that is no such thing.
+pub fn sentence(v: &Value) -> Option<String> {
+    let text = v.as_str()?.trim();
+    let ok = (1..=SENTENCE).contains(&text.chars().count()) && !text.chars().any(is_hidden);
+    ok.then(|| text.into())
+}
+
 /// What adding this computer did to others. `said`: the account's answer.
 pub fn others(said: &Value) -> Option<String> {
     let replaced = name(&said["replaced"])

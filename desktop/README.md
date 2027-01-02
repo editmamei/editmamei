@@ -406,7 +406,8 @@ The time that the app goes on with its window closed is not in the open time (`o
     `GET /desktop/included`) or says that the account did not name one. It asks nothing only when the account says at that moment that
     no computer has it. `remote_turn_on` takes the yes as `takeOver`, and refuses with the code `take_over` without it.
   - A new key is saved in the keychain before Connect hears of it. When the answer is lost, the next try is with the same key, so
-    the account does not list this computer twice.
+    the account does not list this computer twice. When the account takes no more new computers for now (429), the page shows its own
+    sentence, as plain text of one line.
   - A computer that the relay does not let in asks the account why, with its own key (`GET /desktop/devices/self`), and so does the app each
     time it asks what the plan has. The page then says that another computer has remote control, or that this one was taken out.
     Otherwise it tries again a few times, and then asks the person to check the clock.

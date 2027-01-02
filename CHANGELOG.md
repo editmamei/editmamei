@@ -73,6 +73,8 @@ earlier versions are preserved in the archived wiki repository's
 - **Photos with names like `con.a.jpg` can be opened from your account.** Windows keeps such names for itself, so they now start with `_`.
 - **Every earlier photo folder stays with the person it belonged to.** Editmamei Desktop remembered only the last one. On a computer that two
   people share, the photos in an older folder could be offered for the account of the other one.
+- **Editmamei Desktop says why an account takes no more new computers.** After too many in a few days it only said "Editmamei Connect did not
+  add this computer. Try again." It now shows the reason, and when to try again.
 
 ## [Editmamei Desktop 0.12.8] — 2026-12-30
 
