@@ -57,6 +57,8 @@ earlier versions are preserved in the archived wiki repository's
   it. In Photoshop it also names what could not be cleaned up, such as a saved selection `editmamei-see` in the photo.
 - **The steps of `run_steps` follow what you set for your team.** A new canvas in such a list did not start in the editor you chose for
   designs, a sound did not get your loudness, and a plan came without your other choices. An editor or loudness that a step names stays.
+- **A design mindset gives the plan of a design however its name is written.** `plan_edit` with `Headliner` or `Brand Keeper` took the call
+  for a photo: without Pro you got the plan of a photo edit, and with Pro it asked which photo.
 
 ## [Editmamei Desktop 0.12.8] — 2026-12-30
 

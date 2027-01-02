@@ -237,6 +237,7 @@ describe('Pro verbs in the verbs module', () => {
       // A mindset that only makes designs says so by itself, unless the call names a photo's job.
       for (const mindset of DESIGN_MINDSETS)
         expect(textOf(await call({ mindset })), mindset).toContain('on null');
+      expect(textOf(await call({ mindset: 'Brand Keeper' }))).toContain('on null');
       expect((await call({ mindset: 'headliner', job: 'food' })).isError).toBe(true);
       expect((await call({ mindset: 'retoucher' })).isError).toBe(true);
       // A photo's plan still needs its photo.
@@ -262,9 +263,11 @@ describe('Pro verbs in the verbs module', () => {
     createVerbsModule({ spec: (n) => specs.get(n), ops: new OpRegistry() }).register(h);
     const plan = (args: object) =>
       registered.get('plan_edit')!.handler({ op: 'plan', ...args }) as Promise<ToolResult>;
-    expect(textOf(await plan({ mindset: 'headliner' }))).toBe(
-      textOf(await plan({ job: 'design' }))
-    );
+    const design = textOf(await plan({ job: 'design' }));
+    for (const named of ['headliner', ' Headliner ', 'Brand Keeper', 'brand-keeper']) {
+      expect(textOf(await plan({ mindset: named })), named).toBe(design);
+    }
+    expect(textOf(await plan({ job: 'Design' }))).toBe(design);
     expect(textOf(await plan({ mindset: 'art_director' }))).not.toBe(
       textOf(await plan({ job: 'design' }))
     );

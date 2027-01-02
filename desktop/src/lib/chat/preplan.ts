@@ -29,9 +29,12 @@ const DESIGNERS: Record<string, Pick> = {
   information: { mindset: 'wayfinder', name: 'The Wayfinder', job: DESIGN_JOB }
 };
 
+/** A value as the engine's lists write it: a model also sends a mindset by its name, "Brand Keeper". */
+const listed = (v: unknown): string => (typeof v === 'string' ? v.trim().toLowerCase().replace(/[\s-]+/g, '_') : '');
+
 /** Whether a plan_edit call plans a design: it says so, or names a mindset that makes nothing else. The engine has the same rule. */
 export const plansDesign = (args: Record<string, unknown>): boolean =>
-  args.job === DESIGN_JOB || (args.job === undefined && Object.values(DESIGNERS).some((d) => d.mindset === args.mindset));
+  listed(args.job) === DESIGN_JOB || (args.job === undefined && Object.values(DESIGNERS).some((d) => d.mindset === listed(args.mindset)));
 
 /**
  * The planning tool: the plan_edit verb when the engine has verbs, else that of the editor the engine drives, or null

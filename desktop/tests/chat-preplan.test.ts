@@ -271,6 +271,11 @@ describe('planning a design', () => {
     for (const args of [...DESIGN_MINDSETS.map((mindset) => ({ mindset })), { mindset: 'art_director' }, { mindset: 'headliner', job: 'event' }, { job: 'design' }, {}])
       expect(plansDesign(args), JSON.stringify(args)).toBe(enginePlansDesign(args));
     expect(DESIGN_MINDSETS.every((mindset) => plansDesign({ mindset }))).toBe(true);
+    for (const args of [{ mindset: ' Headliner ' }, { mindset: 'Brand Keeper' }, { mindset: 'brand-keeper' }, { job: 'Design' }, { mindset: 'Art Director' }, { mindset: 7 }]) {
+      expect(plansDesign(args), JSON.stringify(args)).toBe(enginePlansDesign(args));
+    }
+    expect(plansDesign({ mindset: ' Headliner ' })).toBe(true);
+    expect(plansDesign({ mindset: 'Brand Keeper' })).toBe(true);
   });
 
   it('takes no kind for a photo edit, or one it does not know', async () => {

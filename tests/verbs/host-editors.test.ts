@@ -14,6 +14,7 @@ import { MAX_REMEMBERED_SESSIONS, VerbEngine } from '@editmamei/verbs/engine.ts'
 import { EDITOR_NOTES } from '@editmamei/verbs/module.ts';
 import { VERBS_INSTRUCTIONS, verbsInstructions } from '@editmamei/verbs/instructions.ts';
 import { forPlaces } from '@editmamei/verbs/places.ts';
+import type { StepsTeam } from '@editmamei/verbs/steps.ts';
 
 const CLOUD: EditorAdapter = {
   editor: 'cloud',
@@ -33,6 +34,7 @@ function host(
     sessionKey?: () => string | undefined;
     missing?: (editor: string) => boolean;
     teamSettingsFollowed?: () => string[];
+    stepsTeam?: () => StepsTeam;
     /** Runs as each tool underneath is called, before it answers. */
     onInvoke?: (name: string) => void;
     /** The tools underneath that are registered. */
