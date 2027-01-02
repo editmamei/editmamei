@@ -9,13 +9,14 @@
   import type { CardAnswers } from './approvals';
   import { cardLabel } from './describe';
   import { panelSummary } from './markdown';
-  import { conversationItems, picturesToShow, stepsCountText, stepsOpen, stepsSummary } from './steps';
-  import type { ChatMsg, EditorName } from './types';
+  import { conversationItems, finishedPictures, picturesToShow, stepsCountText, stepsOpen, stepsSummary } from './steps';
+  import type { ChatMsg, EditorName, ImagePart } from './types';
 
   type Tool = Extract<ChatMsg, { role: 'tool' }>;
   type Notice = Extract<ChatMsg, { role: 'notice' }>;
   let {
     messages,
+    running,
     doc,
     editor,
     answers,
@@ -24,6 +25,8 @@
     afterNotice
   }: {
     messages: ChatMsg[];
+    /** The assistant is still working on the last message, so that turn has no finished result yet. */
+    running: boolean;
     /** The document opened last, which the tool cards can name. */
     doc?: string;
     editor?: EditorName;
@@ -36,6 +39,7 @@
     afterNotice?: Snippet<[Notice, boolean]>;
   } = $props();
   const items = $derived(conversationItems(messages));
+  const finished = $derived(finishedPictures(messages, running));
   /**
    * Each row of steps the person opened or closed, by its key. The row is drawn again with every new step, so its open
    * state lives here: otherwise each update would fold a row they had opened.
@@ -61,6 +65,19 @@
       {/each}
     </div>
   {/if}
+{/snippet}
+
+{#snippet result(images: ImagePart[])}
+  <div class="grid max-w-[85%] items-start justify-items-start gap-2 {images.length > 1 ? 'grid-cols-2' : ''}">
+    {#each images as image, j (j)}
+      <img
+        src={`data:${image.mimeType};base64,${image.data}`}
+        alt={images.length > 1 ? `The result, picture ${j + 1} of ${images.length}` : 'The result'}
+        class="max-h-[70vh] max-w-full rounded-lg border border-prompt-border bg-white"
+        data-testid="result-picture"
+      />
+    {/each}
+  </div>
 {/snippet}
 
 {#snippet message(m: ChatMsg, i: number)}
@@ -105,6 +122,8 @@
       {/if}
     </div>
   {:else if m.role === 'assistant'}
+    {@const images = finished.get(i)}
+    {#if images}{@render result(images)}{/if}
     {#if m.text || m.error}
       <div class="max-w-[85%] rounded-2xl border border-prompt-border bg-prompt px-4 py-2" data-testid="msg-assistant">
         {#if m.text}<Markdown text={m.text} {openPath} />{/if}

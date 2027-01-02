@@ -2,7 +2,32 @@ import { describe, expect, it } from 'vitest';
 import { render } from 'svelte/server';
 import ToolCard from '../src/lib/chat/ToolCard.svelte';
 import { cardLabel } from '../src/lib/chat/describe';
-import { atEnd, conversationItems, FOLLOW_SLACK, follows, stepsCountText, stepsOpen, stepsSummary } from '../src/lib/chat/steps';
+import {
+  atEnd,
+  conversationItems,
+  finishedPictures,
+  FOLLOW_SLACK,
+  follows,
+  NOT_WHOLE,
+  SAME_LOOK,
+  SAME_LOOK_FIELDS,
+  SAME_LOOK_OPS,
+  SHOW_THE_WHOLE,
+  stepsCountText,
+  stepsOpen,
+  stepsSummary
+} from '../src/lib/chat/steps';
+import { SAME_LOOK as ENGINE_SAME_LOOK, SHOWS, showsLook } from '../../src/verbs/correct/looks';
+import { ALL_VERB_NAMES, CORE_VERBS } from '../../src/verbs/catalog';
+import { TOOL_FAMILIES } from '../../src/verbs/verb-names';
+import { envelope } from '../../src/verbs/engine';
+import { CHECK_TOOL, LIST_TOOL } from '../src/lib/chat/checklist';
+import { CLOUD_SPECS } from '../src/lib/chat/cloud-photos';
+import { LOAD_TOOLS } from '../src/lib/chat/families';
+import { INTERRUPTED_TEXT, NOT_STARTED_TEXT } from '../src/lib/chat/loop';
+import { GENERAL_PLAN_TOOL, MINDSET_TOOL } from '../src/lib/chat/preplan';
+import { outcomeFromResult } from '../src/lib/chat/results';
+import { SMALL_TOOLS, toVerbCall } from '../src/lib/chat/small-tools';
 import type { ChatMsg } from '../src/lib/chat/types';
 import ConversationTest from './fixtures/ConversationTest.svelte';
 
@@ -81,6 +106,199 @@ describe('the conversation layout', () => {
     const images = ['before', 'after'].map((data) => ({ data, mimeType: 'image/jpeg' }));
     const [row] = conversationItems([tool('a'), tool('b', { name: 'compare', images })]);
     expect(row.kind === 'steps' && stepsSummary(row.steps).image?.data).toBe('after');
+  });
+});
+
+describe('the finished result of a turn', () => {
+  const pic = (data: string) => ({ data, mimeType: 'image/jpeg' });
+  const ask: ChatMsg = { role: 'user', text: 'a card' };
+  const reply: ChatMsg = { role: 'assistant', text: 'Done.', toolCalls: [] };
+  const call = (name: string, args: Record<string, unknown> = {}, images: string[] = [], more: Partial<Tool> = {}) =>
+    tool(name, { name, args, images: images.map(pic), ...more });
+  /** What shows above the reply that ends a turn of these calls. */
+  const after = (...calls: ChatMsg[]) => finishedPictures([ask, ...calls, reply], false).get(calls.length + 1)?.map((p) => p.data);
+
+  it('is the newest picture of the whole photo or design, whichever call gave it', () => {
+    expect(after(call('preview', { max_px: 800 }, ['a']))).toEqual(['a']);
+    expect(after(call('preview', {}, ['a']), call('add_adjustment', { type: 'vibrance' }, ['b']))).toEqual(['b']);
+    expect(after(call('make_graphic', { op: 'build' }), call('preview', {}, ['card']))).toEqual(['card']);
+    expect(after(call('make_graphic', { op: 'preview' }, ['layout']))).toEqual(['layout']);
+    expect(after(call('history', { op: 'undo' }, ['back']))).toEqual(['back']);
+    // The small tool for a preview.
+    expect(after(call('look', {}, ['small']))).toEqual(['small']);
+  });
+
+  it('is the photo of a review, not its close-ups, and every photo of a review of several', () => {
+    expect(after(call('plan_edit', { op: 'review' }, ['whole', 'part', 'part']))).toEqual(['whole']);
+    expect(after(call('plan_edit', { op: 'review', documents: ['ps:1', 'ps:2'] }, ['one', 'two']))).toEqual(['one', 'two']);
+    // A review with nothing to show leaves the edit before it as the newest picture.
+    expect(after(call('fill', { op: 'color_layer' }, ['edit']), call('plan_edit', { op: 'review' }))).toEqual(['edit']);
+  });
+
+  it('looks past calls that leave the photo as it was, and their own pictures', () => {
+    const region = { x: 0, y: 0, width: 10, height: 10 };
+    for (const c of [
+      call('preview', { region }, ['part']),
+      call('look_closer', region, ['part']),
+      call('preview', { annotations: [{ type: 'selection' }] }, ['drawn on']),
+      call('selection_preview', {}, ['red']),
+      call('select', { mode: 'sky' }, ['red']),
+      call('get_histogram', { region }, ['part']),
+      call('relight', { op: 'preview' }, ['a try']),
+      call('compare', { op: 'regions' }),
+      call('export_photo'),
+      call('layer', { op: 'set', name: 'Sky' }),
+      call('layer', { op: 'create', fill: 'transparent' }),
+      call('layer', { op: 'flatten' }),
+      call('history', { op: 'checkpoint' }),
+      call('plan_edit', { op: 'plan' })
+    ])
+      expect(after(call('crop', {}, ['edit']), c), JSON.stringify([c.name, c.args])).toEqual(['edit']);
+  });
+
+  it('shows nothing rather than a picture from before the last change, or a part of the photo', () => {
+    for (const c of [
+      call('retouch', { op: 'fill' }, ['repaired part']),
+      call('layer', { op: 'set', opacity: 50 }),
+      call('make_graphic', { op: 'build' }),
+      call('new_canvas'),
+      call('make_video', { op: 'render' }, ['stills']),
+      call('a_verb_from_later', {}, ['who knows'])
+    ])
+      expect(after(call('preview', {}, ['old']), c), c.name).toBeUndefined();
+    expect(after()).toBeUndefined();
+  });
+
+  it('is the photo of the check that ends an edit, whichever tool of the app asked for it', () => {
+    const edit = call('add_adjustment', { type: 'curves' }, ['edit']);
+    expect(after(call(LIST_TOOL), edit, call(CHECK_TOOL, {}, ['checked', 'part']))).toEqual(['checked']);
+    expect(after(edit, call(MINDSET_TOOL, { op: 'review' }, ['reviewed', 'part']))).toEqual(['reviewed']);
+    // A check after a retouch brings the whole photo back.
+    expect(after(edit, call('retouch', { op: 'heal' }, ['part']), call(CHECK_TOOL, {}, ['checked']))).toEqual(['checked']);
+    for (const documents of [['ps:1', 'ps:2'], 'ps:1,ps:2', '["ps:1","ps:2"]'])
+      expect(after(call(CHECK_TOOL, { documents }, ['one', 'two'])), String(documents)).toEqual(['one', 'two']);
+    // The same photo twice is one photo, so what follows it is a part.
+    expect(after(call(CHECK_TOOL, { documents: ['ps:1', 'ps:1'] }, ['one', 'part']))).toEqual(['one']);
+  });
+
+  it('looks past every tool of the app itself when it brings no picture', () => {
+    for (const name of [LOAD_TOOLS, LIST_TOOL, CHECK_TOOL, GENERAL_PLAN_TOOL, MINDSET_TOOL, ...CLOUD_SPECS.map((s) => s.name)])
+      expect(after(call('crop', {}, ['edit']), call(name)), name).toEqual(['edit']);
+  });
+
+  it('looks past a failed call only when it is sure to have changed nothing', () => {
+    const failed = (text: string, more: Partial<Tool> = {}, name = 'layer', args: Record<string, unknown> = { op: 'delete' }) =>
+      after(call('crop', {}, ['edit']), call(name, args, [], { isError: true, text, ...more }));
+    for (const text of ['Nothing was changed: no layer is called Sky.', NOT_STARTED_TEXT, 'Not run: the user stopped the turn.', 'The user declined this action.', '"batch" is not available in the chat.'])
+      expect(failed(text), text).toEqual(['edit']);
+    expect(failed('no', { approval: { state: 'denied', destructive: true } })).toEqual(['edit']);
+    expect(failed('was loaded', { loaded: [] })).toEqual(['edit']);
+    // A call that changes nothing anyway, however it failed.
+    expect(failed('Photoshop did not answer within 30000ms.', {}, 'export_photo', {})).toEqual(['edit']);
+    expect(failed('Photoshop did not answer within 30000ms.', {}, 'make_graphic', { op: 'preview' })).toEqual(['edit']);
+    for (const text of [
+      'Photoshop did not answer within 30000ms.',
+      INTERRUPTED_TEXT,
+      'Nothing was changed: no layer is called Sky. add_adjustment type=curves was taken back before this and could not be put back.'
+    ])
+      expect(failed(text), text).toBeUndefined();
+    // A picture from after such a failure is the photo as it is.
+    expect(after(call('layer', { op: 'delete' }, [], { isError: true, text: 'timed out' }), call('preview', {}, ['now']))).toEqual(['now']);
+  });
+
+  it('takes a field it does not know for a change, as the engine takes other names for its own', () => {
+    const old = call('preview', {}, ['old']);
+    for (const args of [{ blend: 'multiply' }, { settings: { opacity: 50 } }, { opacity: 50 }]) {
+      const set = { op: 'set', layer: 'Sky', ...args };
+      expect(after(old, call('layer', set, ['new'])), JSON.stringify(args)).toEqual(['new']);
+      expect(after(old, call('layer', set, [], { isError: true, text: 'timed out' })), JSON.stringify(args)).toBeUndefined();
+    }
+    expect(after(call('crop', {}, ['whole']), call('preview', { box: { x: 0, y: 0, width: 9, height: 9 } }, ['part']))).toEqual(['whole']);
+    expect(after(old, call('relight', { settings: { op: 'preview' } }, ['a try']))).toBeUndefined();
+  });
+
+  it('does not look past a failure that can follow work already done', () => {
+    const failed = (name: string, text: string) => after(call('crop', {}, ['edit']), call(name, { op: 'x' }, [], { isError: true, text }));
+    expect(failed('run_steps', '1 of 2 steps ran, 1 failed; FAILED 2. layer: Nothing was changed: no such layer.')).toBeUndefined();
+    expect(failed('add_effect', 'Nothing was changed: nothing matches "dog". not_done: putting things back failed')).toBeUndefined();
+    expect(failed('crop', 'Plan mode is on, so "crop" was not run: it can change the photo.')).toEqual(['edit']);
+  });
+
+  it('does not repeat what shows in full already, and comes back once the photo changed after it', () => {
+    const compare = call('compare', { op: 'before_after' }, ['before', 'after']);
+    expect(after(call('crop', {}, ['edit']), compare)).toBeUndefined();
+    expect(after(call('crop', {}, ['edit']), call('draw_font', {}, ['letters']))).toBeUndefined();
+    expect(after(call('preview', {}, ['photo']), call('mark_up', {}, ['photo']))).toBeUndefined();
+    expect(after(compare, call('crop', {}, ['edit']))).toEqual(['edit']);
+    // Looked at once more after the comparison: still the photo in view.
+    expect(after(call('crop', {}, ['edit']), compare, call(CHECK_TOOL, {}, ['edit']))).toBeUndefined();
+    // A comparison of one part does not show the photo.
+    const part = call('compare', { op: 'before_after', region: { x: 0, y: 0, width: 9, height: 9 } }, ['before', 'after']);
+    expect(after(call('crop', {}, ['edit']), part)).toEqual(['edit']);
+    // A layout made after the comparison is another picture.
+    expect(after(compare, call('make_graphic', { op: 'preview' }, ['card']))).toEqual(['card']);
+    // Letters are no photo: a look at it after them shows.
+    expect(after(call('draw_font', {}, ['letters']), call('preview', {}, ['photo']))).toEqual(['photo']);
+  });
+
+  it('waits for the end of the turn, and keeps each turn to its own pictures', () => {
+    const turn = [ask, call('crop', {}, ['one']), reply];
+    const keys = (messages: ChatMsg[], running = false) => [...finishedPictures(messages, running).keys()].sort((a, b) => a - b);
+    expect(keys([...turn, ...turn])).toEqual([2, 5]);
+    // The newest turn is still running: its words may not be the last.
+    expect(keys([...turn, ...turn], true)).toEqual([2]);
+    // A question answered without a call gets no picture of an earlier turn.
+    expect(keys([...turn, ask, reply])).toEqual([2]);
+    // Words between two steps are not the reply; a notice after the reply changes nothing.
+    expect(keys([ask, call('crop', {}, ['a']), reply, call('crop', {}, ['b']), reply, { role: 'notice', text: 'Cut off.' }])).toEqual([4]);
+    // Stopped before it said anything, or ended by an error: no finished result.
+    expect(keys([ask, call('crop', {}, ['a']), { role: 'notice', text: 'Stopped.' }])).toEqual([]);
+    expect(keys([ask, call('crop', {}, ['a']), { role: 'assistant', text: 'I', toolCalls: [], error: 'Lost.' }])).toEqual([]);
+    expect(keys([ask, call('crop', {}, ['a']), reply, call('crop', {}, ['b'], { pending: true })])).toEqual([]);
+  });
+
+  it('agrees with the engine on every verb and op that leaves the look alone', () => {
+    const verbs = [...SHOW_THE_WHOLE, ...Object.keys(NOT_WHOLE)];
+    expect(Object.keys(SHOWS).sort()).toEqual([...verbs].sort());
+    expect([...SAME_LOOK].filter((v) => v in SHOWS)).toEqual([]);
+    const verbOf = (key: string) => key.split(' ')[0];
+    // Every op the engine calls unchanged or read-only, less the ones of whole verbs; the rest have a rule of their own.
+    const reads = CORE_VERBS.filter((v) => v.name in SHOWS).flatMap((v) => v.ops.filter((o) => o.readOnly).map((o) => `${v.name} ${o.name}`));
+    const ops = [...new Set([...Object.keys(ENGINE_SAME_LOOK), ...reads])].filter((k) => !SAME_LOOK.has(verbOf(k)) && !['plan_edit', 'new_canvas', 'actions'].includes(verbOf(k)));
+    expect([...SAME_LOOK_OPS].sort()).toEqual(ops.sort());
+    const byField = Object.entries(SHOWS).flatMap(([v, list]) => list.filter((op) => !showsLook(v, op, {})).map((op) => `${v} ${op}`));
+    expect(Object.keys(SAME_LOOK_FIELDS).sort()).toEqual(byField.sort());
+    // Field by field, for all the fields the op takes.
+    for (const [key, harmless] of Object.entries(SAME_LOOK_FIELDS)) {
+      const [verb, op] = key.split(' ') as [string, string];
+      const all = CORE_VERBS.find((v) => v.name === verb)!.ops.find((o) => o.name === op)!.fields!;
+      expect(all.filter((f) => !showsLook(verb, op, { [f]: 'x' })).sort(), key).toEqual([...harmless].sort());
+    }
+  });
+
+  it('has a place for every verb and every small tool, so a new one has to choose', () => {
+    /** Another document, a film, or steps nobody here can judge: no earlier picture is the result after one. */
+    const ends = ['new_canvas', 'make_video', 'run_steps', 'batch', 'edit_set', 'execute_script', 'check_job', 'make'];
+    const ruled = ['preview', 'make_graphic', 'plan_edit'];
+    const known = new Set([...SHOW_THE_WHOLE, ...Object.keys(NOT_WHOLE), ...SAME_LOOK, ...ends, ...ruled]);
+    const real: readonly string[] = [...ALL_VERB_NAMES, ...Object.keys(TOOL_FAMILIES)];
+    expect(real.filter((v) => !known.has(v))).toEqual([]);
+    const app = [LOAD_TOOLS, LIST_TOOL, GENERAL_PLAN_TOOL, ...CLOUD_SPECS.map((s) => s.name)];
+    expect([...SAME_LOOK].filter((v) => !real.includes(v) && !app.includes(v))).toEqual([]);
+    expect(Object.values(SMALL_TOOLS).map((t) => t.verb).filter((v) => !known.has(v))).toEqual([]);
+    expect(toVerbCall({ id: 'c', name: 'look', args: {} }).name).toBe('preview');
+  });
+
+  it('shows above the reply, outside the steps, once the turn is over', () => {
+    const messages = [ask, call('add_adjustment', { type: 'curves' }, ['QUJD']), call('export_photo'), reply];
+    const body = (running: boolean) => render(ConversationTest, { props: { messages, running } }).body;
+    const done = body(false);
+    expect(done.match(/data-testid="result-picture"/g)).toHaveLength(1);
+    expect(done).toMatch(/src="data:image\/jpeg;base64,QUJD" alt="The result"/);
+    const at = done.indexOf('data-testid="result-picture"');
+    expect(at).toBeGreaterThan(done.lastIndexOf('</details>'));
+    expect(at).toBeLessThan(done.indexOf('data-testid="msg-assistant"'));
+    expect(body(true)).not.toContain('result-picture');
   });
 });
 
@@ -209,6 +427,31 @@ describe('tool cards in plain words', () => {
     expect(cardLabel('change_font', { font: 'f1:B' }, at)).toBe('Change the font f1:B and compare it with how it was');
     expect(cardLabel('save_font', { font: 'f1:B', name: 'Paper Moon' }, at)).toBe('Save the font Paper Moon and make it ready to use on this computer');
     expect(cardLabel('my_fonts', {}, at)).toBe('List your fonts');
+  });
+
+  it('keep what is for the model off the row: the document note, and the text beside a preview', () => {
+    const row = (over: Partial<Tool>) => {
+      const { body } = render(ToolCard, { props: { call: tool('p', over) } });
+      return body.slice(0, body.indexOf('</summary>'));
+    };
+    /** A result's text with the engine's own note. */
+    const told = (text: string, isError = false, doc = true) =>
+      outcomeFromResult(
+        envelope({ content: [{ type: 'text', text }], isError }, 'photoshop', doc ? { editor: 'photoshop', id: '7' } : undefined, 'the document is open there')
+      ).text;
+    const images = [{ data: PNG, mimeType: 'image/png' }];
+    expect(told('x')).toContain('[Photoshop ps:7] (the document is open there)');
+    expect(row({ text: told('Layout 6085ec66, flattened, 731x1024'), images })).not.toMatch(/ps:7|6085ec66/);
+    for (const text of [told('Cropped to 800x600.'), told('Cropped to 800x600.', false, false)]) {
+      const edit = row({ name: 'crop', text });
+      expect(edit).toContain('Cropped to 800x600.');
+      expect(edit).not.toMatch(/ps:7|open there/);
+    }
+    const failed = row({ name: 'crop', isError: true, text: told('crop needs region.', true) });
+    expect(failed).toContain('crop needs region.');
+    expect(failed).not.toMatch(/ps:7|open there/);
+    // Without its picture, the preview's text says why there is none.
+    expect(row({ text: 'Pictures are off.' })).toContain('Pictures are off.');
   });
 
   it('leave out the text of a look-up that worked, and show a failed step whole', () => {

@@ -2,7 +2,7 @@
   // One tool call: name, arguments, a one-line result summary, and the full result when expanded. It reads nothing from
   // the app: the screen around it passes the names it shows and, where a call can be asked about, the answers.
   import type { CardAnswers } from './approvals';
-  import { cardLabel, describeCall, isLookup } from './describe';
+  import { cardLabel, describeCall, isLook, isLookup, withoutDocumentNote } from './describe';
   import { summarize } from './results';
   import { thumbnail } from './steps';
   import { alwaysAsks, pathArgLines } from './tools';
@@ -38,9 +38,9 @@
         ? 'declined'
         : call.pending
           ? 'running...'
-          : !call.isError && isLookup(call.name)
+          : !call.isError && (isLookup(call.name) || (isLook(call.name) && call.images.length > 0))
             ? ''
-            : summarize({ text: call.text, images: call.images, isError: call.isError })
+            : summarize({ text: withoutDocumentNote(call.text), images: call.images, isError: call.isError })
   );
   /** A failed call's sentence shows whole (two lines at most), not cut to one. */
   const failed = $derived(call.isError && !call.pending && call.approval?.state !== 'denied');

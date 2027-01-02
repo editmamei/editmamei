@@ -3,10 +3,10 @@
   import Conversation from '../../src/lib/chat/Conversation.svelte';
   import type { ChatMsg } from '../../src/lib/chat/types';
 
-  let { messages }: { messages: ChatMsg[] } = $props();
+  let { messages, running = false }: { messages: ChatMsg[]; running?: boolean } = $props();
 </script>
 
-<Conversation {messages}>
+<Conversation {messages} {running}>
   {#snippet underTool(m)}<span data-testid="under-tool">{m.name}</span>{/snippet}
   {#snippet afterNotice(n, last)}<span data-testid="after-notice" data-last={last}>{n.text}</span>{/snippet}
 </Conversation>

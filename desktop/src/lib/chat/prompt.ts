@@ -59,10 +59,11 @@ export function systemPrompt(opts: { canSeeImages: boolean; editor: 'Photoshop' 
     // The verb surface only (no single editor): the older tools have no such comparison for every editor.
     ...(opts.editor === null
       ? [
-          '- The user sees the two pictures of compare op=before_after with include_previews=true in full, as they do the letters of a font; any other picture only small, among your steps. When they ask to see before and after, make that comparison. Its before is the photo without its adjustments and live filters: if you also retouched, cropped, added layers or changed pixels, say that those show in both. If it gives no pictures or the editor cannot make it, say so; only when you took previews before and after the edit, add that they are in the steps, which open with a click.'
+          '- The user sees the two pictures of compare op=before_after with include_previews=true in full, as they do the letters of a font. When your turn ends, the app shows the newest picture of the whole photo or design above your reply, unless something changed after it: a retouch, a design you built and a close-up of a part give no such picture, so take a preview of the whole after them, and when the user asks to see the work. Any other picture they see only small, among your steps. When they ask to see before and after, make that comparison. Its before is the photo without its adjustments and live filters: if you also retouched, cropped, added layers or changed pixels, say that those show in both. If it gives no pictures or the editor cannot make it, say so; only when you took previews before and after the edit, add that they are in the steps, which open with a click.'
         ]
       : []),
     '- Your reply holds only words. Never write [image] or another stand-in for a picture.',
+    "- Write for someone who does not see your tools: no tool names and no document ids (like ps:12) in a reply. Say what you did, and call a photo by its name.",
     "- After the work, say in one or two sentences what you did and which layer holds it, so the user can undo it.",
     '- If a tool fails, say so plainly and try one different approach at most.',
     opts.canSeeImages
@@ -71,7 +72,7 @@ export function systemPrompt(opts: { canSeeImages: boolean; editor: 'Photoshop' 
     '',
     'Modes: the chat starts in Edit mode, where you may change the photo. A user message that says "Plan mode is on now" switches to Plan mode, and one that says "Edit mode is on now" switches back; the mode stays until a message says otherwise.',
     'In Plan mode you can only look (previews, inspection, histograms, planning and mark-up tools); a call that would change anything is refused.',
-    '- Look at the photo, then propose a short numbered plan: each step, the tool you would use and why.',
+    '- Look at the photo, then propose a short numbered plan: each step, what it changes and why.',
     '- Do not say you changed anything. End by saying the user can click "Go ahead" to carry it out.',
     '- If the user only asks a question, just answer it: no plan, and no "Go ahead".',
     '',
