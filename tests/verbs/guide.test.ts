@@ -177,6 +177,17 @@ describe('tool_guide', () => {
     expect(r.text).toContain('op=find (needs `request`)');
   });
 
+  it('says that a batch crop goes around each photo’s subject, and where it is centered', async () => {
+    const { guide } = surface();
+    const { text } = await guide({ tool: 'batch' });
+    expect(text).toContain('crop to that ratio (4, 5 for 4:5) that keeps the main subject');
+    expect(text).toContain('centered where none is found');
+    expect(text).toContain('where each crop went');
+    expect(text).toContain('a crop, a resize by long_edge or one side, or raw settings run photo');
+    expect(text).toContain('The action file of export_action holds one crop for every photo, a centered one');
+    expect(text).not.toContain('a centered crop to that ratio');
+  });
+
   it('refuses an unknown tool or op, naming what there is', async () => {
     const { guide } = surface();
     const bad = await guide({ tool: 'nope' });

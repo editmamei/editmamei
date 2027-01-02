@@ -101,11 +101,11 @@ Mindsets work in Photoshop, GIMP and PhotoCraft.
 
 ### Folder batch
 
-`batch` applies one recipe to a whole folder in Photoshop, GIMP or PhotoCraft, so the per-call cost is paid once instead of once per image.
+`batch` applies one recipe to a whole folder in Photoshop, GIMP or PhotoCraft, so the per-call cost is paid once instead of once per image. A crop to an aspect keeps the main subject of each photo in the frame and is centered where none is found; the answer says where each crop went.
 
 - `op=preview` reports what would be processed before anything is touched.
 - `op=run` does the work in chunks; call it again with `next_offset` until it comes back null.
-- `op=export_action` writes the recipe as a Photoshop Action file.
+- `op=export_action` writes the recipe as a Photoshop Action file. An Action holds one crop for every photo, so there it is centered.
 
 ### Graphics, videos and sound
 

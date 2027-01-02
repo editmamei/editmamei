@@ -72,6 +72,9 @@ earlier versions are preserved in the archived wiki repository's
 - **`run_steps` takes the photo once for all its steps.** A `document` given beside the steps was ignored without a word, so the steps
   worked on whichever photo was current. It now goes to each step that names none, up to one that opens a photo. With `on_error=rollback`
   it is refused, as a step with its own `document` is.
+- **Cropping a folder of photos keeps the subject in the frame (Pro).** `batch` always cropped around the center, which could cut off the
+  main thing in a photo. It now finds the subject of each photo and keeps it in, and the answer says where each crop went. Where no subject
+  is found, the crop is centered as before. In Photoshop a folder with a crop runs photo by photo, which takes longer.
 
 ## [Editmamei Desktop 0.12.8] — 2026-12-30
 
