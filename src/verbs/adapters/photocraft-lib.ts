@@ -3,6 +3,8 @@
  * src/editors/photocraft (no tool in between), as one verb call, and returns the verb's result.
  */
 import type { ToolResult } from '../../core/tool-registry.js';
+import { resolve } from 'node:path';
+import type { PhotoCraftBackend } from '../../backends/photocraft/backend.js';
 import { asOneCall, asVerbError } from '../../editors/photocraft/connection.js';
 import { BLEND_NAMES } from '../../editors/photocraft/steps.js';
 import { VerbError, type BindContext, type Binding } from '../types.js';
@@ -26,6 +28,28 @@ export const direct = (run: (a: Args, ctx: BindContext) => Promise<ToolResult>):
     }
   },
 });
+
+/**
+ * Run `open` on a file PhotoCraft opens itself. One outside the folders it may read is refused
+ * before PhotoCraft is asked, or, where only PhotoCraft knows its folders, in place of its own words.
+ */
+export async function openReadable<T>(
+  pc: PhotoCraftBackend,
+  path: string,
+  after: string,
+  open: () => Promise<T>
+): Promise<T> {
+  await pc.connect();
+  const outside = () =>
+    new VerbError(pc.outsideReadRoots(after), 'bad_input', { editor: E, fields: ['file_path'] });
+  if (pc.knowsReadRoots && !pc.insideReadRoots(resolve(path))) throw outside();
+  try {
+    return await open();
+  } catch (e) {
+    if (e instanceof Error && /automation read root/i.test(e.message)) throw outside();
+    throw e;
+  }
+}
 
 export function result(
   text: string,

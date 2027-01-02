@@ -902,6 +902,23 @@ export class PhotoCraftBackend {
     const full = resolve(p);
     return this.readRoots.some((root) => namedInside(root, full) && reallyInside(root, full));
   }
+
+  /**
+   * Whether `readRoots` are the folders PhotoCraft itself goes by: headless it gets the engine's,
+   * and otherwise only its own report tells. Where it gave none, its answer to a file decides.
+   */
+  get knowsReadRoots(): boolean {
+    return this.config.mode === 'headless' || this.grantedReadRoots !== undefined;
+  }
+
+  /** What to say about a `file_path` outside `readRoots`; `after` says what was left alone. */
+  outsideReadRoots(after: string): string {
+    return (
+      `file_path is outside the folders PhotoCraft may read (${this.readRoots.join(', ') || 'none'}). ${after} ` +
+      'Move the file into one of them, or allow its folder: with the setting EDITMAMEI_PHOTOCRAFT_READ_ROOTS, ' +
+      "or in PhotoCraft's AI agent settings while its window is open."
+    );
+  }
 }
 
 interface SessionShape {

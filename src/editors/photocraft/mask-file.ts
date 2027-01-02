@@ -221,10 +221,7 @@ export async function importSelection(
   // One spelling for the check and the read: the system follows a link before a `..` after it.
   const full = resolve(path);
   if (!pc.insideReadRoots(full)) {
-    throw new PhotoCraftError(
-      `file_path is outside the folders PhotoCraft may read (${pc.readRoots.join(', ') || 'none'}). Nothing was changed.`,
-      'bad_input'
-    );
+    throw new PhotoCraftError(pc.outsideReadRoots('Nothing was changed.'), 'bad_input');
   }
   // The file before any edit: a bad one is refused with the document untouched.
   const mask = readMaskFile(full);

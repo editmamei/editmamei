@@ -32,6 +32,8 @@ earlier versions are preserved in the archived wiki repository's
   above its reply. Before, it was only a tiny picture among the steps, even when you asked to see it.
 - **The Mindsets preview in Editmamei Desktop says the Portraitist.** On the free plan it still showed the mindset's old name, the
   Retoucher.
+- **PhotoCraft says why it can't open a photo from another drive or folder.** A JPEG, PNG or PSD outside the folders PhotoCraft may read got
+  a raw error. Now `open_photo` and `place_image` name those folders and say what to do: move the file, or allow its folder.
 
 ## [Editmamei Desktop 0.12.8] — 2026-12-30
 

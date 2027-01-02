@@ -27,6 +27,7 @@ import {
   namedBox,
   direct,
   docIndex,
+  openReadable,
   refuseUnsupported,
   result,
   str,
@@ -308,16 +309,17 @@ export const photocraftLayers: AdapterBindings = {
     cut_out: { run: (a, ctx) => placeCutOut(a, ctx, photocraftCutOut) },
     file: direct(async (a, ctx) => {
       const at = a.at as number[] | undefined;
-      const r = await placeImage(
-        photoCraft(),
-        docIndex(ctx),
-        requireLocalPath('file_path', a.file_path),
-        {
-          ...(at ? { at: [at[0]!, at[1]!] } : {}),
-          ...(sizeOf(a) ? { size: sizeOf(a) } : {}),
-          ...(str(a.name) !== undefined ? { name: str(a.name) } : {}),
-          ...(str(a.group) !== undefined ? { group: str(a.group) } : {}),
-        }
+      const pc = photoCraft();
+      const index = docIndex(ctx);
+      const path = requireLocalPath('file_path', a.file_path);
+      const how = {
+        ...(at ? { at: [at[0]!, at[1]!] as Point } : {}),
+        ...(sizeOf(a) ? { size: sizeOf(a) } : {}),
+        ...(str(a.name) !== undefined ? { name: str(a.name) } : {}),
+        ...(str(a.group) !== undefined ? { group: str(a.group) } : {}),
+      };
+      const r = await openReadable(pc, path, 'Nothing was changed.', () =>
+        placeImage(pc, index, path, how)
       );
       return result(
         `Placed "${r.name}" as a smart object. The part that shows: ${inWords(r.bounds)}.`,

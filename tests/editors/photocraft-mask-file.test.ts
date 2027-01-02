@@ -350,7 +350,9 @@ describe('PhotoCraft saved_selection import', () => {
         said.add(text.replace(/\(.*\)/, '()'));
       }
       expect([...said]).toEqual([
-        'file_path is outside the folders PhotoCraft may read (). Nothing was changed.',
+        expect.stringMatching(
+          /^file_path is outside the folders PhotoCraft may read \(\)\. Nothing was changed\. Move the file/
+        ),
       ]);
     });
   });

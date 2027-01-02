@@ -153,9 +153,9 @@ describe('two conversations, one process', () => {
         () => undefined,
         (x: unknown) => x
       );
-      // PhotoCraft's own read boundary refuses it, not some other failure.
+      // The read boundary refuses it, not some other failure.
       expect(e).toBeInstanceOf(Error);
-      expect((e as Error).message).toMatch(/inside an automation read root/);
+      expect((e as Error).message).toMatch(/outside the folders PhotoCraft may read/);
       const docs = await withPhotoCraft(b, () => b.session());
       expect(docs.documents).toHaveLength(0);
     },

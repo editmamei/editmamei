@@ -106,6 +106,7 @@ import {
   direct,
   docIndex,
   blendName,
+  openReadable,
   refuseUnsupported,
   result,
   str,
@@ -1398,11 +1399,10 @@ async function openRaw(a: Record<string, unknown>): Promise<ToolResult> {
   const file_path = resolve(requireLocalPath('file_path', a.file_path));
   // PhotoCraft holds this line only for the files that it opens itself.
   if (!pc.insideReadRoots(file_path)) {
-    throw new VerbError(
-      `file_path is outside the folders PhotoCraft may read (${pc.readRoots.join(', ') || 'none'}). Nothing was opened.`,
-      'bad_input',
-      { fields: ['file_path'] }
-    );
+    throw new VerbError(pc.outsideReadRoots('Nothing was opened.'), 'bad_input', {
+      editor: E,
+      fields: ['file_path'],
+    });
   }
   return developAndOpen({ file_path, bit_depth: a.bit_depth }, E, {
     openTiff: async (tiff) => {
@@ -1423,10 +1423,11 @@ export const photocraftCore: AdapterBindings = {
       if (typeof a.file_path === 'string' && rawExtension(a.file_path) !== undefined)
         return openRaw(a);
       refuseFields(E, 'open_photo', a, ['file_path', 'bit_depth']);
-      const d = await openPhoto(
-        photoCraft(),
-        requireLocalPath('file_path', a.file_path),
-        a.bit_depth === undefined ? undefined : (Number(a.bit_depth) as 8 | 16 | 32)
+      const pc = photoCraft();
+      const path = requireLocalPath('file_path', a.file_path);
+      const depth = a.bit_depth === undefined ? undefined : (Number(a.bit_depth) as 8 | 16 | 32);
+      const d = await openReadable(pc, path, 'Nothing was opened.', () =>
+        openPhoto(pc, path, depth)
       );
       return result(
         `Opened ${d.name} (${d.width}x${d.height}).` +
