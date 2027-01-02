@@ -456,8 +456,14 @@ export async function identifyRaw(
 }
 
 /**
- * Converts `input` to `output` (both names inside `cwd`). Success is exit 0 AND a non-empty output
- * file, not the decoder's messages (it can warn about damaged data and still write a good picture).
+ * LibRaw's own words for data it could not make sense of. It goes on after them and exits 0, which
+ * for a compression it does not know (Nikon's high efficiency NEF) is a picture of noise.
+ */
+const BAD_DATA = /: (data corrupted at \d+|unexpected end of file)/;
+
+/**
+ * Converts `input` to `output` (both names inside `cwd`). Success is exit 0, a non-empty output
+ * file, and no word of corrupted or cut off data; any other warning is only logged.
  */
 export async function decodeRaw(
   tools: LibRawTools,
@@ -480,6 +486,8 @@ export async function decodeRaw(
   if (outcome === 'timeout') throw new RawError('dcraw_emu was stopped (time limit)', 'timeout');
   if (outcome === 'crashed') throw new RawError(`dcraw_emu crashed (${ran.code})`, 'failed');
   if (outcome === 'exit') throw new RawError(`dcraw_emu exited ${ran.code}`, 'unreadable');
+  if (BAD_DATA.test(ran.stderr))
+    throw new RawError('dcraw_emu found corrupted or missing data', 'unreadable');
   const written = join(cwd, output);
   if (!existsSync(written) || statSync(written).size === 0)
     throw new RawError('dcraw_emu wrote no picture', 'unreadable');

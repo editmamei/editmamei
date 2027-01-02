@@ -7,6 +7,7 @@ import {
   RawError,
   cameraLabel,
   decodeArgs,
+  decodeRaw,
   execRunner,
   identifyRaw,
   outcomeOf,
@@ -200,6 +201,32 @@ describe('identifyRaw', () => {
       'in.cr2'
     );
     expect(camera).toEqual({ make: 'Canon', model: undefined, width: 6240, height: 4160 });
+  });
+});
+
+describe('decodeRaw', () => {
+  const decode = (stderr: string) =>
+    decodeRaw(
+      FAKE_TOOLS,
+      fakeLibRaw({ stderr }).run,
+      tmp(),
+      'in.nef',
+      'out.tiff',
+      base,
+      true
+    ).catch((e) => e);
+
+  it('refuses the picture LibRaw wrote of data it could not make sense of', async () => {
+    for (const said of ['in.nef: data corrupted at 12345', 'in.nef: unexpected end of file']) {
+      const error = await decode(`${said}\n`);
+      expect(error, said).toBeInstanceOf(RawError);
+      expect(error.kind, said).toBe('unreadable');
+      expect(error.message).not.toContain('12345');
+    }
+  });
+
+  it('takes the picture when LibRaw warned of something else', async () => {
+    expect(await decode('in.nef: no camera white balance, using daylight\n')).toBeUndefined();
   });
 });
 

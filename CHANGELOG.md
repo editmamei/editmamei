@@ -34,6 +34,8 @@ earlier versions are preserved in the archived wiki repository's
   Retoucher.
 - **PhotoCraft says why it can't open a photo from another drive or folder.** A JPEG, PNG or PSD outside the folders PhotoCraft may read got
   a raw error. Now `open_photo` and `place_image` name those folders and say what to do: move the file, or allow its folder.
+- **A raw photo that LibRaw can't read no longer opens as colored noise.** A Nikon high efficiency NEF did, and the answer said that it
+  worked. A raw file that LibRaw calls corrupted or cut off is now refused, also when the damage is small.
 
 ## [Editmamei Desktop 0.12.8] — 2026-12-30
 

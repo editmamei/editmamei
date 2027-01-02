@@ -273,6 +273,8 @@ describe('PhotoCraft binding contract', () => {
       const pc = fakePhotoCraft({
         mode: 'headless',
         layers: LAYERS,
+        // Where the examples keep their photos.
+        readRoots: ['C:/'],
         ...SETUP[`${verbName} ${op}`],
       });
       setPhotoCraft(pc.backend);
