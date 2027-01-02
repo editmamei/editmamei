@@ -246,8 +246,9 @@ jobs:
           sha256sum "$TARBALL" >> SHA256SUMS.new
           mv SHA256SUMS.new SHA256SUMS
 
+      # --skip-build: a fresh build would empty packages/ce/dist, and the helpers with it, for the .mcpb and the npm package.
       - name: Build .mcpb bundle (one-click)
-        run: npm run build:mcpb
+        run: npm run build:mcpb -- --skip-build
 
       # @editmamei/photoshop-mcp and @editmamei/gimp-mcp: launchers that pin
       # one editor and depend on exactly this release of editmamei.
@@ -280,6 +281,10 @@ jobs:
         with:
           name: editmamei-sbom-cyclonedx
           path: sbom.cdx.json
+
+      # Right before the pack and publish steps, so that no build after it can take a helper out again.
+      - name: Check the finished packages hold the render helpers
+        run: node scripts/check-release-helpers.mjs
 
       - name: Pack (dry-run)
         if: inputs.dry_run == 'true'

@@ -72,6 +72,26 @@ describe('release workflow render helpers', () => {
     }
   });
 
+  // Building packages/ce again empties its dist/, and the helpers with it.
+  it('builds nothing over the helpers once they are in', () => {
+    const after = workflow.slice(workflow.indexOf('Check all five render helpers are present'));
+    const runs = [...after.matchAll(/npm run (build\S*)([^\n]*)/g)].map((m) => m[1] + m[2]);
+    expect(runs).toEqual(['build:mcpb -- --skip-build', 'build:wrappers']);
+  });
+
+  it('looks inside the finished packages last, in dry runs too', () => {
+    const steps = workflow.slice(workflow.indexOf('\n  release:\n')).split(/\n(?= {6}- )/);
+    const at = steps.findIndex((s) => s.includes('run: node scripts/check-release-helpers.mjs'));
+    expect(steps[at]).not.toMatch(/\bif:/);
+    const names = steps.map((s) => s.match(/- name: ([^\n]+)/)?.[1] ?? '');
+    expect(names.slice(at + 1, at + 4)).toEqual([
+      'Pack (dry-run)',
+      'Pack wrapper packages (dry-run)',
+      'Publish to npm (OIDC trusted publishing, with provenance)',
+    ]);
+    expect(names.indexOf('Build .mcpb bundle (one-click)')).toBeLessThan(at);
+  });
+
   it('makes the publish job wait for the helper builds', () => {
     expect(workflow).toMatch(/^ {2}release:\n {4}needs: \[ref, render-helper\]$/m);
   });
