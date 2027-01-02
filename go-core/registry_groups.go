@@ -1,5 +1,7 @@
 package main
 
+import "fmt"
+
 // buildGroups handles the groups.go emitter family (group/ungroup, clipping
 // mask, move-to-group, group blend mode). Extracted verbatim from build()'s
 // switch (Tier-3 S2 part 2 registry split); dispatch behavior is unchanged.
@@ -13,10 +15,14 @@ func buildGroups(name string, params map[string]any) (string, bool, error) {
 	case "releaseClippingMask":
 		return releaseClippingMask(), true, nil
 	case "createGroup":
+		parent, hasParent := optStrParam(params, "parentGroup")
+		if hasParent && parent == "" {
+			return "", true, fmt.Errorf("createGroup: parent_group needs the name of a group; leave it out for a group of its own")
+		}
 		return createGroup(
 			strParam(params, "name", ""),
 			strSliceParam(params, "layerNames"),
-			strParam(params, "parentGroup", ""),
+			parent,
 			boolParam(params, "into_active_group", false),
 		), true, nil
 	case "moveLayerToGroup":

@@ -9,6 +9,7 @@ import { goBuild, goCoreBinaryAvailable } from './_helpers.ts';
 type Tree = string | [string, Tree[]];
 
 let ids = 0;
+let moves = 0;
 
 class ArtLayer {
   typename = 'ArtLayer';
@@ -29,7 +30,12 @@ class ArtLayer {
   remove() {
     this.siblings.splice(this.siblings.indexOf(this), 1);
   }
+  get isBackgroundLayer() {
+    return this.name === 'Background';
+  }
   move(to: ArtLayer, where: string) {
+    moves++;
+    if (this.isBackgroundLayer) throw new Error('A background layer cannot be moved');
     if (this.name === 'Stuck') throw new Error('Move is not available');
     if (this.name === 'Still') return;
     if (where === 'INSIDE') {
@@ -193,6 +199,7 @@ function run(script: string, tree: Tree[], active: string | string[], hidden: st
   const body = script.replace('context: getContextInfo()', 'context: null');
   let result: Record<string, unknown> | undefined;
   let error = '';
+  moves = 0;
   try {
     result = new Function(...Object.keys(env), body)(...Object.values(env));
   } catch (e) {
@@ -204,6 +211,7 @@ function run(script: string, tree: Tree[], active: string | string[], hidden: st
     result,
     error,
     tree: show(root.layers),
+    moves,
     active: picked.map((l) => l.name).join(),
     named,
   };
@@ -248,13 +256,37 @@ describe.skipIf(!goCoreBinaryAvailable)('a new group', () => {
   });
 
   it.each([
-    ['a layer twice', ['Photo', 'photo'], /^layers names a layer twice\.$/],
+    ['a layer twice', ['Photo', 'Photo'], /^layers names "Photo" twice\.$/],
+    [
+      'one layer in two spellings',
+      ['photo', 'Photo'],
+      /^"photo" and "Photo" both match the layer "Photo": .* Leave one out\.$/,
+    ],
     ['a group and a layer in it', ['Inner', 'a'], /^"a" is already inside a group the list names/],
   ])('is not made when the list names %s', async (_what, layers, says) => {
     const tree: Tree[] = [['Inner', ['a']], 'Photo'];
     const r = run(await group('Outer', layers), tree, 'Photo');
     expect(r.error).toMatch(says);
     expect(r.tree).toEqual(tree);
+  });
+
+  it.each([
+    ['last', ['Glow', 'Background']],
+    ['first, in another case', ['background', 'Glow']],
+  ])('is refused before anything moves when the Background is listed %s', async (_at, layers) => {
+    const tree: Tree[] = ['Glow', 'Photo', 'Background'];
+    const r = run(await group('Outer', layers), tree, 'Photo');
+    expect(r.error).toBe(
+      '"Background" is the Background layer, which Photoshop cannot move into a group: leave it out of layers, or list a duplicate of it instead. No group was made.'
+    );
+    expect(r.tree).toEqual(tree);
+    expect(r.moves).toBe(0);
+  });
+
+  it('is refused when its parent has no name', async () => {
+    await expect(group('New', [], { parentGroup: '' })).rejects.toThrow(
+      'parent_group needs the name of a group'
+    );
   });
 
   it('is not made when a listed name is missing', async () => {

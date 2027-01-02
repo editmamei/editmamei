@@ -210,8 +210,14 @@ func init() {
       if (!parent) throw new Error(__notFoundMessage('Group', parentName, true));
     }
     for (var ci = 0; ci < targets.length; ci++) {
+      if (targets[ci].typename === 'ArtLayer' && targets[ci].isBackgroundLayer) {
+        throw new Error('"' + targets[ci].name + '" is the Background layer, which Photoshop cannot move into a group: leave it out of layers, or list a duplicate of it instead. No group was made.');
+      }
       for (var cj = 0; cj < targets.length; cj++) {
-        if (ci !== cj && targets[ci] === targets[cj]) throw new Error('layers names a layer twice.');
+        if (ci !== cj && targets[ci] === targets[cj]) {
+          if (requested[ci] === requested[cj]) throw new Error('layers names "' + requested[ci] + '" twice.');
+          throw new Error('"' + requested[ci] + '" and "' + requested[cj] + '" both match the layer "' + targets[ci].name + '": names match whatever their case, spaces and dashes. Leave one out.');
+        }
         if (targets[ci].typename === 'LayerSet' && __groupHolds(targets[ci], targets[cj])) {
           throw new Error('"' + targets[cj].name + '" is already inside a group the list names: leave one of them out.');
         }

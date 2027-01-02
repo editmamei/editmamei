@@ -46,6 +46,8 @@ earlier versions are preserved in the archived wiki repository's
   adjustment, fill, shape or copied selection could stay outside the group while the older layer moved into it.
 - **Placing a picture in Photoshop leaves an empty layer in place.** When an empty layer was selected, Photoshop put the picture where that
   layer was, and the layer and its name were gone. A cut-out with a shadow did the same. The picture now goes above it.
+- **Grouping the Background layer in Photoshop says what to do instead.** The refusal now names the layer and comes before anything is
+  moved. When two names in the list match one layer, it names both.
 
 ## [Editmamei Desktop 0.12.8] — 2026-12-30
 

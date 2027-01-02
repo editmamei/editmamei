@@ -35,7 +35,7 @@ const createGroupSchema: JsonSchemaObject = {
       type: 'array',
       items: { type: 'string' },
       description:
-        'Optional list of existing layer names to move into the new group. The first listed name ends up on top of the group stack. A name that matches no layer, a layer named twice, or a layer listed with a group that holds it is refused, and no group is made.',
+        'Optional list of existing layer names to move into the new group. The first listed name ends up on top of the group stack. A name that matches no layer, a layer named twice, the Background layer, or a layer listed with a group that holds it is refused, and no group is made.',
     },
     parent_group: {
       type: 'string',
