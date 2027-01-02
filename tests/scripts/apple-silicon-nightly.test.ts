@@ -71,6 +71,8 @@ function world(attempts: Job[][]) {
       now: () => now,
       sleep: async (ms: number) => {
         now += ms;
+        // A lost end time then fails the test, and does not hang it.
+        if (now > 2 * END_MIN * MINUTE) throw new Error('the clock ran far past the night');
       },
     },
     github: {
@@ -221,12 +223,99 @@ describe('follow', () => {
     expect(await follow(RUN, w.deps)).toMatchObject({ state: 'passed', attempts: 2 });
   });
 
-  it('breaks when every request for a new attempt is refused', async () => {
+  it('goes on when the run is going again though the request for it seemed to fail', async () => {
+    const w = world([[neverRan('mac')], [ran('mac', 'success')]]);
+    const { again, run } = w.deps.github;
+    let going = 0;
+    w.deps.github.again = async (id) => {
+      w.calls.push('asked');
+      await again(id);
+      going = 2;
+      throw new Error('answered 502');
+    };
+    // For a moment GitHub gives the run as queued, still under its earlier attempt.
+    w.deps.github.run = async () =>
+      going-- > 0 ? { ...(await run()), run_attempt: 1, status: 'queued' } : run();
+    expect(await follow(RUN, w.deps)).toMatchObject({ state: 'passed', attempts: 2 });
+    expect(w.calls.filter((c) => c === 'asked')).toHaveLength(1);
+  });
+
+  it('never runs a failed job again after two faults in a row', async () => {
+    // The request arrives, its answer does not, and the run can't be read right after either.
+    const w = world([[neverRan('mac')], [ran('mac', 'failure')], [ran('mac', 'success')]]);
+    const { again, run } = w.deps.github;
+    let down = false;
+    w.deps.github.again = async (id) => {
+      await again(id);
+      down = true;
+      throw new Error('answered 502');
+    };
+    w.deps.github.run = async () => {
+      if (!down) return run();
+      down = false;
+      throw new Error('answered 503');
+    };
+    expect(await follow(RUN, w.deps)).toMatchObject({
+      state: 'failed',
+      jobs: ['mac'],
+      attempts: 2,
+    });
+    expect(w.calls.filter((c) => c === 'again 7')).toHaveLength(1);
+  });
+
+  it('keeps the link, and that no runner came, when every new attempt is refused', async () => {
     const w = world([[neverRan('mac')]]);
     w.deps.github.again = async () => {
       throw new Error('answered 403');
     };
-    await expect(follow(RUN, w.deps)).rejects.toThrow('answered 403');
+    const result = await follow(RUN, w.deps);
+    expect(result).toEqual({
+      workflow: 'w.yml',
+      url: 'https://example.invalid/7',
+      attempts: 1,
+      state: 'no-runner',
+      jobs: ['mac', 'no new attempt, the last GitHub error: answered 403'],
+    });
+    expect(w.deps.clock.now() / MINUTE).toBeLessThanOrEqual(LAST_START_MIN);
+  });
+
+  it('names the last GitHub error when the night ends without an answer', async () => {
+    const w = world([[ran('mac', 'success')]]);
+    w.deps.github.run = async () => {
+      throw new Error('answered 503');
+    };
+    expect(await follow(RUN, w.deps)).toMatchObject({
+      state: 'failed',
+      jobs: ['no result when the night ended', 'the last GitHub error: answered 503'],
+    });
+  });
+
+  it('keeps asking GitHub to start the run while it does not answer', async () => {
+    const w = world([[ran('mac', 'success')]]);
+    const { start } = w.deps.github;
+    let faults = 0;
+    w.deps.github.start = async (...args) => {
+      if (faults++ < 3) throw new Error('answered 503');
+      return start(...args);
+    };
+    expect(await follow(RUN, w.deps)).toMatchObject({ state: 'passed' });
+    expect(w.startedAt).toEqual([3 * RETRY_MIN]);
+  });
+
+  it('stops asking for the start when GitHub refuses it, or after the last start', async () => {
+    const asks = async (error: Error) => {
+      const w = world([]);
+      let asked = 0;
+      w.deps.github.start = async () => {
+        asked++;
+        throw error;
+      };
+      await expect(follow(RUN, w.deps)).rejects.toThrow('answered');
+      expect(w.deps.clock.now() / MINUTE).toBeLessThanOrEqual(LAST_START_MIN);
+      return asked;
+    };
+    expect(await asks(Object.assign(new Error('answered 404'), { refused: true }))).toBe(1);
+    expect(await asks(new Error('answered 503'))).toBeGreaterThan(5);
   });
 
   it('starts a staggered run later', async () => {
@@ -241,7 +330,7 @@ describe('night', () => {
     const w = world([[ran('mac', 'success')]]);
     const start = w.deps.github.start;
     w.deps.github.start = async (workflow, ref, inputs) => {
-      if (workflow === 'bad.yml') throw new Error('answered 404');
+      if (workflow === 'bad.yml') throw Object.assign(new Error('answered 404'), { refused: true });
       return start(workflow, ref, inputs);
     };
     const results = await night([{ ...RUN, workflow: 'bad.yml' }, RUN], w.deps);
@@ -259,22 +348,25 @@ describe('night', () => {
 });
 
 describe('githubApi', () => {
-  function api(answers: Array<{ status: number; body?: unknown } | Error>) {
+  type Answer = { status: number; body?: unknown; headers?: Record<string, string> };
+  function api(answers: Array<Answer | Error>) {
+    const waits: number[] = [];
     const seen: Array<{ url: string; init: RequestInit }> = [];
     const client = githubApi({
       repo: 'o/r',
       token: 't',
-      sleep: async () => {},
+      sleep: async (ms: number) => void waits.push(ms),
       fetch: async (url: string, init: RequestInit) => {
         seen.push({ url, init });
         const a = answers[Math.min(seen.length, answers.length) - 1];
         if (a instanceof Error) throw a;
         return new Response(a.body === undefined ? null : JSON.stringify(a.body), {
           status: a.status,
+          headers: a.headers,
         });
       },
     });
-    return { client, seen };
+    return { client, seen, waits };
   }
 
   it('starts a workflow and returns the run GitHub names', async () => {
@@ -303,8 +395,36 @@ describe('githubApi', () => {
 
   it('never repeats a refused call', async () => {
     const { client, seen } = api([{ status: 403 }]);
-    await expect(client.again(1)).rejects.toThrow('answered 403');
+    await expect(client.again(1)).rejects.toMatchObject({
+      message: expect.stringContaining('answered 403'),
+      refused: true,
+    });
     expect(seen).toHaveLength(1);
+  });
+
+  it('waits out a rate limit, which GitHub also answers with 403', async () => {
+    const good = { status: 200, body: { id: 1 } };
+    const soon = api([{ status: 403, headers: { 'retry-after': '45' } }, good]);
+    expect(await soon.client.run(1)).toEqual({ id: 1 });
+    expect(soon.waits).toEqual([45_000]);
+    const spent = api([{ status: 403, headers: { 'x-ratelimit-remaining': '0' } }, good]);
+    expect(await spent.client.run(1)).toEqual({ id: 1 });
+    const other = api([{ status: 403, headers: { 'x-ratelimit-remaining': '12' } }, good]);
+    await expect(other.client.run(1)).rejects.toThrow('answered 403');
+  });
+
+  it('never waits longer than a minute, and gives a limit that stays back as no refusal', async () => {
+    const long = api([{ status: 429, headers: { 'retry-after': '3600' } }]);
+    const error = await long.client.run(1).catch((e: unknown) => e);
+    expect(error).toMatchObject({ message: expect.stringContaining('answered 429') });
+    expect(error).not.toHaveProperty('refused');
+    expect(long.waits).toEqual([60_000, 60_000, 60_000, 60_000]);
+  });
+
+  it('names the version of the API it was written for', async () => {
+    const { client, seen } = api([{ status: 200, body: {} }]);
+    await client.run(1);
+    expect(new Headers(seen[0].init.headers).get('x-github-api-version')).toBe('2022-11-28');
   });
 });
 

@@ -16,7 +16,7 @@
  */
 
 import { appendFileSync } from 'node:fs';
-import { pathToFileURL } from 'node:url';
+import { runDirectly } from './lib/run-directly.mjs';
 
 /**
  * The runs of one night. `startMin` staggers them, because an account can hold only a few macOS
@@ -30,7 +30,7 @@ export const RUNS = [
 ];
 
 export const POLL_MIN = 1;
-/** How long to wait before asking for a runner again. */
+/** How long to wait before asking for a runner, or for the start of a run, again. */
 export const RETRY_MIN = 20;
 /** No attempt starts later than this after the night began. */
 export const LAST_START_MIN = 270;
@@ -68,19 +68,33 @@ export function judge(run, jobs) {
 }
 
 /**
- * Starts one workflow and follows it until it passes, fails, or the night is over. Once the run is
- * going, a GitHub that does not answer says nothing about the checks, so it is asked again until
- * END_MIN.
+ * Starts one workflow and follows it until it passes, fails, or the night is over. A GitHub that
+ * does not answer says nothing about the checks: it is asked for the start until LAST_START_MIN,
+ * unless it refuses it, and for the result until END_MIN.
  */
 export async function follow({ workflow, inputs, startMin }, { github, ref, clock, log }) {
   const began = clock.now();
   const minutes = () => (clock.now() - began) / MINUTE;
   await clock.sleep(startMin * MINUTE);
 
-  const id = await github.start(workflow, ref, inputs);
+  const canWait = () => minutes() + RETRY_MIN <= LAST_START_MIN;
+  const start = async () => {
+    for (;;) {
+      try {
+        return await github.start(workflow, ref, inputs);
+      } catch (err) {
+        log(`${workflow}: ${err.message}`);
+        if (err.refused || !canWait()) throw err;
+      }
+      await clock.sleep(RETRY_MIN * MINUTE);
+    }
+  };
+  const id = await start();
   log(`${workflow}: started run ${id}`);
   let url = '';
   let attempt = 1;
+  /** Why GitHub's last answer about the run was none; empty once it answers. */
+  let problem = '';
   /** The run and its jobs once attempt `attempt` or a later one is over; null when the night is. */
   const finished = async () => {
     while (minutes() < END_MIN) {
@@ -92,36 +106,50 @@ export async function follow({ workflow, inputs, startMin }, { github, ref, cloc
         if (run.status === 'completed' && run.run_attempt >= attempt) {
           return { run, jobs: await github.jobs(id) };
         }
+        problem = '';
       } catch (err) {
+        problem = err.message;
         log(`${workflow}: ${err.message}; asking again`);
       }
     }
     return null;
+  };
+  /** Whether the run is going again, or went, since the attempt that was read last. */
+  const wentOn = async () => {
+    const run = await github.run(id);
+    return run.status !== 'completed' || run.run_attempt > attempt;
   };
 
   for (;;) {
     const over = await finished();
     if (!over) {
       const jobs = ['no result when the night ended'];
+      if (problem) jobs.push(`the last GitHub error: ${problem}`);
       return { workflow, url, attempts: attempt, state: 'failed', jobs };
     }
     attempt = over.run.run_attempt;
     const result = judge(over.run, over.jobs);
     log(`${workflow}: attempt ${attempt}: ${[result.state, ...result.jobs].join(', ')}`);
-    if (result.state !== 'no-runner' || minutes() + RETRY_MIN > LAST_START_MIN) {
+    if (result.state !== 'no-runner' || !canWait()) {
       return { workflow, url, attempts: attempt, ...result };
     }
+    // A request may have arrived though its answer did not. So after one that seemed to fail, the run
+    // is read before the next: asking twice could run a job again that has really failed by then.
+    let asked = false;
     for (;;) {
       await clock.sleep(RETRY_MIN * MINUTE);
       try {
+        if (asked && (await wentOn())) break;
+        asked = true;
         await github.again(id);
         break;
       } catch (err) {
         log(`${workflow}: ${err.message}`);
-        // The request may have arrived though its answer did not: then the run is going again.
-        const run = await github.run(id).catch(() => null);
-        if (run && (run.status !== 'completed' || run.run_attempt > attempt)) break;
-        if (minutes() + RETRY_MIN > LAST_START_MIN) throw err;
+        if (await wentOn().catch(() => false)) break;
+        if (!canWait()) {
+          const jobs = [...result.jobs, `no new attempt, the last GitHub error: ${err.message}`];
+          return { workflow, url, attempts: attempt, state: result.state, jobs };
+        }
       }
     }
     attempt += 1;
@@ -154,11 +182,24 @@ export function summary(results) {
     .join('\n');
 }
 
-/** The few GitHub calls the night needs. A network fault or a 5xx is tried again. */
+/** The longest wait between two tries of one call. */
+const MAX_WAIT_MS = 60_000;
+
+/** GitHub answers a spent rate limit with 429, or with a 403 that says so in its headers. */
+const isRateLimit = (res) =>
+  res.status === 429 ||
+  (res.status === 403 &&
+    (res.headers.has('retry-after') || res.headers.get('x-ratelimit-remaining') === '0'));
+
+/**
+ * The few GitHub calls the night needs. A network fault, a 5xx or a rate limit is tried again. An
+ * error with `refused` is GitHub's answer, which asking again does not change.
+ */
 export function githubApi({ repo, token, fetch, sleep }) {
   async function call(method, path, body) {
     for (let tries = 1; ; tries++) {
       let problem;
+      let wait = tries * 10_000;
       try {
         const res = await fetch(`https://api.github.com/repos/${repo}/actions/${path}`, {
           method,
@@ -167,26 +208,34 @@ export function githubApi({ repo, token, fetch, sleep }) {
           headers: {
             accept: 'application/vnd.github+json',
             authorization: `Bearer ${token}`,
+            'x-github-api-version': '2022-11-28',
           },
           ...(body ? { body: JSON.stringify(body) } : {}),
         });
         const text = await res.text();
         if (res.ok) return text ? JSON.parse(text) : {};
         problem = new Error(`${method} ${path} answered ${res.status}`);
-        if (res.status < 500 && res.status !== 429) tries = Infinity;
+        if (isRateLimit(res)) {
+          wait = Number(res.headers.get('retry-after')) * 1000 || wait;
+        } else if (res.status < 500) {
+          problem.refused = true;
+        }
       } catch (err) {
         problem = err;
       }
-      if (tries >= 5) throw problem;
-      await sleep(tries * 10_000);
+      if (problem.refused || tries >= 5) throw problem;
+      await sleep(Math.min(wait, MAX_WAIT_MS));
     }
   }
   return {
     async start(workflow, ref, inputs) {
       const body = { ref, inputs, return_run_details: true };
       const { workflow_run_id: id } = await call('POST', `workflows/${workflow}/dispatches`, body);
-      if (!id) throw new Error(`GitHub started ${workflow} without naming the run`);
-      return id;
+      if (id) return id;
+      // It did start: asking again would only start another.
+      throw Object.assign(new Error(`GitHub started ${workflow} without naming the run`), {
+        refused: true,
+      });
     },
     run: (id) => call('GET', `runs/${id}`),
     /** The jobs of the newest attempt; a job that was not started again keeps its result. */
@@ -212,4 +261,4 @@ async function main() {
   if (results.some((r) => r.state !== 'passed')) process.exitCode = 1;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) await main();
+if (runDirectly(import.meta.url)) await main();
