@@ -38,6 +38,8 @@ earlier versions are preserved in the archived wiki repository's
   worked. A raw file that LibRaw calls corrupted or cut off is now refused, also when the damage is small.
 - **A new canvas with a name or a colored background opens when your designs are set to GIMP.** GIMP can't start one, so the call was
   refused. It now starts in another editor you have, and the answer says which.
+- **A search for Photoshop that hangs no longer holds up your other editors.** Each step of it now has a time limit, and the search goes on
+  with the usual folders.
 
 ## [Editmamei Desktop 0.12.8] — 2026-12-30
 

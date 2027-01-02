@@ -1,6 +1,21 @@
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { MacOSDetector, bundleDisplayName } from '@editmamei/platform/macos-detector.ts';
 
+const { accessMock, execFileMock } = vi.hoisted(() => ({
+  accessMock: vi.fn(async (_path: string): Promise<void> => undefined),
+  execFileMock: vi.fn(),
+}));
+
+vi.mock('fs/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('fs/promises')>();
+  return { ...actual, access: accessMock };
+});
+
+vi.mock('child_process', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('child_process')>();
+  return { ...actual, execFile: execFileMock };
+});
+
 /**
  * The application name this derives is how AppleScript addresses Photoshop, and
  * the macOS runner has no fallback if it comes back undefined — every script
@@ -96,5 +111,29 @@ describe('MacOSDetector — pure parsing logic', () => {
       expect(paths.some((p) => p.includes('2027'))).toBe(false);
       expect(paths.some((p) => p.includes('2006'))).toBe(false);
     });
+  });
+});
+
+describe('MacOSDetector — programs that never answer', () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  it('goes on to the usual folders', async () => {
+    const app = '/Applications/Adobe Photoshop 2026/Adobe Photoshop 2026.app';
+    // The stand-in ends a call at its time limit, as Node does, and hangs without one.
+    execFileMock.mockImplementation((_file, _args, opts, cb) => {
+      if (opts?.timeout) cb(Object.assign(new Error('stopped'), { killed: true }));
+    });
+    accessMock.mockImplementation(async (p) => {
+      if (!p.startsWith(app)) throw new Error('ENOENT');
+    });
+    vi.stubEnv('PHOTOSHOP_PATH', undefined);
+    expect(await new MacOSDetector().detect()).toMatchObject({
+      path: app,
+      appName: 'Adobe Photoshop 2026',
+    });
+    expect(execFileMock.mock.calls.map(([file]) => file)).toEqual([
+      'mdfind',
+      '/usr/libexec/PlistBuddy',
+    ]);
   });
 });
