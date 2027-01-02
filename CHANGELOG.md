@@ -80,7 +80,7 @@ earlier versions are preserved in the archived wiki repository's
 - **Another computer keeps Remote control when this one can't start it.** Editmamei Desktop took it over before the editing engine here had
   started, so a failed start left neither computer with it. The sign-in in your browser now comes after that start too.
 - **Closing the window no longer ends Editmamei Desktop while Remote control is still coming back after an update.** Between two tries to turn
-  on it counted as off. The app now stays beside the clock until it is on or the last try is over.
+  on it counted as off. The app now stays beside the clock.
 - **A photo that is open in another program no longer keeps the photo folder busy.** When it was deleted in your account, Editmamei
   Desktop tried every 2 seconds to move it to the Recycle Bin and told you nothing. Cloud photos now names the file, and it goes once
   the other program lets go of it.
