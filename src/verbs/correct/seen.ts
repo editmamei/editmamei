@@ -21,15 +21,23 @@ const own = <T>(of: Readonly<Record<string, T>>, k: string): T | undefined =>
 
 type Look = (args: Args) => Promise<ToolResult | undefined>;
 
-/** What `look` renders, or undefined when it fails: the call itself went well. */
-async function seenBy(look: Look, args: Args): Promise<ToolResult | undefined> {
+/**
+ * What `look` renders, or why it failed: the call itself went well. Neither where the editor has
+ * nothing to look with.
+ */
+async function lookOnce(look: Look, args: Args): Promise<{ seen?: ToolResult; why?: string }> {
   try {
     const seen = await look(args);
-    return seen?.isError ? undefined : seen;
-  } catch {
-    return undefined;
+    if (!seen?.isError) return { seen };
+    const said = seen.content?.find((c) => c.type === 'text');
+    return { why: said?.type === 'text' ? said.text : 'the editor gave no reason' };
+  } catch (e) {
+    return { why: e instanceof Error ? e.message : String(e) };
   }
 }
+
+const seenBy = async (look: Look, args: Args): Promise<ToolResult | undefined> =>
+  (await lookOnce(look, args)).seen;
 
 const hasImage = (r: ToolResult): boolean => (r.content ?? []).some((c) => c.type === 'image');
 
@@ -57,7 +65,7 @@ function warning(percent: number): string | undefined {
 }
 
 /**
- * The result of a selecting call with the picture `look` renders. As it was when that fails.
+ * The result of a selecting call with the picture `look` renders, or with why there is none.
  * `pictured` false: the numbers alone.
  */
 export async function withSelectionSeen(
@@ -66,7 +74,15 @@ export async function withSelectionSeen(
   pictured = true
 ): Promise<ToolResult> {
   const said = result.structuredContent ?? {};
-  const seen = await seenBy(look, { view: 'overlay', max_px: SEEN_PX });
+  const { seen, why } = await lookOnce(look, { view: 'overlay', max_px: SEEN_PX });
+  if (why !== undefined) {
+    const missing = `What is selected now could not be shown: ${why}`;
+    return {
+      ...result,
+      content: [...(result.content ?? []), { type: 'text', text: missing }],
+      structuredContent: { ...said, picture_error: missing },
+    };
+  }
   if (!seen) return result;
   const { has_selection, selected_percent: percent } = seen.structuredContent ?? {};
   if (has_selection === false) {

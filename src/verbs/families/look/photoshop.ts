@@ -62,7 +62,7 @@ if(SEL){dup.selection.load(sel);}
 if(q)dup.selection.select([[q.x,q.y],[q.x+q.width,q.y],[q.x+q.width,q.y+q.height],[q.x,q.y+q.height]],SEL?SelectionType.INTERSECT:SelectionType.REPLACE,0,false);else if(!SEL)dup.selection.deselect();
 dup.activeChannels=cc;
 out.push({luminance:a(dup.histogram),red:a(cc[0].histogram),green:a(cc[1].histogram),blue:a(cc[2].histogram)});}
-}finally{if(dup)dup.close(SaveOptions.DONOTSAVECHANGES);undoKeep();app.activeDocument=src;}
+}finally{try{if(dup)dup.close(SaveOptions.DONOTSAVECHANGES);}finally{try{undoKeep();}finally{app.activeDocument=src;}}}
 return {width:W,height:H,reads:out};`;
 }
 
@@ -160,14 +160,15 @@ const putLiveBack = (kept: boolean) =>
  * The live selection drawn twice in a small merged copy: `overlay` red over the photo, `mask`
  * black on white. The copy gets the selection as a channel, as a merged copy keeps none; stepping
  * the photo's history back takes the channel out again, so the drawing adds nothing to undo.
- * A general Photoshop error names the step it came from; `session-log.ts` reads the step.
+ * A general Photoshop error names the step it came from; `session-log.ts` reads the step. What
+ * could not be cleaned up is named too: it is still there.
  */
 export function seeScript(overlay: string, mask: string, maxPx: number): string {
   const save = (path: string) => `dup.saveAs(new File(${JSON.stringify(path)}),jpg,true);`;
   return `if(!${HAS_SELECTION})return {rendered:false};
-var src=app.activeDocument,hs=src.activeHistoryState,dup=null,ch=null,kept=false,step='store';
+var src=app.activeDocument,hs=src.activeHistoryState,dup=null,ch=null,kept=false,step='store',failed=null,stays=[];
 var kind='mode '+String(src.mode).replace('DocumentMode.','')+', depth '+String(src.bitsPerChannel).replace('BitsPerChannelType.','');
-function back(){if(!kept)return;kept=false;${TAKE_CHANNEL_OUT}}
+function back(){if(!kept)return;kept=false;try{${TAKE_CHANNEL_OUT}}catch(e){if(ch)stays.push('the saved selection "editmamei-see" is still in the photo');throw e;}}
 function rgb(r,g,b){var k=new SolidColor();k.rgb.red=r;k.rgb.green=g;k.rgb.blue=b;return k;}
 var jpg=new JPEGSaveOptions();jpg.quality=7;jpg.embedColorProfile=false;
 try{
@@ -184,11 +185,13 @@ dup.selection.deselect();step='save';${save(overlay)}
 step='draw';dup.selection.selectAll();dup.selection.fill(rgb(255,255,255));
 dup.selection.load(sel);dup.selection.fill(rgb(0,0,0));
 dup.selection.deselect();step='save';${save(mask)}
-}catch(e){
-var said=String(e.message);
-if(e.number!==8800&&e.number!==-25920&&e.number!==-25923&&!/general photoshop error/i.test(said))throw e;
-var named=new Error(said+' (selection preview step: '+step+'; '+kind+')');try{named.number=e.number;named.line=e.line;}catch(x){}throw named;
-}finally{if(dup)dup.close(SaveOptions.DONOTSAVECHANGES);back();app.activeDocument=src;}
+}catch(e){failed=e;}
+function saying(more){var e=new Error(String(failed.message)+more);try{e.number=failed.number;e.line=failed.line;}catch(x){}failed=e;}
+if(failed&&(failed.number===8800||failed.number===-25920||failed.number===-25923||/general photoshop error/i.test(String(failed.message))))saying(' (selection preview step: '+step+'; '+kind+')');
+if(dup)try{dup.close(SaveOptions.DONOTSAVECHANGES);}catch(e){failed=failed||e;stays.push('the copy "editmamei-see" is still open in Photoshop');}
+try{back();}catch(e){failed=failed||e;}
+app.activeDocument=src;
+if(failed){if(stays.length)saying(' Not cleaned up: '+stays.join(', and ')+'.');throw failed;}
 return {rendered:true};`;
 }
 

@@ -22,7 +22,17 @@ function run(
     fail,
     error = general(),
     fewStates = false,
-  }: { fail?: Step; error?: Error; fewStates?: boolean }
+    stays = false,
+    uncounted = false,
+  }: {
+    fail?: Step;
+    error?: Error;
+    fewStates?: boolean;
+    /** The copy refuses to close. */
+    stays?: boolean;
+    /** The copy gives no histogram. */
+    uncounted?: boolean;
+  }
 ) {
   const at = (step: Step) => {
     if (step === fail) throw error;
@@ -39,7 +49,10 @@ function run(
     mode: 'RGB',
     width: px(4000),
     height: px(3000),
-    histogram: [1, 2],
+    get histogram() {
+      if (uncounted) throw error;
+      return [1, 2];
+    },
     componentChannels: composite,
     activeChannels: composite,
     channels: { getByName: (name: string) => ({ name }) },
@@ -48,6 +61,7 @@ function run(
     resizeImage: () => at('resize'),
     saveAs: () => at('save'),
     close: () => {
+      if (stays) throw new Error('not now');
       copyClosed = true;
     },
   };
@@ -163,6 +177,27 @@ describe('the selection picture', () => {
     expect(r).toMatchObject({ copyClosed: true, active: true });
   });
 
+  it('says what it left in the photo when that can not be taken out', () => {
+    const r = run(see, { fail: 'restore', fewStates: true });
+    expect(r.left).toBe(1);
+    expect(r.thrown?.message).toMatch(
+      /the saved selection "editmamei-see" is still in the photo\.$/
+    );
+    expect(run(see, { fail: 'draw' }).thrown?.message).not.toContain('still');
+  });
+
+  it.each([undefined, 'draw', 'copy'] as const)(
+    'goes back to the photo and names the copy when that does not close, after: %s',
+    (fail) => {
+      const r = run(see, { fail, stays: true });
+      expect(r).toMatchObject(clean);
+      const said = 'the copy "editmamei-see" is still open in Photoshop.';
+      if (fail === 'copy') expect(r.thrown?.message).not.toContain(said);
+      else expect(r.thrown?.message).toContain(said);
+      if (fail) expect(r.thrown).toMatchObject({ number: 8800 });
+    }
+  );
+
   it('goes by the number when Photoshop speaks another language', () => {
     const error = Object.assign(new Error('Allgemeiner Photoshop-Fehler.'), { number: -25923 });
     expect(run(see, { fail: 'save', error }).thrown?.message).toContain('step: save;');
@@ -224,4 +259,12 @@ describe('the histogram of a selection', () => {
       expect(r).toMatchObject({ ...clean, copyClosed: true });
     }
   );
+
+  it('closes the copy and goes back to the photo when it can not be counted', () => {
+    const r = run(measureScript([undefined], true), { uncounted: true });
+    expect(r.thrown?.number).toBe(8800);
+    expect(r).toMatchObject({ ...clean, copyClosed: true });
+    const stuck = run(measureScript([undefined], true), { stays: true });
+    expect(stuck).toMatchObject(clean);
+  });
 });

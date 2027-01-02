@@ -53,6 +53,8 @@ earlier versions are preserved in the archived wiki repository's
   adjustment, and `bake` in place and `layer` rasterize said they had made pixels of it. All three now refuse it and say what to do.
 - **When Photoshop cannot take back a list of steps, you get the real reason.** A Photoshop that was busy was reported as having dropped the
   earlier state from its history.
+- **The answer to `select` says why its picture is missing.** When the picture of a selection could not be made, the answer said nothing of
+  it. In Photoshop it also names what could not be cleaned up, such as a saved selection `editmamei-see` in the photo.
 
 ## [Editmamei Desktop 0.12.8] — 2026-12-30
 

@@ -1908,7 +1908,7 @@ async function getSelectionPreview(
     const maxDimension = (args.max_dimension as number) ?? 800;
     const image = (args.image as 'overlay' | 'mask' | 'both') ?? 'overlay';
 
-    const dir = await TempDir.create('editmamei-sel-preview-');
+    const dir = await TempDir.createForPhotoshop('editmamei-sel-preview-');
     try {
       const overlayPath = dir.path('overlay.jpg');
       const maskPath = dir.path('mask.jpg');

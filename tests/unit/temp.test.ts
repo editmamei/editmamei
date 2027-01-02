@@ -210,11 +210,26 @@ describe('TempDir', () => {
     const src = join(import.meta.dirname, '../../src');
     const files = (await readdir(src, { recursive: true })).filter((f) => f.endsWith('.ts'));
     expect(files.length).toBeGreaterThan(100);
-    const own: string[] = [];
-    for (const f of files) {
-      if ((await readFile(join(src, f), 'utf8')).includes('TempDir.createWithRoot(')) own.push(f);
-    }
-    expect(own).toEqual([join('utils', 'temp.ts')]);
+    const callers = async (call: string) => {
+      const found: string[] = [];
+      for (const f of files) {
+        if ((await readFile(join(src, f), 'utf8')).includes(call)) found.push(f);
+      }
+      return found.sort();
+    };
+    expect(await callers('TempDir.createWithRoot(')).toEqual([join('utils', 'temp.ts')]);
+    // A file that Photoshop writes needs createForPhotoshop. Here it writes none: the engine writes
+    // them (scripts, a copy of a raw file, a picture to place), or another program does.
+    expect(await callers('TempDir.create(')).toEqual(
+      [
+        join('platform', 'macos-runner.ts'),
+        join('platform', 'windows-runner.ts'),
+        join('raw', 'libraw.ts'),
+        join('utils', 'temp.ts'),
+        join('verbs', 'families', 'core', 'photoshop.ts'),
+        join('verbs', 'families', 'layers', 'cut-out.ts'),
+      ].sort()
+    );
   });
 });
 

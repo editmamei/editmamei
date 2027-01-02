@@ -94,6 +94,19 @@ describe('the Photoshop history tracker', () => {
     expect(trackedHistory(doc)).toEqual({ undo: [1], redo: [], last: after });
   });
 
+  it('a read with a snapshot current keeps the record when it came back to the snapshot', async () => {
+    const snapshot = { names: ['Open', 'A'], index: -1 };
+    for (const [after, kept] of [
+      [{ names: ['Open', 'A', 'New Channel'], index: -1 }, true],
+      // Left on a state of its own: what an undo would take back can't be told.
+      [{ names: ['Open', 'A', 'New Channel'], index: 2 }, false],
+    ] as const) {
+      setTrackedHistory(doc, { undo: [1], redo: [1], last: snapshot });
+      await runAside(ctx([{ result: 'drawn', before: snapshot, after }] as never), 'return 1;');
+      expect(trackedHistory(doc)).toEqual(kept ? { undo: [1], redo: [], last: after } : undefined);
+    }
+  });
+
   it('records each call, and drops the record when the history changed in between', async () => {
     const c = ctx([
       { names: ['Open'], index: 0 },

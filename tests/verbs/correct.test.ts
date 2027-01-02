@@ -17,6 +17,7 @@ import { FIELD_NAMES } from '@editmamei/verbs/correct/names.ts';
 import { fieldsOfOp, LAYER_FIELDS } from '@editmamei/verbs/check-args.ts';
 import { frameAround } from '@editmamei/verbs/correct/photo.ts';
 import { freeName } from '@editmamei/verbs/correct/read.ts';
+import { withSelectionSeen } from '@editmamei/verbs/correct/seen.ts';
 import { mergedStops } from '@editmamei/verbs/correct/steps.ts';
 import { VerbEngine } from '@editmamei/verbs/engine.ts';
 import { VerbError } from '@editmamei/verbs/types.ts';
@@ -1122,11 +1123,25 @@ describe('a selection answered with its picture', () => {
     expect(r.text).toContain('12.5% of the photo is selected');
   });
 
-  it('answers as before when the picture fails, and looks only after a selecting call', async () => {
-    const failed = { content: [{ type: 'text' as const, text: 'no' }], isError: true };
+  it('says why the picture is missing when it fails, and the selection still counts', async () => {
+    const said = 'The disk is full.';
+    const failed = { content: [{ type: 'text' as const, text: said }], isError: true };
     const r = await engineCall(photoshop, 'select', RECT, { main, selection: failed });
     expect(r.refused).toBe(false);
     expect(r.kinds).not.toContain('image');
+    expect(r.text).toContain(`could not be shown: ${said}`);
+    const thrown = await withSelectionSeen(main(), async () => {
+      throw new Error(said);
+    });
+    expect(thrown.structuredContent).toMatchObject({
+      has_selection: true,
+      picture_error: expect.stringContaining(`could not be shown: ${said}`),
+    });
+    // An editor that has no such picture has none to miss.
+    expect(await withSelectionSeen(main(), async () => undefined)).toEqual(main());
+  });
+
+  it('looks only after a selecting call', async () => {
     for (const [verb, args] of [
       ['select', { mode: 'all' }],
       ['select', { mode: 'none' }],
