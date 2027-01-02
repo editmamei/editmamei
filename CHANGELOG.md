@@ -38,6 +38,8 @@ earlier versions are preserved in the archived wiki repository's
   Desktop gave it the tools of the default editor. It now goes by the editor that the photo is open in.
 - **Remote control says when a list of steps did nothing at all.** An AI app that had asked to go on after a failed step was told that
   the call worked, also when every step had failed.
+- **An edit keeps its mindset when Editmamei AI marks the subject.** The chat in Editmamei Desktop could pick another mindset halfway
+  through the same photo, when the assistant worded your request a little differently the second time.
 
 ## [Editmamei Desktop 0.12.8] — 2026-12-30
 

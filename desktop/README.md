@@ -221,6 +221,8 @@ Direct launcher test: piping `initialize` + `tools/list` into the installed `edi
 - A page with unsaved work registers `guardLeaving` (`lib/nav.svelte.ts`), so every way off it asks first.
 - **Without Pro the chat has `general_plan`** (`lib/chat/preplan.ts`), a tool of the app that returns the general plan the engine's `plan_edit` gives then.
   `plan_edit` itself stays hidden, since its settings are about mindsets.
+- **A photo keeps its mindset when its subject is marked** (`LastPlan` in `lib/chat/preplan.ts`), also when the model words the request in a
+  new way. Only words that may name a mindset, or another photo, make a new plan.
 - **Every edit in the chat has a checklist and a check** (`lib/chat/checklist.ts`): `edit_checklist` hands in what the person asked for and
   `check_edit` checks the result, both through the engine's `plan_edit`. They are there on every plan, for an engine whose `plan_edit` takes
   a `checklist`. They change no photo, so they never ask first and run in Plan mode too. The planning tools take the list with the plan.

@@ -198,6 +198,9 @@ interface Pick {
   own?: string;
 }
 
+/** Words that may choose a mindset, whichever there are ("by the Headliner", "Brand Keeper style"). */
+const CHOOSES_MINDSET = /\b(?:by|like|use|using) the\b|\b(?:style|mindset)\b/i;
+
 /** The conversation's last plan, so that marking a subject keeps its mindset and doesn't repeat the whole plan. */
 export class LastPlan {
   private last: { request: string; document?: string; image?: number; pick: Pick; photo: unknown; goAhead?: boolean } | undefined;
@@ -210,11 +213,15 @@ export class LastPlan {
     this.last = plan;
   }
 
-  /** The plan this call is about: the same request, and no other photo named. A changed request is planned afresh. */
+  /**
+   * The plan a call that marks something is about: of the same photo, as far as the call says. A model often words the
+   * request in a new way; only words that choose a mindset are planned afresh.
+   */
   matching(request: string, document: string | undefined, image: number | undefined) {
     const l = this.last;
-    if (!l || l.request !== request || l.image !== image) return undefined;
-    return document && l.document && document !== l.document ? undefined : l;
+    if (!l || l.image !== image) return undefined;
+    if (l.request === request) return document && l.document && document !== l.document ? undefined : l;
+    return CHOOSES_MINDSET.test(request) || (document && document !== (l.document ?? l.photo)) ? undefined : l;
   }
 }
 
@@ -273,7 +280,7 @@ export function callPlanner(planner: string, given: Record<string, unknown>, cal
 
 /**
  * Runs the app-side tool: find the mindset for the user's words, then plan the open photo with it. With `subject` or
- * `story` on a photo `lastPlan` already planned for the same request, it only marks them. op=review reviews the edit.
+ * `story` on a photo `lastPlan` already planned, it only marks them. op=review reviews the edit.
  * A design is planned without a photo unless one is named: then that document is the design, already open.
  * Where a photo's words ask for no mindset, `first` is the one that plans, if the person set one.
  * `list`: what the person asked for; it goes with the plan, and not again when only the subject is marked.
@@ -288,9 +295,10 @@ export async function planWithMindset(
   first?: string,
   list?: unknown
 ): Promise<Outcome> {
-  const args = Object.fromEntries(Object.entries(given).filter(([, v]) => !isEmpty(v)));
   const verb = planner === PLAN_VERB;
   const fields = Object.keys((verb ? MINDSET_TOOL_SPEC_VERBS : MINDSET_TOOL_SPEC).inputSchema.properties as object);
+  // A switch that this tool does not have and that is off asks for nothing.
+  const args = Object.fromEntries(Object.entries(given).filter(([k, v]) => !isEmpty(v) && (v !== false || fields.includes(k))));
   const nothing = args.op === 'review' ? 'nothing was reviewed' : 'nothing was planned';
   const unknown = Object.keys(args).filter((k) => !fields.includes(k));
   if (unknown.length) {
@@ -332,6 +340,9 @@ export async function planWithMindset(
 
   const request = str(args.request)?.slice(0, 300);
   if (!request) return refuse('"request" is needed: the user\'s own words about the edit.');
+  if (args.sees !== undefined && !Array.isArray(args.sees)) {
+    return refuse('"sees" must be a list of what you see in the photo, a few words each, like ["waterfall", "hills"], so nothing was planned.');
+  }
 
   const planned = marking ? lastPlan.matching(request, document, image) : undefined;
   // Planned as a photo and now said to be a design: that plan is not the one to mark.
@@ -382,6 +393,11 @@ export async function planWithMindset(
   const plan = outcomeFromResult(raw);
   if (plan.isError) return plan;
   const photo = photoOf(raw.structuredContent);
+  if (before && before.request !== request && photo !== before.photo) {
+    // Another photo is open now, and the words are not those of that plan either: its mindset was not meant for this one.
+    lastPlan.clear();
+    return planWithMindset(given, planner, call, lastPlan, goAhead, first, list);
+  }
   lastPlan.set({ request, document, image, pick, photo, goAhead });
   // A plan that still waits for a yes does not hold once the person lets the chat edit.
   if (before && !!before.goAhead === goAhead && photo !== undefined && photo === before.photo) {

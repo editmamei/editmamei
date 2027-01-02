@@ -74,6 +74,22 @@ describe('a mindset plan in the chat', () => {
   });
 });
 
+it('a new chat starts without the plan of the one before', async () => {
+  const ops = async (args: Args) => {
+    sent = [];
+    await inChat.runTool({ id: '1', name: MINDSET_TOOL, args: { request: 'make it better', ...args } }, new AbortController().signal, 'edit');
+    return sent.map((a) => a.op);
+  };
+  aiSettings.editmameiModel = 'inkling' as never;
+  chat.workMode = 'edit';
+  chat.clear();
+  const subject = [1, 2, 3, 4];
+  expect(await ops({})).toEqual(['find', 'plan']);
+  expect(await ops({ subject })).toEqual(['plan']);
+  chat.clear();
+  expect(await ops({ subject })).toEqual(['find', 'plan']);
+});
+
 describe('callPlanner', () => {
   const planner = (refuses = false) => {
     const calls: Args[] = [];
