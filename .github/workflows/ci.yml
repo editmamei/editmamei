@@ -205,22 +205,12 @@ jobs:
     # GATING, as of 2026-08-07. macOS is a supported platform and this is its only
     # continuous coverage.
     #
-    # It was advisory for one reason: cost. While this repository was private,
-    # macOS billed at roughly six times the Windows rate — one day it was about
-    # 73% of the Actions spend — so it ran without blocking anything. Public
-    # minutes are free, so the reason is gone.
+    # Never `continue-on-error` here: it reports a FAILED job as a SUCCESSFUL
+    # check, so the job would run red while pull requests show green. Some faults
+    # reproduce only on POSIX. If it starts flaking rather than finding real
+    # faults, fix the flake — do not quietly demote it.
     #
-    # "Informational" was worse than it sounds. `continue-on-error` reports a
-    # FAILED job as a SUCCESSFUL check, so this ran red while pull requests showed
-    # green — for weeks, on a real bug: a leftover directory could turn a
-    # successful module regeneration into a failed load, degrading an entitled
-    # subscriber to Community, and it only reproduces on POSIX.
-    #
-    # Green on six consecutive runs since that fix, which is what earns the
-    # promotion. If it starts flaking rather than finding real faults, fix the
-    # flake — do not quietly demote it back.
-    #
-    # Removing `continue-on-error` is only half of gating. The other half lives
+    # Leaving `continue-on-error` out is only half of gating. The other half lives
     # in the `dev` ruleset's required status checks, which must list
     # "test (macos)" — this file cannot enforce that, so if the name here ever
     # changes, update the ruleset in the same breath or gating silently lapses.

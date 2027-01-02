@@ -1,8 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import {
   baselineFor,
   compareSkips,
@@ -12,6 +12,11 @@ import {
 } from '../../scripts/check-skips.mjs';
 
 const ROOT = join('/', 'repo');
+const REPO_ROOT = resolve(__dirname, '..', '..');
+
+// A file that is still held for a moment on Windows must not fail the clean-up.
+const remove = (dir: string) =>
+  rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 
 function report(files: Record<string, string[]>) {
   return {
@@ -163,14 +168,16 @@ describe('baselineFor', () => {
   });
 
   it('throws for a job the baseline does not name, rather than treating it as empty', () => {
-    expect(() => baselineFor({ jobs: {} }, 'linux')).toThrow(/linux/);
+    expect(() => baselineFor({ jobs: {} }, 'linux')).toThrow(/no "jobs" entry for job "linux"/);
   });
 
   it('reads the Go counts from their own section, never from the Vitest ones', () => {
     expect(baselineFor({ jobs: {}, go: { windows: { core: 1 } } }, 'windows', 'go')).toEqual({
       core: 1,
     });
-    expect(() => baselineFor({ jobs: { windows: {} } }, 'windows', 'go')).toThrow(/windows/);
+    expect(() => baselineFor({ jobs: { windows: {} } }, 'windows', 'go')).toThrow(
+      /no "go" entry for job "windows"/
+    );
   });
 });
 
@@ -182,11 +189,11 @@ describe('the script with --go', () => {
     try {
       const file = join(dir, 'report.json');
       if (report !== null) writeFileSync(file, report);
-      const script = join(__dirname, '..', '..', 'scripts', 'check-skips.mjs');
+      const script = join(REPO_ROOT, 'scripts', 'check-skips.mjs');
       const res = spawnSync(process.execPath, [script, file, ...args], { encoding: 'utf8' });
       return { code: res.status, out: res.stdout };
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      remove(dir);
     }
   }
   const pass = '{"Action":"pass","Package":"editmamei-core","Test":"TestA"}\n';
@@ -200,8 +207,13 @@ describe('the script with --go', () => {
   });
 
   it('exits 1 on a report with no tests and on a missing report', () => {
-    expect(run('', 'windows', '--go').code).toBe(1);
-    expect(run(null, 'windows', '--go').code).toBe(1);
+    // The line as well as the code: a crash exits 1 too.
+    const empty = run('', 'windows', '--go');
+    expect(empty.out).toContain('::error title=Skip check::the report lists no tests');
+    expect(empty.code).toBe(1);
+    const missing = run(null, 'windows', '--go');
+    expect(missing.out).toMatch(/^::error title=Skip check::ENOENT/);
+    expect(missing.code).toBe(1);
   });
 
   it('exits 2 on an unknown flag rather than checking the wrong counts', () => {
@@ -220,6 +232,39 @@ describe('the script with --go', () => {
     const { code, out } = run(pass + recorded.map((l) => l + '\n').join(''), 'windows', '--go');
     expect(out).toContain('Skipped Go tests match the baseline for "windows"');
     expect(code).toBe(0);
+  });
+});
+
+// A script that does not see that it was started directly does nothing and exits 0, which a job reads
+// as a pass. Each of these fails on the input given, so silence shows.
+describe('a CI check started through a linked folder', () => {
+  it.each([
+    ['check-skips.mjs', ['no-report.json', 'windows'], {}, '::error title=Skip check::'],
+    [
+      'check-release-ref.mjs',
+      [],
+      { REF: 'refs/heads/other', DRY_RUN: 'true' },
+      '::error title=Release ref::',
+    ],
+    [
+      'check-pr-hygiene.mjs',
+      [],
+      { PR_TITLE: 'fix: x', PR_BODY: 'Claude-Session: 1' },
+      '::error title=PR hygiene::',
+    ],
+  ])('%s still checks', (script, args, env, line) => {
+    const dir = mkdtempSync(join(tmpdir(), 'check-linked-'));
+    try {
+      symlinkSync(join(REPO_ROOT, 'scripts'), join(dir, 'scripts'), 'junction');
+      const res = spawnSync(process.execPath, [join(dir, 'scripts', script), ...args], {
+        encoding: 'utf8',
+        env: { ...process.env, ...env },
+      });
+      expect(res.stdout).toContain(line);
+      expect(res.status).toBe(1);
+    } finally {
+      remove(dir);
+    }
   });
 });
 

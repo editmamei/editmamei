@@ -11,7 +11,7 @@
  * and process.exit.
  */
 
-import { pathToFileURL } from 'node:url';
+import { runDirectly } from './lib/run-directly.mjs';
 
 // Defined once and reused by every pattern that cares about *who* is being
 // credited, so widening "who" (D4/D5/D6) never means touching more than one
@@ -109,6 +109,6 @@ function main() {
 }
 
 // Run when invoked directly by the workflow step, not when imported by the test.
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (runDirectly(import.meta.url)) {
   main();
 }

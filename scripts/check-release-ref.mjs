@@ -12,8 +12,9 @@
 
 import { readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { escapeData } from './check-skips.mjs';
+import { runDirectly } from './lib/run-directly.mjs';
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -40,4 +41,4 @@ function main() {
   console.log(`${dryRun === 'true' ? 'Rehearsing' : 'Publishing'} ${version} from ${ref}.`);
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) main();
+if (runDirectly(import.meta.url)) main();
