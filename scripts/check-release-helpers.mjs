@@ -73,7 +73,8 @@ export function publishFiles(dir) {
       `npm pack --dry-run failed with exit code ${res.status}${res.error ? ` (${res.error.message})` : ''}`
     );
   }
-  return new Map(JSON.parse(res.stdout)[0].files.map((f) => [f.path, f.size]));
+  // npm 11 prints an array; npm 12 prints an object keyed by package name.
+  return new Map(Object.values(JSON.parse(res.stdout))[0].files.map((f) => [f.path, f.size]));
 }
 
 /** What is wrong with the packages under `<root>/packages`; empty when every helper is in all three. */
