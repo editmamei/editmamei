@@ -93,21 +93,24 @@ describe('every test job runs the skip check', () => {
 
 describe('release.yml runs the skip check before anything publishes', () => {
   const release = read('.github/workflows/release.yml');
+  const gate = jobByName(release, 'gate');
 
-  it('writes the report, then checks it against the windows baseline before npm publish', () => {
-    const report = release.indexOf(REPORT_FLAG);
-    const check = release.indexOf('run: node scripts/check-skips.mjs vitest-report.json windows\n');
-    const publish = release.indexOf('npm publish --provenance');
-    expect(report).toBeGreaterThan(-1);
-    expect(check).toBeGreaterThan(report);
-    expect(publish).toBeGreaterThan(check);
-    expectGatingStep(skipCheckStep(release), 'windows', null);
+  it('publishes in a job that needs the gate', () => {
+    expect(gate).not.toContain('npm publish');
+    const publishing = release.slice(release.indexOf('\n  release:\n'));
+    expect(publishing).toMatch(/^\n {2}release:\n {4}needs: \[ref, render-helper, gate\]\n/);
+    expect(publishing).toContain('npm publish --provenance');
   });
 
-  it('checks the Go skips before npm publish', () => {
-    expect(goStepIn(release)).toBe(goSkipCheckStep('windows', null));
-    expect(release.indexOf('- name: go skip check')).toBeLessThan(
-      release.indexOf('npm publish --provenance')
-    );
+  it('writes the report, then checks it against the windows baseline', () => {
+    const report = gate.indexOf(REPORT_FLAG);
+    const check = gate.indexOf('run: node scripts/check-skips.mjs vitest-report.json windows\n');
+    expect(report).toBeGreaterThan(-1);
+    expect(check).toBeGreaterThan(report);
+    expectGatingStep(skipCheckStep(gate), 'windows', null);
+  });
+
+  it('checks the Go skips', () => {
+    expect(goStepIn(gate)).toBe(goSkipCheckStep('windows', null));
   });
 });
