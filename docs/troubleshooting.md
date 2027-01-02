@@ -16,6 +16,10 @@ Two install types, and they update and store settings differently.
 If you're not sure, run `editmamei status`. It reports which MCP clients Editmamei is registered
 with and how.
 
+The commands on this page need [Node.js](installation.md), and no install of their own: run them with
+`npx -y`, as in `npx -y editmamei license`. Where a line says only `editmamei <command>`, put `npx -y` in front. With a
+global install (`npm install -g editmamei`) you can leave it out.
+
 Either way, your session logs and license live in `~/.editmamei/` and survive updates,
 reinstalls and uninstalls.
 
@@ -26,7 +30,7 @@ reinstalls and uninstalls.
 Start here, always:
 
 ```bash
-editmamei license
+npx -y editmamei license
 ```
 
 That prints your license and, on the last line, whether Pro is unlocked and why not:
@@ -75,7 +79,7 @@ next start. Restarting does not shorten that wait, so leave the client running r
 it. If checks haven't been failing, the next start picks one up straight away and Pro should return
 on it.
 
-Then run `editmamei license`. `Last check` should show today's date and `Pro` should read
+Then run `npx -y editmamei license`. `Last check` should show today's date and `Pro` should read
 `unlocked`. Restart the client once more so the Pro tools load.
 
 If it still says `grace-expired` after that, check the section below before emailing
@@ -87,17 +91,17 @@ cure it.
 `grace-expired` also appears when this machine's clock has been set **ahead** at some point and
 then corrected. Editmamei remembers the latest date it has seen, and a clock that is now earlier
 than that makes the stored license unreadable as current. Restarting can't change it, and neither
-can re-running `editmamei activate` on its own, because that keeps the stored record.
+can re-running `npx -y editmamei activate` on its own, because that keeps the stored record.
 
-**How to tell it's this and not the restart loop:** `editmamei license` says `locked
+**How to tell it's this and not the restart loop:** `npx -y editmamei license` says `locked
 (grace-expired)`, but `Last check` is within the past week (or even in the future). A license that
 has genuinely gone a week without checking in shows an older date than that.
 
 Fix it while connected to the internet:
 
 1. Correct your system clock, or turn on automatic time.
-2. Run `editmamei deactivate`. This clears the stored record and frees this machine's device slot.
-3. Run `editmamei activate YOUR-KEY`.
+2. Run `npx -y editmamei deactivate`. This clears the stored record and frees this machine's device slot.
+3. Run `npx -y editmamei activate YOUR-KEY`.
 4. Restart your AI client so the Pro tools load.
 
 Do steps 2 and 3 online. Deactivating offline clears the record here but leaves the device slot
@@ -116,13 +120,13 @@ Claude Desktop.
 ### If Pro still won't unlock
 
 ```bash
-editmamei repair
+npx -y editmamei repair
 ```
 
 This re-downloads the Pro module and touches nothing else. Your settings, session logs
 and license stay where they are. Restart your AI client afterwards.
 
-Reach for `repair` **after** you've checked `editmamei license`, not before. `repair` fixes a
+Reach for `repair` **after** you've checked `npx -y editmamei license`, not before. `repair` fixes a
 damaged download; it does nothing for a license that isn't checking in.
 
 ---
@@ -189,7 +193,7 @@ Be aware of two things:
   its own copy of `~/.editmamei/`, including its own license state. One can be working while the
   other isn't.
 
-If one client has Pro and the other doesn't, run `editmamei license` from a terminal to see what
+If one client has Pro and the other doesn't, run `npx -y editmamei license` from a terminal to see what
 the npm side thinks, and check the **Pro license key** field for what the extension side thinks.
 
 ---
@@ -204,7 +208,7 @@ npx editmamei status
 
 Its **Render helper** section says whether the helper is ready. If it isn't, the section names what is missing and gives the command that fixes it.
 
-- **Windows:** the Microsoft Edge WebView2 Runtime. `editmamei repair` installs it, unless offline mode is on; see [Privacy](privacy.md#render-helper-the-windows-runtime-download).
+- **Windows:** the Microsoft Edge WebView2 Runtime. `npx -y editmamei repair` installs it, unless offline mode is on; see [Privacy](privacy.md#render-helper-the-windows-runtime-download).
 - **macOS:** nothing extra is needed.
 - **Linux:** the section prints the install command for your distribution (`apt`, `dnf` or `pacman`). It may list WebKitGTK 4.1, bubblewrap, Xvfb (only when there is no desktop session), and, for MP4 video, GStreamer's H.264 encoder, H.264 parser and MP4 muxer. On systems that restrict user namespaces (Ubuntu 24.04 and later) it also prints the commands that add an AppArmor profile for the helper. These need `sudo`, so Editmamei prints them instead of running them.
 
@@ -234,7 +238,7 @@ A few common ones; the full list lives in [docs/gimp.md](gimp.md#troubleshooting
 ## Reporting a bug
 
 ```bash
-editmamei report
+npx -y editmamei report
 ```
 
 This writes an anonymised diagnostic bundle and prints the path. Attach it to a new issue at
