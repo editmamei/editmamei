@@ -50,6 +50,8 @@ earlier versions are preserved in the archived wiki repository's
   name. PhotoCraft reads it as written. This also holds for mask, LUT and raw files there.
 - **`develop op=open_raw` in PhotoCraft keeps to the folders PhotoCraft may read,** as `open_photo` does on a raw file. It read a raw file
   anywhere on the computer. Outside those folders it now says which they are and what to do.
+- **You see a very large photo in PhotoCraft again.** Over 67 megapixels `preview` and `selection_preview` failed, because PhotoCraft's
+  own preview stops there. The picture now comes from an export, made small. It takes longer and more memory.
 
 ## [Editmamei Desktop 0.12.8] — 2026-12-30
 
@@ -1132,8 +1134,7 @@ earlier versions are preserved in the archived wiki repository's
     client, and stays off until it says yes.
   - `editmamei config set telemetry.features false`, or **Share feature names** in Claude Desktop.
     Turning off usage stats stops it too. See [privacy](docs/privacy.md).
-- **Delete several GIMP filters in one call.** `gimp_filter` op=delete takes `filter_ids`, up to
-  100. If any id is unknown, nothing is deleted.
+- **Delete several GIMP filters in one call.** `gimp_filter` op=delete takes `filter_ids`, up to 100. If any id is unknown, nothing is deleted.
 
 ### Fixed
 

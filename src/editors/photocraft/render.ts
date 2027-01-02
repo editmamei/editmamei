@@ -37,8 +37,10 @@ export async function pictureOf(pc: PhotoCraftBackend, maxSide: number): Promise
   try {
     shot = (await pc.call('render_preview', { max_side: max })).images[0];
   } catch (e) {
-    // PhotoCraft's preview has a limit in bytes, which a photo with much detail passes.
-    if (e instanceof PhotoCraftError && /PNG exceeds/i.test(e.message)) return fromPixels();
+    // PhotoCraft's preview has a limit in bytes, which a photo with much detail passes, and one in
+    // pixels (67 megapixels in 0.24), which a very large photo passes. An export has neither.
+    if (e instanceof PhotoCraftError && /(PNG|preview source) exceeds/i.test(e.message))
+      return fromPixels();
     throw e;
   }
   if (!shot) throw new PhotoCraftError('PhotoCraft returned no picture.', 'command_failed');

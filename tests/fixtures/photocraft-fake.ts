@@ -135,6 +135,8 @@ export interface FakeOptions {
   placedBox?: [number, number, number, number];
   /** The documents' resolution. Default 72. */
   ppi?: number;
+  /** The most pixels a document may have for render_preview. Default: no limit. */
+  previewPixels?: number;
 }
 
 export interface FakeAction {
@@ -1110,6 +1112,13 @@ export function fakePhotoCraft(opts: FakeOptions = {}) {
           writeComposite(String(args.path), state.layers.at(-1)?.visible === false, state.view);
           return { data: { path: args.path, warnings: [] }, images: [] };
         case 'render_preview': {
+          const limit = opts.previewPixels ?? Infinity;
+          if (state.view[2]! * state.view[3]! > limit) {
+            throw new PhotoCraftError(
+              `PhotoCraft refused render_preview: automation preview source exceeds ${limit} pixels`,
+              'command_failed'
+            );
+          }
           // Headless only. A picture it need not shrink keeps its transparency.
           const file = join(mkdtempSync(join(tmpdir(), 'pc-fake-')), 'picture.png');
           writeComposite(file, state.layers.at(-1)?.visible === false, state.view);
