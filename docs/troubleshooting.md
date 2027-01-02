@@ -140,6 +140,8 @@ Work through these in order:
    [Optional: pin a specific Photoshop install](installation.md#optional-pin-a-specific-photoshop-install).
 5. **On a slow machine or with very large files**, scripts can time out before Photoshop answers.
    See [Optional: raise script timeouts](installation.md#optional-raise-script-timeouts-on-a-slow-machine).
+6. **On Windows, did Photoshop start while the PC had no screen?** That is so when a Remote Desktop session is closed, or no
+   monitor is connected. Such a Photoshop runs but often never answers. Connect a screen, close Photoshop and open it again.
 
 Some specific Photoshop builds have shown this on one machine while working on another with the
 same version. If none of the above helps, run `editmamei report` and open an issue with the bundle

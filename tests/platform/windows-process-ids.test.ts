@@ -57,6 +57,19 @@ describe('the process ids of Photoshop', () => {
   });
 });
 
+describe('whether the session has no screen', () => {
+  it.each([
+    ['none', '{"ids":[31],"no_screen":true}', true],
+    ['nothing about it', '{"ids":[31]}', false],
+    ['no JSON', 'usage: editmamei-core', undefined],
+    ['that it failed', new Error('exit 1'), undefined],
+  ])('is what the core binary says: %s', async (_name, core, expected) => {
+    Object.assign(asked, { core, tasklist: TASKLIST });
+    expect(await new WindowsScriptRunner(() => 'C:\\core.exe').noScreen()).toBe(expected);
+    expect(asked.programs).toEqual(['core']);
+  });
+});
+
 describe('how full Photoshop is', () => {
   it.each([
     ['a share', '{"full":0.998,"ids":[31]}', 0.998],

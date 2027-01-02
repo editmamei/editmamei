@@ -14,6 +14,7 @@ import { getPendingRawDevelop, __clearRawDevelopState } from '@editmamei/core/ra
 import { NO_ERROR_TEXT_CLASS, classifyError } from '@editmamei/utils/session-log.ts';
 import { resolveEditorRegistration } from '@editmamei/backends/detect-editors.ts';
 import type { GimpInstall } from '@editmamei/backends/gimp/detect.ts';
+import { NO_SCREEN_NOTE } from '@editmamei/platform/no-screen.ts';
 import { FULL_NOTE } from '@editmamei/platform/restart-notice.ts';
 import { makeConnection } from '../fixtures/fake-connection.ts';
 import { makeSnippetClient } from '../fixtures/fake-snippet-client.ts';
@@ -1597,6 +1598,23 @@ describe('telemetry: ps_ping success reflects whether Photoshop was actually rea
       restart_photoshop: FULL_NOTE,
     });
     expect(telemetry.recordCall.mock.calls[0][0]).toMatchObject({ error_class: 'ps_full' });
+  });
+
+  it('says in the answer that Photoshop was started without a screen', async () => {
+    const server = new EditmameiServer() as unknown as PingTelemetryServer;
+    const late = `Script execution timeout after 30000ms. ${NO_SCREEN_NOTE}`;
+    server.session.connection = makeConnection({ throwOnExecute: new Error(late) });
+    server.snippetClient = makeSnippetClient();
+    const telemetry = spyTelemetry();
+    server.telemetry = telemetry;
+
+    const result = await server.handleToolCall('ps_ping', {});
+
+    expect(result).toMatchObject({
+      content: [{ text: `Photoshop did not respond. ${NO_SCREEN_NOTE}` }],
+      structuredContent: { connected: false, restart_photoshop: NO_SCREEN_NOTE },
+    });
+    expect(telemetry.recordCall.mock.calls[0][0]).toMatchObject({ error_class: 'ps_no_screen' });
   });
 
   // The failure reason is per-ping state: a second unreachable ping reports its

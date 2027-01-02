@@ -71,6 +71,15 @@ export function howFullFromCore(json: string): number | undefined {
   }
 }
 
+/** Whether `editmamei-core processes` says that the session has no screen, or undefined when it answers nothing usable. */
+export function noScreenFromCore(json: string): boolean | undefined {
+  try {
+    return (JSON.parse(json) as { no_screen?: unknown }).no_screen === true;
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * Why the core binary could not be started, as an error worth reading: Windows
  * refusing it (an application-control or antivirus block), or the file missing
@@ -220,6 +229,14 @@ export class WindowsScriptRunner implements PlatformAdapter {
   async howFull(): Promise<number | undefined> {
     try {
       return howFullFromCore(await this.askCoreForProcesses());
+    } catch {
+      return undefined;
+    }
+  }
+
+  async noScreen(): Promise<boolean | undefined> {
+    try {
+      return noScreenFromCore(await this.askCoreForProcesses());
     } catch {
       return undefined;
     }

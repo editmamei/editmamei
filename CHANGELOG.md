@@ -56,6 +56,9 @@ earlier versions are preserved in the archived wiki repository's
   only add clarity, so there it says so and names `surface_blur`.
 - **`status` no longer says "connected" when the editor did not answer.** It says "not answering". When Photoshop has run out of room for
   its own controls, it also says that Photoshop has to be started again.
+- **A Photoshop that was started without a screen is named as the reason for no answer, on Windows.** When a Remote Desktop session is
+  closed or no monitor is connected, Photoshop can start and never answer. You were told that it may be starting, be busy or have a dialog
+  open. Now you are told to connect a screen and open Photoshop again.
 
 ## [Editmamei Desktop 0.12.8] — 2026-12-30
 

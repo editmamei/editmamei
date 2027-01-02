@@ -9,6 +9,7 @@ import {
 import { classifyError } from '../utils/session-log.js';
 import { resolveHostPlatform, type HostPlatform } from './host-platform.js';
 import type { PhotoshopInfo } from './ports.js';
+import { didNotRegister, NO_SCREEN_NOTE } from './no-screen.js';
 import {
   FULL,
   FULL_NOTE,
@@ -123,6 +124,9 @@ export class PhotoshopConnection {
 
   /** Set once a script has ever completed against Photoshop. See `hasReachedPhotoshop`. */
   private everReachedPhotoshop = false;
+
+  /** Whether the Photoshop that runs has answered: unlike the above, no longer true once it was found closed. */
+  private thisOneAnswered = false;
 
   /**
    * `awaited` once a script times out. A timeout stops the wait, not Photoshop,
@@ -279,6 +283,7 @@ export class PhotoshopConnection {
       // Distinct from `photoshopInfo`, which is pure disk/registry detection and
       // says nothing about whether Photoshop ever answered — see `hasReachedPhotoshop`.
       this.everReachedPhotoshop = true;
+      this.thisOneAnswered = true;
       this.ran++;
       if (this.now() - this.fullAskedAt >= HOW_FULL_TTL_MS) void this.askHowFull();
       return result;
@@ -288,10 +293,10 @@ export class PhotoshopConnection {
       this.runningLatchUntil = 0;
       const timedOut = error instanceof Error && isScriptTimeoutMessage(error.message);
       // Only now: this waits, and a call that comes meanwhile has to find the above.
-      const full = await this.blameFull(error);
+      const explained = (await this.blameFull(error)) || (await this.blameNoScreen(error));
       this.logFailure(script, error);
       if (timedOut) {
-        if (!full && !/may have kept executing/.test(error.message)) {
+        if (!explained && !/may have kept executing/.test(error.message)) {
           throw new Error(error.message.replace(/\.?\s*$/, '.') + MAY_STILL_BE_WORKING, {
             cause: error,
           });
@@ -443,6 +448,7 @@ export class PhotoshopConnection {
       return;
     }
 
+    this.thisOneAnswered = false;
     this.logger.info('Photoshop is not running; launching it');
     await this.host.adapter.launch(info.path);
   }
@@ -500,7 +506,9 @@ export class PhotoshopConnection {
   async isCurrentlyRunning(): Promise<boolean> {
     if (!this.photoshopInfo) return false;
     try {
-      return await this.host.adapter.isRunning();
+      const running = await this.host.adapter.isRunning();
+      if (!running) this.thisOneAnswered = false;
+      return running;
     } catch {
       return false;
     }
@@ -534,6 +542,40 @@ export class PhotoshopConnection {
     error.message = [error.message.trim().replace(/([^.!?])$/, '$1.'), FULL_NOTE]
       .filter(Boolean)
       .join(' ');
+    return true;
+  }
+
+  /**
+   * Why a Photoshop that runs is silent, when the PC tells: it has not answered since it started, and there is no screen.
+   * For a call that failed or got no answer; a Photoshop that did answer is only busy. Never throws, and starts nothing.
+   */
+  async whySilent(): Promise<string | undefined> {
+    return this.thisOneAnswered ? undefined : this.noScreenNote();
+  }
+
+  private async noScreenNote(): Promise<string | undefined> {
+    const { adapter } = this.host;
+    if (!adapter.noScreen) return undefined;
+    try {
+      return (await adapter.noScreen()) && (await adapter.isRunning()) ? NO_SCREEN_NOTE : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** As blameFull, for a Photoshop that never answered because it started without a screen. */
+  private async blameNoScreen(error: unknown): Promise<boolean> {
+    if (!(error instanceof Error)) return false;
+    if (error.message.includes(NO_SCREEN_NOTE)) return true;
+    const { message } = error;
+    // Windows says by itself that this Photoshop did not register, whatever an earlier one answered.
+    const note = didNotRegister(message)
+      ? await this.noScreenNote()
+      : isScriptTimeoutMessage(message) || /This call did not run/.test(message)
+        ? await this.whySilent()
+        : undefined;
+    if (!note) return false;
+    error.message = `${message.trim().replace(/([^.!?])$/, '$1.')} ${note}`;
     return true;
   }
 

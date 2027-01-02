@@ -175,6 +175,8 @@ export interface VerbsModuleOptions {
   missing?(editor: EditorId): boolean;
   /** See VerbEngineDeps.lookedForEditors. */
   lookedForEditors?(): Promise<void>;
+  /** Why an editor that runs got no answer, and what to tell the person, where that is known. Never rejects. */
+  whySilent?(editor: EditorId): Promise<string | undefined>;
   /** See VerbEngineDeps.previewsAllowed. */
   previewsAllowed?(): boolean;
   /** See VerbEngineDeps.strictCritic. */
@@ -812,11 +814,15 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
         )
       )
     );
+    const why = await Promise.all(
+      lists.map((r, i) => (r.status === 'rejected' ? opts.whySilent?.(editors[i]) : undefined))
+    );
     lists.forEach((r, i) => {
       const editor = editors[i];
       if (r.status === 'rejected') {
         const e = r.reason;
-        notes.push(`${editorSet.label(editor)}: ${e instanceof Error ? e.message : String(e)}`);
+        const said = why[i] ?? (e instanceof Error ? e.message : String(e));
+        notes.push(`${editorSet.label(editor)}: ${said}`);
         return;
       }
       for (const d of r.value) {
@@ -888,6 +894,10 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
           ping && !ping.isError ? ping : undefined,
           adapter.derive?.from
         );
+        if (!ping) {
+          const why = await opts.whySilent?.(editor);
+          if (why) Object.assign(detail, { connected: false, restart_photoshop: why });
+        }
         // Asked after its ping, which looks for the editor again: it may have been installed since.
         if (engine!.router.missing(editor)) {
           detail.not_running = 'absent';

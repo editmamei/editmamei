@@ -6,6 +6,7 @@ import {
   PhotoshopConnection,
   RUNNING_LATCH_TTL_MS,
 } from '@editmamei/platform/connection.ts';
+import { NO_SCREEN_NOTE } from '@editmamei/platform/no-screen.ts';
 import { FULL_NOTE } from '@editmamei/platform/restart-notice.ts';
 import {
   PHOTOSHOP_BUSY_POLL_MS,
@@ -1055,5 +1056,82 @@ describe('a Photoshop that is running out of window objects', () => {
     await expect(conn.executeScript('1')).rejects.toThrow(/^No open document$/);
     expect(await conn.askHowFull()).toBeUndefined();
     expect(conn.restartNotice(true)).toBeUndefined();
+  });
+});
+
+describe('a Photoshop that never answered, on a PC without a screen', () => {
+  const LATE = 'Script execution timeout after 30000ms (editmamei-core com).';
+  const UNREGISTERED =
+    'could not attach to Photoshop over COM - Server execution failed (0x80080005)';
+  const fails = (message: string) => () => {
+    throw new Error(message);
+  };
+  const at = (
+    noScreen: boolean | undefined | Error,
+    runs: Array<() => unknown>,
+    running: boolean[] = [true]
+  ) => {
+    const adapter = Object.assign(new MockAdapter(running, runs), {
+      noScreen: async () => {
+        if (noScreen instanceof Error) throw noScreen;
+        return noScreen;
+      },
+    });
+    return makeConnection(adapter, () => 0);
+  };
+  const says = async (conn: PhotoshopConnection) =>
+    ((await conn.executeScript('1').catch((e: Error) => e)) as Error).message;
+
+  it.each([LATE, UNREGISTERED])(
+    'is given the missing screen as the reason: %s',
+    async (message) => {
+      const conn = at(true, [fails(message)]);
+      const said = await says(conn);
+      expect(said).toBe(`${message.replace(/\)$/, ').')} ${NO_SCREEN_NOTE}`);
+      expect(said).not.toContain('may still be working');
+      expect(classifyError(said)).toBe('ps_no_screen');
+      expect(await conn.whySilent()).toBe(NO_SCREEN_NOTE);
+    }
+  );
+
+  it('is given it too when the call was not sent, because an earlier one got no answer', async () => {
+    const conn = at(true, [fails(LATE)]);
+    await says(conn);
+    expect(await says(conn)).toMatch(/This call did not run.*has no screen now/);
+  });
+
+  it.each([
+    ['there is a screen', false],
+    ['it is not known', undefined],
+    ['it could not be asked', new Error('no core')],
+  ])('keeps the usual words when %s', async (_name, noScreen) => {
+    const conn = at(noScreen, [fails(LATE)]);
+    expect(await says(conn)).toContain('Photoshop may still be working');
+    expect(await conn.whySilent()).toBeUndefined();
+  });
+
+  it('keeps the words of a failure that is an answer', async () => {
+    expect(await says(at(true, [fails('Layer not found: Sky')]))).toBe('Layer not found: Sky');
+  });
+
+  it('does not blame the screen for a Photoshop that answered before and is only busy', async () => {
+    const conn = at(true, [() => 'ok', fails(LATE)]);
+    await conn.executeScript('1');
+    expect(await says(conn)).toContain('Photoshop may still be working');
+    expect(await conn.whySilent()).toBeUndefined();
+  });
+
+  it('counts anew once Photoshop was found closed', async () => {
+    const conn = at(true, [() => 'ok', fails(LATE)], [true, false, true]);
+    await conn.executeScript('1');
+    expect(await conn.whySilent()).toBeUndefined();
+    expect(await conn.isCurrentlyRunning()).toBe(false);
+    expect(await conn.whySilent()).toBe(NO_SCREEN_NOTE);
+    expect(await says(conn)).toContain(NO_SCREEN_NOTE);
+  });
+
+  it('is not said of a Photoshop that is closed', async () => {
+    expect(await at(true, [fails(LATE)], [true, false]).whySilent()).toBe(NO_SCREEN_NOTE);
+    expect(await at(true, [fails(LATE)], [false]).whySilent()).toBeUndefined();
   });
 });

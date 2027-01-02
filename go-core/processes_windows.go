@@ -7,7 +7,14 @@ import (
 	"unsafe"
 )
 
-var procGetGuiResources = user32.NewProc("GetGuiResources")
+var (
+	wtsapi32 = syscall.NewLazyDLL("wtsapi32.dll")
+
+	procGetGuiResources             = user32.NewProc("GetGuiResources")
+	procGetSystemMetrics            = user32.NewProc("GetSystemMetrics")
+	procWTSQuerySessionInformationW = wtsapi32.NewProc("WTSQuerySessionInformationW")
+	procWTSFreeMemory               = wtsapi32.NewProc("WTSFreeMemory")
+)
 
 const (
 	gdiObjects  = 0
@@ -48,6 +55,33 @@ func windowObjects(id uint32) []objectUse {
 		{held(userObjects), objectLimit("USERProcessHandleQuota")},
 		{held(gdiObjects), objectLimit("GDIProcessHandleQuota")},
 	}
+}
+
+// currentSession reads how this program's own Windows session is connected, and how many monitors it has.
+func currentSession() session {
+	const (
+		currentServer         = 0
+		currentSessionID      = 0xFFFFFFFF
+		wtsConnectState       = 8
+		smCMonitors           = 80
+		connectStateSizeBytes = 4
+	)
+	if procWTSQuerySessionInformationW.Find() != nil {
+		return session{}
+	}
+	var state *uint32
+	var size uint32
+	ok, _, _ := procWTSQuerySessionInformationW.Call(currentServer, currentSessionID, wtsConnectState,
+		uintptr(unsafe.Pointer(&state)), uintptr(unsafe.Pointer(&size)))
+	if ok == 0 || state == nil {
+		return session{}
+	}
+	defer procWTSFreeMemory.Call(uintptr(unsafe.Pointer(state)))
+	if size < connectStateSizeBytes {
+		return session{}
+	}
+	monitors, _, _ := procGetSystemMetrics.Call(smCMonitors)
+	return session{state: *state, known: true, monitors: int(monitors)}
 }
 
 func processTable() ([]process, error) {
