@@ -184,10 +184,31 @@ describe('tool_guide', () => {
     expect(text).toContain('centered where none is found');
     expect(text).toContain('where each crop went');
     expect(text).toContain('a crop, a resize by long_edge or one side, or raw settings run photo');
-    expect(text).toContain(
-      'The action file of export_action holds one crop for every photo, a centered one'
-    );
     expect(text).not.toContain('a centered crop to that ratio');
+  });
+
+  it('says which Photoshop batches keep one centered crop, and skip photos of another aspect', async () => {
+    const { guide } = surface();
+    const { text } = await guide({ tool: 'batch' });
+    expect(text).toContain('An action holds one crop for every photo, a centered one');
+    expect(text).toContain(
+      'a run with source_aspect or atn_path, which stays in the batch loop, writes jpg only, and with a crop skips and names photos of another aspect'
+    );
+    expect(text).toContain('Leave both out to keep each photo’s subject');
+
+    // The served line is cut short: what the field costs must be in it.
+    const batch = verb('batch');
+    const served = servedProperties(batch, { ...batch.input.properties }) as Record<
+      string,
+      { description: string }
+    >;
+    expect(served.source_aspect.description).toMatch(/^Photoshop only: .*one centered crop/);
+    expect(served.source_aspect.description).toContain(
+      'Leave it and atn_path out of a run to crop each photo around its own subject.'
+    );
+    expect(text).toContain(
+      'A crop with either, or in export_action, skips and names photos of another aspect'
+    );
   });
 
   it('refuses an unknown tool or op, naming what there is', async () => {

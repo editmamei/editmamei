@@ -105,7 +105,7 @@ Mindsets work in Photoshop, GIMP and PhotoCraft.
 
 - `op=preview` reports what would be processed before anything is touched.
 - `op=run` does the work in chunks; call it again with `next_offset` until it comes back null.
-- `op=export_action` writes the recipe as a Photoshop Action file. An Action holds one crop for every photo, so there it is centered.
+- `op=export_action` writes the recipe as a Photoshop Action file. An Action holds one crop for every photo, so there it is centered. A Photoshop run given `atn_path` or `source_aspect` works from one Action too, and with a crop it skips and names photos of another aspect.
 
 ### Graphics, videos and sound
 

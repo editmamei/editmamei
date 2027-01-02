@@ -75,6 +75,7 @@ earlier versions are preserved in the archived wiki repository's
 - **Cropping a folder of photos keeps the subject in the frame (Pro).** `batch` always cropped around the center, which could cut off the
   main thing in a photo. It now finds the subject of each photo and keeps it in, and the answer says where each crop went. Where no subject
   is found, the crop is centered as before. In Photoshop a folder with a crop runs photo by photo, which takes longer.
+  A run given `atn_path` or `source_aspect` still has one centered crop for all.
 
 ## [Editmamei Desktop 0.12.8] — 2026-12-30
 
