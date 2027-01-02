@@ -18,6 +18,10 @@
  * fresh CE build (incl. the cross-compiled go-core binaries) then packs. Invoke
  * via `npm run build:mcpb`. Output lands in packages/ (gitignored). Optionally
  * validate/sign the result with `npx @anthropic-ai/mcpb validate|sign`.
+ *
+ * `npm run build:mcpb -- --skip-build` packs packages/ce as it stands. The release needs
+ * that: a fresh CE build empties packages/ce/dist, where the release has put the render
+ * helpers that other machines built.
  */
 
 import { spawnSync } from 'node:child_process';
@@ -288,7 +292,7 @@ function packMcpb(stagingDir: string, destPath: string): void {
 }
 
 export interface BuildMcpbOptions {
-  /** Skip the fresh CE build (assumes packages/ce is already built). Tests + CI use this. */
+  /** Skip the fresh CE build and pack packages/ce as it stands (`--skip-build`). */
   skipBuild?: boolean;
   /** Override the output path. Defaults to packages/editmamei-<version>.mcpb. */
   destPath?: string;
@@ -333,7 +337,7 @@ export async function buildMcpb(opts: BuildMcpbOptions = {}): Promise<{ destPath
 
 // Run when invoked directly (npm run build:mcpb), not when imported.
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  buildMcpb().catch((err) => {
+  buildMcpb({ skipBuild: process.argv.includes('--skip-build') }).catch((err) => {
     console.error(err);
     process.exit(1);
   });

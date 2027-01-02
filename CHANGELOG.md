@@ -30,6 +30,8 @@ earlier versions are preserved in the archived wiki repository's
   assistant can take a new one. Photos you attached stay with the chat for as long as they fit. You still see every picture in the chat.
 - **The chat in Editmamei Desktop shows you the finished picture.** When the assistant is done, the whole photo or design shows in full
   above its reply. Before, it was only a tiny picture among the steps, even when you asked to see it.
+- **Graphics, video and sound render from npm and the Claude Desktop extension (Pro).** Both installs came without the render helper behind
+  `make_graphic`, `make_video` and `make_sound`, so the three said it was missing, and updating did not help. Editmamei Desktop had it.
 - **The Mindsets preview in Editmamei Desktop says the Portraitist.** On the free plan it still showed the mindset's old name, the
   Retoucher.
 
