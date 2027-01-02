@@ -77,6 +77,8 @@ earlier versions are preserved in the archived wiki repository's
   add this computer. Try again." It now shows the reason, and when to try again.
 - **Cancel keeps the photo folder off, also just after you signed in in the browser.** Editmamei Desktop switched it on all the same while it was
   still adding the computer.
+- **Another computer keeps Remote control when this one can't start it.** Editmamei Desktop took it over before the editing engine here had
+  started, so a failed start left neither computer with it. The sign-in in your browser now comes after that start too.
 
 ## [Editmamei Desktop 0.12.8] — 2026-12-30
 

@@ -402,7 +402,8 @@ The time that the app goes on with its window closed is not in the open time (`o
 - **Several computers** (`place.rs`): an account can have its photos on several computers, and one of them has remote control. The keychain
   entry says which this one is (`remote`, `photos`, or `out` when it is not in the account any more).
   - Turning on the photo folder adds this computer for the photos alone (`for: photos`), and takes remote control from none.
-  - Turning on remote control takes it over from another computer. The page asks first, and names that computer (`remote_on` in
+  - Turning on remote control takes it over from another computer, once the engine here runs: one that does not start leaves it
+    where it was. The page asks first, and names that computer (`remote_on` in
     `GET /desktop/included`) or says that the account did not name one. It asks nothing only when the account says at that moment that
     no computer has it. `remote_turn_on` takes the yes as `takeOver`, and refuses with the code `take_over` without it.
   - A new key is saved in the keychain before Connect hears of it. When the answer is lost, the next try is with the same key, so

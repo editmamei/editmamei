@@ -1570,7 +1570,30 @@ fn by_person(app: &AppHandle) {
     }
 }
 
-/// Signs in when this computer has not been added yet, starts the engine, then connects. `number`: see `by_itself`.
+/// Starts the engine, and only then adds this computer where it has to be: that can take remote control from another computer,
+/// which keeps it when the engine does not start. An engine that is not handed on ends here. `ours`: the photos that are this
+/// person's to go on with. Someone else may sign in, so it is asked again.
+async fn engine_first<E, I, O, F>(
+    ours: impl Fn() -> O,
+    start: impl Fn(O) -> F,
+    add: impl Future<Output = Result<I, AppError>>,
+) -> Result<(I, E), AppError>
+where
+    O: Clone + PartialEq,
+    F: Future<Output = Result<E, String>>,
+{
+    let before = ours();
+    let engine = start(before.clone()).await?;
+    let id = add.await?;
+    let now = ours();
+    if now == before {
+        return Ok((id, engine));
+    }
+    drop(engine);
+    Ok((id, start(now).await?))
+}
+
+/// Starts the engine, signs in when this computer has not been added yet, then connects. `number`: see `by_itself`.
 async fn turn_on(app: &AppHandle, number: u64, by: By) -> Result<(), AppError> {
     let there = by != By::Itself;
     let app = app.clone();
@@ -1615,26 +1638,30 @@ async fn turn_on(app: &AppHandle, number: u64, by: By) -> Result<(), AppError> {
     let prepare = async {
         let id = state.identity()?;
         let add = has_to_be_added(id.as_ref().map(|i| i.place), by)?;
-        let id = match id.filter(|_| !add) {
-            Some(id) => id,
-            None => match added_by_own(&app, For::Remote).await? {
-                Some(id) => id,
-                None => {
-                    show(&app, Phase::SignIn, None);
-                    let token = connect.one_time_token(DEVICES_PATH, open_sign_in).await?;
-                    let id = added_by(&app, token, For::Remote).await?;
-                    show(&app, Phase::Starting, None);
-                    id
-                }
-            },
+        let added = async {
+            if let Some(id) = id.filter(|_| !add) {
+                return Ok(id);
+            }
+            if let Some(id) = added_by_own(&app, For::Remote).await? {
+                return Ok(id);
+            }
+            show(&app, Phase::SignIn, None);
+            let token = connect.one_time_token(DEVICES_PATH, open_sign_in).await?;
+            let id = added_by(&app, token, For::Remote).await?;
+            show(&app, Phase::Starting, None);
+            Ok(id)
         };
-        let key = DeviceKey::from_text(&id.key)?;
-        let ours = {
+        let ours = || {
             let mut left = state.left.lock().unwrap();
             *left = std::mem::take(&mut *left).go_on(&shared);
             left.ours()
         };
-        let engine = start_engine(&app, &shared, &ours).await?;
+        let start = |ours: Ours| {
+            let (app, shared) = (&app, &shared);
+            async move { start_engine(app, shared, &ours).await }
+        };
+        let (id, engine) = engine_first(ours, start, added).await?;
+        let key = DeviceKey::from_text(&id.key)?;
         Ok::<_, AppError>((id, key, engine))
     };
     let mut stopped = quit.clone();
@@ -2412,6 +2439,70 @@ mod tests {
                 assert_eq!(steps.last(), Some(&at), "nothing follows");
             }
         }
+    }
+
+    /// Says when it is ended, as the engine does.
+    struct Fake<'a>(&'static str, &'a Mutex<Vec<String>>);
+
+    impl Drop for Fake<'_> {
+        fn drop(&mut self) {
+            self.1.lock().unwrap().push(format!("{} ended", self.0));
+        }
+    }
+
+    #[tokio::test]
+    async fn remote_control_leaves_another_computer_only_for_an_engine_that_runs() {
+        use crate::connect::tests::{fake, linked};
+        let f = fake().await;
+        let (app, _) = linked(&f).await;
+        let token = own_token(&app, &app).await.unwrap();
+        let key = DeviceKey::generate().unwrap();
+        let mut said = answer();
+        said["issuer"] = json!(app.origin());
+        f.state.lock().unwrap().devices = Some((200, said));
+        let asked = || f.state.lock().unwrap().devices_said.len();
+        let add = async || {
+            let added = enroll(&app, &token, For::Remote, &key).await?;
+            Ok::<_, AppError>(added.unwrap().0.device_id)
+        };
+        let log = Mutex::new(Vec::new());
+        let logged = || log.lock().unwrap().split_off(0);
+        let fails = |_: u8| async { Err::<Fake, _>("It could not start.".to_string()) };
+        let no = engine_first(|| 1, fails, add()).await;
+        assert_eq!(no.err().unwrap().message, "It could not start.");
+        assert_eq!(asked(), 0, "the other computer keeps remote control");
+
+        let starts = |photos: u8| {
+            let name = if photos == 1 { "first" } else { "second" };
+            log.lock().unwrap().push(format!("{name} started"));
+            async { Ok(Fake(name, &log)) }
+        };
+        let (id, engine) = engine_first(|| 1, starts, add()).await.unwrap();
+        assert_eq!((id.as_str(), engine.0, asked()), ("d1", "first", 1));
+        assert_eq!(logged(), ["first started"]);
+        drop(engine);
+        logged();
+
+        // Refused, or stopped while the browser is open: no engine is left.
+        f.state.lock().unwrap().devices = Some((403, json!({ "error": "plan" })));
+        assert!(engine_first(|| 1, starts, add()).await.is_err());
+        assert_eq!(logged(), ["first started", "first ended"]);
+        let waits = std::future::pending::<Result<(), AppError>>();
+        let stopped = engine_first(|| 1, starts, waits);
+        let stopped = tokio::time::timeout(Duration::from_millis(20), stopped).await;
+        assert!(stopped.is_err());
+        assert_eq!(logged(), ["first started", "first ended"]);
+
+        // Someone else signed in: the engine that knew the photos of the one before does not go on.
+        let photos = Mutex::new(1);
+        let someone_else = async {
+            *photos.lock().unwrap() = 2;
+            Ok(())
+        };
+        let ours = || *photos.lock().unwrap();
+        let ((), engine) = engine_first(ours, starts, someone_else).await.unwrap();
+        assert_eq!(engine.0, "second");
+        assert_eq!(logged(), ["first started", "first ended", "second started"]);
     }
 
     #[tokio::test]
