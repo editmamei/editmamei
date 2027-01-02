@@ -36,6 +36,8 @@ earlier versions are preserved in the archived wiki repository's
   a raw error. Now `open_photo` and `place_image` name those folders and say what to do: move the file, or allow its folder.
 - **A raw photo that LibRaw can't read no longer opens as colored noise.** A Nikon high efficiency NEF did, and the answer said that it
   worked. A raw file that LibRaw calls corrupted or cut off is now refused, also when the damage is small.
+- **A new canvas with a name or a colored background opens when your designs are set to GIMP.** GIMP can't start one, so the call was
+  refused. It now starts in another editor you have, and the answer says which.
 
 ## [Editmamei Desktop 0.12.8] — 2026-12-30
 

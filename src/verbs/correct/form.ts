@@ -101,7 +101,8 @@ function nameFields(verb: VerbSpec, op: string, w: Work): void {
 
 const COLOR = /#\[0-9a-fA-F\]\{6\}/;
 
-function asColor(v: string): string | undefined {
+/** A color as people write it, as `#rrggbb`. */
+export function asColor(v: string): string | undefined {
   const s = v.trim().toLowerCase();
   if (Object.hasOwn(COLORS, s)) return COLORS[s];
   const hex = /^#?([0-9a-f]+)$/.exec(s)?.[1] ?? '';

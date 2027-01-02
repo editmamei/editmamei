@@ -14,6 +14,12 @@ import {
 import type { ToolResult } from '@editmamei/core/tool-registry.ts';
 import { filledIn, linesFor, TEAM_FIELD, teamInterceptor } from '@editmamei/team/module.ts';
 import { HEADING, LEVELS } from '@editmamei/team/words.ts';
+import { setPhotoCraft } from '@editmamei/editors/photocraft/connection.ts';
+import { gimpAdapter } from '@editmamei/verbs/adapters/gimp.ts';
+import { photocraftAdapter } from '@editmamei/verbs/adapters/photocraft.ts';
+import { CORE_VERBS } from '@editmamei/verbs/catalog.ts';
+import { VerbEngine } from '@editmamei/verbs/engine.ts';
+import { fakePhotoCraft } from '../fixtures/photocraft-fake.ts';
 
 type Args = Record<string, unknown>;
 
@@ -127,6 +133,54 @@ describe('a value the call leaves open', () => {
     for (const slots of [{ hero: 'C:/a.jpg' }, {}]) {
       const pictures = { op: 'build', slots };
       expect(filledIn('make_graphic', pictures, {}, deps({}, { photo: 'gimp' }))).toBe(pictures);
+    }
+  });
+
+  const GIMP_REFUSES = [{ name: 'Flyer' }, { fill: '#336699' }, { color_mode: 'cmyk' }];
+
+  it('starts a canvas that GIMP refuses in another editor', () => {
+    const t: TeamSettings = { design_editor: 'gimp' };
+    const size = { width: 10, height: 10 };
+    for (const more of [{}, { fill: '#FFFFFF' }, { fill: 'white' }, { fill: 'transparent' }]) {
+      const args = { color_mode: 'grayscale', ...size, ...more };
+      expect(filledIn('new_canvas', args, t, deps(t))).toEqual({ ...args, editor: 'gimp' });
+    }
+    for (const more of GIMP_REFUSES) {
+      const args = { ...size, ...more };
+      const editor = (over: Parameters<typeof deps>[1]) =>
+        filledIn('new_canvas', args, t, deps(t, over)).editor;
+      expect(editor({})).toBe('photoshop');
+      expect(editor({ photo: 'photocraft' })).toBe('photocraft');
+      expect(editor({ photo: 'gimp', usable: ['gimp', 'photocraft'] })).toBe('photocraft');
+      expect(editor({ usable: ['gimp'] })).toBeUndefined();
+    }
+  });
+
+  it('gets such a canvas made with GIMP and PhotoCraft here', async () => {
+    const t: TeamSettings = { design_editor: 'gimp' };
+    const pc = fakePhotoCraft({ mode: 'headless' });
+    setPhotoCraft(pc.backend);
+    try {
+      const engine = new VerbEngine({
+        adapters: [gimpAdapter, photocraftAdapter],
+        invoke: async () => ({
+          content: [{ type: 'text', text: 'ok' }],
+          structuredContent: { image: 7 },
+        }),
+        has: () => true,
+        executeScript: async () => ({}),
+        previewsAllowed: () => false,
+      });
+      const verb = CORE_VERBS.find((v) => v.name === 'new_canvas')!;
+      for (const more of GIMP_REFUSES) {
+        const args = { width: 64, height: 48, ...more };
+        const usable = { usable: ['gimp', 'photocraft'] };
+        const r = await engine.call(verb, filledIn('new_canvas', args, t, deps(t, usable)));
+        expect(r.isError, JSON.stringify(r)).toBeFalsy();
+        expect(r.structuredContent?.document).toMatch(/^pc:/);
+      }
+    } finally {
+      setPhotoCraft(undefined);
     }
   });
 
