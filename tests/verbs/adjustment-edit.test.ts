@@ -523,6 +523,10 @@ describe('add_adjustment edit in Photoshop', () => {
         ps.ctx()
       )
     ).rejects.toThrow(/a levels adjustment: re-tune it with type levels/);
+    const e = fakePhotoshop('exposure', 'E');
+    await expect(
+      bindingOf(photoshopAdapter, 'curves').run({ type: 'curves', edit: 'E' }, e.ctx())
+    ).rejects.toThrow(/an exposure adjustment: re-tune it with type exposure/);
     // A layer class no codec reads (every kind add_adjustment makes has one today).
     const v = fakePhotoshop('grain', 'V');
     v.state.cls = 'saturation';

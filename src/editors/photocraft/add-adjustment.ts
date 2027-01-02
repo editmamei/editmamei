@@ -1,5 +1,6 @@
 /** add_adjustment in PhotoCraft: a live adjustment layer. */
 import { PhotoCraftError, type PhotoCraftBackend } from '../../backends/photocraft/backend.js';
+import { withArticle } from '../../utils/article.js';
 import {
   dropWhiteMask,
   findLayer,
@@ -180,7 +181,7 @@ export async function retuneAdjustment(
   }
   if (l.adjustment !== kind) {
     throw new PhotoCraftError(
-      `${l.name} is a ${l.adjustment} adjustment, not ${kind}: give its own type.`,
+      `${l.name} is ${withArticle(l.adjustment)} adjustment, not ${kind}: give its own type.`,
       'bad_input'
     );
   }

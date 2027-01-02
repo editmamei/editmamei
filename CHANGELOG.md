@@ -66,6 +66,8 @@ earlier versions are preserved in the archived wiki repository's
   name it really got when its name was taken.
 - **The check of an edit names strong colors rightly.** A red cup that should be white was called orange, a dark blue one purple and some
   orange ones yellow. Slight tints keep the names they had.
+- **PhotoCraft says in a proper sentence that a layer can't be painted, filled or retouched.** One refusal read "PhotoCraft apply the image
+  tos pixels". It now says which kind of layer it is, that only a pixel layer can take the edit, and what to do.
 
 ## [Editmamei Desktop 0.12.8] — 2026-12-30
 

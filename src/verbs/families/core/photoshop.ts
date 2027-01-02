@@ -80,6 +80,7 @@ import { loadMaskWith, type MaskSelectionType } from '../../../perception/sky-ma
 import { SIDECAR_DEVELOPABLE_EXTENSIONS } from '../../../utils/xmp-crs.js';
 import { requireLocalPath } from '../../../utils/local-path.js';
 import { readRawIso } from '../../../utils/exif-reader.js';
+import { withArticle } from '../../../utils/article.js';
 import { TempDir } from '../../../utils/temp.js';
 import { isScriptTimeoutMessage } from '../../../utils/operation-timeouts.js';
 import { isRemote } from '../../../core/remote-guard.js';
@@ -704,7 +705,7 @@ export async function editAdjustment(type: string, a: Args, ctx: BindContext) {
   }
   if (isType !== type) {
     throw new VerbError(
-      `"${target}" is a ${isType} adjustment: re-tune it with type ${isType}.`,
+      `"${target}" is ${withArticle(isType)} adjustment: re-tune it with type ${isType}.`,
       'bad_input'
     );
   }

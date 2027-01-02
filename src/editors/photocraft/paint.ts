@@ -7,6 +7,7 @@
  * was is put back afterwards.
  */
 import { PhotoCraftError, type PhotoCraftBackend } from '../../backends/photocraft/backend.js';
+import { withArticle } from '../../utils/article.js';
 import { SMART, sf } from './effects.js';
 import { layerState, pick, type FoundLayer } from './layers.js';
 import { isRetouchCopy, RETOUCH_COPY, retouchCopyName, shownBy, workLayer } from './stack.js';
@@ -81,7 +82,7 @@ export function paintable(l: FoundLayer, what: string): void {
   }
   if (l.kind !== 'Pixel') {
     throw new PhotoCraftError(
-      `${l.name} is a ${l.kind.toLowerCase()} layer, and PhotoCraft ${what}s pixels: layer op=rasterize it first, or ${what} another layer.`,
+      `${l.name} is ${withArticle(l.kind.toLowerCase())} layer, and only a pixel layer can take this: layer op=rasterize it first, or ${what} another layer.`,
       'bad_input'
     );
   }

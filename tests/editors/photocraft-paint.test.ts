@@ -276,3 +276,49 @@ describe('PhotoCraft retouch', () => {
     expect(sent('paint.spotHealing').map((p) => p.size)).toEqual([6, 12]);
   });
 });
+
+describe('a layer that holds no pixels to change', () => {
+  const layers = [
+    { name: 'Logo' },
+    { name: 'Title', kind: 'Type' },
+    { name: 'Grade', kind: 'Adjustment', adjustment: 'exposure' },
+  ];
+  const points = [
+    [5, 5],
+    [20, 20],
+  ];
+  const region = { x: 1, y: 1, width: 9, height: 9 };
+  const calls: [string, string, Record<string, unknown>, string][] = [
+    ['paint', 'brush', { points, color: '#101010' }, 'paint'],
+    ['retouch', 'heal', { points, offset_px: [10, 10], size_px: 8 }, 'heal'],
+    ['retouch', 'fill', { region }, 'fill'],
+    ['apply_image', 'apply', { source: 'Logo' }, 'apply the image to'],
+  ];
+
+  it.each(calls)('%s %s says so in a sentence', async (verb, op, args, what) => {
+    const { run } = setup({ layers });
+    const rest = `and only a pixel layer can take this: layer op=rasterize it first, or ${what} another layer.`;
+    expect(await refusal(run(verb, op, { ...args, layer: 'Grade' }))).toBe(
+      `Grade is an adjustment layer, ${rest}`
+    );
+    expect(await refusal(run(verb, op, { ...args, layer: 'Title' }))).toBe(
+      `Title is a type layer, ${rest}`
+    );
+  });
+
+  it('so do fill, bake and a re-tune of another type', async () => {
+    const { run } = setup({ layers });
+    const layer = 'Grade';
+    expect(await refusal(run('fill', 'color', { layer, color: '#101010' }))).toMatch(
+      /^Grade is an exposure layer: /
+    );
+    expect(await refusal(run('bake', 'in_place', { layer }))).toMatch(
+      /^Grade is an adjustment layer, not a smart object/
+    );
+    expect(
+      await refusal(
+        run('add_adjustment', 'posterize', { type: 'posterize', edit: layer, levels: 4 })
+      )
+    ).toMatch(/^Grade is an exposure adjustment, not posterize/);
+  });
+});

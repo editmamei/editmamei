@@ -8,6 +8,7 @@ import {
   PhotoCraftUnansweredError,
   type PhotoCraftBackend,
 } from '../../backends/photocraft/backend.js';
+import { withArticle } from '../../utils/article.js';
 import {
   dropWhiteMask,
   findLayer,
@@ -140,7 +141,7 @@ export async function fillWithColor(
   }
   if (l.kind !== 'Pixel') {
     throw new PhotoCraftError(
-      `${l.name} is a ${l.group ? 'group' : (l.adjustment ?? l.kind).toLowerCase()} layer: color paints a pixel layer or recolors a color fill.`,
+      `${l.name} is ${withArticle(l.group ? 'group' : (l.adjustment ?? l.kind).toLowerCase())} layer: color paints a pixel layer or recolors a color fill.`,
       'bad_input'
     );
   }

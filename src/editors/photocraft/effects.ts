@@ -5,6 +5,7 @@
  * the pixels of a pixel layer, inside the selection.
  */
 import { PhotoCraftError, type PhotoCraftBackend } from '../../backends/photocraft/backend.js';
+import { withArticle } from '../../utils/article.js';
 import { readActive } from './inspect.js';
 import {
   findEditLayer,
@@ -302,7 +303,7 @@ export async function bakeInPlace(
   const l = await findWorkLayer(pc, index, layerName);
   if (l.kind !== SMART) {
     throw new PhotoCraftError(
-      `${l.name} is a ${l.group ? 'group' : l.kind.toLowerCase()} layer, not a smart object: it has no live effects to bake.`,
+      `${l.name} is ${withArticle(l.group ? 'group' : l.kind.toLowerCase())} layer, not a smart object: it has no live effects to bake.`,
       'bad_input'
     );
   }
