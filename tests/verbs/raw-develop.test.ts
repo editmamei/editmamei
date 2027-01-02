@@ -197,6 +197,34 @@ describe('the Camera Raw report on open_photo', () => {
   });
 });
 
+describe('the raw developers in status', () => {
+  const listed = async (photoshopMissing: boolean) => {
+    machine([FAKE_DT]);
+    const registered = new Map<string, ToolDefinition>();
+    const h = {
+      abi: 3,
+      registerTools: (defs: ToolDefinition[]) => {
+        for (const d of defs) registered.set(d.tool.name, d);
+      },
+      invokeTool: async () => ({ content: [], structuredContent: {} }),
+      executeScript: async () => undefined,
+      hasTool: () => true,
+    } as unknown as HostApi;
+    createVerbsModule({
+      spec: () => undefined,
+      adapters: [photoshopAdapter, gimpAdapter],
+      missing: (editor) => editor === 'photoshop' && photoshopMissing,
+    }).register(h);
+    const r = (await registered.get('status')!.handler({})) as ToolResult;
+    return r.structuredContent!.raw_developers;
+  };
+
+  it('leaves Camera Raw out when Photoshop is not on this computer, and keeps the others', async () => {
+    expect(await listed(false)).toEqual(['camera_raw', 'darktable', 'libraw']);
+    expect(await listed(true)).toEqual(['darktable', 'libraw']);
+  });
+});
+
 describe('givenSettings', () => {
   it('counts only settings that ask for something', () => {
     expect(
