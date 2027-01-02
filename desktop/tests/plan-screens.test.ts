@@ -95,7 +95,7 @@ describe('the screens', () => {
 });
 
 describe('Pro that did not load', () => {
-  it('is not called Free anywhere, and no screen offers to buy it', () => {
+  it('is not called Free in the sidebar or on the plan pages, which do not offer to buy it', () => {
     be('missing');
     expect(edition.isPro).toBe(false);
     const badge = /<(\w+)[^>]*data-testid="plan-badge"[\s\S]*?<\/\1>/.exec(sidebar())![0];
