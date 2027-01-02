@@ -56,6 +56,8 @@ earlier versions are preserved in the archived wiki repository's
   is done when either is ready, and says which.
 - **Home in Editmamei Desktop no longer stays on "Checking whether Photoshop is open..."** That happened when the editing engine had stopped
   and the chat started it again.
+- **A system keychain that can't be read is no longer taken for a sign-out.** The chat in Editmamei Desktop said that your sign-in had ended,
+  and the plan could read as one without cloud photos. The chat now says that the keychain could not be read, and you can try again.
 
 ## [Editmamei Desktop 0.12.8] — 2026-12-30
 

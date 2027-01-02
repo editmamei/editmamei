@@ -151,10 +151,12 @@ impl Asked {
     }
 }
 
-/// Why there is no token: the sign-in is over, or it could not be renewed just now.
+/// Why there is no token: the sign-in is over, the keychain could not be read, or it could not be renewed just now.
 fn unsigned(account: &SignIn<'_>) -> &'static str {
-    if account.is_over() || !account.account().status().linked {
+    if account.is_gone() {
         SIGNED_OUT
+    } else if account.account().linked().is_none() {
+        TRY_AGAIN
     } else {
         NETWORK
     }

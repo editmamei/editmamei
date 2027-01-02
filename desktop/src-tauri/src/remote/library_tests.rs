@@ -156,7 +156,8 @@ async fn a_sign_in_that_is_not_taken_is_renewed_once_and_then_it_is_over() {
         ask(&signed_in_until_now(&f).sign_in(), &q).await,
         Err(SIGNED_OUT)
     );
-    assert!(ask(&unreadable(&f).sign_in(), &q).await.is_err());
+    // Whoever is signed in still is.
+    assert_eq!(ask(&unreadable(&f).sign_in(), &q).await, Err(TRY_AGAIN));
 }
 
 #[tokio::test]

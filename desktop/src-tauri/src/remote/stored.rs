@@ -198,7 +198,8 @@ pub fn ready(raw: &str) -> Result<Ready, NotReady> {
 /// when it could not be asked.
 pub async fn included(connect: &ConnectState) -> Option<Included> {
     let account = connect.sign_in();
-    if !connect.status().linked {
+    // A keychain that could not be read is no answer.
+    if !connect.linked()? {
         return Some(Included::default());
     }
     let mut token = account.access_token().await.ok()?;
@@ -225,7 +226,7 @@ pub async fn included(connect: &ConnectState) -> Option<Included> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::connect::tests::{changing_hands, fake, linked, unlinked};
+    use crate::connect::tests::{changing_hands, fake, linked, unlinked, unreadable};
     use serde_json::json;
 
     const JPEG: &[u8] = b"\xff\xd8\xff\xe0 the bytes of a photo";
@@ -319,6 +320,8 @@ mod tests {
         let nothing = Some(Included::default());
         let f = fake().await;
         assert_eq!(included(&unlinked(&f).0).await, nothing);
+        // No answer is not a plan without them.
+        assert_eq!(included(&unreadable(&f)).await, None);
         let (app, _) = linked(&f).await;
         // A server that has nothing of this.
         assert_eq!(included(&app).await, nothing);
